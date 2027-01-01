@@ -85,7 +85,7 @@ pub fn pending_end_signal() -> Option<libc::c_int> {
 }
 
 /// Waits for one of the blocked signals. 0 after the safety wakeup.
-fn wait_for_shim_signal() -> libc::c_int {
+pub(crate) fn wait_for_shim_signal() -> libc::c_int {
     let ts = libc::timespec {
         tv_sec: IDLE_SIGNAL_WAIT_SECS,
         tv_nsec: 0,
@@ -109,6 +109,32 @@ pub fn wait_with_signal_forwarding(shim_pid: libc::pid_t) -> i32 {
         if FORWARDED.contains(&received) {
             unsafe {
                 libc::kill(shim_pid, relayed(received));
+            }
+        }
+    }
+}
+
+/// The launcher outside the bubblewrap sandbox: waits for the bwrap monitor
+/// (a direct child of the launcher) and passes every SIGTERM and SIGINT on to
+/// the in-namespace second stage (PID 1). Returns the exit code the monitor
+/// reported, which bwrap propagates from the stage.
+pub fn wait_for_bwrap_with_signal_forwarding(
+    monitor_pid: libc::pid_t,
+    stage_pid: libc::pid_t,
+) -> i32 {
+    loop {
+        let mut status: libc::c_int = 0;
+        let reaped = unsafe { libc::waitpid(monitor_pid, &mut status, libc::WNOHANG) };
+        if reaped > 0 {
+            return status_to_exit_code(status);
+        }
+        if reaped < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            return 1;
+        }
+        let received = wait_for_shim_signal();
+        if FORWARDED.contains(&received) {
+            unsafe {
+                libc::kill(stage_pid, relayed(received));
             }
         }
     }

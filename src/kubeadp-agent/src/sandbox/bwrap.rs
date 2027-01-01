@@ -62,7 +62,7 @@ pub struct BwrapPlan {
 }
 
 /// Namespace and feature options for starting bwrap for this run.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct BwrapOpts {
     /// Unshare a new user namespace (only when the launcher has not already).
     pub unshare_user: bool,

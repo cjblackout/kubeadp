@@ -26,17 +26,15 @@
 //!   network namespace (see [`super::relay`]). `net: host` (the default) and
 //!   the legacy `shared` alias keep today's behaviour byte-for-byte.
 
+use super::bwrap;
 use super::exec::exec_target;
-use super::init_shim::{
-    arm_pdeathsig, block_shim_signals, close_fds_above_2, pending_end_signal, reset_child_signals,
-    run_init_shim, zeroize_bytes,
-};
+use super::init_shim::{block_shim_signals, wait_for_bwrap_with_signal_forwarding};
 use super::policy::{NetMode, SandboxPolicy};
 use super::relay as relay_lib;
 use std::env;
 use std::ffi::CString;
 use std::fs;
-use std::os::unix::io::FromRawFd;
+use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 
 // tmpfs mount data (size + mode) for the private scratch mounts. The agent's
@@ -64,359 +62,331 @@ pub fn apply_grants(policy: SandboxPolicy) -> Result<SandboxPolicy, String> {
     Ok(policy)
 }
 
-/// Executes a command in the gVisor sandbox backend.
-/// Returns the exit code or error string.
+/// Executes a command in the gVisor backend through bubblewrap.
+///
+/// Mechanisms (the bubblewrap consolidation of the namespace/mount path):
+/// - bwrap applies the user namespace (or the launcher unshares it first, for a
+///   private `net: relay` / `net: none`), the PID/IPC/UTS namespaces, a fresh
+///   `/proc` and `/dev`, every filesystem-policy mount (private tmp, hides,
+///   writable and read-only binds, `/dev/null` file-hides, and the run secret
+///   and the transformed policy via `--file`) and finishes with the whole-tree
+///   `--ro-bind / /` default-deny write lock.
+/// - The in-sandbox second stage (`sandbox-stage`, this binary) runs as PID 1
+///   (`bwrap --as-pid-1`): it loads the policy, verifies the hides, forks the
+///   inner relay (for `net: relay`) and the agent, and runs the init-shim loop.
+///   The agent receives exactly the filtered, TMPDIR-forced, relay-injected
+///   environment (bwrap passes `environ` through unchanged).
+/// - The launcher forks bwrap with an `--info-fd` pipe to learn the stage pid,
+///   then forwards SIGTERM/SIGINT to it while bwrap's monitor propagates the
+///   exit status.
 pub fn execute_gvisor(
     policy: &SandboxPolicy,
     cmd: &str,
     args: &[String],
     env: &[(String, String)],
 ) -> Result<i32, String> {
-    // Session grants are applied as mounts (matching the Kata backend): ro_paths
-    // stay readable (the tree is read-only) and rw_paths are re-opened writable.
+    // Session grants are applied as mounts before the policy is serialized and
+    // planned, matching the other backends.
     let policy_owned = apply_grants(policy.clone())?;
     let policy = &policy_owned;
-    // The staging tmpfs is mounted over /var/tmp before the default-deny
-    // remount and would hide any granted path living there for the whole run.
-    {
-        let staging = staging_root_path();
-        let pt = policy.private_tmp_path();
-        let clashes = policy
-            .rw
-            .iter()
-            .chain(policy.shared_rw.iter())
-            .chain(policy.ro.iter())
-            .chain(policy.hide.iter())
-            .map(|p| policy.normalize_policy_path(p, pt.as_deref()))
-            .any(|p| p == staging || p.starts_with(&staging));
-        if pt.as_deref() == Some(staging.as_path()) || clashes {
-            return Err(format!(
-                "a policy path collides with the staging root {staging:?} (fail closed)"
-            ));
-        }
-    }
     let net = NetMode::parse(&policy.net)?;
     let relay = net == NetMode::Relay;
-    // 1. Capture outer uid/gid before unsharing.
-    let uid = unsafe { libc::getuid() };
-    let gid = unsafe { libc::getgid() };
+    let private_net = net.is_private();
 
-    // 1b. Relay pre-flight, in the launcher process: the private socket dir,
-    // the outer proxy and the launcher exe path the shim needs. The proxy MUST
-    // be started HERE, before the first unshare and before the secret is read:
-    // it runs in a child process forked before any unshare, so it keeps the
-    // pod's network namespace and can create connection threads -- a process
-    // that has unshared CLONE_NEWPID cannot (that was the EINVAL here), and a
-    // process that will unshare CLONE_NEWUSER must still be single-threaded
-    // (the proxy is a separate process, so the launcher stays single-threaded).
-    // Forking before the secret is read also means the proxy never holds the
+    // Resolve the bwrap binary while the launcher environment is intact.
+    let launcher_env: Vec<(String, String)> = std::env::vars().collect();
+    let bwrap_path = super::exec::resolve_exec_path("bwrap", &launcher_env)
+        .ok_or("bwrap executable not found on PATH for the gvisor backend")?;
+
+    // Relay pre-flight in the launcher (before any unshare/fork): the outer
+    // proxy, the private socket dir and the launcher-exe path the inner relay
+    // needs. The proxy keeps the pod's network namespace and never holds the
     // run secret.
     let relay_setup = if relay {
         Some(relay_lib::setup_relay_launcher(policy)?)
     } else {
         None
     };
-    // Guard the relay setup: every error path below (before or after the fork)
-    // and the successful exit stop the proxy and remove the socket dir, so a
-    // failed launch never leaks the proxy process or its socket folder. The
-    // forked shim forgets its inherited copy (it `_exit`s, never dropping).
+    // Guard the relay setup: every later error path and the successful exit
+    // stop the proxy and remove its socket dir.
     let _relay_scope = relay_setup.as_ref().map(relay_lib::RelayScope::new);
 
-    // 2. Read the secret bytes: after the proxy fork above (so the proxy does
-    //    not carry them) and before unsharing (if the fd is inherited).
-    let mut secret_bytes = if let Some(ref sec) = policy.secret {
-        read_secret_fd(sec.fd)?
-    } else {
-        Vec::new()
-    };
-
-    // 3. Unshare user namespace first (the launcher is single-threaded here:
-    //    the proxy runs in its own process).
-    unsafe {
-        if libc::unshare(libc::CLONE_NEWUSER) != 0 {
-            let err = std::io::Error::last_os_error();
-            return Err(format!("gvisor unshare(CLONE_NEWUSER) failed: {err}"));
-        }
-    }
-
-    // Write uid/gid maps
-    fs::write("/proc/self/setgroups", "deny\n")
-        .map_err(|e| format!("write setgroups failed: {e}"))?;
-    fs::write("/proc/self/uid_map", format!("{uid} {uid} 1\n"))
-        .map_err(|e| format!("write uid_map failed: {e}"))?;
-    fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n"))
-        .map_err(|e| format!("write gid_map failed: {e}"))?;
-
-    // 4. Unshare PID, IPC, UTS namespaces. The mount namespace is unshared by
-    //    the shim: this process removes the directories of the run at the end
-    //    and must see the shared /tmp, not the one of the sandbox.
-    unsafe {
-        let flags = libc::CLONE_NEWPID | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
-        if libc::unshare(flags) != 0 {
-            let err = std::io::Error::last_os_error();
-            return Err(format!("gvisor unshare(PID|IPC|UTS) failed: {err}"));
-        }
-    }
-
-    block_shim_signals();
-
-    // 3c. Resolve the mount spec HERE, in the launcher, while this process
-    // still has the pod's environment (MountSpec::from_policy reads the AGENT_RUN_* variables).
-    let mount_spec = MountSpec::from_policy(policy.clone());
-
-    // 3d. Filter the environment of the agent here for the same reason: the
-    // filter compares values with the credential paths of the pod, which are
-    // named by the environment that the shim clears.
-    let agent_env = build_agent_env(policy, env, policy.private_tmp_path().as_deref());
-
-    // 4. Fork child process which will be PID 1 in the new PID namespace
-    let pid1 = unsafe { libc::fork() };
-    if pid1 < 0 {
-        let err = std::io::Error::last_os_error();
-        return Err(format!("gvisor fork PID 1 failed: {err}"));
-    }
-
-    if pid1 > 0 {
-        // Parent outside PID ns: wait for PID 1 to exit with signal forwarding.
-        let code = super::init_shim::wait_with_signal_forwarding(pid1);
-        // The relay scope drops here (on `return Ok(code)` below), stopping the
-        // outer proxy and removing the private socket dir now that the sandbox
-        // has exited: a crashed launcher leaves a stale dir behind, which the
-        // next launch reuses (owner-checked), and the proxy would otherwise
-        // live forever holding the socket.
-        // `ensure_writable_dirs` creates the private tmp in the shared /tmp too;
-        // the run writes to a tmpfs, so the directory there is empty.
-        if policy.tmp == "auto" {
-            if let Some(dir) = policy.private_tmp_path() {
-                let _ = fs::remove_dir(dir);
+    // A private network (`relay` / `none`): the launcher unshares the user and
+    // network namespaces and brings loopback up, because bwrap's own
+    // `--unshare-net` fails on gVisor (loopback RTM_NEWADDR). bwrap therefore
+    // must NOT `--unshare-user` or `--unshare-net` for these modes.
+    if private_net {
+        let uid = unsafe { libc::getuid() };
+        let gid = unsafe { libc::getgid() };
+        unsafe {
+            if libc::unshare(libc::CLONE_NEWUSER) != 0 {
+                let err = std::io::Error::last_os_error();
+                return Err(format!("gvisor unshare(CLONE_NEWUSER) failed: {err}"));
             }
         }
-        return Ok(code);
-    }
-
-    // --- INSIDE PID 1 of the new PID namespace (the shim) ---
-    // The relay scope was inherited from the launcher; this child does not own
-    // the proxy (the parent does), and it `_exit`s rather than returns, so it
-    // must forget the guard -- never let a drop here stop the proxy behind the
-    // parent's back or remove the socket dir the running sandbox still uses.
-    std::mem::forget(_relay_scope);
-    // The shim is a fork of the launcher, so it carries the launcher's full
-    // (unfiltered) environment and the secret bytes on its heap. Because the
-    // agent is a child of PID 1 in the same user namespace (same uid), the
-    // agent could otherwise read /proc/1/environ (bypassing env_allow) or
-    // /proc/1/mem / ptrace to recover the launcher environment and secret.
-    // Harden PID 1 before anything agent-related runs:
-    //
-    // 1. If the launcher (our parent, outside the namespace) dies abnormally,
-    //    take the whole sandbox down with us.
-    //
-    arm_pdeathsig(libc::SIGKILL, unsafe { libc::getppid() });
-
-    // 2. Stop /proc/1/{mem,environ} and ptrace from exposing us to same-uid
-    //    children. (The fresh /proc mount + non-root dumpable already blocks
-    //    most paths; this makes it explicit.)
-    unsafe {
-        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
-    }
-
-    // 3. Drop the launcher's environment: the shim keeps nothing, and the agent
-    //    receives ONLY the env_allow-filtered set (built explicitly below), so
-    //    no inherited variable can leak into the sandbox. Remember the shim's
-    //    own (in-namespace) pid: it is PID 1 of the namespace and the parent of
-    //    the agent, which the agent's death-signal re-check needs.
-    let shim_pid = unsafe { libc::getpid() };
-    unsafe {
-        libc::clearenv();
-    }
-
-    unsafe {
-        if libc::unshare(libc::CLONE_NEWNS) != 0 {
-            let err = std::io::Error::last_os_error();
-            eprintln!("kubeadp-agent sandbox setup error: unshare(CLONE_NEWNS) failed: {err}");
-            libc::_exit(125);
-        }
-    }
-
-    // A private network: this shim (and everything forked from it -- the
-    // relay-inner and the agent) gets its OWN network namespace. The
-    // unshare must happen here, in the forked shim: the launcher (our parent)
-    // keeps the pod's network namespace and runs the outer proxy there. The
-    // namespace is owned by the user namespace unshared above, where this
-    // process holds the capabilities, so the loopback interface can be
-    // brought up afterwards.
-    if net.is_private() {
+        fs::write("/proc/self/setgroups", "deny\n")
+            .map_err(|e| format!("write setgroups failed: {e}"))?;
+        fs::write("/proc/self/uid_map", format!("{uid} {uid} 1\n"))
+            .map_err(|e| format!("write uid_map failed: {e}"))?;
+        fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n"))
+            .map_err(|e| format!("write gid_map failed: {e}"))?;
         unsafe {
             if libc::unshare(libc::CLONE_NEWNET) != 0 {
                 let err = std::io::Error::last_os_error();
-                eprintln!("kubeadp-agent sandbox: unshare(CLONE_NEWNET) failed: {err}");
-                libc::_exit(125);
+                return Err(format!("gvisor unshare(CLONE_NEWNET) failed: {err}"));
             }
         }
-    }
-    if relay {
-        if let Err(e) = relay_lib::bring_loopback_up() {
-            eprintln!("kubeadp-agent sandbox setup error: {e}");
-            unsafe { libc::_exit(125) };
+        if relay {
+            relay_lib::bring_loopback_up()?;
         }
     }
 
-    // Ensure every writable policy path (rw / shared_rw / the private tmp
-    // itself) exists before the mount plan is built and applied: the hide
-    // overmounts preserve these paths by bind-back, so a missing writable dir
-    // would silently vanish behind the hide and the agent would lose its own
-    // rw / shared_rw access (R09: uncreatable rw must fail closed, exit 125).
-    let private_tmp_hint = policy.private_tmp_path();
-    if let Err(e) = policy.ensure_writable_dirs(private_tmp_hint.as_deref()) {
-        eprintln!("kubeadp-agent sandbox setup error: {e}");
-        unsafe { libc::_exit(125) };
-    }
+    // Resolve the pod roots while the pod environment is still present, and
+    // derive the pure bwrap mount plan from them.
+    let spec = MountSpec::from_policy(policy.clone());
+    let plan = bwrap::bwrap_plan(policy, &spec.state_root, &spec.jobs_root, &spec.repos_root);
+    let pt = plan.private_tmp.clone();
 
-    // Perform mount setup: the full filesystem policy (private /tmp + /dev/shm,
-    // ro binds, hide overmounts incl. the derived state/jobs/repos roots).
-    // The spec was resolved by the launcher while the pod environment was
-    // still present (see step 3c); re-resolving it here, after clearenv,
-    // would pick the built-in default roots instead of the pod's real ones.
-    // Any failure aborts the launch (exit 125) -- isolation is never partial.
-    let spec = mount_spec;
-    // A root that does not exist yet could appear later and would then be
-    // visible: create it so that the hide has something to cover.
-    for root in [&spec.state_root, &spec.jobs_root, &spec.repos_root] {
-        let _ = fs::create_dir_all(root);
-    }
-    let (plan, private_tmp) = plan_mounts(&spec);
-    // The working directory still refers to the tree below the new mounts: it
-    // would stay read-only, and could lie in a hidden directory. Enter the
-    // same path again.
-    let applied = env::current_dir()
-        .map_err(|e| format!("read the working directory: {e}"))
-        .and_then(|cwd| {
-            apply_mount_plan(&plan)?;
-            env::set_current_dir(&cwd)
-                .map_err(|e| format!("enter {} inside the sandbox: {e}", cwd.display()))
-        });
-    if let Err(e) = applied {
-        eprintln!("kubeadp-agent sandbox setup error: {e}");
-        unsafe { libc::_exit(125) };
-    }
+    // The agent environment: build + filter + TMPDIR-force it in the launcher,
+    // then apply the relay proxy injection. bwrap passes `environ` through to
+    // the stage unchanged, so the stage's inherited environment IS final_env.
+    let agent_env = build_agent_env(policy, env, pt.as_deref());
+    let final_env = relay_lib::apply_relay_env(
+        policy,
+        agent_env,
+        relay_setup.as_ref().map(|s| s.exe.as_path()),
+    );
 
-    // Relay mode: bind-mount the outer proxy's unix socket into the sandbox,
-    // under the agent's private tmpfs (fresh per sandbox, so the bind target
-    // is created without touching the pod's shared filesystem). Fails closed.
-    let relay_socket_target = if let (true, Some(setup)) = (relay, &relay_setup) {
-        match private_tmp.as_ref() {
-            Some(tmp) => {
-                let target = relay_lib::relay_socket_target(tmp);
-                if let Err(e) = fs::write(&target, b"") {
-                    eprintln!("kubeadp-agent relay: cannot create socket bind target: {e}");
-                    unsafe { libc::_exit(125) };
-                }
-                if let Err(e) = apply_mount_plan(&relay_mount_plan(&setup.sock, &target)) {
-                    eprintln!("kubeadp-agent sandbox setup error: {e}");
-                    unsafe { libc::_exit(125) };
-                }
-                Some(target)
-            }
-            None => {
-                // The bind target lives under the private tmp; without one
-                // there is no in-sandbox path for the outer socket.
-                eprintln!(
-                    "kubeadp-agent relay: net=relay requires a private tmp to hold the relay socket"
-                );
-                unsafe { libc::_exit(125) };
-            }
-        }
+    // Write the transformed policy to a temp file; keep the handle alive so the
+    // fd stays open in the bwrap child for `--file`.
+    let (policy_tmp, policy_fd) = write_policy_temp(policy)?;
+
+    // ssh staging: user-owned copies of the pod ssh client config.
+    let (_ssh_stage, ssh_pairs) = match super::ssh_config::ssh_pairs_for_run() {
+        Some((stage, pairs)) => (Some(stage), Some(pairs)),
+        None => (None, None),
+    };
+
+    // The relay socket bind (outer socket -> private tmp target).
+    let relay_sock: Option<(PathBuf, PathBuf)> = if relay {
+        let setup = relay_setup
+            .as_ref()
+            .ok_or("relay setup missing for net=relay")?;
+        let Some(p) = &pt else {
+            return Err("net=relay requires a private tmp to hold the relay socket".to_string());
+        };
+        Some((setup.sock.clone(), relay_lib::relay_socket_target(p)))
     } else {
         None
     };
+    // The transformed policy file lands under the private tmp (or at the root
+    // when there is none), written by bwrap `--file` before the final lock.
+    let policy_dest = match &pt {
+        Some(p) => p.join("policy.json"),
+        None => PathBuf::from("/policy.json"),
+    };
+    // Keep the temp file alive at least until the fork below has handed its fd
+    // to bwrap.
+    let _policy_tmp_alive = &policy_tmp;
 
-    // Set PR_SET_NO_NEW_PRIVS
+    let opts = bwrap::BwrapOpts {
+        unshare_user: !private_net,
+        unshare_pid: true,
+        unshare_ipc: true,
+        unshare_uts: true,
+        unshare_net: false,
+        fresh_proc: true,
+        secret_fd: policy.secret.as_ref().map(|s| s.fd),
+        secret_dest: policy.secret.as_ref().map(|s| s.dest.clone()),
+        policy_file: Some((policy_fd, policy_dest.clone())),
+        relay_socket: relay_sock.clone(),
+        ssh: ssh_pairs,
+    };
+    let bwrap_args = bwrap::bwrap_argv(&plan, &opts);
+
+    // The in-sandbox program: our binary's `sandbox-stage` subcommand.
+    let launcher_exe = super::find_launcher_exe();
+    let mut stage_argv: Vec<String> = vec![
+        "sandbox-stage".to_string(),
+        "--policy".to_string(),
+        policy_dest.to_string_lossy().into_owned(),
+    ];
+    if let (Some(exe), Some((_, target))) = (
+        relay_setup.as_ref().map(|s| s.exe.clone()),
+        relay_sock.as_ref(),
+    ) {
+        stage_argv.push("--relay-exe".to_string());
+        stage_argv.push(exe.to_string_lossy().into_owned());
+        stage_argv.push("--relay-socket".to_string());
+        stage_argv.push(target.to_string_lossy().into_owned());
+    }
+    stage_argv.push("--".to_string());
+    stage_argv.push(cmd.to_string());
+    stage_argv.extend(args.iter().cloned());
+
+    // An `--info-fd` pipe: bwrap's monitor writes `{"child-pid": N}` right after
+    // the sandbox child is created, so the launcher learns the stage pid for
+    // signal forwarding.
+    let mut info_pipe = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe2(info_pipe.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(format!("gvisor pipe2(info-fd) failed: {err}"));
+    }
+    let (info_read, info_write) = (info_pipe[0], info_pipe[1]);
+
+    // Block the shim signals in the launcher so the wait loop can receive them
+    // via sigtimedwait (the bwrap child inherits the mask; the stage re-arms
+    // its own signal state).
+    block_shim_signals();
+
+    let monitor_pid = unsafe { libc::fork() };
+    if monitor_pid < 0 {
+        let err = std::io::Error::last_os_error();
+        unsafe {
+            libc::close(info_read);
+            libc::close(info_write);
+        }
+        return Err(format!("gvisor fork bubblewrap failed: {err}"));
+    }
+
+    if monitor_pid == 0 {
+        // --- INSIDE THE BUBBLEWRAP CHILD ---
+        // The parent owns the outer proxy; never stop it from here.
+        std::mem::forget(_relay_scope);
+        unsafe {
+            libc::close(info_read);
+            // The policy temp fd, the info write end and the secret fd must
+            // survive bwrap's execve so `--file` and `--info-fd` can use them
+            // inside bwrap.
+            libc::fcntl(policy_fd, libc::F_SETFD, 0);
+            libc::fcntl(info_write, libc::F_SETFD, 0);
+            if let Some(fd) = opts.secret_fd {
+                libc::fcntl(fd, libc::F_SETFD, 0);
+            }
+        }
+        // Give bwrap (and so the stage) EXACTLY the final agent environment,
+        // never the launcher's raw env.
+        clear_and_set_environ(&final_env);
+        // Build: bwrap-argv + --info-fd N + -- + program + stage-argv.
+        let mut exec_argv: Vec<String> = vec![bwrap_path.to_string_lossy().into_owned()];
+        exec_argv.extend(bwrap_args);
+        exec_argv.push("--info-fd".to_string());
+        exec_argv.push(info_write.to_string());
+        exec_argv.push("--".to_string());
+        exec_argv.push(launcher_exe.to_string_lossy().into_owned());
+        exec_argv.extend(stage_argv);
+        exec_argv(&exec_argv);
+    }
+
+    // --- PARENT (the launcher) ---
+    let stage_pid = read_bwrap_child_pid(info_read)?;
     unsafe {
-        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
-            eprintln!("kubeadp-agent: prctl(PR_SET_NO_NEW_PRIVS) failed");
-            libc::_exit(125);
+        libc::close(info_read);
+    }
+    let code = wait_for_bwrap_with_signal_forwarding(monitor_pid, stage_pid);
+    // Clean up the private tmp dir (a plain directory in the shared /tmp now
+    // that the sandbox has gone; the relay scope drops below, stopping the
+    // outer proxy and removing its socket dir).
+    if policy.tmp == "auto" {
+        if let Some(dir) = pt.as_deref() {
+            let _ = fs::remove_dir(dir);
         }
     }
+    Ok(code)
+}
 
-    // Write the secret (if configured) into the (now private) tmp as a 0400
-    // file. Fails closed: a secret that cannot be placed is a launch failure.
-    if let Err(e) = write_secret(&private_tmp, &spec.policy, &secret_bytes) {
-        eprintln!("kubeadp-agent private tmp secret setup error: {e}");
-        unsafe { libc::_exit(125) };
-    }
+/// Pure: extracts the `child-pid` value from the JSON the bwrap monitor writes
+/// to `--info-fd` (e.g. `{"child-pid": 42, ...}`). Returns `None` when the
+/// value is not present or still partial.
+fn parse_child_pid(json: &str) -> Option<i32> {
+    const KEY: &str = "\"child-pid\"";
+    let after = json.find(KEY)? + KEY.len();
+    let rest = &json[after..];
+    let colon = rest.find(':')?;
+    let digits = rest[colon + 1..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>();
+    digits.parse::<i32>().ok()
+}
 
-    // The secret has now been durably written to its 0400 destination file.
-    // Wipe the in-memory copy so it cannot be recovered from the shim's heap
-    // via /proc/1/mem / ptrace by a same-uid child.
-    zeroize_bytes(&mut secret_bytes);
-
-    // Close every fd > 2 (the secret fd and all other launcher fds) so the
-    // shim -- and the agent forked from it -- inherit none of them (the
-    // inherited-handle audit: test_program_inherits_no_handles_into_the_sandbox).
-    close_fds_above_2();
-
-    // Relay mode: start the inner relay (a subcommand of this binary) before
-    // the agent process. It listens on 127.0.0.1:3128 in the agent's network
-    // namespace and copies each TCP connection to the bind-mounted outer
-    // proxy socket. It dies with the namespace: the shim's tree-kill reaps it
-    // when the agent exits.
-    if let (true, Some(setup), Some(target)) = (relay, &relay_setup, &relay_socket_target) {
-        let argv = relay_lib::relay_inner_argv(&setup.exe, target);
-        let inner_env = vec![("PATH".to_string(), super::exec::default_path().to_string())];
-        let relay_pid = unsafe { libc::fork() };
-        if relay_pid < 0 {
-            eprintln!("kubeadp-agent relay: fork relay-inner failed");
-            unsafe { libc::_exit(125) };
+/// Reads bwrap's `--info-fd` output (searching for the `child-pid` value) from
+/// the launcher's read end of the pipe. Fails closed on EOF or timeout.
+fn read_bwrap_child_pid(fd: i32) -> Result<i32, String> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 128];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(pid) = parse_child_pid(&String::from_utf8_lossy(&buf)) {
+            return Ok(pid);
         }
-        if relay_pid == 0 {
-            // --- INSIDE RELAY-INNER ---
-            // If the shim (our parent, PID 1) dies, take ourselves down.
-            arm_pdeathsig(libc::SIGKILL, shim_pid);
-            reset_child_signals();
-            execute_target(&argv[0], &argv[1..], &inner_env);
+        if std::time::Instant::now() >= deadline {
+            return Err("timed out waiting for bubblewrap child-pid".to_string());
+        }
+        let n = unsafe { libc::read(fd, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len()) };
+        if n > 0 {
+            buf.extend_from_slice(&chunk[..n as usize]);
+        } else if n == 0 {
+            return Err("bubblewrap closed the info pipe without a child-pid".to_string());
+        } else {
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(format!("read bubblewrap info pipe: {e}"));
+            }
         }
     }
+}
 
-    // Asked to end before the program exists: there is nobody to pass it on to.
-    if let Some(sig) = pending_end_signal() {
-        unsafe { libc::_exit(128 + sig) };
+/// Writes the transformed policy to a temp file, returning the (alive) handle
+/// and its raw fd, handed to bwrap via `--file`.
+fn write_policy_temp(policy: &SandboxPolicy) -> Result<(tempfile::NamedTempFile, i32), String> {
+    use std::io::Write;
+    let json = serde_json::to_vec(policy)
+        .map_err(|e| format!("failed to serialize the transformed policy: {e}"))?;
+    let mut file = tempfile::Builder::new()
+        .prefix("kubeadp-policy-")
+        .tempfile_in(std::env::temp_dir())
+        .map_err(|e| format!("failed to create policy temp file: {e}"))?;
+    file.write_all(&json)
+        .map_err(|e| format!("failed to write policy temp file: {e}"))?;
+    file.flush()
+        .map_err(|e| format!("failed to flush policy temp file: {e}"))?;
+    let fd = file.as_file().as_raw_fd();
+    Ok((file, fd))
+}
+
+/// In the forked child, before exec'ing bubblewrap: replaces the process
+/// environment with exactly `env`, so bwrap and the in-sandbox stage inherit
+/// ONLY the agent environment.
+fn clear_and_set_environ(env: &[(String, String)]) {
+    unsafe {
+        libc::clearenv();
     }
-
-    // Fork the actual agent root process
-    let agent_pid = unsafe { libc::fork() };
-    if agent_pid < 0 {
-        eprintln!("kubeadp-agent failed to fork agent process");
-        unsafe { libc::_exit(125) };
+    for (k, v) in env {
+        if let (Ok(kc), Ok(vc)) = (CString::new(k.as_str()), CString::new(v.as_str())) {
+            unsafe {
+                libc::setenv(kc.as_ptr(), vc.as_ptr(), 1);
+            }
+        }
     }
+}
 
-    if agent_pid == 0 {
-        // --- INSIDE AGENT ROOT PROCESS ---
-        // If the shim (our parent, PID 1 of the namespace) dies, take ourselves
-        // down too: close the race by re-checking the parent after the prctl.
-        arm_pdeathsig(libc::SIGKILL, shim_pid);
-        reset_child_signals();
-        // The shim's environment was already cleared and its fds closed; drop
-        // any inherited fds once more here (belt and suspenders for the exec).
-        close_fds_above_2();
-
-        // The agent receives EXACTLY the env_allow-filtered variables (the shim
-        // environment is empty), so nothing inherited can leak through. With
-        // `net: relay` the loopback proxy env is injected on top (a no-op for
-        // the host mode, which keeps the filtered set byte-for-byte).
-        let final_env = relay_lib::apply_relay_env(
-            policy,
-            agent_env,
-            relay_setup.as_ref().map(|s| s.exe.as_path()),
-        );
-        // Verify post-condition that no hidden files remain readable
-        super::exec::verify_hidden_paths(policy);
-
-        // Exec the agent command
-        execute_target(cmd, args, &final_env);
+/// Execs `argv` (argv[0] is the program) via execvp. Only returns on failure,
+/// exiting 125 then.
+fn exec_argv(argv: &[String]) -> ! {
+    let c_args: Vec<CString> = argv
+        .iter()
+        .map(|a| CString::new(a.as_str()).expect("argv entries cannot contain NUL"))
+        .collect();
+    let mut ptrs: Vec<*const libc::c_char> = c_args.iter().map(|c| c.as_ptr()).collect();
+    ptrs.push(std::ptr::null());
+    unsafe {
+        libc::execvp(ptrs[0], ptrs.as_ptr());
     }
-
-    // PID 1 runs the init shim: reaps zombies, forwards signals, kills namespace on exit
-    let exit_code = run_init_shim(agent_pid);
-    unsafe { libc::_exit(exit_code) };
+    let err = std::io::Error::last_os_error();
+    eprintln!("kubeadp-agent gvisor: exec bubblewrap failed: {err}");
+    unsafe { libc::_exit(125) };
 }
 
 /// Pure relay mount plan: bind-mount the outer proxy's unix socket onto the
@@ -450,6 +420,7 @@ fn build_agent_env(
     final_env
 }
 
+#[allow(dead_code)]
 fn read_secret_fd(fd: i32) -> Result<Vec<u8>, String> {
     use std::io::Read;
 
@@ -1523,6 +1494,7 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
 /// private tmp is configured, if the destination already exists, or if the
 /// write fails -- a secret that cannot be placed must never let the launch
 /// proceed.
+#[allow(dead_code)]
 fn write_secret(
     private_tmp: &Option<PathBuf>,
     policy: &SandboxPolicy,
@@ -1565,6 +1537,7 @@ fn write_secret(
     Ok(())
 }
 
+#[allow(dead_code)]
 fn execute_target(cmd: &str, args: &[String], env: &[(String, String)]) -> ! {
     exec_target(cmd, args, env)
 }
@@ -2824,6 +2797,26 @@ mod tests {
         };
         let err = execute_gvisor(&policy, "true", &[], &[]).unwrap_err();
         assert!(err.contains("unknown net value"), "err: {err}");
+    }
+
+    #[test]
+    fn test_parse_child_pid_extracts_the_bwrap_info_pid() {
+        // The bwrap monitor writes `{"child-pid": N, ...}` to --info-fd; the
+        // launcher parses the first integer after the key.
+        assert_eq!(parse_child_pid(r#"{"child-pid": 42}"#), Some(42));
+        assert_eq!(
+            parse_child_pid(r#"{"child-pid": 1234, "squashfs-fd": -1}"#),
+            Some(1234)
+        );
+        assert_eq!(
+            parse_child_pid(r#"{ "child-pid" : 7 }"#),
+            Some(7),
+            "whitespace around the value is tolerated"
+        );
+        // Missing or partial: no pid yet (the launcher keeps reading).
+        assert_eq!(parse_child_pid(r#"{}"#), None);
+        assert_eq!(parse_child_pid(r#"{"child-pid":"#), None);
+        assert_eq!(parse_child_pid(""), None);
     }
 
     #[test]
