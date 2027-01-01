@@ -92,6 +92,10 @@ class Context:
         self.surfaces = SurfaceRecorder()
         self.plan = list(getattr(env, "plan", None) or [])
         self._failed = False
+        # One sentence the case fills while it walks: what was set, what was
+        # done, what was expected, what was seen. The report carries it for
+        # every case, so a world case says in one line what its walk did.
+        self.summary = ""
 
     def prove(self, kind: str, surface: str, actual: Any, expected: Any,
               label: str = "") -> None:
@@ -248,17 +252,27 @@ class Context:
             self._fail(label, msg)
         self.recorder.record(label, ok, "" if ok else msg)
 
-    def assert_in(self, label: str, needle: Any, haystack: Any) -> None:
+    def assert_in(self, label: str, needle: Any, haystack: Any,
+                  detail: str = "") -> None:
         ok = needle in haystack
+        extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r not in %r" % (needle, _short(haystack)))
-        self.recorder.record(label, ok, "" if ok else "%r not in %r" % (needle, _short(haystack)))
+            self._fail(label, "%r not in %r%s" % (needle, _short(haystack), extra))
+        self.recorder.record(label, ok,
+                             "" if ok else
+                             "%r not in %r%s" % (needle, _short(haystack), extra))
 
-    def assert_not_in(self, label: str, needle: Any, haystack: Any) -> None:
+    def assert_not_in(self, label: str, needle: Any, haystack: Any,
+                      detail: str = "") -> None:
         ok = needle not in haystack
+        extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r unexpectedly in %r" % (needle, _short(haystack)))
-        self.recorder.record(label, ok, "" if ok else "%r unexpectedly in %r" % (needle, _short(haystack)))
+            self._fail(label, "%r unexpectedly in %r%s"
+                       % (needle, _short(haystack), extra))
+        self.recorder.record(label, ok,
+                             "" if ok else
+                             "%r unexpectedly in %r%s"
+                             % (needle, _short(haystack), extra))
 
     def assert_true(self, label: str, cond: Any, detail: str = "") -> None:
         ok = bool(cond)
@@ -305,6 +319,8 @@ class CaseResult:
     # started_a_pod); a case that starts no pod is not re-run on the
     # second runtime, there is nothing to observe there.
     pods_started: bool = False
+    # One sentence from the case: what was set, done, expected, seen.
+    summary: str = ""
 
     @property
     def case_name(self) -> str:
@@ -329,6 +345,7 @@ class CaseResult:
             # expected) in the same order the case compared them.
             "first_failure": self.failures[0] if self.failures else "",
             "error": self.error,
+            "summary": self.summary,
             # The surfaces this run recorded, pass or fail: the gate reads
             # the failing ones for the 'not passed' state and --by-case
             # reads the passing ones as the case's evidence.
@@ -474,6 +491,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
                 surfaces=ctx.surfaces.dump(),
                 runtime=runtime,
                 pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
             )
         failures = ctx.recorder.failures
         return CaseResult(
@@ -487,6 +505,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
     except CaseError as e:
         return CaseResult(
@@ -500,6 +519,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
     except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a skip
         return CaseResult(
@@ -514,6 +534,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
 
 

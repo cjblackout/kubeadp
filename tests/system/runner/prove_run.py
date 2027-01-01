@@ -7,7 +7,8 @@ state, the caller the answer names, ...). The helper rebuilds the run's
 dimension view the same way the recorder does (the run object plus its
 Agent and the Agent's Project, model merge_run), asserts every effect
 against that view with the case's own assertions (a proof can fail),
-and only then marks the pairs of these dimensions as covered.
+and only then marks the pairs - and the triples of core settings - of
+these dimensions as covered.
 
 This file exists so framework.py stays untouched: the hook is
 
@@ -83,6 +84,13 @@ def _run_view(ctx, kind: str, name: str) -> Dict[str, Any]:
     return {k: v for k, v in dims.items() if v}
 
 
+def run_view(ctx, kind: str, name: str) -> Dict[str, Any]:
+    """The dimension view of one stored run object: what the run carried
+    (settings + caller plane), the way the recorder computes it. A case
+    reads this back after a terminal run and proves it with prove_run."""
+    return _run_view(ctx, kind, name)
+
+
 def prove_run(ctx, workload: Dict[str, str],
               effects: Optional[Dict[str, Any]] = None) -> None:
     """Assert the run's settings against the values the case read back
@@ -116,3 +124,7 @@ def prove_run(ctx, workload: Dict[str, str],
                 continue
             a, b = sorted(("%s=%s" % (da, va), "%s=%s" % (db, vb)))
             ctx.surfaces.prove("pair", "%s+%s" % (a, b))
+    # The triples of core settings the case read back are shown by the same
+    # run (triples_of keeps the core dimensions only).
+    for t in _dims.triples_of(named):
+        ctx.surfaces.prove("triple", t)

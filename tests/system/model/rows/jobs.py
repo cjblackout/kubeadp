@@ -993,9 +993,12 @@ _ACTION_SPECS = [
 
 def _build_drivers() -> None:
     for action, atype, rest_payload, ard in _ACTION_SPECS:
-        def rest_driver(world, action=action, atype=atype, payload=rest_payload):
+        def rest_driver(world, action=action, atype=atype, payload=rest_payload,
+                        job=None):
             ctx = world.ctx
-            name = world.names["Job"]
+            # The action targets the named job: the world's job by default,
+            # or the run a journey is driving (a cron child, a retry).
+            name = job or world.names["Job"]
             code, _ = ctx.env.rest.post_json(_job_path(world, name) + "/" + action, payload)
             ctx.assert_true("driver.rest.%s" % action, code < 500,
                             "%s answered without a server error" % action)
@@ -1003,9 +1006,10 @@ def _build_drivers() -> None:
                             "the %s action took effect (recorded)" % action)
         c.driver(action, "rest")(rest_driver)
 
-        def cli_driver(world, action=action, atype=atype):
+        def cli_driver(world, action=action, atype=atype, job=None):
             ctx = world.ctx
-            ns, rest, name = ctx.env.namespace, ctx.env.rest, world.names["Job"]
+            ns, rest = ctx.env.namespace, ctx.env.rest
+            name = job or world.names["Job"]
             ctx.prove_cli("job %s" % action,
                           ["job", action, name, "--server", rest.base,
                            "--token", rest.token, "-n", ns], name)
@@ -1013,9 +1017,10 @@ def _build_drivers() -> None:
                             "the %s action took effect (recorded)" % action)
         c.driver(action, "cli")(cli_driver)
 
-        def kubectl_driver(world, action=action, atype=atype, ard=ard):
+        def kubectl_driver(world, action=action, atype=atype, ard=ard, job=None):
             ctx = world.ctx
-            ns, name = ctx.env.namespace, world.names["Job"]
+            ns = ctx.env.namespace
+            name = job or world.names["Job"]
             ctx.env.cluster.apply({
                 "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job",
                 "metadata": {"name": name, "namespace": ns},

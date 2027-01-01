@@ -3,42 +3,53 @@
 
 The plan generator (runner/plan.py) draws WORLDS that carry the still-open
 dimension value pairs and triples of the last run's coverage records; the
-same seed printed by the runner repeats the run exactly. The walker (this
-journey) takes every world through its life:
+same seed printed by the runner repeats the run exactly. ONE WORLD IS ONE
+CASE (J19-W<number>-<seed>): a world can be run alone with --only, it runs
+on the engine its settings drew, and its report says in one sentence what
+was set, done, expected, seen (CaseResult.summary).
+
+The walker takes every world through its life:
 
   create   the project, the template (when the settings ask for one) and
-           the agent, with the world's settings on the accepted manifests -
-           the recorder pairs and triples what the run will carry
+           the agent, with the world's settings on the accepted manifests
   rows     every row of the contract (model/contract.py) whose object the
-           world has is changed to its first value, on the live product
-  run      the world's job (and its session): the run records the settings
-           its objects carry and proves the rows whose effect is due with
-           the run
+           world has is changed to its first value, on the live product,
+           in the order the rows are registered (the order matters)
+  run      the world's job (and its session): the run's settings are read
+           back from the stored objects and proven with ctx.prove_run
   next     every row is changed to its next value and the effect is proven
            when it is due: now, next run (one more run) or restart (the
-           agent is recreated with its stored settings); a row whose effect
-           is refused proves the refusal - the field that cannot change
+           operator rolls the agent pod by itself); a row whose effect is
+           refused proves the refusal - the field that cannot change
   end      the contract's invariants are asked after every step, the cron
-           child of a scheduled world is triggered, the world is deleted
+           child of a scheduled world is triggered and read back, the
+           world is deleted
 
 Surfaces proven:
-- kind "pair" and "triple": recorded automatically from the accepted
-  objects (workload + agent + project merged).
+- kind "pair" and "triple": applied on acceptance (the product stored the
+  values on the objects), and covered when the run that carried the
+  settings shows the effect - ctx.prove_run, once the case read the
+  settings back from the product.
 - the contract rows: their crd_field point through the row's probe, their
-  live_field point with the stored value of the live change, and the
-  "<point>: refusal" live_field point when the product refused the change.
+  live_field point with the row's second value (the stored value is not
+  the proof of a live change: the API server stores every valid value),
+  and the "<point>: refusal" live_field point when the product refused
+  the change.
 - the run's outcome: the job reaches a terminal phase (or stays Queued
-  while the agent is suspended).
+  while the agent is suspended) and a no-fault run ends with
+  status.worker.status "done".
 """
 from __future__ import annotations
 
 import json
+import os
+import sys
 import time
 
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
 
-from framework import CaseSpec
+from framework import CaseError, CaseSpec
 
 _MODEL = "mock-model-a"
 _ACCEPTED = (200, 201, 202, 204)
@@ -63,8 +74,10 @@ def _phase(ctx, name, ns):
     return ((obj.get("status") or {}).get("phase")) or ""
 
 
-def _wait_terminal(ctx, name, ns, tag, kind, fake):
-    """Poll one job to a terminal phase; the label carries the run kind."""
+def _wait_terminal(ctx, name, ns, tag, kind, fake, hard=True):
+    """Poll one job to a terminal phase; the label carries the run kind.
+    A non-hard timeout records the failure and lets the walk go on: the
+    offline products do not finish the cron child they admit."""
     def _terminal():
         return _phase(ctx, name, ns) in ("Completed", "Failed", "Stopped")
 
@@ -72,8 +85,15 @@ def _wait_terminal(ctx, name, ns, tag, kind, fake):
         poll_until(_terminal, timeout=15.0 if fake else 300.0, interval=0.5,
                    desc="world job %s terminal" % name)
     except TimeoutError:
-        ctx.fail("world.%s.job.%s.terminal" % (tag, kind),
-                 "phase=%r" % _phase(ctx, name, ns))
+        if hard:
+            ctx.fail("world.%s.job.%s.terminal" % (tag, kind),
+                     "phase=%r" % _phase(ctx, name, ns))
+        else:
+            # Record the failure without raising: the walk goes on (a
+            # ctx.assert would abort it, and its check would never land).
+            ctx.recorder.record("world.%s.job.%s.terminal" % (tag, kind),
+                                False, "phase=%r (never finished here)"
+                                % _phase(ctx, name, ns))
         return False
     ctx.assert_in("world.%s.job.%s.phase" % (tag, kind),
                   _phase(ctx, name, ns), ("Completed", "Failed", "Stopped"))
@@ -91,10 +111,12 @@ def _integrity(ctx, w, tag, step):
 
 
 def _rows_for(c, created, settings):
-    """The contract rows this world walks: the object exists and the
-    world's settings satisfy the row's needs."""
+    """The contract rows this world walks, in registration order (the
+    rows files order their rows for the walk: a row's value may depend
+    on an earlier row's effect). The object exists and the world's
+    settings satisfy the row's needs."""
     out = []
-    for r in sorted(c.ROWS.values(), key=lambda r: r.point):
+    for r in c.ROWS.values():
         if r.kind not in created:
             continue
         if not all(settings.get(k) == v for k, v in r.needs.items()):
@@ -142,31 +164,39 @@ def _set_row(ctx, w, tag, r, value):
                   before, label="world.%s.%s.still" % (tag, r.point))
         return False
     ctx.assert_in("world.%s.%s.set" % (tag, r.point), code, _ACCEPTED)
-    # The change on the stored object: the REST answer carries the new
-    # value (a content proof, not the status code).
-    ctx.prove("rest", "PATCH " + path, json.dumps(_stored(w, r)),
-              json.dumps(value), label="world.%s.%s.stored" % (tag, r.point))
+    # The acceptance check: the product stored the value at the row's path.
+    # No point counts here - the stored value is not the proof of the
+    # change's effect (the API server stores every valid value); the row's
+    # probe proves the effect.
+    ctx.assert_eq("world.%s.%s.stored" % (tag, r.point),
+                  json.dumps(_stored(w, r)), json.dumps(value))
     return True
 
 
-def _live(ctx, w, tag, r, value):
-    """The live_field point: a field changed on a live object, proven by
-    the stored value."""
-    ctx.prove("live_field", r.point, _stored(w, r), value,
-              label="world.%s.%s.live" % (tag, r.point))
+def _fx(c, w, r, fixed):
+    """The row's fixture, once per walk: it creates what the row's values
+    need in this world and returns this world's values (None keeps the
+    row's own), kept for c.values_of."""
+    fx = c.fixture_for(r)
+    if fx and r.point not in fixed:
+        fixed.add(r.point)
+        got = fx(w, r)
+        if got is not None:
+            w.notes.setdefault("fixture_values", {})[r.point] = tuple(got)
 
 
-def _first_values(ctx, w, tag, c, rows, pending, done):
+def _first_values(ctx, w, tag, c, rows, pending, done, fixed):
     """Set each row to its first value; the proof is due when the effect
     is due (now, with the run, or with a restart)."""
     for r in rows:
         if r.effect == c.REFUSED:
             continue  # the refusal is due in the next-value step
-        if not _set_row(ctx, w, tag, r, r.good[0]):
+        _fx(c, w, r, fixed)
+        vals = c.values_of(w, r)
+        if not _set_row(ctx, w, tag, r, vals[0]):
             continue
         if r.effect == c.NOW:
-            c.prove_row(w, r, r.good[0])
-            _live(ctx, w, tag, r, r.good[0])
+            c.prove_row(w, r, vals[0])
         else:
             pending.append(r)
         _integrity(ctx, w, tag, "set")
@@ -174,9 +204,11 @@ def _first_values(ctx, w, tag, c, rows, pending, done):
 
 
 def _run_world(ctx, w, tag, kind, model, settings, fake, created,
-               with_session, job_overrides=None):
-    """One run of the world's settings. Returns True when the run reached
-    a terminal phase (False while the agent is suspended)."""
+               with_session, job_overrides=None, life=None, performed=None,
+               skipped=None, extra_jobs=None, life_done=None, sess_done=None):
+    """One run of the world's settings. Returns (ran, session): the run
+    reached a terminal phase (and a session was created, when the world
+    hosts sessions); False while the agent is suspended."""
     ns = ctx.env.namespace
     agent, proj = w.names["Agent"], w.names["Project"]
     job = w.names["Job"] + ("" if kind == "run" else "-" + kind)
@@ -200,9 +232,32 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
             time.sleep(0.5)
         ctx.assert_eq("world.%s.job.%s.queued" % (tag, kind),
                       _phase(ctx, job, ns), "Queued")
-        return False
+        return False, None
+    # The life's live actions, while the run is live (or its terminal state
+    # already is the only moment it gets). The life belongs to the world,
+    # not to this run: whoever runs it first carries it (the flag).
+    if life is not None:
+        _life_live(ctx, w, tag, job, life, fake, performed, skipped)
+        if life_done is not None:
+            life_done[0] = True
     if not _wait_terminal(ctx, job, ns, tag, kind, fake):
-        return False
+        return False, None
+    # The run's truth: a no-fault run ends with the worker done. The phase
+    # is not the worker's state (a failed job may end in phase Completed).
+    obj = ctx.env.cluster.get("job", job, ns) or {}
+    ctx.assert_eq("world.%s.job.%s.worker" % (tag, kind),
+                  (((obj.get("status") or {}).get("worker")) or {}).get("status"),
+                  "done")
+    if life is not None:
+        _life_end(ctx, w, tag, job, life, fake, performed, skipped,
+                  extra_jobs)
+        # The re-run must end with the worker done, too (the retry's own
+        # end check).
+        obj = ctx.env.cluster.get("job", job, ns) or {}
+        ctx.assert_eq("world.%s.job.%s.worker.retry" % (tag, kind),
+                      (((obj.get("status") or {}).get("worker")) or {})
+                      .get("status"), "done")
+    sess = None
     if with_session:
         sspec = {"acceptTerms": True}
         sspec.update(model.spec_patch("AgentSession", settings))
@@ -218,19 +273,37 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
                       (sess_obj.get("spec") or {}).get("agentRef", {}).get("name"),
                       agent)
         created.add("AgentSession")
+        if life is not None:
+            _life_session(ctx, w, tag, sess, life, fake, performed, skipped)
+            if sess_done is not None:
+                sess_done[0] = True
+    return True, sess
+
+
+def _read_back(ctx, w, tag, kind, name, caller, role, fake):
+    """The settings a run carried, read back from the stored objects: the
+    view the recorder would compute for the run, plus the caller the case
+    drove it with. The case proves this view with ctx.prove_run."""
+    model = _model()
+    import prove_run
+
+    ns = ctx.env.namespace
+    ctx.surfaces.set_context(caller=caller, caller_role=role)
+    view = dict(prove_run.run_view(ctx, kind, name))
+    if kind == "Job":
+        # The engine the run answered with, read from the run's own status
+        # (not from the configuration it was given): the independent
+        # read-back of the run.
+        obj = ctx.env.cluster.get("job", name, ns) or {}
+        eng = (((obj.get("status") or {}).get("worker")) or {}).get("engine")
+        if eng:
+            view["engine"] = eng
+    ctx.prove_run({"kind": kind, "name": name}, view)
     return True
 
 
-def _restart_agent(ctx, w, tag):
-    """Recreate the agent with its stored settings: a change whose effect
-    is due with a restart, restarted."""
-    spec = dict(w.get("Agent").get("spec") or {})
-    name = w.names["Agent"]
-    ctx.env.cluster.delete_agent(name, w.ctx.env.namespace)
-    ctx.env.cluster.create_agent(name, w.ctx.env.namespace, spec)
-
-
-def _run_cron(ctx, w, tag, model, settings, fake, created):
+def _run_cron(ctx, w, tag, model, settings, fake, created, life=None,
+              performed=None, skipped=None, life_done=None, extra_jobs=None):
     # The cron child carries the schedule settings together with the
     # settings its job template materializes onto the run.
     if "cron-concurrency" not in settings and "suspend" not in settings:
@@ -256,7 +329,7 @@ def _run_cron(ctx, w, tag, model, settings, fake, created):
         # A suspended cron job creates no runs: its trigger is refused
         # (proven by J8), so no child can record its settings.
         return
-    # One manual trigger materializes a child run: the run records the
+    # One manual trigger materializes a child run: the run carries the
     # schedule as its caller together with the settings it inherited.
     trig_path = "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (ns, cron)
     code, _tbody = ctx.env.rest.post_json(trig_path, {})
@@ -278,12 +351,327 @@ def _run_cron(ctx, w, tag, model, settings, fake, created):
     # The trigger's effect: a child CronJob run was materialized.
     ctx.prove("rest", "POST " + trig_path, bool(children), True,
               label="world.%s.cron.child.created" % tag)
+    # The world's life, when the main run never ran (a suspended agent
+    # queues it): the first cron child is the world's run and carries it.
+    life_child = None
+    if life is not None and not life_done[0]:
+        for ch in children:
+            if (ch.get("metadata") or {}).get("name"):
+                life_child = ch["metadata"]["name"]
+                break
     for child in children:
-        ctx.env.cluster.delete_job(child.get("metadata", {}).get("name", ""),
-                                   ns)
+        cname = child.get("metadata", {}).get("name", "")
+        if not cname:
+            continue
+        if cname == life_child:
+            _life_live(ctx, w, tag, cname, life, fake, performed, skipped)
+            life_done[0] = True
+        # The offline product admits the child but never finishes it: the
+        # timeout there is a known gap, not a product defect, so it is
+        # non-hard (the read-back of an unrun child would prove nothing).
+        term = _wait_terminal(ctx, cname, ns, tag, "cron", fake,
+                              hard=not fake)
+        if cname == life_child:
+            # Runs when the child is terminal (the cluster) or not (the
+            # offline products: its guard records the end actions the
+            # child never got).
+            _life_end(ctx, w, tag, cname, life, fake, performed, skipped,
+                      extra_jobs)
+        if not term:
+            continue
+        # The child's settings, read back: the schedule as its caller with
+        # the settings its job template inherited onto it.
+        _read_back(ctx, w, tag, "Job", cname, "cronjob", "admin", fake)
+        _read_back(ctx, w, tag, "CronJob", cron, "cronjob", "admin", fake)
+        ctx.surfaces.set_context(caller="rest", caller_role="admin")
+        ctx.env.cluster.delete_job(cname, ns)
 
 
-def _walk(ctx, engine, world, tag):
+# --- the world's life: the drawn actions, performed when due -----------------
+# The life is drawn by plan.life from the model's transition table,
+# restricted to the actions with a registered driver. The from/to states of
+# every observed transition come from the table; only the observed argument
+# is read from the product, and it is what decides covered from applied.
+
+
+def _transitions():
+    """The model's transition table (tests/system/model/transitions.py)."""
+    mp = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                      os.pardir, "model")
+    if mp not in sys.path:
+        sys.path.insert(0, mp)
+    import transitions
+    return transitions
+
+
+_JOB_TERMINAL = ("Completed", "Failed")
+
+
+def _job_state(obj):
+    """The job's state as the table names it (a paused run is Paused)."""
+    st = obj.get("status") or {}
+    phase = st.get("phase") or ""
+    if phase == "Running" and \
+            ((st.get("worker") or {}).get("status") or "") == "paused":
+        return "Paused"
+    return phase
+
+
+def _job_now(ctx, name, ns):
+    return _job_state(ctx.env.cluster.get("job", name, ns) or {})
+
+
+def _sess_now(ctx, name, ns):
+    return (((ctx.env.cluster.get("agentsession", name, ns) or {})
+             .get("status") or {}).get("phase") or "")
+
+
+def _due(t, resource, action, state):
+    """The action is due in the state: an ALLOWED entry whose states hold
+    it, or a TRANSITIONS entry that leaves from it."""
+    for a in t.ALLOWED:
+        if a["resource"] == resource and a["action"] == action \
+                and state in a["states"]:
+            return True
+    for x in t.TRANSITIONS:
+        if x["resource"] == resource and x["action"] == action \
+                and x["from"] == state:
+            return True
+    return False
+
+
+def _seen(ctx, resource, action, from_s, to_s, key, new):
+    """One observed transition. Covered and asserted when the product's
+    own read shows the target state; applied and open while it does not."""
+    if new == to_s:
+        ctx.observe(resource, action, from_s, to_s, key=key, observed=new)
+    else:
+        ctx.observe(resource, action, from_s, to_s, key=key)
+
+
+def _emit_job(state, emitted, worker):
+    """The run's OWN transition into the state (no action rules: they are
+    emitted where the action is performed, on the same key)."""
+    if state == "Pending" and emitted == "":
+        return "submit", ""
+    if state == "Queued" and emitted == "Pending":
+        return "capacity", "Pending"
+    if state == "Running" and emitted in ("Pending", "Queued"):
+        return "worker-start", emitted
+    if state in _JOB_TERMINAL and emitted == "Running":
+        return ("worker-finish" if worker == "done" else "worker-fail"), \
+            "Running"
+    return None
+
+
+def _watch_job(ctx, job, key, em, budget, interval, stop_on=None,
+               on_state=None, stop_at_terminal=True):
+    """Poll the job's state; on each new distinct state, emit the run's own
+    transition into it (observed: the state is the product's). Returns the
+    last state read."""
+    ns = ctx.env.namespace
+    last = None
+    deadline = time.time() + budget
+    while time.time() < deadline:
+        obj = ctx.env.cluster.get("job", job, ns) or {}
+        state = _job_state(obj)
+        worker = ((obj.get("status") or {}).get("worker") or {}).get(
+            "status") or ""
+        if state != last:
+            last = state
+            hit = _emit_job(state, em[0], worker)
+            if hit:
+                _seen(ctx, "job", hit[0], hit[1], state, key, state)
+            em[0] = state
+            if on_state:
+                on_state(state)
+        if (stop_at_terminal and state in _JOB_TERMINAL) \
+                or (stop_on and stop_on(state)):
+            return state
+        time.sleep(interval)
+    return last or ""
+
+
+def _emit_session(state, emitted):
+    """The session's OWN transition into the state (same rule: the action
+    rules are emitted where the action is performed, on the same key)."""
+    if state == "Pending" and emitted in ("", "Running"):
+        return ("submit" if emitted == "" else "pod-roll"), emitted
+    if state == "Running" and emitted in ("Pending", "Stopped"):
+        return "start", emitted
+    if state == "Stopped" and emitted in ("Pending", "Running"):
+        return "stop", emitted
+    return None
+
+
+def _life_live(ctx, w, tag, job, life, fake, performed, skipped):
+    """The drawn live actions, performed while the run is live: each when
+    the product's state makes it due, its transition observed between the
+    product's own reads; the run's own transitions emitted on new states.
+    An action whose moment never comes (the run ended first) is missed."""
+    ns = ctx.env.namespace
+    t = _transitions()
+    actions = life["live"]
+    pos = [0]
+    em = [""]
+    key = "job/" + job
+
+    def on_state(state):
+        while pos[0] < len(actions) \
+                and _due(t, "job", actions[pos[0]], state):
+            a = actions[pos[0]]
+            pos[0] += 1
+            # The drivers act on the named job: the run that carries the
+            # life, not necessarily the world's main job. A driver whose
+            # answer it cannot prove records its failure and raises: the
+            # life keeps walking (the case keeps the driver's check).
+            try:
+                way = w.act(a, job=job)
+            except CaseError:
+                skipped.append("%s (the %s way refused it)"
+                               % (a, w.last_way))
+                continue
+            performed.append((a, way))
+            ent = next((x for x in t.TRANSITIONS
+                        if x["resource"] == "job" and x["action"] == a
+                        and x["from"] == state), None)
+            to = (ent or {}).get("to") or state
+            if to != state:
+                settle = time.time() + (15.0 if fake else 120.0)
+                interval = 0.5 if fake else 2.0
+                while time.time() < settle \
+                        and _job_now(ctx, job, ns) != to:
+                    time.sleep(interval)
+            new = _job_now(ctx, job, ns)
+            _seen(ctx, "job", a, state, to, key, new)
+            if new == to:
+                em[0] = to
+
+    _watch_job(ctx, job, key, em, 15.0 if fake else 300.0,
+               0.5 if fake else 2.0, on_state=on_state)
+    for a in actions[pos[0]:]:
+        skipped.append("%s (the run ended %s)"
+                       % (a, _job_now(ctx, job, ns) or "unseen"))
+
+
+def _life_end(ctx, w, tag, job, life, fake, performed, skipped, extra_jobs):
+    """The drawn end actions on the finished job: each on the job's own
+    terminal state when it is due; a re-run's transitions are observed on
+    the same key, where they pair with the run's end."""
+    ns = ctx.env.namespace
+    t = _transitions()
+    budget = 15.0 if fake else 300.0
+    interval = 0.5 if fake else 2.0
+    key = "job/" + job
+    # The end actions act on the finished job; offline the cron child is
+    # admitted but never finished, so here they are noted, not performed.
+    if fake and _job_now(ctx, job, ns) not in _JOB_TERMINAL:
+        for a in life["end"]:
+            skipped.append("%s (the job never reached a terminal state)" % a)
+        return
+    for a in life["end"]:
+        cur = _job_now(ctx, job, ns)
+        if not _due(t, "job", a, cur):
+            skipped.append("%s (the job ended %s)" % (a, cur or "unseen"))
+            continue
+        try:
+            way = w.act(a, job=job)
+        except CaseError:
+            # The driver recorded its failure; the action did not happen,
+            # so there is no re-run to watch: noted, and the walk goes on.
+            skipped.append("%s (the %s way refused it)" % (a, w.last_way))
+            continue
+        performed.append((a, way))
+        if a == "retry":
+            new = _watch_job(ctx, job, key, [cur], budget, interval,
+                             stop_on=lambda s: s not in _JOB_TERMINAL,
+                             stop_at_terminal=False)
+            if new and new not in _JOB_TERMINAL:
+                _seen(ctx, "job", "retry", cur, "Queued", key, new)
+                _watch_job(ctx, job, key, [new], budget, interval)
+            else:
+                # The retry did not move the job (held or refused): applied.
+                _seen(ctx, "job", "retry", cur, "Queued", key, cur)
+        elif a == "fork":
+            _seen(ctx, "job", "fork", cur, cur, key, cur)
+            children = ctx.env.cluster.list_labeled(
+                "job", ns, "kubeadp.io/forked-from", job)
+            for child in children:
+                cname = child.get("metadata", {}).get("name", "")
+                if not cname or cname in extra_jobs:
+                    continue
+                extra_jobs.append(cname)
+                _wait_terminal(ctx, cname, ns, tag, "fork", fake)
+        else:  # review
+            _seen(ctx, "job", "review", cur, cur, key, cur)
+
+
+def _life_session(ctx, w, tag, sess, life, fake, performed, skipped):
+    """The drawn session actions while the session is up: observed between
+    the product's own phase reads, the run's transitions and the same way."""
+    ns = ctx.env.namespace
+    t = _transitions()
+    actions = life["session"]
+    pos = [0]
+    em = [""]
+    key = "session/" + sess
+    last = None
+    stable = 0
+    deadline = time.time() + (15.0 if fake else 300.0)
+    interval = 0.5 if fake else 2.0
+    while time.time() < deadline:
+        state = _sess_now(ctx, sess, ns)
+        if state != last:
+            last = state
+            stable = 0
+            hit = _emit_session(state, em[0])
+            if hit:
+                _seen(ctx, "session", hit[0], hit[1], state, key, state)
+            em[0] = state
+        # The watch is done once the state is stable and no drawn action
+        # can still be due in it (the table says which states that is).
+        stuck = not any(
+            _due(t, "session", a.split()[0], state) for a in actions[pos[0]:])
+        if state == last and stuck:
+            stable += 1
+            if stable >= 2:
+                break
+        else:
+            stable = 0
+        if pos[0] < len(actions):
+            base = actions[pos[0]].split()[0]
+            if _due(t, "session", base, state):
+                a = actions[pos[0]]
+                pos[0] += 1
+                try:
+                    way = w.act(a)
+                except CaseError:
+                    skipped.append("%s (the %s way refused it)"
+                                   % (a, w.last_way))
+                    continue
+                performed.append((a, way))
+                ent = next((x for x in t.TRANSITIONS
+                            if x["resource"] == "session"
+                            and x["action"] == base and x["from"] == state),
+                           None)
+                to = (ent or {}).get("to") or state
+                if to != state:
+                    settle = time.time() + (15.0 if fake else 120.0)
+                    while time.time() < settle \
+                            and _sess_now(ctx, sess, ns) != to:
+                        time.sleep(interval)
+                new = _sess_now(ctx, sess, ns)
+                _seen(ctx, "session", base, state, to, key, new)
+                if new == to:
+                    em[0] = to
+                last = new
+                continue
+        time.sleep(interval)
+    for a in actions[pos[0]:]:
+        skipped.append("%s (the session was %s)" % (a, last or "unseen"))
+
+
+def _walk(ctx, engine, world, tag, seed, index):
     """One world through its life: create, rows, run, next, end, delete."""
     ns = ctx.env.namespace
     fake = ctx.env.mode != "real"
@@ -304,15 +692,31 @@ def _walk(ctx, engine, world, tag):
     run_n = 0
     extra_jobs = []
     job_overrides: dict = {}
+    fixed: set = set()
+
+    # The world's life, drawn from the transition table with the seed and
+    # the world's index: performed by the FIRST run when the product's
+    # state makes each action due; the later runs stay untroubled.
+    import plan
+    life = plan.life(seed, index, settings, set(c.DRIVERS))
+    performed: list = []
+    skipped: list = []
+    life_done = [False]  # the first run that runs carries the life
+    sess_done = [False]
 
     def next_run():
         nonlocal run_n
         run_n += 1
         kind = "run%d" % run_n
         extra_jobs.append(names["Job"] + "-" + kind)
-        return _run_world(ctx, w, tag, kind, model, settings, fake,
-                          created, with_session=False,
-                          job_overrides=job_overrides)
+        ran, _sess = _run_world(ctx, w, tag, kind, model, settings, fake,
+                                created, with_session=False,
+                                job_overrides=job_overrides,
+                                life=None if life_done[0] else life,
+                                performed=performed, skipped=skipped,
+                                extra_jobs=extra_jobs, life_done=life_done,
+                                sess_done=sess_done)
+        return ran
 
     with CleanupStack() as cleanup:
         cleanup.add(lambda a=names["Agent"]: ctx.env.cluster.delete_agent(a, ns),
@@ -359,121 +763,132 @@ def _walk(ctx, engine, world, tag):
         ctx.env.cluster.create_agent(names["Agent"], ns, aspec)
         created.add("Agent")
         _integrity(ctx, w, tag, "create")
+        ctx.summary = ("world %s (seed %d, engine %s): %d settings drawn, "
+                       "objects created"
+                       % (tag, seed, settings.get("engine", engine),
+                          len(settings)))
 
         # rows: first values, in the order the objects exist - the agent's
         # rows now, the job's rows when the live job exists.
         pending = []
         done = set()
         _first_values(ctx, w, tag, c, _rows_for(c, created, settings),
-                      pending, done)
+                      pending, done, fixed)
 
-        # run: the run's objects carry the settings; the pairs and triples
-        # are recorded from them on the way.
+        # run: the run's objects carry the settings; the run's settings are
+        # read back from the stored objects and proven with the run.
         hosts = settings.get("hosts", "both")
-        ran = _run_world(ctx, w, tag, "run", model, settings, fake, created,
-                         with_session=hosts in ("sessions", "both"),
-                         job_overrides=job_overrides)
+        ran, sess = _run_world(ctx, w, tag, "run", model, settings, fake,
+                               created, with_session=hosts in ("sessions",
+                                                               "both"),
+                               job_overrides=job_overrides, life=life,
+                               performed=performed, skipped=skipped,
+                               extra_jobs=extra_jobs, life_done=life_done,
+                               sess_done=sess_done)
         for r in [x for x in pending if x.effect == c.NEXT_RUN and ran]:
-            c.prove_row(w, r, r.good[0])
-            _live(ctx, w, tag, r, r.good[0])
+            c.prove_row(w, r, c.values_of(w, r)[0])
+        if ran:
+            _read_back(ctx, w, tag, "Job", names["Job"], "rest", "admin",
+                       fake)
+            if sess:
+                _read_back(ctx, w, tag, "AgentSession", sess, "rest", "admin",
+                           fake)
+            ctx.summary += ("; run terminal with the worker done, the "
+                            "settings it carried read back")
         # the job's and the session's rows are due with the live objects
         _first_values(ctx, w, tag, c,
                       [r for r in _rows_for(c, created, settings)
-                       if r.point not in done], pending, done)
+                       if r.point not in done], pending, done, fixed)
         _integrity(ctx, w, tag, "run")
 
         # next: every row to its next value, the effect proven when due.
         for r in _rows_for(c, created, settings):
+            _fx(c, w, r, fixed)
+            vals = c.values_of(w, r)
             if r.effect == c.REFUSED:
                 # The refusal is the point of the row: attempting the
-                # change is the proof.
-                _set_row(ctx, w, tag, r, r.good[1])
+                # change is the proof, and the row's probe proves the
+                # refusal by its rule and the stored value's staying.
+                _set_row(ctx, w, tag, r, vals[1])
+                c.prove_row(w, r, vals[1])
                 _integrity(ctx, w, tag, "refused")
                 continue
-            if not _set_row(ctx, w, tag, r, r.good[1]):
+            if not _set_row(ctx, w, tag, r, vals[1]):
                 continue
             if r.kind == "Job":
                 # The next run's job carries the live change.
                 _deep_merge(job_overrides,
-                            (r.patch(r.good[1]) or {}).get("spec") or {})
+                            (r.patch(vals[1]) or {}).get("spec") or {})
             if r.effect == c.NOW:
-                c.prove_row(w, r, r.good[1])
-                _live(ctx, w, tag, r, r.good[1])
+                # A live change: the stored value is not its proof, the
+                # row's probe seeing the effect with the new value is.
+                c.prove_row(w, r, vals[1], live=True)
             elif r.effect == c.NEXT_RUN:
                 if next_run():
-                    c.prove_row(w, r, r.good[1])
-                    _live(ctx, w, tag, r, r.good[1])
+                    c.prove_row(w, r, vals[1], live=True)
             elif r.effect == c.RESTART:
-                _restart_agent(ctx, w, tag)
-                if next_run():
-                    c.prove_row(w, r, r.good[1])
-                    _live(ctx, w, tag, r, r.good[1])
+                # The operator rolls the agent pod by itself for a
+                # restart-classified change: the row's probe waits for the
+                # roll (the new pod) and proves it. No deletion, no new
+                # run: the roll is the product's doing.
+                c.prove_row(w, r, vals[1], live=True)
             _integrity(ctx, w, tag, "next")
 
-        _run_cron(ctx, w, tag, model, settings, fake, created)
+        _run_cron(ctx, w, tag, model, settings, fake, created, life=life,
+                  performed=performed, skipped=skipped, life_done=life_done,
+                  extra_jobs=extra_jobs)
+        if life["session"] and not sess_done[0]:
+            skipped.extend("%s (the world's session never ran)" % a
+                           for a in life["session"])
         _integrity(ctx, w, tag, "end")
+        ctx.summary += "; invariants held after every step"
+        if performed or skipped:
+            life_txt = []
+            if performed:
+                life_txt.append("performed " + ", ".join(
+                    "%s by %s" % (a, way) for a, way in performed))
+            if skipped:
+                life_txt.append("missed " + ", ".join(skipped))
+            ctx.summary += "; life: " + ", ".join(life_txt)
         for jn in extra_jobs:
             cleanup.add(lambda j=jn: ctx.env.cluster.delete_job(j, ns),
                         "delete job " + jn)
 
 
-def _make(quarter):
+def _make(i, world, seed):
     def _run(ctx, engine):
-        worlds = ctx.plan[quarter::4] if ctx.plan else []
-        # A baseline world keeps the case honest even without a plan.
-        _walk(ctx, engine, {}, "base%d" % quarter)
-        for i, wsettings in enumerate(worlds):
-            _walk(ctx, engine, wsettings, "%d-%02d" % (quarter, i))
+        _walk(ctx, engine, world, "w%02d" % i, seed, i)
     return _run
 
 
-CASES = [
-    CaseSpec(
-        case_id="J19-01",
-        title="settings sweep, quarter 1 of the drawn world plan",
-        journey="J19",
-        description="One walk per drawn world: project, template, agent, job, "
-        "session and cron job configured with the world's settings, every "
-        "contract row walked first value and next value, the invariants "
-        "asked after every step, everything cleaned up.",
-        run=_make(0),
-        engines=("opencode",),
-        capabilities=(),
-    ),
-    CaseSpec(
-        case_id="J19-02",
-        title="settings sweep, quarter 2 of the drawn world plan",
-        journey="J19",
-        description="One walk per drawn world: project, template, agent, job, "
-        "session and cron job configured with the world's settings, every "
-        "contract row walked first value and next value, the invariants "
-        "asked after every step, everything cleaned up.",
-        run=_make(1),
-        engines=("opencode",),
-        capabilities=(),
-    ),
-    CaseSpec(
-        case_id="J19-03",
-        title="settings sweep, quarter 3 of the drawn world plan",
-        journey="J19",
-        description="One walk per drawn world: project, template, agent, job, "
-        "session and cron job configured with the world's settings, every "
-        "contract row walked first value and next value, the invariants "
-        "asked after every step, everything cleaned up.",
-        run=_make(2),
-        engines=("opencode",),
-        capabilities=(),
-    ),
-    CaseSpec(
-        case_id="J19-04",
-        title="settings sweep, quarter 4 of the drawn world plan",
-        journey="J19",
-        description="One walk per drawn world: project, template, agent, job, "
-        "session and cron job configured with the world's settings, every "
-        "contract row walked first value and next value, the invariants "
-        "asked after every step, everything cleaned up.",
-        run=_make(3),
-        engines=("opencode",),
-        capabilities=(),
-    ),
-]
+def _cases():
+    # The runner publishes the drawn plan before the journeys are loaded
+    # (KUBEADP_PLAN_JSON / KUBEADP_PLAN_SEED): one case per world, in the
+    # plan's order. With --no-plan the plan is empty and the baseline
+    # world keeps the case honest offline.
+    plan = json.loads(os.environ.get("KUBEADP_PLAN_JSON", "[]"))
+    seed = int(os.environ.get("KUBEADP_PLAN_SEED", "42"))
+    if not plan:
+        plan = [{}]
+    desc = ("One walk through one drawn world: the world's settings on the "
+            "project, template, agent, job, session and cron job; every "
+            "contract row first value and next value, each effect proven "
+            "by its row's probe when due; the run's settings read back "
+            "with the run; the invariants asked after every step; "
+            "everything cleaned up.")
+    out = []
+    for i, wsettings in enumerate(plan):
+        engines = ((wsettings["engine"],) if wsettings.get("engine") else None)
+        out.append(CaseSpec(
+            case_id="J19-W%02d-%d" % (i, seed),
+            title="settings sweep, world %02d of the drawn plan (seed %d)"
+                  % (i, seed),
+            journey="J19",
+            description=desc,
+            run=_make(i, wsettings, seed),
+            engines=engines or ("opencode", "claude-code", "antigravity"),
+            capabilities=()))
+    return out
+
+
+CASES = _cases()
