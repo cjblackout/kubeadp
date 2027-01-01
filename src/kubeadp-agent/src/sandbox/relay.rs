@@ -207,6 +207,11 @@ pub fn bring_loopback_up() -> Result<(), String> {
                 "kubeadp-agent relay: cannot bring loopback up: SIOCGIFFLAGS: {err}"
             ));
         }
+        // gVisor creates the namespace with `lo` up and has no SIOCSIFFLAGS.
+        if req.ifr_ifru.ifru_flags & libc::IFF_UP as libc::c_short != 0 {
+            libc::close(fd);
+            return Ok(());
+        }
         req.ifr_ifru.ifru_flags |= libc::IFF_UP as libc::c_short;
         if libc::ioctl(fd, libc::SIOCSIFFLAGS as _, &mut req) != 0 {
             let err = std::io::Error::last_os_error();
@@ -1330,6 +1335,16 @@ mod tests {
             res.is_err(),
             "an occupied socket must fail the launch closed"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_loopback_that_is_up_is_left_alone() {
+        // The network of the test process has `lo` up, and the process may not
+        // change it: a request to set the flag again would fail.
+        if std::net::TcpListener::bind("127.0.0.1:0").is_ok() {
+            assert_eq!(bring_loopback_up(), Ok(()));
+        }
     }
 
     #[cfg(target_os = "linux")]
