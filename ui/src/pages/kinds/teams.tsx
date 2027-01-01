@@ -111,8 +111,9 @@ function TeamAgentsCard({ team, ns }: { team: Team; ns: string }) {
 function TeamOverview({ row }: { row: NsRow<Team> }) {
   const team = row.item;
   const ns = row.namespace;
-  const sessionHostNames = team.members.filter((m) => m.hosts?.includes('sessions')).map((m) => m.name);
-  const jobHostNames = team.members.filter((m) => m.hosts?.includes('jobs')).map((m) => m.name);
+  const members = team.members ?? [];
+  const sessionHostNames = members.filter((m) => m.hosts?.includes('sessions')).map((m) => m.name);
+  const jobHostNames = members.filter((m) => m.hosts?.includes('jobs')).map((m) => m.name);
 
   const jobs = useListAll<Job>(
     ['jobs', ns, 'team', team.group],

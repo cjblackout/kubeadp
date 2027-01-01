@@ -6,7 +6,6 @@ import api from '../../api/client';
 import { server } from '../../mocks/server';
 import { columnTexts } from '../../test/forms';
 import { renderWithProviders } from '../../test/utils';
-import api from '../../api/client';
 import ResourceDetailPage from '../ResourceDetailPage';
 import { jobsKind } from '../kinds/jobs';
 import { Route, Routes } from 'react-router-dom';
