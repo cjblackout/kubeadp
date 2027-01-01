@@ -20,8 +20,8 @@ c.load()
 MAX_LINES = 120
 # Scenarios that were there before the rule. The sets only get smaller.
 HIDES = frozenset((
-    "doc_commands", "doc_recipes", "iso_actions", "iso_grants", "iso_net", "obj_changed",
-    "obj_created_readback", "up_old_agent_image"))
+    "doc_commands", "doc_recipes", "iso_actions", "iso_grants", "iso_net",
+    "up_old_agent_image"))
 LONG = frozenset(("agent_deletion_cascades_to_its_sessions", "cmd_concurrent"))
 # The number of lines on the day of the rule; a new one raises it.
 LINES = 223

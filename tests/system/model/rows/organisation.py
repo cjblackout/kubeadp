@@ -1785,7 +1785,6 @@ def obj_created_readback(world, kind=None, way=None, **_):
     _object_way(kind, way)
     ctx = world.ctx
     ns = ctx.env.namespace
-    cluster = ctx.env.cluster
     uid = _tag()
     for leg, spec in (("least", _least_spec(kind)), ("full", _full_spec(kind))):
         name = "org-%s-%s-%s" % (kind.lower(), leg, uid)
@@ -1797,10 +1796,7 @@ def obj_created_readback(world, kind=None, way=None, **_):
             ctx.assert_eq("object %s %s reads back equal (%s)" % (kind, leg, way),
                           bad, None)
         finally:
-            try:
-                cluster.delete_kind(_K8S[kind], name, ns)
-            except Exception:
-                pass
+            _gone(ctx, _K8S[kind], name, ns)
 
 
 @c.scenario("object: is changed, and the change is in the cluster")
@@ -1808,7 +1804,6 @@ def obj_changed(world, kind=None, way=None, **_):
     _object_way(kind, way)
     ctx = world.ctx
     ns = ctx.env.namespace
-    cluster = ctx.env.cluster
     uid = _tag()
     name = "org-%s-chg-%s" % (kind.lower(), uid)
     try:
@@ -1821,10 +1816,7 @@ def obj_changed(world, kind=None, way=None, **_):
         ctx.assert_eq("object %s change is in the cluster (%s)" % (kind, way),
                       pick(got), want)
     finally:
-        try:
-            cluster.delete_kind(_K8S[kind], name, ns)
-        except Exception:
-            pass
+        _gone(ctx, _K8S[kind], name, ns)
 
 
 _WRONG = {
