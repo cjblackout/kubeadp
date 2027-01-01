@@ -8,8 +8,13 @@ user therefore proves them by acting as the Agent: the case reads the Agent
 daemon pod's mesh token (from the ``KUBEADP_A2A_SA_TOKEN_FILE`` secret file)
 and calls both routes with it.
 
-Effect 1 (messages): delivering from an Agent to itself is accepted and the
-server answers with the delivery verdict ``{delivered, delivery}``.
+Effect 1 (messages): an Agent messages its own live job run over the mesh.
+The server always applies the A2A policy to the send (a2a_messages_handler.go:
+no self-delivery exemption), so the case first creates the minimal A2APolicy
+that allows the agent to message itself. The body carries the job RUN as
+from/to (kind "job"); the sender is never in the body -- the server derives
+it from the mesh token -- and the messageId is the id the duplicate guard
+keeps. The server answers with the delivery verdict ``{delivered, delivery}``.
 Effect 2 (read): a live job of that Agent reads its own worktree over the
 mesh read route (cat) and the server returns the file's content -- the
 READ-proven text "repo repo-e @ HEAD" from the seeded repository.
@@ -104,46 +109,60 @@ def run_a2a_rest(ctx, engine) -> None:
         tok = _mesh_token(c, ag)
         hdrs = {"Authorization": "Bearer " + tok}
 
-        # Effect 1: an Agent delivering to itself is accepted and the server
-        # answers with the delivery verdict.
-        code, resp = c.env.rest.post_json(
-            "/api/v1/a2a/v1/messages",
-            {"from": {"kind": "agent", "name": ag},
-             "to": {"kind": "agent", "name": ag},
-             "id": "j504-%s-1" % engine, "text": "self", "sender": "self"},
-            headers=hdrs)
-        c.assert_eq("j504.messages.code", code, 200)
-        c.prove("rest", "POST /api/v1/a2a/v1/messages",
-                sorted((resp or {}).keys()), ["delivered", "delivery"],
-                "the messages route answers with a delivery verdict")
+        # The policy always applies to a send (no self-delivery exemption):
+        # the minimal rule that allows this agent to message itself.
+        pol = "j504-%s-policy" % engine
+        c.env.cluster.apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "A2APolicy",
+            "metadata": {"name": pol, "namespace": ns},
+            "spec": {"rules": [{"name": "j504-allow", "effect": "Allow",
+                                "from": {"agent": ag}, "to": {"agent": ag}}]},
+        })
+        try:
+            # Effect 1: the agent's live job run messages itself over the
+            # mesh; the sender is the mesh token, never a body field.
+            code, resp = c.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"messageId": "j504-%s-1" % engine, "text": "self", "hop": 0,
+                 "from": {"kind": "job", "name": job},
+                 "to": {"namespace": ns, "agent": ag, "kind": "job",
+                        "name": job}},
+                headers=hdrs)
+            c.assert_eq("j504.messages.code", code, 200)
+            c.prove("rest", "POST /api/v1/a2a/v1/messages",
+                    sorted((resp or {}).keys()), ["delivered", "delivery"],
+                    "the messages route answers with a delivery verdict")
 
-        # Effect 2: the live job reads its own worktree over the read route.
-        def _poll_read():
-            state = [0, {}]
+            # Effect 2: the live job reads its own worktree over the read
+            # route.
+            def _poll_read():
+                state = [0, {}]
 
-            def _chk():
-                code2, resp2 = c.env.rest.post_json(
-                    "/api/v1/a2a/v1/read",
-                    {"from": {"kind": "job", "name": job},
-                     "target": {"namespace": ns, "kind": "job",
-                                "name": job, "agent": ag},
-                     "operation": "cat", "path": "README.md"},
-                    headers=hdrs)
-                state[0], state[1] = code2, resp2 or {}
-                return True if code2 == 200 else None
+                def _chk():
+                    code2, resp2 = c.env.rest.post_json(
+                        "/api/v1/a2a/v1/read",
+                        {"from": {"kind": "job", "name": job},
+                         "target": {"namespace": ns, "kind": "job",
+                                    "name": job, "agent": ag},
+                         "operation": "cat", "path": "README.md"},
+                        headers=hdrs)
+                    state[0], state[1] = code2, resp2 or {}
+                    return True if code2 == 200 else None
 
-            try:
-                poll_until(_chk, timeout=90.0, interval=3.0, desc="a2a read")
-            except TimeoutError:
+                try:
+                    poll_until(_chk, timeout=90.0, interval=3.0, desc="a2a read")
+                except TimeoutError:
+                    return state
                 return state
-            return state
 
-        code, resp = _poll_read()
-        c.assert_eq("j504.read.code", code, 200)
-        content = ((resp.get("content") or {}).get("content")) or ""
-        c.prove("rest", "POST /api/v1/a2a/v1/read",
-                content.strip(), "repo repo-e @ HEAD",
-                "a job reads its own worktree file over the mesh read route")
+            code, resp = _poll_read()
+            c.assert_eq("j504.read.code", code, 200)
+            content = ((resp.get("content") or {}).get("content")) or ""
+            c.prove("rest", "POST /api/v1/a2a/v1/read",
+                    content.strip(), "repo repo-e @ HEAD",
+                    "a job reads its own worktree file over the mesh read route")
+        finally:
+            c.env.cluster.delete_kind("a2apolicy", pol, ns)
     finally:
         c.env.cluster.delete_kind("job", job, ns)
         c.env.cluster.delete_agent(ag, ns)
@@ -157,7 +176,8 @@ CASES = [
         journey="J504",
         description=(
             "call POST /api/v1/a2a/v1/messages as an Agent with its own "
-            "pod-bound mesh token (delivery verdict), then POST "
+            "pod-bound mesh token and a minimal allow policy (the sender is "
+            "the token; the body carries the job run), then POST "
             "/api/v1/a2a/v1/read from a live job of that Agent reading its "
             "own worktree (file content)"),
         run=run_a2a_rest,
