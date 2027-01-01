@@ -733,8 +733,9 @@ running **opencode** job the `queued` answer is transient, because the queue
 supervisor stores the message into the engine's conversation as soon as the
 run's private `opencode serve` child is reachable (§3.6, §7.14).
 
-Queue supervision: a supervisor task watches the queue on every enqueue and on
-a periodic sweep (15 s). For every run that still has pending rows, a live
+Queue supervision: every agent that hosts jobs, with or without sessions, runs
+a supervisor task that watches the queue at start, on every enqueue and on a
+periodic sweep (15 s). For every run that still has pending rows, a live
 **opencode** job whose private `opencode serve` child is reachable gets the
 pending messages stored in the engine's conversation (synthetic, all-or-nothing
 per batch; a failure keeps the batch queued for the next pass) and the rows are
