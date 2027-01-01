@@ -122,10 +122,36 @@ def _int(out):
 
 
 # -- readings: each returns (value, error); value None means not readable ----
+def _mb(out):
+    n = _int(out)
+    return n // (1024 * 1024) if n is not None else None
+
+
 def r_memory(ctx):
+    # the quiet agent's memory, in MiB; a steady growth is the leak to catch.
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
                      "cat /sys/fs/cgroup/memory.current")
-    return (_int(out), err or "no memory number")
+    return (_mb(out), err or "no memory number")
+
+
+def r_prod_memory(component):
+    # the controller and the server are product pods; a steady growth in
+    # either of their memories is the leak this reading is out to catch.
+    def _read(ctx):
+        c = ctx["cluster"]
+        out = c._run("kubectl", "get", "pods", "-n", "kubeadp-system",
+                     "-l", "%s,%s=%s" % (PROD, COMPONENT, component),
+                     "-o", "jsonpath={.items[?(@.status.phase=='Running')].metadata.name}",
+                     allow_fail=True) or ""
+        pods = out.split()
+        if not pods:
+            return None, "no running %s pod" % component
+        mem = c._run("kubectl", "exec", pods[0], "-n", "kubeadp-system",
+                     "--", "cat", "/sys/fs/cgroup/memory.current",
+                     allow_fail=True) or ""
+        n = _mb(mem)
+        return (n, None) if n is not None else (None, "no memory number for %s" % component)
+    return _read
 def r_processes(ctx):
     out, err = _exec(ctx["cluster"], ctx["ns"], ctx["agent"],
                      "ls /proc | grep -c '^[0-9]'")
@@ -286,14 +312,17 @@ READINGS = {"agent_memory_mb": r_memory, "process_count": r_processes,
             "double_runs": lambda c: r_double(c, "lr-short-"),
             "session_latency_ms": r_latency, "first_task_recall": r_recall,
             "job_intact": r_job_intact, "schedule_runs": r_schedule,
-            "viewer_lines": r_viewer, "renewal_failed": r_renewal}
+            "viewer_lines": r_viewer, "renewal_failed": r_renewal,
+            "controller_memory_mb": r_prod_memory("controller"),
+            "server_memory_mb": r_prod_memory("server")}
 # cadence: which simulated minutes read each signal (0 = every minute)
 CADENCE = {"db_rows": QUARTER, "repo_store_bytes": FIVE, "log_size_bytes": QUARTER,
            "oldest_surviving": 1, "session_latency_ms": QUARTER, "first_task_recall": DAY // 20,
            "renewal_failed": HOUR, "agent_memory_mb": QUARTER, "process_count": 1,
            "folder_count": QUARTER, "open_files": QUARTER, "runs_completed": 1,
            "double_runs": HOUR, "agent_restarts": HOUR, "job_intact": HOUR,
-           "schedule_runs": 1, "viewer_lines": 1}
+           "schedule_runs": 1, "viewer_lines": 1,
+           "controller_memory_mb": QUARTER, "server_memory_mb": QUARTER}
 
 
 def evaluate(rule, samples, tolerance=0.0, limit=None, every=1):
