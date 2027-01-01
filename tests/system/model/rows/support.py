@@ -127,14 +127,20 @@ def _in_cluster(world) -> bool:
     fixture only computes values from world.notes."""
     return getattr(world.ctx.env, "mode", "real") == "real"
 
+def _repo_leaf(url) -> str:
+    """The bare repository name of any URL or 'org/name' marker value."""
+    return str(url).rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+
 def _repo_url(world, value):
-    """One repo value of this world: the URL at the in-cluster Git server."""
+    """One repo value of this world: the URL at the in-cluster Git server
+    (the seeded org is 'mock', gitea.py _ORG; j557 clones
+    <base>/mock/<repo>.git)."""
     base = world.notes["gitea.base"]
     if isinstance(value, str):
-        return "%s/org/%s" % (base, value.split("/org/")[-1])
+        return "%s/mock/%s.git" % (base, _repo_leaf(value))
     out = dict(value)
     if "url" in out:
-        out["url"] = "%s/org/%s" % (base, str(out["url"]).split("/org/")[-1])
+        out["url"] = "%s/mock/%s.git" % (base, _repo_leaf(out["url"]))
     return out
 
 def _use_gitea(world):

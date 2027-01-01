@@ -25,6 +25,7 @@ from rows.support import (
     _entry_for,
     _mcp_entries,
     _pod_read,
+    _repo_leaf,
     _session_procs,
     _single_value_seen,
     _status,
@@ -365,7 +366,7 @@ def repo_effect(world, row, value):
 
     def readme_want():
         url = url_want or pod_env().get("REPO_URL") or ""
-        repo = str(url).split("/org/")[-1]
+        repo = _repo_leaf(url)
         return "repo %s @ %s" % (repo, ref_want or "HEAD")
 
     def readme_now():
@@ -424,7 +425,7 @@ def context_mount(world, row, value):
     git = item.get("git") or {}
     if git:
         want = "repo %s @ %s\n" % (
-            git["repository"].split("/org/")[-1],
+            _repo_leaf(git["repository"]),
             git.get("ref") or "HEAD")
         expr = "cat %s/README.md 2>/dev/null; true" % target
     else:
@@ -513,7 +514,7 @@ def context_git(world, row, value):
     item = value[0]
     git = item["git"]
     target = "%s/%s" % (_workdir(world), item["mountPath"].rstrip("/"))
-    want = "repo %s @ %s\n" % (git["repository"].split("/org/")[-1],
+    want = "repo %s @ %s\n" % (_repo_leaf(git["repository"]),
                                git.get("ref") or "HEAD")
     try:
         poll_until(lambda: _pod_read(world, "cat %s/README.md 2>/dev/null; true"
@@ -533,7 +534,7 @@ def context_git_sync(world, row, value):
     item = value[0]
     git = item["git"]
     enabled = bool((git.get("sync") or {}).get("enabled"))
-    org_repo = "org/%s" % git["repository"].split("/org/")[-1]
+    org_repo = "mock/%s" % _repo_leaf(git["repository"])
     target = "%s/%s/README.md" % (_workdir(world), item["mountPath"].rstrip("/"))
     world.notes["sync-push"] = n = world.notes.get("sync-push", 0) + 1
     marker = "sync %s @ %d\n" % (org_repo.split("/")[-1], n)
