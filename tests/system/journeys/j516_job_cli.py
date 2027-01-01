@@ -5,9 +5,12 @@ real job on the real mock-engine agent: job list/logs/interrupt on a running
 job, and job commit/discard/clean/revert/compact/fork/review/quota-override
 against the job's live worktree. The real kubeadp-cli binary is run with
 ctx.prove_cli (rule 3); every proof is on content or effect of the real product
-(rule 2), the expected token being the case's input (the job name) or the
-product's own answer. The interactive terminal attaches (agent attach, session
-attach) need a PTY web/stream terminal and are reported with file:line.
+(rule 2): job list shows the job's name, job logs prints the stream's
+status line, and each action command prints the product's own answer -- the
+action verdict (or "queued" until the controller records the result) with its
+action id; quota-override answers with the override itself, no job name. The
+interactive terminal attaches (agent attach, session attach) need a PTY
+web/stream terminal and are reported with file:line.
 
 These run only against a live operator server proxying a live agent: the
 content/effect work is guarded by `ctx.env.mode == "real"` and the offline
@@ -64,6 +67,18 @@ def _offline_marker(ctx, label: str) -> None:
     ctx.assert_eq(label, ctx.env.mode, "fake")
 
 
+def _action(ctx, label: str, argv: list, verdict: str) -> None:
+    # The product's answer to a job action is its verdict plus the action id;
+    # the job is the command's argument, not part of the answer. "queued" is
+    # the documented 202 state: the request is in, the controller records the
+    # result shortly after.
+    out = ctx.prove_cli(label, argv, "actionId", 0)
+    ctx.assert_eq(label + " the verdict",
+                  any(s in out for s in ('"status": "%s"' % verdict,
+                                         '"status": "queued"')),
+                  True)
+
+
 def _make_job(ctx, engine: str, wait_terminal: bool, num: int) -> str:
     job = ctx.env.create_job(
         ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
@@ -82,8 +97,8 @@ def _wait_phase(ctx, name: str, want: str, timeout: int = 240) -> None:
 
 
 # ---------------------------------------------------------------------------
-# J516-01: read and interrupt a running job: job list, job logs, job
-# interrupt (each proven by the job name in the CLI's own answer).
+# J516-01: read and interrupt a running job: job list shows the name,
+# job logs prints the log field, job interrupt answers with the verdict.
 # ---------------------------------------------------------------------------
 def _read_and_interrupt(ctx, engine) -> None:
     if ctx.env.mode != "real":
@@ -94,16 +109,20 @@ def _read_and_interrupt(ctx, engine) -> None:
     _wait_phase(ctx, job, "Running")
     # job list shows the running job (its name is the case's input).
     ctx.prove_cli("job list", ["job", "list"] + _server_flags(ctx), job, 0)
-    # job logs streams/prints the job's transcript; the header/answer names it.
-    ctx.prove_cli("job logs", ["job", "logs", job] + _server_flags(ctx), job, 0)
-    # job interrupt halts the run; the CLI answer names the job.
-    ctx.prove_cli("job interrupt",
-                  ["job", "interrupt", job] + _server_flags(ctx), job, 0)
+    # job logs drains the worker log as an SSE stream; the CLI renders the
+    # stream's status event (the job's phase) plus the transcript lines,
+    # which are the engine's own and not ours to claim.
+    ctx.prove_cli("job logs", ["job", "logs", job] + _server_flags(ctx),
+                  "[job status: Running]", 0)
+    # job interrupt halts the run; the answer is the action verdict and id.
+    _action(ctx, "job interrupt",
+            ["job", "interrupt", job] + _server_flags(ctx), "interrupted")
 
 
 # ---------------------------------------------------------------------------
 # J516-02: mutate the job's live worktree: commit/discard/clean/revert/
-# compact, and fork a new job from it. Each answer names the job.
+# compact, and fork a new job from it. Each answer is the action verdict
+# with its action id.
 # ---------------------------------------------------------------------------
 def _worktree(ctx, engine) -> None:
     if ctx.env.mode != "real":
@@ -111,29 +130,30 @@ def _worktree(ctx, engine) -> None:
         return
     _as(ctx, ADMIN)
     job = _make_job(ctx, engine, wait_terminal=True, num=2)
-    # commit the scenario's edited worktree; the answer names the job.
-    ctx.prove_cli("job commit",
-                  ["job", "commit", job, "-m", "commit from j516"] +
-                  _server_flags(ctx), job, 0)
-    # discard one created file path; the answer names the job.
-    ctx.prove_cli("job discard",
-                  ["job", "discard", job, "notes/plan.md"] + _server_flags(ctx),
-                  job, 0)
+    # commit the scenario's edited worktree.
+    _action(ctx, "job commit",
+            ["job", "commit", job, "-m", "commit from j516"] +
+            _server_flags(ctx), "committed")
+    # discard one created file path.
+    _action(ctx, "job discard",
+            ["job", "discard", job, "notes/plan.md"] + _server_flags(ctx),
+            "discarded")
     # clean and revert the worktree.
-    ctx.prove_cli("job clean", ["job", "clean", job] + _server_flags(ctx),
-                  job, 0)
-    ctx.prove_cli("job revert", ["job", "revert", job] + _server_flags(ctx),
-                  job, 0)
+    _action(ctx, "job clean", ["job", "clean", job] + _server_flags(ctx),
+            "cleaned")
+    _action(ctx, "job revert", ["job", "revert", job] + _server_flags(ctx),
+            "reverted")
     # compact the job history.
-    ctx.prove_cli("job compact", ["job", "compact", job] + _server_flags(ctx),
-                  job, 0)
-    # fork a new job from this one; the answer names the job (the fork source).
-    ctx.prove_cli("job fork", ["job", "fork", job] + _server_flags(ctx),
-                  job, 0)
+    _action(ctx, "job compact", ["job", "compact", job] + _server_flags(ctx),
+            "compacted")
+    # fork a new job from this one.
+    _action(ctx, "job fork", ["job", "fork", job] + _server_flags(ctx),
+            "fork requested")
 
 
 # ---------------------------------------------------------------------------
-# J516-03: job review and job quota-override (both answer with the job).
+# J516-03: job review answers with the verdict; job quota-override answers
+# with the override itself (no action id for this one).
 # ---------------------------------------------------------------------------
 def _review_quota(ctx, engine) -> None:
     if ctx.env.mode != "real":
@@ -141,10 +161,11 @@ def _review_quota(ctx, engine) -> None:
         return
     _as(ctx, ADMIN)
     job = _make_job(ctx, engine, wait_terminal=True, num=3)
-    ctx.prove_cli("job review",
-                  ["job", "review", job] + _server_flags(ctx), job, 0)
+    _action(ctx, "job review", ["job", "review", job] + _server_flags(ctx),
+            "reviewed")
     ctx.prove_cli("job quota-override",
-                  ["job", "quota-override", job] + _server_flags(ctx), job, 0)
+                  ["job", "quota-override", job] + _server_flags(ctx),
+                  '"overridden"', 0)
 
 
 CASES = [
@@ -153,9 +174,10 @@ CASES = [
         "job list, job logs and job interrupt on a running job",
         journey="cli-job2",
         description="The operator lists the running job, prints its logs and "
-                    "interrupts it; each kubeadp-cli answer names the job. "
-                    "Real only: needs a live operator server and a running "
-                    "mock-engine job.",
+                    "interrupts it: the list shows the job's name, the logs "
+                    "print the stream's status line, and the interrupt "
+                    "answers with the action verdict. Real only: needs a "
+                    "live operator server and a running mock-engine job.",
         run=_read_and_interrupt,
         capabilities=[],
         replaces=[],
@@ -167,7 +189,8 @@ CASES = [
         journey="cli-job2",
         description="The operator commits, discards, cleans, reverts and "
                     "compacts a completed job's worktree and forks a new job "
-                    "from it; each kubeadp-cli answer names the job. Real only.",
+                    "from it; each kubeadp-cli answer is the action verdict "
+                    "with its action id. Real only.",
         run=_worktree,
         capabilities=[],
         replaces=[],
@@ -177,7 +200,8 @@ CASES = [
         "job review and job quota-override",
         journey="cli-job2",
         description="The operator reviews a completed job and sets its quota "
-                    "override; each kubeadp-cli answer names the job. Real only.",
+                    "override: the review answers with the action verdict, "
+                    "the override with the override itself. Real only.",
         run=_review_quota,
         capabilities=[],
         replaces=[],

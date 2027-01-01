@@ -1,20 +1,25 @@
 """Journey J557: a Project's repositories (spec.repos[]) are synced into the
 workspace of every attached Agent by repo-sync.
 
-A ProjectRepo in Project.spec.repos is converted to a Git context by the
-Project controller (project_controller.go) and synced by the Agent's
-``kubeadp-agent repo-sync`` sidecar into the workspace directory
-``<workspaceDir>/.roots/<name>/`` (repo_sync.go). Every attached Agent gets
-all of the Project's repositories; a private repository is accessed through the
-username/password Secret named by ``git.secretRef.name``.
+A ProjectRepo in Project.spec.repos is turned into a Git context named
+``<project>.<repo>`` by the controller (project_controller.go
+``projectReposAsContexts``) and synced by the Agent's ``kubeadp-agent
+repo-sync`` sidecar into ``<workspaceDir>/.roots/<project>.<repo>``
+(reposync.rs); the current checkout is a worktree at
+``<root>/.worktrees/<commit>`` and the context link
+``<workspaceDir>/<project>/contexts/<repo>`` points at it. Every attached
+Agent gets all of the Project's repositories; a private repository is
+accessed through the username/password Secret named by
+``git.secretRef.name``.
 
 This case proves the sync by its content: a Project carries the private
 seeded gitea repository repo-d (accessed through a Secret named by
 git.secretRef.name) with a base branch and a sync policy; an Agent attached to
 the Project runs the repo-sync sidecar, and the case reads the synced
-repository from the Agent pod's workspace -- the deterministic content the
-seed writes -- to prove the private repository was synced with the
-credentials the case specifies.
+repository through the context link of the Agent pod's workspace -- the
+deterministic content the seed writes -- to prove the private repository was
+synced with the credentials the case specifies, and that the link points at a
+worktree under the repository root.
 
 ``repos[].baseBranch`` and the ``repos[].git.sync`` settings (enabled,
 interval, policy) are the inputs the CRD accepts for this workflow; the
@@ -62,7 +67,12 @@ def run_repos(ctx, engine) -> None:
     ag = "j557-agent-%s" % engine
     secret = "j557-%s-git-secret" % engine
     repo_url, creds = _repo(c, "repo-d")  # repo-d is private
-    repo_name = "repod"  # the workspace directory name (.roots/<name>/)
+    repo_name = "repod"  # the repository entry name (spec.repos[].name)
+    # The sync target of a project repository: root .roots/<project>.<repo>,
+    # the checkout as worktree .worktrees/<commit> under it, and the context
+    # link <workspace>/<project>/contexts/<repo> pointing at the worktree.
+    root = "/workspace/.roots/%s.%s" % (proj, repo_name)
+    link = "/workspace/%s/contexts/%s" % (proj, repo_name)
 
     from gitea import ensure_git_secret
 
@@ -97,25 +107,35 @@ def run_repos(ctx, engine) -> None:
         pod, container = c.env.cluster.agent_server_pod(ag, ns)
         out = c.env.cluster.exec_in_pod(
             pod, ns,
-            ["sh", "-c", "cat /workspace/.roots/%s/README.md 2>/dev/null" % repo_name],
+            ["sh", "-c", "cat %s/README.md 2>/dev/null" % link],
             container,
         )
         return out and "repo repo-d" in out
 
     try:
         poll_until(_synced, timeout=180, interval=2.0,
-                   desc="repo-sync clones the private project repository into the workspace")
+                   desc="repo-sync syncs the private project repository into the workspace")
         pod, container = c.env.cluster.agent_server_pod(ag, ns)
         out = c.env.cluster.exec_in_pod(
             pod, ns,
-            ["sh", "-c", "cat /workspace/.roots/%s/README.md" % repo_name],
+            ["sh", "-c", "cat %s/README.md" % link],
             container,
         )
         c.prove("cluster",
                 "repos[].git.secretRef + .name sync the private repository into the workspace",
                 out.strip(), "repo repo-d @ HEAD",
-                "repo-sync syncs the Project repository into <workspaceDir>/.roots/<name>/ "
-                "using the credentials named by git.secretRef.name")
+                "repo-sync syncs the Project repository with the credentials "
+                "named by git.secretRef.name")
+        # The checkout is the worktree under the repository root that the
+        # context link points at.
+        check = c.env.cluster.exec_in_pod(
+            pod, ns,
+            ["sh", "-c",
+             "readlink %s | sed 's|.*/||'; ls %s/.worktrees" % (link, root)],
+            container,
+        )
+        lines = (check or "").splitlines()
+        c.assert_eq("j557.link.worktree", lines[1].strip(), lines[0].strip())
     finally:
         c.env.cluster.delete_kind("Agent", ag, ns)
         c.env.cluster.delete_kind("Project", proj, ns)
@@ -130,7 +150,10 @@ CASES = [
                          "(spec.repos[]) accessed through the Secret named by "
                          "git.secretRef.name with a base branch and a sync "
                          "policy; the Agent's repo-sync sidecar syncs it into "
-                         "<workspaceDir>/.roots/<name>/ and the case reads the "
-                         "synced content to prove the repository was synced.",
+                         "<workspaceDir>/.roots/<project>.<repo> with its "
+                         "checkout at .worktrees/<commit>, the case reads the "
+                         "content through the context link "
+                         "<workspaceDir>/<project>/contexts/<repo> and proves "
+                         "the link points at the worktree.",
              run=run_repos),
 ]

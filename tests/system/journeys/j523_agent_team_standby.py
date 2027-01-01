@@ -24,7 +24,7 @@ J523_01_DESC = (
 
 
 def _ns(ctx):
-    return ctx.run_config.namespace or ctx.run_config.namespace_hint
+    return ctx.env.namespace
 
 
 def _member_in_team(ctx, team, agent, ns):
