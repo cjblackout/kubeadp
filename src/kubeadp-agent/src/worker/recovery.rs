@@ -370,7 +370,7 @@ mod tests {
             crate::core::run_creds::is_job_creds_awaiting(&config.state_root, "jcred"),
             "a restarted job with expected-but-missing credentials must wait for them"
         );
-        let after = JobMetadata::load(&config.state_root, "jcred").unwrap();
+        let mut after = JobMetadata::load(&config.state_root, "jcred").unwrap();
         assert_eq!(
             compute_status(&mut after, &config.state_root),
             JobStatus::Waiting,
