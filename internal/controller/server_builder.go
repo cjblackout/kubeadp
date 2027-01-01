@@ -1226,6 +1226,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		volumes = append(volumes, agentCfg.podSpec.ExtraVolumes...)
 	}
 
+	// Ensure every init container surfaces its last error in the termination
+	// message so InitFailed conditions never have an empty cause.
+	for i := range initContainers {
+		if initContainers[i].TerminationMessagePolicy == "" {
+			initContainers[i].TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
+		}
+	}
+
 	// Build pod template spec
 	containers := []corev1.Container{container}
 	containers = append(containers, sidecars...)

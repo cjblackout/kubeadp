@@ -261,7 +261,8 @@ func buildRepoSyncContainer(args, bin, image string, plan *repoSyncPlan, workspa
 			{Name: WorkspaceVolumeName, MountPath: workspaceDir},
 			{Name: RepoSyncConfigVolumeName, MountPath: RepoSyncConfigPath, SubPath: RepoSyncConfigKey, ReadOnly: true},
 		}, mounts...),
-		SecurityContext: defaultSecurityContext(),
+		SecurityContext:          defaultSecurityContext(),
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	}
 	c.Env = append(c.Env, tokenEnvVars(plan.creds)...)
 	if args == "--loop" {
