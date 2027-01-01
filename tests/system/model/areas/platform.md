@@ -150,7 +150,7 @@ One `@c.scenario` function per line; called per point with `where` in
 `workstation`, `pod`, `inside a job`. `workstation` runs the real `kubeadp-cli`
 binary in the runner; `pod` provisions a real agent and execs the CLI in the
 agent pod (real-only); `inside a job` runs the CLI in a job's worktree through
-a mock `shell` probe. The CLI command tree is walked by `lib/cli_matrix.py`
+a mock `shell` probe. The CLI command tree is walked by `mocks/cli_matrix.py`
 (91 paths).
 
 | line | proven by |

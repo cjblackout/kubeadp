@@ -15,13 +15,6 @@ A prompt that names no scenario but ``RUN: <command>`` runs the command in the
 worktree and ends like ``noop``.
 """
 
-import os as _os
-import sys as _sys
-
-_lib = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "lib")
-if _lib not in _sys.path:
-    _sys.path.insert(0, _lib)
-
 from cli_matrix import MATRIX_SH as _CLI_MATRIX_SH  # noqa: E402
 
 SCENARIOS = {
@@ -191,7 +184,7 @@ SCENARIOS = {
         "model": "mock-model-a",
     },
     # The CLI self-description walk: runs for real in the worktree (see
-    # tests/system/lib/cli_matrix.py) and leaves the result file.
+    # tests/system/mocks/cli_matrix.py) and leaves the result file.
     "cmd_matrix": {
         "description": "walk the kubeadp-cli command tree, write .cmd-matrix.txt",
         "files": [],

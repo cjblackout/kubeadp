@@ -15,6 +15,8 @@ real client:
   (spec.spec.x) then reads nothing, so the bug cannot hide offline
 """
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -35,6 +37,23 @@ def _envs():
     sc, sr, _fs = make_stub_env(wd)
     out.append(("stub", sc, sr))
     return out
+
+
+class MockEngines(unittest.TestCase):
+    def test_the_mocks_start_with_the_files_that_reach_the_pod(self):
+        # A pod gets MOCK_FILES and nothing else of this repository.
+        from truth import MOCK_FILES
+        source = os.path.join(_RUNNER_DIR, "..", "mocks")
+        with tempfile.TemporaryDirectory() as pod:
+            for name in MOCK_FILES:
+                shutil.copy(os.path.join(source, name), pod)
+            for engine in ("antigravity", "claude-code", "opencode"):
+                with self.subTest(engine=engine):
+                    done = subprocess.run(
+                        [sys.executable, os.path.join(pod, engine), "models"],
+                        cwd=pod, env={"PATH": os.environ["PATH"], "HOME": pod},
+                        capture_output=True, text=True, timeout=20)
+                    self.assertNotIn("Traceback", done.stderr)
 
 
 class OfflineTruth(unittest.TestCase):

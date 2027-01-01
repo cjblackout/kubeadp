@@ -3645,7 +3645,7 @@ def inst_arch(w, way):
 # ---------------------------------------------------------------------------
 # The "where" dimension: the CLI on the workstation of the runner, in a pod
 # of the product, and inside a job (the run's own environment).  The
-# self-description matrix (tests/system/lib/cli_matrix.py) is the same
+# self-description matrix (tests/system/mocks/cli_matrix.py) is the same
 # reference in all three situations; a situation proves what it can show
 # directly and the reference for what it cannot.
 
@@ -3659,7 +3659,7 @@ def _cli_matrix_lib():
         system = str(Path(__file__).resolve().parents[2])
         if system not in sys.path:
             sys.path.insert(0, system)
-        from lib import cli_matrix
+        from mocks import cli_matrix
         _CLI_MATRIX_LIB = cli_matrix
     return _CLI_MATRIX_LIB
 

@@ -35,7 +35,7 @@ from lib.wait import poll_until
 # wins over the operator-rendered config.toml, which never sets the *_path
 # keys). See Cluster.provision_agent.
 MOCK_ENGINES = ["antigravity", "claude-code", "opencode"]
-MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.py"]
+MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.py", "cli_matrix.py"]
 MOCK_CONFIGMAP = "sys-mock-engines"
 MOCK_MOUNT = "/mocks"
 # The mock engines are Python and the agent image has none: the interpreter
