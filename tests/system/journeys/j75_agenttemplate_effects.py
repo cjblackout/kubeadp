@@ -719,6 +719,10 @@ def _case_template_podspec(ctx, engine):
     ns = _ns(ctx)
     tpl = "j75-ps-%s" % engine
     agent = "j75-ps-agent-%s" % engine
+    # This case asserts the pod's runtimeClassName from the TEMPLATE value:
+    # pin the pass's runtime off, or a gvisor pass would inject an
+    # agent-level runtimeClassName that outranks the template's.
+    ctx.pin_runtime()
     with CleanupStack() as cleanup:
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns), "delete agent %s" % agent)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agenttemplate", tpl, ns), "delete template %s" % tpl)
@@ -2200,6 +2204,7 @@ CASES = [
         journey="J75",
         description="Sets KubeadpConfig/cluster spec.a2a.audit.enabled=true and verifies KUBEADP_A2A_AUDIT=true on the Agent pod.",
         run=_case_kubeadpconfig_a2a_audit,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -2208,6 +2213,7 @@ CASES = [
         journey="J75",
         description="Sets cluster agentDefaults and verifies Agent status.engine, imagePullSecrets, and caBundle ConfigMap/Secret volumes.",
         run=_case_config_defaults_core,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -2216,6 +2222,7 @@ CASES = [
         journey="J75",
         description="Sets cluster agentDefaults compaction and podSpec and verifies compaction.toml and pod spec.",
         run=_case_config_defaults_compaction_and_podspec,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -2224,6 +2231,7 @@ CASES = [
         journey="J75",
         description="Sets cluster agentDefaults and verifies pod scheduling, securityContext, runtimeClassName, initContainers, and WORKSPACE_DIR.",
         run=_case_config_defaults_scheduling_and_sys,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -2232,6 +2240,7 @@ CASES = [
         journey="J75",
         description="Sets clusterDomain on KubeadpConfig/cluster and verifies Agent status.url uses it.",
         run=_case_config_cluster_domain,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -2240,6 +2249,7 @@ CASES = [
         journey="J75",
         description="Sets runtimeClassName on KubeadpConfig/cluster and verifies Agent Deployment template spec.",
         run=_case_config_runtime_class_name,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -2248,6 +2258,7 @@ CASES = [
         journey="J75",
         description="Sets cleanup ttlSecondsAfterFinished=5 and maxRetainedJobs=1, runs two Jobs, and waits for cleanup deletion.",
         run=_case_config_cleanup,
+        shared=True,
         engines=["antigravity"],
     ),
     CaseSpec(
@@ -2256,6 +2267,7 @@ CASES = [
         journey="J75",
         description="Sets jobDefaults.effort=high, submits a Job without effort, and verifies effort=high via REST.",
         run=_case_config_job_defaults_effort,
+        shared=True,
         engines=["antigravity"],
     ),
 ]

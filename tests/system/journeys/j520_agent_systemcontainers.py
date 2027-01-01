@@ -1,11 +1,12 @@
 """Journey J520: Agent.spec.podSpec.systemContainers field effects on the Agent pod.
 
-The Agent's ``podSpec.systemContainers`` customizes the three init containers
-the operator always creates on an Agent pod (``context-init``, ``plugin-init``
-and ``repo-sync``): ``extraEnv`` adds environment variables and
+The Agent's ``podSpec.systemContainers`` customizes the init/sidecar containers
+the operator creates on an Agent pod (``context-init``, ``plugin-init`` and the
+``repo-sync`` sidecar): ``extraEnv`` adds environment variables and
 ``extraVolumeMounts`` adds volume mounts to each. Every field is proven by
-reading the matching init container on the pod the controller builds for the
-Agent -- never by reading back the Agent.
+reading the rendered server Deployment pod template (``<agent>-server``) the
+controller builds -- never by reading back the Agent, and never from a live pod,
+so the init containers are never run and no package/repository needs to resolve.
 """
 from __future__ import annotations
 
@@ -25,12 +26,27 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def _pod(ctx, agent: str):
+def _deploy(ctx, agent: str):
+    """The Agent's server Deployment (source of the pod template). The controller
+    names it <agent>-server and renders all init/sidecar containers into it; read
+    via the cluster getter so the pod template is observable without a live pod."""
+    return ctx.env.cluster.get("deployment", agent + "-server", _ns(ctx)) or {}
+
+
+def _wait_deploy(ctx, agent: str, timeout: float = 240.0):
+    """Wait until the server Deployment pod template has containers; returns the
+    Deployment (last state on timeout, never raises)."""
+    if getattr(ctx.env, "mode", "") == "stub":
+        timeout = min(timeout, 1.0)
+    def _check():
+        d = _deploy(ctx, agent)
+        spec = ((d.get("spec") or {}).get("template") or {}).get("spec") or {}
+        return d if (spec.get("containers") or []) else None
     try:
-        pname, _ = ctx.env.cluster.agent_server_pod(agent, _ns(ctx))
-    except Exception:
-        return {}
-    return ctx.env.cluster.get("pod", pname, _ns(ctx)) or {}
+        return poll_until(_check, timeout=timeout, interval=3.0,
+                          desc="deployment %s-server" % agent)
+    except TimeoutError:
+        return _deploy(ctx, agent)
 
 
 def _find(items, key, val):
@@ -38,17 +54,6 @@ def _find(items, key, val):
         if (it or {}).get(key) == val:
             return it
     return {}
-
-
-def _wait_pod_pred(ctx, agent: str, pred, timeout: float = 90.0):
-    def _check():
-        p = _pod(ctx, agent)
-        return p if pred(p) else None
-    try:
-        res = poll_until(_check, timeout=timeout, interval=0.5)
-    except TimeoutError:
-        return _pod(ctx, agent)
-    return res if res is not None else _pod(ctx, agent)
 
 
 def _offline_marker(ctx) -> None:
@@ -64,8 +69,20 @@ def run_agent_system_containers(ctx, engine) -> None:
     agent = "j520-sc-agent-%s" % engine
     with CleanupStack() as cleanup:
         cleanup.add(lambda: c.env.cluster.delete_agent(agent, ns), "delete agent %s" % agent)
+        # A Text context (+mountPath) renders context-init; a plugin renders
+        # plugin-init; a Git context renders the repo-sync init/sidecar. We only
+        # ever read the Deployment pod template, so none of the init containers
+        # must actually run (the git repo need not be reachable, and the plugin
+        # is never npm-installed).
         c.env.cluster.create_agent(agent, ns, {
             "engine": engine,
+            "contexts": [
+                {"type": "Text", "name": "j520-note", "text": "j520 context note",
+                 "mountPath": "notes.md"},
+                {"type": "Git", "name": "j520-repo", "mountPath": "vendor",
+                 "git": {"repository": "https://github.com/cjblackout/kubeadp.git"}},
+            ],
+            "plugins": [{"name": "@example/j520-plugin", "target": "server"}],
             "podSpec": {
                 "systemContainers": {
                     "contextInit": {
@@ -83,24 +100,33 @@ def run_agent_system_containers(ctx, engine) -> None:
                 },
             },
         })
-        pod = _wait_pod_pred(c, agent, lambda p: bool(
-            _find((p.get("spec") or {}).get("initContainers"), "name", "context-init")))
-        inits = (pod.get("spec") or {}).get("initContainers") or []
-        by_name = {ic.get("name"): ic for ic in inits}
-        c.prove("crd_field", "Agent.spec.podSpec.systemContainers",
-                sorted(by_name.keys()), ["context-init", "plugin-init", "repo-sync"],
-                "the Agent podSpec.systemContainers apply to the three init containers")
-        for key, cname, evname, evval, mname, mpath in (
-            ("contextInit", "context-init", "CTX_VAR", "c1", "ctx-vol", "/opt/ctx"),
-            ("pluginInit", "plugin-init", "PLG_VAR", "p1", "plg-vol", "/opt/plg"),
-            ("repoSync", "repo-sync", "RS_VAR", "r1", "rs-vol", "/opt/rs"),
-        ):
+        deploy = _wait_deploy(c, agent)
+        spec = ((deploy.get("spec") or {}).get("template") or {}).get("spec") or {}
+        inits = {ic.get("name"): ic for ic in (spec.get("initContainers") or [])}
+        sidecars = {cnt.get("name"): cnt for cnt in (spec.get("containers") or [])}
+
+        # Presence checks (not an exact set, so a future url-fetch-N init cannot
+        # break the case). context-init / plugin-init are init containers; the
+        # git context's repo-sync init is named repo-sync-init.
+        for cname in ("context-init", "plugin-init", "repo-sync-init"):
+            c.prove("crd_field", "Agent.spec.podSpec.systemContainers",
+                    cname in inits, True, "%s init container is rendered" % cname)
+
+        # context-init/plugin-init overrides are on init containers; the repoSync
+        # override is applied to the repo-sync sidecar (a regular container).
+        targets = (
+            ("contextInit", "context-init", inits, "CTX_VAR", "c1", "ctx-vol", "/opt/ctx"),
+            ("pluginInit", "plugin-init", inits, "PLG_VAR", "p1", "plg-vol", "/opt/plg"),
+            ("repoSync", "repo-sync", sidecars, "RS_VAR", "r1", "rs-vol", "/opt/rs"),
+        )
+        for key, cname, by_name, evname, evval, mname, mpath in targets:
             ic = by_name.get(cname) or {}
             ev = _find(ic.get("env"), "name", evname)
             vm = _find(ic.get("volumeMounts"), "name", mname)
             base = "Agent.spec.podSpec.systemContainers.%s" % key
             c.prove("crd_field", base, ic.get("name"), cname, "%s is configured" % key)
-            c.prove("crd_field", base + ".extraEnv", ev.get("name"), evname, "%s extraEnv merged" % key)
+            c.prove("crd_field", base + ".extraEnv", ev.get("name"), evname,
+                    "%s extraEnv merged" % key)
             c.prove("crd_field", base + ".extraEnv[]", ev.get("value"), evval,
                     "%s extraEnv value merged" % key)
             c.prove("crd_field", base + ".extraVolumeMounts", vm.get("name"), mname,
@@ -111,12 +137,13 @@ def run_agent_system_containers(ctx, engine) -> None:
 
 CASES = [
     CaseSpec(case_id="J520-01",
-             title="An Agent's podSpec.systemContainers reach its init containers",
+             title="An Agent's podSpec.systemContainers reach its containers",
              journey="J520",
              description="An Agent that sets extraEnv and extraVolumeMounts on "
-                         "each of its three system containers (contextInit, "
-                         "pluginInit, repoSync); the case proves each field by "
-                         "reading the matching init container on the Agent pod "
-                         "the controller builds.",
+                         "each of its system containers (contextInit, pluginInit, "
+                         "repoSync), with a Text + Git context and a plugin so "
+                         "all three targets render; the case proves each field by "
+                         "reading the matching container on the server Deployment "
+                         "pod template the controller builds.",
              run=run_agent_system_containers),
 ]

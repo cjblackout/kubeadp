@@ -62,11 +62,19 @@ def _run_rollout(ctx, engine) -> None:
     c.env.cluster.create_project(proj, ns, {"displayName": "J594"})
     # A global instruction: the instruction files hash is recorded on the
     # pod template.
+    instr_cm = "j594-global-%s" % engine
+    # A global instruction: the instruction files hash is recorded on the
+    # pod template. spec.instructions.global is a ConfigMapKeySelector (the
+    # Global key mounts as /etc/kubeadp-agent/instructions/global.md).
+    c.env.cluster.apply({
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": instr_cm, "namespace": ns},
+        "data": {"global.md": "# j594 global instruction\n"}})
     c.env.cluster.create_agent(ag, ns, {
         "engine": engine, "workspaceDir": "/workspace",
         "teamRef": {"name": team}, "projects": [{"name": proj}],
         "hosts": ["jobs"],
-        "instructions": {"Global": "j594 global instruction"},
+        "instructions": {"global": {"name": instr_cm, "key": "global.md"}},
     })
 
     def _hashes():
@@ -100,6 +108,7 @@ def _run_rollout(ctx, engine) -> None:
         c.env.cluster.delete_kind("Agent", ag, ns)
         c.env.cluster.delete_kind("Project", proj, ns)
         c.env.cluster.delete_kind("Team", team, ns)
+        c.env.cluster.delete_kind("ConfigMap", instr_cm, ns)
 
 
 CASES = [

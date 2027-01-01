@@ -107,6 +107,31 @@ def cmd_job(flags, positional):
         # run finish, not stall).
         return common.stall_hold(sc)
 
+    if status == "cut":
+        # J602 stream cut mid-turn: die with a nonzero exit, no clean result.
+        common.emit({"event": "text", "text": "cut before finishing"})
+        return 1
+    if status == "broken-json":
+        # J602 broken JSON: emit a malformed line then die.
+        common.emit_raw("this is not valid json {{{")
+        return 1
+
+    # J602: a very large answer (answer_mb megabytes of text events).
+    answer_mb = float(sc.get("answer_mb") or 0)
+    if answer_mb > 0:
+        payload = "A" * (64 * 1024)
+        emitted = 0
+        counter = 0
+        while emitted < answer_mb * 1024 * 1024:
+            counter += 1
+            common.emit({"event": "text", "text": "%06d:%s" % (counter, payload)})
+            emitted += 64 * 1024 + 12
+
+    # J602: a slow model (a real delay before the turn ends), held at Running.
+    delay_s = float(sc.get("delay_s") or 0)
+    if delay_s > 0:
+        time.sleep(delay_s)
+
     if status == "quota":
         # The quota marker must appear in the log (quota scan, last attempt).
         common.emit_raw(sc.get("error", "429 Too Many Requests"))
@@ -150,6 +175,10 @@ def cmd_job(flags, positional):
                 }
             }
         )
+        return 0
+    if status == "empty":
+        # J602 empty answer: exit cleanly with NO result event, so the run is
+        # classified `incomplete` (fake and real agree) — never "done".
         return 0
     # success
     if result_text:

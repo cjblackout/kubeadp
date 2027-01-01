@@ -7,10 +7,13 @@ A surface counts as covered only when ctx.prove(...) checked its result:
    server) call rest()/worker()/manifest() with the OBSERVED answer. A 2xx
    (or 101) REST answer records the matched route pattern in `applied` --
    the call happened, but it proves nothing by itself. A 4xx/5xx answer
-   records nothing (the case may still prove the refusal of a CRD rule
-   through ctx.prove). A manifest records its spec-field paths in
-   `applied` only after the API server (or the fake in its place) accepted
-   the object.
+   records the matched route in `refused` -- the route answered, but the
+   call was refused, so it can never cover the route by itself (dump()
+   keeps such a route out of `covered` when no successful call to it
+   happened in the same case; the case may still prove the refusal of a
+   CRD rule through ctx.prove). A manifest records its spec-field paths
+   in `applied` only after the API server (or the fake in its place)
+   accepted the object.
 2. ctx.prove(...) asserts a result and records the surface in one step;
    there is no way to record without an assertion. For the 'rest' and
    'worker' kinds the surface may be the concrete 'METHOD <path>' the case
@@ -26,9 +29,11 @@ A surface counts as covered only when ctx.prove(...) checked its result:
    per object key). Unknown transitions land in 'unmatched'.
 
 dump() returns {'mode', 'case', 'engine', 'covered': {kind: [surfaces]},
-'applied': {kind: [surfaces]}}. Only the 'covered' bucket feeds the
-coverage gate; 'applied' is reported in its own column so it is visible
-what a case set up or called without proving.
+'applied': {kind: [surfaces]}, and 'refused': {kind: [surfaces]} when the
+case was refused somewhere}. Only the 'covered' bucket feeds the coverage
+gate; 'applied' is reported in its own column so it is visible what a case
+set up or called without proving; 'refused' keeps a surface that answered
+only with refusals visible without covering it.
 """
 
 from __future__ import annotations
@@ -198,8 +203,24 @@ class SurfaceRecorder:
         self.engine = engine
         self._covered: Dict[str, set] = {}
         self._applied: Dict[str, set] = {}
+        # Refused answers (4xx/5xx routes, non-zero cli exits) per kind:
+        # visible in the dump, and kept out of 'covered' by dump() when no
+        # successful call to the same surface happened in this case.
+        self._refused: Dict[str, set] = {}
+        # Surfaces with a SUCCESSFUL answer in this case (2xx route answer,
+        # zero-exit cli command): the counterpart of _refused that decides
+        # whether a refusal keeps a surface open.
+        self._succeeded: Dict[str, set] = {}
         self._unmatched: set = set()
         self._objects: Dict[tuple, Dict[str, Any]] = {}
+        # Kinds of the manifests the API server accepted (see
+        # framework.started_a_pod): a case that accepted none of the pod
+        # starting kinds runs its pods nowhere and is not re-run on the
+        # second pod runtime.
+        self._kinds: set = set()
+        # Set by pin_runtime(): the case manages the pod runtime itself,
+        # so Cluster.apply must not inject the pass's runtimeClassName.
+        self.runtime_pinned = False
         # Who drives the runs of this case and with what authority: merged
         # into every run's dimension view so the caller dimensions pair with
         # the object settings the same workflow carries.
@@ -212,26 +233,34 @@ class SurfaceRecorder:
     def rest(self, method: str, path: str, status: int) -> None:
         """A REST answer arrived. A 2xx/101 answer puts the matched route
         into 'applied' (the call was made and accepted); it becomes covered
-        only through ctx.prove of its content or effect. Anything else is
-        not recorded."""
-        if not (200 <= status < 300 or status == 101):
-            return
-        # Route patterns carry no query string.
-        rec = _match_route(method, path.split("?", 1)[0], _route_tables_cached()[0])
+        only through ctx.prove of its content or effect. A 4xx/5xx answer
+        records the matched route as refused: the route answered, but the
+        call was refused, so it can never cover the route by itself."""
+        path = path.split("?", 1)[0]
+        rec = _match_route(method, path, _route_tables_cached()[0])
         if rec is None:
-            self._unmatched.add("%s %s" % (method, path))
+            if 200 <= status < 300 or status == 101:
+                self._unmatched.add("%s %s" % (method, path))
             return
-        self._applied.setdefault("rest", set()).add(rec)
+        if 200 <= status < 300 or status == 101:
+            self._applied.setdefault("rest", set()).add(rec)
+            self._succeeded.setdefault("rest", set()).add(rec)
+        else:
+            self._refused.setdefault("rest", set()).add(rec)
 
     def worker(self, method: str, path: str, status: int) -> None:
         """A daemon (worker) answer arrived; same rule as rest()."""
-        if not (200 <= status < 300 or status == 101):
-            return
-        rec = _match_route(method, path.split("?", 1)[0], _route_tables_cached()[1])
+        path = path.split("?", 1)[0]
+        rec = _match_route(method, path, _route_tables_cached()[1])
         if rec is None:
-            self._unmatched.add("worker %s %s" % (method, path))
+            if 200 <= status < 300 or status == 101:
+                self._unmatched.add("worker %s %s" % (method, path))
             return
-        self._applied.setdefault("worker", set()).add(rec)
+        if 200 <= status < 300 or status == 101:
+            self._applied.setdefault("worker", set()).add(rec)
+            self._succeeded.setdefault("worker", set()).add(rec)
+        else:
+            self._refused.setdefault("worker", set()).add(rec)
 
     def set_context(self, caller: str = "", caller_role: str = "") -> None:
         """Declare the caller plane of this case's runs (who started them)."""
@@ -257,6 +286,40 @@ class SurfaceRecorder:
         object, not the case's first role)."""
         self._role_provider = provider
 
+    # -- refusal hooks (called by Context and the client wrappers) ---------
+
+    def refuse(self, kind: str, surface: str) -> None:
+        """The surface answered but REFUSED the call (a 4xx/5xx route
+        answer, a non-zero exit of a proven cli command). The report shows
+        it, and dump() keeps it out of 'covered' when no successful call
+        to the same surface happened in this case: a surface that is only
+        ever called in refusals must stay open."""
+        self._refused.setdefault(kind, set()).add(surface)
+
+    def success(self, kind: str, surface: str) -> None:
+        """A successful answer for this surface in this case (a 2xx route
+        answer, a zero-exit cli command): cancels the refusal for this
+        case, the surface may be covered."""
+        self._succeeded.setdefault(kind, set()).add(surface)
+
+    def option(self, flag: str) -> None:
+        """A command-line option a zero-exit run passed (prove_cli):
+        covers the 'option of the command line' point for that flag."""
+        self._covered.setdefault("cli_option", set()).add(flag)
+
+    def accepted_kinds(self) -> set:
+        """Kinds of the manifests the API server accepted in this case."""
+        return set(self._kinds)
+
+    def pin_runtime(self) -> None:
+        """This case manages the pod runtime itself: it asserts the
+        runtimeClassName an Agent gets from its own template or from the
+        KubeadpConfig agentDefaults, so the gvisor pass must not inject
+        its own runtimeClassName onto the agents the case creates (an
+        agent-level value would outrank the one under test and break the
+        case's assertion)."""
+        self.runtime_pinned = True
+
     def manifest(self, obj: Dict[str, Any]) -> None:
         """The API server ACCEPTED a manifest: its spec fields and
         kubeadp.io keys move to the 'applied' bucket (the case set them up).
@@ -265,6 +328,8 @@ class SurfaceRecorder:
         PAIRS (within the object, and against the referenced agent when
         the workload names one) -- what the case really configured."""
         kind = str((obj or {}).get("kind") or "")
+        if kind:
+            self._kinds.add(kind)
         spec = (obj or {}).get("spec")
         if kind and isinstance(spec, dict):
             self._walk(spec, "%s.spec" % kind, "crd_field", root=True)
@@ -272,13 +337,18 @@ class SurfaceRecorder:
         self._record_pairs(obj or {})
 
     def _record_pairs(self, obj: Dict[str, Any]) -> None:
-        """Record '<a>+<b>' pairs of the dimension values ONE run carried.
+        """Record what ONE run carried: the '<a>+<b>' pairs of its
+        dimension values and the triples of core settings.
 
         The settings of a run belong together: a Job/AgentSession is merged
         with its Agent and the Agent's Project (model merge_run) and the
         pairs are recorded for the run, not for a single object. Objects
         without a run context (Agent, Project, CronJob) record their own
-        dimensions."""
+        dimensions.
+
+        They go to 'covered', not 'applied': the case configured the run
+        and asserted its result, and record files are written for passing
+        cases only, so a pair counts only when the run it rode passed."""
         kind = obj.get("kind")
         name = str(((obj.get("metadata") or {}).get("name")) or "")
         self._objects[(kind, name)] = obj
@@ -337,7 +407,9 @@ class SurfaceRecorder:
                 if da == db:
                     continue
                 a, b = sorted(("%s=%s" % (da, va), "%s=%s" % (db, vb)))
-                self._applied.setdefault("pair", set()).add("%s+%s" % (a, b))
+                self._covered.setdefault("pair", set()).add("%s+%s" % (a, b))
+        for t in _dimensions_triples_of(dims):
+            self._covered.setdefault("triple", set()).add(t)
 
     def observe(self, resource: str, action: str, from_state: str,
                 to_state: str, key: str = "", observed: str = "") -> None:
@@ -400,6 +472,16 @@ class SurfaceRecorder:
                 for worker_route in WORKER_MAP.get(rec, ()):
                     self._applied.setdefault("worker", set()).add(worker_route)
         self._covered.setdefault(kind, set()).add(surface)
+        if kind == "rest" and self._role_provider is not None:
+            try:
+                role = self._role_provider()
+            except Exception:
+                role = ""
+            if role:
+                # The route answered under the role the run carried: the
+                # 'route x role' point is proven by the same assertion.
+                self._covered.setdefault(
+                    "rest_role", set()).add("%s as %s" % (surface, role))
 
     # -- internal walkers ---------------------------------------------------
 
@@ -435,17 +517,42 @@ class SurfaceRecorder:
     # -- output --------------------------------------------------------------
 
     def dump(self) -> Dict[str, Any]:
-        covered = {k: sorted(v) for k, v in self._covered.items()}
+        # A covered surface that was refused in this case and never got a
+        # successful answer to it does not count as proven: the case proved
+        # the refusal (its error content, its effect), not the surface's
+        # work. It moves to 'refused', and the gate -- which reads only
+        # 'covered' -- keeps it open. A surface with a successful call in
+        # the same case stays covered.
+        refused = {k: set(v) for k, v in self._refused.items()}
+        covered: Dict[str, list] = {}
+        for kind, values in self._covered.items():
+            kept = {s for s in values
+                    if s not in refused.get(kind, set())
+                    or s in self._succeeded.get(kind, set())}
+            moved = values - kept
+            if kept:
+                covered[kind] = sorted(kept)
+            if moved:
+                refused.setdefault(kind, set()).update(moved)
+        # A surface that ALSO got a successful answer in this case is not
+        # refusal-only, so it leaves the 'refused' view.
+        for kind in list(refused):
+            refused[kind] -= self._succeeded.get(kind, set())
+            if not refused[kind]:
+                del refused[kind]
         applied = {k: sorted(v) for k, v in self._applied.items()}
         if self._unmatched:
             covered["unmatched"] = sorted(self._unmatched)
-        return {
+        out = {
             "mode": self.mode,
             "case": self.case,
             "engine": self.engine,
             "covered": covered,
             "applied": applied,
         }
+        if refused:
+            out["refused"] = {k: sorted(v) for k, v in refused.items()}
+        return out
 
 
 _ROUTES_CACHE: Optional[tuple] = None
@@ -514,6 +621,18 @@ def _dimensions_merge_run(workload: Dict[str, Any], agent: Optional[Dict[str, An
     import dimensions as _dimensions
 
     return _dimensions.merge_run(workload, agent, project)
+
+
+def _dimensions_triples_of(dims: Dict[str, str]) -> list:
+    """The core-setting triples the run carried (model dimensions)."""
+    import sys
+
+    mp = _model_path()
+    if mp not in sys.path:
+        sys.path.insert(0, mp)
+    import dimensions as _dimensions
+
+    return _dimensions.triples_of(dims)
 
 
 def _transitions_module():

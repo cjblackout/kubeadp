@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
 import subprocess
 import re
 import sys
@@ -48,6 +49,12 @@ class CaseSpec:
     # by the moving portions, consumed by tests/stress/gen-moved.py to
     # keep tests/stress/MOVED.md honest. Never maintained by hand there.
     replaces: List[str] = field(default_factory=list)
+    # True when the case changes the whole cluster (applies a KubeadpConfig,
+    # a CRD, a cluster role, or restarts the controller). Such cases must
+    # not run in parallel with the other lanes (the runner's --lanes mode
+    # runs them alone); rule R3-1 checks that a case that does any of these
+    # declares shared=True.
+    shared: bool = False
 
     @property
     def id(self) -> str:
@@ -109,9 +116,17 @@ class Context:
             self._fail("dashboard", "a page is proven in the browser (tests/system/ui), not by REST")
 
     def prove_cli(self, command: str, argv: List[str], expected: str,
-                  code: int = 0, env: Optional[Dict[str, str]] = None) -> str:
-        """Run kubeadp-cli, assert its exit code and a text of its output, and
-        record the command. The binary is $KUBEADP_CLI or the one on PATH."""
+                  code: int = 0, env: Optional[Dict[str, str]] = None,
+                  refusal: Optional[str] = None) -> str:
+        """Run kubeadp-cli, assert its exit code and a text of its output,
+        and record the command. The binary is $KUBEADP_CLI or the one on
+        PATH.
+
+        A non-zero exit is a refusal (or a fault), not a run of the
+        command's work. With `refusal` -- one of the refusal flavors the
+        universe knows -- the assertion covers the 'command x refusal'
+        point; without it the command is only recorded as refused. A
+        zero-exit run covers the options it passed on the command line."""
         words = [a for a in argv if not a.startswith("-")]
         if words[:len(command.split())] != command.split():
             self._fail("cli", "%r does not run %r" % (argv, command))
@@ -121,8 +136,54 @@ class Context:
         out = r.stdout + r.stderr
         self.assert_eq("cli.%s.code" % command, r.returncode, code)
         self.assert_in("cli.%s.output" % command, expected, out)
-        self.surfaces.prove("cli", command)
+        # A non-zero exit is a refusal (or a fault), not a run of the
+        # command's work: the command stays open until a case proves it
+        # with a zero exit, so a refusal-only use never closes it.
+        if code == 0:
+            self.surfaces.success("cli", command)
+            self.surfaces.prove("cli", command)
+            for a in argv:
+                if a.startswith("--"):
+                    self.surfaces.option(a.split("=", 1)[0])
+        else:
+            if refusal is not None:
+                if refusal not in _refusal_flavors():
+                    self._fail("cli", "unknown refusal %r for %r"
+                               % (refusal, command))
+                self.surfaces.prove("cli_refusal", "%s: %s" % (command, refusal))
+            self.surfaces.refuse("cli", command)
         return out
+
+    def scenario(self, line: str, **dims) -> None:
+        """The case walked a scenario of use and asserted its effect:
+        cover the scenario point for the combination it ran under.
+
+        `line` is the exact "<area>: <line>" of model/scenarios.py and
+        the keyword arguments are ALL of the group's dimensions with the
+        values the run carried -- the model repeats every line for the
+        product of its group's dimensions, so the point the case proves
+        is the line with exactly those values. An unknown line, a missing
+        dimension or an extra one fails the case: the model is the one
+        place of the scenarios."""
+        by_line, valid = _scenario_info()
+        area, _, text = line.partition(": ")
+        group_dims = by_line.get((area, text))
+        if group_dims is None:
+            self._fail("scenario", "%r is not a scenario line of the model"
+                       % line)
+            return
+        if sorted(dims) != sorted(d[0] for d in group_dims):
+            self._fail("scenario", "the case carries dimensions %s for %r, "
+                       "the model repeats it for %s"
+                       % (sorted(dims), line, [d[0] for d in group_dims]))
+            return
+        tail = " ".join("%s=%s" % (d, dims[d]) for d, _v in group_dims)
+        sid = "%s%s" % (line, " [%s]" % tail if tail else "")
+        if sid not in valid:
+            self._fail("scenario", "%r is not a scenario id of the model"
+                       % sid)
+            return
+        self.surfaces.prove("scenario", sid)
 
     def prove_pattern(self, kind: str, surface: str, actual: Any,
                       pattern: str, label: str = "") -> None:
@@ -168,6 +229,15 @@ class Context:
         self.assert_eq(base + ".status", obs.get("status"), status)
         self.assert_eq(base + ".reason", obs.get("reason"), reason)
         self.surfaces.prove_condition(kind, ctype, status, reason)
+
+    def pin_runtime(self) -> None:
+        """Declare that this case manages the pod runtime itself (it
+        asserts the runtimeClassName an Agent gets from its template or
+        from the KubeadpConfig agentDefaults). In the gvisor pass the
+        runner then does not inject its runtimeClassName onto the agents
+        the case creates, so the case under tests its own runtime value
+        instead of the pass's."""
+        self.surfaces.pin_runtime()
 
     def assert_eq(self, label: str, actual: Any, expected: Any,
                   detail: str = "") -> None:
@@ -227,10 +297,27 @@ class CaseResult:
     failures: List[str]
     error: str = ""
     surfaces: Dict[str, Any] = field(default_factory=dict)
+    # The pod runtime the case ran on ("default" or "gvisor"). The runner
+    # runs the real suite once per runtime; the reports name the case with
+    # the runtime appended ("/gvisor") so both passes stay distinguishable.
+    runtime: str = "default"
+    # Whether the case accepted a manifest that runs pods (see
+    # started_a_pod); a case that starts no pod is not re-run on the
+    # second runtime, there is nothing to observe there.
+    pods_started: bool = False
+
+    @property
+    def case_name(self) -> str:
+        """The name the reports use: the case id, with the runtime appended
+        when it is not the cluster default."""
+        if self.runtime and self.runtime != "default":
+            return "%s/%s" % (self.case_id, self.runtime)
+        return self.case_id
 
     def to_json(self) -> Dict[str, Any]:
         return {
-            "case": self.case_id,
+            "case": self.case_name,
+            "runtime": self.runtime or "default",
             "title": self.title,
             "engine": self.engine,
             "status": self.status,
@@ -242,6 +329,10 @@ class CaseResult:
             # expected) in the same order the case compared them.
             "first_failure": self.failures[0] if self.failures else "",
             "error": self.error,
+            # The surfaces this run recorded, pass or fail: the gate reads
+            # the failing ones for the 'not passed' state and --by-case
+            # reads the passing ones as the case's evidence.
+            "surfaces": self.surfaces,
         }
 
 
@@ -258,6 +349,88 @@ def discover_cases(journey_modules: List[Any]) -> List[CaseSpec]:
             raise CaseError("duplicate case id %s (%s and %s)" % (c.case_id, seen[c.case_id], c.journey))
         seen[c.case_id] = c.journey
     return cases
+
+
+# Kinds of accepted manifests that lead to pods running in the cluster.
+# The runner uses this (started_a_pod) to decide which cases to re-run on
+# the second pod runtime: a case that accepted none of these starts no pod,
+# so the runtime cannot change its result and it runs once.
+POD_STARTING_KINDS = frozenset({
+    "Pod", "Job", "Agent", "AgentSession", "CronJob",
+    "Deployment", "StatefulSet", "DaemonSet",
+})
+
+
+def started_a_pod(surfaces: "SurfaceRecorder") -> bool:
+    """True when the case accepted a manifest of a kind that runs pods.
+
+    The accepted manifests are the ones the API server accepted (the
+    recorder's manifest hook), so a refused apply does not count."""
+    return bool(POD_STARTING_KINDS & frozenset(surfaces.accepted_kinds()))
+
+
+def _refusal_flavors() -> tuple:
+    """The cli refusal flavors the universe is built from (one place:
+    tests/system/coverage.py)."""
+    p = str(pathlib.Path(__file__).resolve().parents[1])
+    if p not in sys.path:
+        sys.path.insert(0, p)
+    import coverage as _coverage
+
+    return _coverage.REFUSAL_FLAVORS
+
+
+_SCENARIO_INFO = None
+
+
+def _scenario_info():
+    """The model's scenarios of use as data (one place:
+    model/scenarios.py): (area, line) -> the group's dimensions, and the
+    set of the ids scenarios() yields.
+
+    The runner has its own scenarios.py (the mock catalog) and it may
+    already be imported, so the model's file is loaded by path under a
+    private name: the two must never shadow each other."""
+    global _SCENARIO_INFO
+    if _SCENARIO_INFO is None:
+        import importlib.util
+
+        path = (pathlib.Path(__file__).resolve().parents[1]
+                / "model" / "scenarios.py")
+        spec = importlib.util.spec_from_file_location(
+            "_model_scenarios", str(path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        by_line = {(area, line): dims
+                   for area, dims, lines in mod.GROUPS
+                   for line in lines}
+        _SCENARIO_INFO = (by_line, set(mod.scenarios()))
+    return _SCENARIO_INFO
+
+
+def _current_role(rest, env) -> str:
+    """The role the case's REST calls run as right now (j10's _as() is
+    the only place that switches it).
+
+    Fake mode: the fake's authz gate reads rest._role. Real mode: the
+    journey mints a ServiceAccount token for the role and stashes it in
+    rest._role_token (env._role_tokens is the reverse lookup). No role
+    token: the run's default token is admin. No token at all: nobody. A
+    role token that is not in the cache: no role at all (the point stays
+    open rather than wrong).
+    """
+    role = getattr(rest, "_role", "")
+    if role:
+        return role
+    token = getattr(rest, "_role_token", "")
+    if token:
+        for name, t in (getattr(env, "_role_tokens", None) or {}).items():
+            if t == token:
+                return name
+        return ""
+    if getattr(rest, "token", ""):
+        return "admin"
+    return "nobody"
 
 
 def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
@@ -279,9 +452,13 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
     if getattr(env, "rest", None) is not None:
         ctx.surfaces.set_context(caller="rest")
         ctx.surfaces.set_role_provider(
-            lambda rest=env.rest: (getattr(rest, "_role", "") or "admin"))
+            lambda rest=env.rest, env=env: _current_role(rest, env))
     else:
         ctx.surfaces.set_context(caller="rest", caller_role="admin")
+    # The pod runtime this case runs on: the runner sets it per pass on the
+    # real cluster (default pass, then the gvisor pass); stub and fake
+    # clusters keep the default.
+    runtime = getattr(getattr(env, "cluster", None), "runtime", "default") or "default"
     t0 = time.time()
     try:
         case.run(ctx, engine)
@@ -294,6 +471,9 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
                 duration=time.time() - t0,
                 checks=0,
                 failures=["case performed zero assertions (rule R1-7)"],
+                surfaces=ctx.surfaces.dump(),
+                runtime=runtime,
+                pods_started=started_a_pod(ctx.surfaces),
             )
         failures = ctx.recorder.failures
         return CaseResult(
@@ -304,7 +484,9 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             duration=time.time() - t0,
             checks=ctx.recorder.count,
             failures=failures,
-            surfaces=ctx.surfaces.dump() if not failures else {},
+            surfaces=ctx.surfaces.dump(),
+            runtime=runtime,
+            pods_started=started_a_pod(ctx.surfaces),
         )
     except CaseError as e:
         return CaseResult(
@@ -315,6 +497,9 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             duration=time.time() - t0,
             checks=ctx.recorder.count,
             failures=ctx.recorder.failures or [str(e)],
+            surfaces=ctx.surfaces.dump(),
+            runtime=runtime,
+            pods_started=started_a_pod(ctx.surfaces),
         )
     except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a skip
         return CaseResult(
@@ -326,6 +511,9 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             checks=ctx.recorder.count,
             failures=["unexpected exception: %s: %s" % (type(e).__name__, e)],
             error=traceback.format_exc(limit=8),
+            surfaces=ctx.surfaces.dump(),
+            runtime=runtime,
+            pods_started=started_a_pod(ctx.surfaces),
         )
 
 
@@ -335,7 +523,8 @@ def write_json_report(path: str, results: List[CaseResult], mode: str) -> None:
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "results": [r.to_json() for r in results],
         "summary": summarize(results),
-        "surfaces": merge_surfaces(r.surfaces for r in results),
+        "surfaces": merge_surfaces(r.surfaces for r in results
+                                   if r.status == "pass"),
     }
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
@@ -372,7 +561,7 @@ def write_junit_report(path: str, results: List[CaseResult], mode: str) -> None:
     for r in results:
         lines.append(
             '    <testcase classname="kubeadp.system.%s" name="%s" time="%.3f">'
-            % (sx.escape(r.case_id), sx.escape("%s [%s]" % (r.case_id, r.engine)), r.duration)
+            % (sx.escape(r.case_name), sx.escape("%s [%s]" % (r.case_name, r.engine)), r.duration)
         )
         if r.status != "pass":
             detail = "\n".join(r.failures)

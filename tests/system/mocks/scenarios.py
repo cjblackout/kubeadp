@@ -284,6 +284,152 @@ SCENARIOS = {
         "usage": {"input_tokens": 150, "output_tokens": 0},
         "model": "mock-model-a",
     },
+    # ------------------------------------------------------------------
+    # J602 fault scenarios: model/engine provider faults, switchable per
+    # job by naming the scenario in the prompt. Today's behaviour is
+    # unchanged when a job names any other scenario or none (the fault is
+    # keyed to the scenario alone). Each fault maps to an engine-native
+    # outcome the worker already classifies, so a case can assert the
+    # documented result on the object, the REST API and kubeadp-cli.
+    # ------------------------------------------------------------------
+    # Model answers after a real delay: the job must show Running from the
+    # moment the worker accepts it until the answer lands (a case measures
+    # the time the run is Running and sets an upper limit).
+    "f_slow_5": {
+        "description": "answer after 5 s",
+        "files": [("slow.md", "slow model answered at 5s\n")],
+        "delay_s": 5,
+        "result_text": "answered after 5 seconds",
+        "status": "success",
+        "usage": {"input_tokens": 300, "output_tokens": 100, "total_tokens": 400},
+        "model": "mock-model-a",
+    },
+    "f_slow_20": {
+        "description": "answer after 20 s",
+        "files": [("slow.md", "slow model answered at 20s\n")],
+        "delay_s": 20,
+        "result_text": "answered after 20 seconds",
+        "status": "success",
+        "usage": {"input_tokens": 300, "output_tokens": 100, "total_tokens": 400},
+        "model": "mock-model-a",
+    },
+    "f_slow_40": {
+        "description": "answer after 40 s",
+        "files": [("slow.md", "slow model answered at 40s\n")],
+        "delay_s": 40,
+        "result_text": "answered after 40 seconds",
+        "status": "success",
+        "usage": {"input_tokens": 300, "output_tokens": 100, "total_tokens": 400},
+        "model": "mock-model-a",
+    },
+    # Model never answers (silent): the engine goes silent and stays alive,
+    # so the run never reaches a terminal result by itself (the product's
+    # stall policy is what must end it, never an empty stream that "succeeds").
+    "f_silent": {
+        "description": "never answer (silent engine)",
+        "files": [],
+        "result_text": None,
+        "status": "stall",
+        "stall_after_ms": 1500,
+        "usage": {"input_tokens": 100, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    # Provider availability / authorization failures: the run ends Failed
+    # with the provider's message carried as the cause.
+    "f_500": {
+        "description": "provider internal error (500)",
+        "files": [],
+        "error": "Internal server error from provider (500)",
+        "status": "error",
+        "usage": {"input_tokens": 50, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    "f_503": {
+        "description": "provider unavailable (503)",
+        "files": [],
+        "error": "503 Service Unavailable from provider: upstream down",
+        "status": "error",
+        "usage": {"input_tokens": 50, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    "f_401": {
+        "description": "provider unauthorized (401)",
+        "files": [],
+        "error": "401 Unauthorized from provider: invalid API key",
+        "status": "error",
+        "usage": {"input_tokens": 50, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    # Unknown model: the worker asked for a model the provider does not
+    # serve. The run fails with the not-found message as the cause.
+    "f_unknown_model": {
+        "description": "provider rejects an unknown model",
+        "files": [],
+        "error": "model 'mock-model-zzz' not found: no such model",
+        "status": "error",
+        "usage": {"input_tokens": 50, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    # The provider returns no answer text at all: the engine exits cleanly but
+    # produced no structured SUCCESS with non-empty response text, so the run
+    # is INCOMPLETE (SPEC 2.1), never "done" and never "failed".
+    "f_empty_answer": {
+        "description": "answer with empty result text",
+        "files": [("empty.md", "no answer text\n")],
+        "result_text": "",
+        "status": "empty",
+        "usage": {"input_tokens": 200, "output_tokens": 0, "total_tokens": 200},
+        "model": "mock-model-a",
+    },
+    # The provider answers with a very large result (``answer_mb`` megabytes
+    # of text emitted before the turn ends): the run completes successfully
+    # and the large answer is preserved in the job log.
+    "f_large_answer": {
+        "description": "answer with a very large result text",
+        "files": [],
+        "answer_mb": 16,
+        "result_text": "large answer returned",
+        "status": "success",
+        "usage": {"input_tokens": 2000, "output_tokens": 17000, "total_tokens": 19000},
+        "model": "mock-model-a",
+    },
+    # Provider rate limit, with and without a Retry-After hint. Whether the
+    # worker treats these as a transient retry or ends the run Failed is the
+    # behaviour a J602 case asserts (the engine only reports the message).
+    "f_429": {
+        "description": "provider 429 without Retry-After",
+        "files": [],
+        "error": "429 Too Many Requests from provider: rate limit exceeded",
+        "status": "error",
+        "usage": {"input_tokens": 60, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    "f_429_retryafter": {
+        "description": "provider 429 with Retry-After",
+        "files": [],
+        "error": "429 Too Many Requests from provider: please slow down; Retry-After: 30",
+        "status": "error",
+        "usage": {"input_tokens": 60, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    # The provider stream breaks: it stops mid-turn (``cut``) or emits a
+    # malformed line (``broken-json``). The engine exits nonzero without a
+    # clean finish; a case asserts the run is not silently "done".
+    "f_stream_cut": {
+        "description": "provider stream cut mid-turn",
+        "files": [],
+        "after_events": 2,
+        "status": "cut",
+        "usage": {"input_tokens": 150, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
+    "f_broken_json": {
+        "description": "provider emits a malformed JSON line",
+        "files": [],
+        "status": "broken-json",
+        "usage": {"input_tokens": 150, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
     # Default / unknown: minimal successful no-op.
     "noop": {
         "description": "minimal successful no-op",

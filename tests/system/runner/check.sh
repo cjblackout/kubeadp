@@ -10,5 +10,6 @@ out=$(mktemp -d); trap 'rm -rf "${out:?}"' EXIT
 rc=0
 step() { local n=$1; shift; if "$@" > "$out/log" 2>&1; then echo "CHECK $n PASS"; else echo "CHECK $n FAIL"; grep -E "R[0-9]-|\\[(FAIL|ERROR|PASS)" "$out/log" | head -20; rc=1; fi; }
 step lint python3 tests/system/runner/lint.py "$@"
+step rules python3 -m unittest discover -s tests/system/runner -p 'test_*.py'
 step self-proof python3 tests/system/runner/run.py --self-proof --no-plan --report-dir "$out/proof" "${only[@]}"
 exit $rc

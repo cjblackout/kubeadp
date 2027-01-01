@@ -342,14 +342,35 @@ def run_least_fields(ctx, engine) -> None:
                   "status.sessionId derives from the id, none posted")
         ctx.prove("crd_field", "status.engine", _status(ctx, name).get("engine"),
                   engine, "the session inherits the agent's engine")
+        # The fallback lives in the REST flat view (toResponse,
+        # agentsession_handler.go:669-678: spec, then the session-name label,
+        # then the name); the stored spec keeps the field empty.
         ctx.prove("crd_field", "spec.displayName",
-                  _spec(ctx, name).get("displayName"), name,
-                  "an absent displayName falls back to the name")
+                  _spec(ctx, name).get("displayName") or "", "",
+                  "an absent displayName stays empty in the stored spec")
+        dcode, dbody = _send(ctx, "GET", "%s/%s" % (_base(ctx), name))
+        ctx.assert_eq("j601-01.get", dcode, 200)
+        ctx.prove("rest", "GET /agentsessions/{name} displayName",
+                  (dbody or {}).get("displayName"), name,
+                  "an absent displayName falls back to the name in the REST view")
         ctx.prove("crd_field", "spec.sandbox", _spec(ctx, name).get("sandbox"),
                   True, "sandbox defaults to true")
         scode, _ = _start(ctx, name)
         ctx.assert_eq("j601-01.start", 200 <= scode < 300, True)
         _wait_running(ctx, name, "j601-01.phase", 120)
+        # AgentReady=True/HostsSessions: the orchestrator agent can host the
+        # session (agentsession_controller.go:160).
+        arc = _wait_cond_reason(ctx, name, "AgentReady", "HostsSessions",
+                                "True", 120)
+        ctx.assert_eq("j601-01.agent-ready",
+                      (arc or {}).get("reason"), "HostsSessions",
+                      detail="condition=%r" % (arc,))
+        # The session finalizer (api/v1alpha1/agentsession_types.go:255) is on
+        # the live object and guards the dependent cleanup.
+        fin = (_crd(ctx, name).get("metadata") or {}).get("finalizers") or []
+        ctx.prove("key", "kubeadp.io/agent-session",
+                  "kubeadp.io/agent-session" in fin, True,
+                  "the live session carries the agent-session finalizer")
         _, listing = ctx.env.rest.get_json(_base(ctx))
         names = [s.get("name") for s in (listing or {}).get("sessions") or []]
         ctx.prove("rest", "GET /agentsessions", name in names, True,
@@ -587,6 +608,7 @@ def run_change_matrix(ctx, engine) -> None:
     s1 = "j601-chg-%s" % esuf
     s2 = "j601-witness-%s" % esuf
     cm = s1 + "-instr"
+    cm2 = s1 + "-instr2"
     ctx.env.cluster.create_agent(agent, ns, {"hosts": ["sessions"],
                                              "engine": engine})
     try:
@@ -601,8 +623,18 @@ def run_change_matrix(ctx, engine) -> None:
             ctx.assert_eq("j601-04.witness.phase", _phase(ctx, s2), "Running")
             return
 
+        # s1 carries its instructions from create: the first apply records
+        # the rolled spec (agentsession_apply.go:306), so the later
+        # instructions change is classified against it and the controller
+        # can surface the pending roll (agentsession_apply.go:410-420).
+        ctx.env.cluster.apply({
+            "apiVersion": "v1", "kind": "ConfigMap",
+            "metadata": {"name": cm, "namespace": ns},
+            "data": {"session.md": "# j601 instructions\nbe brief\n"}})
         for s in (s1, s2):
-            code, resp = _create(ctx, s, engine, agent=agent)
+            spec = ({"instructions": {"name": cm, "key": "session.md"}}
+                    if s == s1 else None)
+            code, resp = _create(ctx, s, engine, agent=agent, spec=spec)
             ctx.assert_eq("j601-04.create.%s" % s, code, 201,
                           detail=(resp or {}).get("detail"))
             _start(ctx, s)
@@ -682,15 +714,27 @@ def run_change_matrix(ctx, engine) -> None:
         ctx.assert_not_in("j601-04.repository.unchanged", "repository",
                           _spec(ctx, s1))
 
-        # instructions: the pod rolls, the conversation survives.
+        # instructions: the pod rolls, the conversation survives. The
+        # session rolled with the create-time instructions, so this change
+        # is classified against the recorded spec and the controller
+        # surfaces the pending roll (agentsession_apply.go:166,410-420); a
+        # first instructions field on a session without one is applied
+        # live without the condition (no recorded spec yet).
         ctx.env.cluster.apply({
             "apiVersion": "v1", "kind": "ConfigMap",
-            "metadata": {"name": cm, "namespace": ns},
-            "data": {"session.md": "# j601 instructions\nbe brief\n"}})
+            "metadata": {"name": cm2, "namespace": ns},
+            "data": {"session.md": "# j601 instructions v2\nbe briefer\n"}})
         pcode, _ = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
-                         {"spec": {"instructions": {"name": cm,
+                         {"spec": {"instructions": {"name": cm2,
                                                     "key": "session.md"}}})
         ctx.assert_eq("j601-04.patch.instructions.code", pcode, 200)
+        # The controller surfaces the pending roll before the pod rolls
+        # (agentsession_apply.go:166,230): Applied=False/RequiresPodRoll.
+        roll_cond = _wait_cond_reason(ctx, s1, "Applied", "RequiresPodRoll",
+                                      "False", 60)
+        ctx.assert_eq("j601-04.instructions.requires-pod-roll",
+                      (roll_cond or {}).get("reason"), "RequiresPodRoll",
+                      detail="condition=%r" % (roll_cond,))
         pods_now = _wait_field(
             ctx, s1,
             lambda: (lambda ps: ps if ps != pods0 else None)(
@@ -702,6 +746,13 @@ def run_change_matrix(ctx, engine) -> None:
         ctx.prove("crd_field", "status.sessionId",
                   _status(ctx, s1).get("sessionId"), sid0,
                   "the conversation survives the roll")
+        # The controller records what the agent last accepted on the session
+        # (appliedSessionAnnotation, agentsession_apply.go:345).
+        applied = ((_crd(ctx, s1).get("metadata") or {}).get("annotations")
+                   or {})
+        ctx.prove("key", "kubeadp.io/applied-session",
+                  bool(applied.get("kubeadp.io/applied-session")), True,
+                  "the controller records the accepted configuration")
 
         ctx.assert_eq("j601-04.witness.phase", _phase(ctx, s2), "Running")
         ctx.assert_eq("j601-04.witness.restartCount",
@@ -710,6 +761,7 @@ def run_change_matrix(ctx, engine) -> None:
         for s in (s1, s2):
             ctx.env.cluster.delete_kind("agentsession", s, ns)
         ctx.env.cluster.delete_kind("configmap", cm, ns)
+        ctx.env.cluster.delete_kind("configmap", cm2, ns)
         ctx.env.cluster.delete_agent(agent, ns)
 
 
@@ -800,9 +852,10 @@ def run_condition_truth(ctx, engine) -> None:
             ctx.env.cluster.delete_kind("agentsession", s3, ns)
             ctx.env.cluster.delete_kind("secret", secret, ns)
 
-        rc = (_status(ctx, s1).get("remoteControl") or {})
-        state = _wait_field(ctx, s1,
-                            lambda: rc.get("state") if rc else None, 60)
+        state = _wait_field(
+            ctx, s1,
+            lambda: ((_status(ctx, s1).get("remoteControl") or {}).get("state")
+                     or None), 60)
         if engine == "opencode":
             ctx.assert_eq("j601-05.remote.state", state, "NotSupported",
                           "opencode never offers remote control (doc "
@@ -819,6 +872,88 @@ def run_condition_truth(ctx, engine) -> None:
                               state, "Pending",
                               "the default-on remote control awaits the "
                               "daemon report")
+            # A spec.remoteControl=false takes effect live: the controller
+            # re-applies the supervisor entry without the option and the
+            # daemon reports the session as Off (orchestrator.go
+            # renderSupervisorSession, entry.rs remote-control mirroring).
+            ocode, _oresp = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                                  {"spec": {"remoteControl": False}})
+            ctx.assert_eq("j601-05.remote-off.code", ocode, 200,
+                          "the remoteControl=false change is accepted on "
+                          "the live session")
+            off = _wait_field(
+                ctx, s1,
+                lambda: (_status(ctx, s1).get("remoteControl") or {}).get(
+                    "state")
+                if (_status(ctx, s1).get("remoteControl") or {}).get("state")
+                == "Off" else None,
+                120)
+            ctx.assert_eq("j601-05.remote-off.state", off, "Off",
+                          "the off change takes effect live and the daemon "
+                          "reports the session as Off")
+            ctx.prove_pattern("crd_field", "status.remoteControl.state",
+                              off, "Off",
+                              "switching remote control off takes effect "
+                              "live without a restart")
+
+        # An enabled share on the running session is reported ShareReady
+        # True/Active; suspending the session under the share pauses it
+        # (ShareReady False/SessionPaused, share.go) until the session is
+        # resumed or the share is withdrawn.
+        scode, sresp = ctx.env.rest.post_json(
+            "%s/%s/share" % (_base(ctx), s1), {"enabled": True})
+        ctx.assert_eq("j601-05.share.code", scode, 200,
+                      detail=(sresp or {}).get("detail"))
+        try:
+            act = _wait_cond_reason(ctx, s1, "ShareReady",
+                                    want_status="True", timeout_s=60)
+            ctx.assert_eq("j601-05.share.active", (act or {}).get("reason"),
+                          "Active", "an enabled share is reported Active")
+            ctx.prove_condition("agentsession", "ShareReady",
+                                (act or {}).get("status"), "Active", act,
+                                "session.share_active")
+            pcode, _presp = _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                                  {"spec": {"suspended": True}})
+            ctx.assert_eq("j601-05.share.suspend.code", pcode, 200,
+                          "suspending the shared session is accepted")
+            paused = _wait_cond_reason(ctx, s1, "ShareReady",
+                                       reason="SessionPaused",
+                                       want_status="False", timeout_s=60)
+            ctx.assert_eq("j601-05.share.paused", (paused or {}).get("reason"),
+                          "SessionPaused",
+                          "suspending the session under an active share "
+                          "pauses the share")
+            ctx.prove_condition("agentsession", "ShareReady",
+                                (paused or {}).get("status"), "SessionPaused",
+                                paused, "session.share_paused")
+        finally:
+            _send(ctx, "PATCH", "%s/%s" % (_base(ctx), s1),
+                  {"spec": {"suspended": False}})
+            ctx.env.rest.delete("%s/%s/share" % (_base(ctx), s1))
+
+        # A foreign Secret occupying the share Secret's name is reported
+        # ShareReady False/SecretConflict (share.go) and the share stays off.
+        ctx.env.cluster.apply({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {"name": "%s-share" % s1, "namespace": ns},
+            "stringData": {"token": "j601-foreign-share"}})
+        try:
+            ccode, _cresp = ctx.env.rest.post_json(
+                "%s/%s/share" % (_base(ctx), s1), {"enabled": True})
+            ctx.assert_eq("j601-05.share.conflict.code", ccode, 200)
+            sconf = _wait_cond_reason(ctx, s1, "ShareReady",
+                                      reason="SecretConflict",
+                                      want_status="False", timeout_s=60)
+            ctx.assert_eq("j601-05.share.conflict",
+                          (sconf or {}).get("reason"), "SecretConflict",
+                          "a foreign Secret in the share Secret's name "
+                          "reads ShareReady False/SecretConflict")
+            ctx.prove_condition("agentsession", "ShareReady",
+                                (sconf or {}).get("status"), "SecretConflict",
+                                sconf, "session.share_secret_conflict")
+        finally:
+            ctx.env.rest.delete("%s/%s/share" % (_base(ctx), s1))
+            ctx.env.cluster.delete_kind("secret", "%s-share" % s1, ns)
 
         ctx.prove_cli("session get",
                       ["session", "get", s1] + _server_flags(ctx), "Memory")
@@ -828,6 +963,21 @@ def run_condition_truth(ctx, engine) -> None:
                                                  "tag": "j601"}})
         ctx.assert_eq("j601-05.create.mem.code", code, 201,
                       detail=(resp or {}).get("detail"))
+        # A share on a not-yet-running session is inactive: ShareReady
+        # False/SessionNotReady (share.go) until the session runs.
+        sc2, _s2resp = ctx.env.rest.post_json(
+            "%s/%s/share" % (_base(ctx), s2), {"enabled": True})
+        ctx.assert_eq("j601-05.share.prestart.code", sc2, 200)
+        nready = _wait_cond_reason(ctx, s2, "ShareReady",
+                                   reason="SessionNotReady",
+                                   want_status="False", timeout_s=60)
+        ctx.assert_eq("j601-05.share.not-ready",
+                      (nready or {}).get("reason"), "SessionNotReady",
+                      "a share on a pending session reads ShareReady "
+                      "False/SessionNotReady")
+        ctx.prove_condition("agentsession", "ShareReady",
+                            (nready or {}).get("status"), "SessionNotReady",
+                            nready, "session.share_not_ready")
         _start(ctx, s2)
         _wait_running(ctx, s2, "j601-05.phase.mem", 120)
         # Before the first save the condition reads Unknown/NothingSavedYet
@@ -864,6 +1014,37 @@ def run_condition_truth(ctx, engine) -> None:
         ctx.prove_condition("agentsession", "Memory",
                             (mem3 or {}).get("status"), "Configured", mem3,
                             "session.memory_configured")
+
+        # AgentReady=False/DoesNotHostSessions: a kubectl-applied session
+        # against an agent that hosts only jobs (the REST route would refuse
+        # the create with 422) is reported by the controller instead
+        # (agentsession_controller.go HostsSessions check).
+        a9 = "j601-a9-%s" % esuf
+        s9 = "j601-nohost-%s" % esuf
+        ctx.env.cluster.create_agent(a9, ns, {"hosts": ["jobs"],
+                                              "engine": engine})
+        try:
+            ctx.env.cluster.apply({
+                "apiVersion": "kubeadp.io/v1alpha1",
+                "kind": "AgentSession",
+                "metadata": {"name": s9, "namespace": ns},
+                "spec": {"agentRef": {"name": a9},
+                         "project": DEFAULT_PROJECT,
+                         "model": DEFAULT_MODEL, "acceptTerms": True}})
+            nh = _wait_cond_reason(ctx, s9, "AgentReady",
+                                   reason="DoesNotHostSessions",
+                                   want_status="False", timeout_s=120)
+            ctx.assert_eq("j601-05.does-not-host",
+                          (nh or {}).get("reason"), "DoesNotHostSessions",
+                          "a session on a jobs-only agent reports "
+                          "AgentReady False/DoesNotHostSessions")
+            ctx.prove_condition("agentsession", "AgentReady",
+                                (nh or {}).get("status"),
+                                "DoesNotHostSessions", nh,
+                                "agentsession.does_not_host_sessions")
+        finally:
+            ctx.env.cluster.delete_kind("agentsession", s9, ns)
+            ctx.env.cluster.delete_agent(a9, ns)
     finally:
         for s in (s1, s2):
             ctx.env.cluster.delete_kind("agentsession", s, ns)
@@ -1026,6 +1207,9 @@ def run_delete_matrix(ctx, engine) -> None:
     s3 = s1 + "-susp"
     s4 = "j601-away-%s" % esuf
     agent2 = "j601-a7b-%s" % esuf
+    # The gone-agent posture below runs on a real cluster only; the stub
+    # and fake backends never assign it, so the cleanup skips it.
+    s5 = ""
     ctx.env.cluster.create_agent(agent, ns, {"hosts": ["sessions"],
                                              "engine": engine})
     try:
@@ -1162,10 +1346,40 @@ def run_delete_matrix(ctx, engine) -> None:
                 "/api/v1/namespaces/%s/agents/%s/resume" % (ns, agent2), {})
             ctx.env.cluster.delete_kind("agentsession", s4, ns)
             ctx.env.cluster.delete_agent(agent2, ns)
+
+        # A session whose agent disappears reports AgentReady
+        # False/AgentNotFound (agentsession_controller.go pending agent
+        # read) until the agent returns.
+        agent3 = "j601-a7c-%s" % esuf
+        s5 = s1 + "-gone"
+        ctx.env.cluster.create_agent(agent3, ns, {"hosts": ["sessions"],
+                                                  "engine": engine})
+        try:
+            code, resp = _create(ctx, s5, engine, agent=agent3)
+            ctx.assert_eq("j601-07.create.gone-agent", code, 201,
+                          detail=(resp or {}).get("detail"))
+            _start(ctx, s5)
+            _wait_running(ctx, s5, "j601-07.phase.gone-agent", 120)
+            ctx.env.cluster.delete_agent(agent3, ns)
+            nf = _wait_cond_reason(ctx, s5, "AgentReady",
+                                   reason="AgentNotFound",
+                                   want_status="False", timeout_s=120)
+            ctx.assert_eq("j601-07.agent-not-found",
+                          (nf or {}).get("reason"), "AgentNotFound",
+                          "the session of a deleted agent reports "
+                          "AgentReady False/AgentNotFound")
+            ctx.prove_condition("agentsession", "AgentReady",
+                                (nf or {}).get("status"), "AgentNotFound",
+                                nf, "agentsession.agent_not_found")
+        finally:
+            ctx.env.cluster.delete_kind("agentsession", s5, ns)
+            ctx.env.cluster.delete_agent(agent3, ns)
+
         ctx.env.cluster.delete_kind("agentsession", s1, ns)
     finally:
-        for s in (s1, s2, s3, s4):
-            ctx.env.cluster.delete_kind("agentsession", s, ns)
+        for s in (s1, s2, s3, s4, s5):
+            if s:
+                ctx.env.cluster.delete_kind("agentsession", s, ns)
         ctx.env.cluster.delete_agent(agent, ns)
         ctx.env.cluster.delete_agent(agent2, ns)
 
@@ -1217,8 +1431,12 @@ CASES = [
                          "Credentials condition absent without and "
                          "Delivered with an attached spec.credentials "
                          "secret, remoteControl reads NotSupported for "
-                         "opencode and Pending for the other engines, and "
-                         "kubeadp-cli session get shows the same conditions",
+                         "opencode and Pending and Off for the other "
+                         "engines, ShareReady reads Active, SessionPaused, "
+                         "SecretConflict and SessionNotReady, a session on "
+                         "a jobs-only agent reads AgentReady "
+                         "DoesNotHostSessions, and kubeadp-cli session get "
+                         "shows the same conditions",
              run=run_condition_truth),
     CaseSpec(case_id="J601-06",
              title="the access of a run: granted role, refused own rule",
@@ -1237,8 +1455,9 @@ CASES = [
              description="DELETE answers 204 while Running, while Pending "
                          "and while the agent is suspended; the share "
                          "Secret, ServiceAccount, workdir, file and engine "
-                         "process are gone, and a same-name recreate "
+                         "process are gone, a same-name recreate "
                          "derives a fresh identity and starts with no "
-                         "files",
+                         "files, and deleting the session's agent reads "
+                         "AgentReady AgentNotFound on the live session",
              run=run_delete_matrix),
 ]

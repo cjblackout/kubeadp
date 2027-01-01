@@ -248,6 +248,14 @@ DIMENSIONS = [
                    {"value": "cronjob", "source": "internal/controller/cronjob_controller.go:143-176 (trigger creates the Job)"}],
         "source": "run creation paths: server, CLI, kubectl, A2A message, CronJob trigger",
     },
+    {
+        "name": "runtime",
+        "path": "spec.podSpec.runtimeClassName",
+        "kinds": ["Agent", "AgentTemplate"],
+        "values": [{"value": "default", "source": "website/docs/reference/resources/agent.md podSpec.runtimeClassName unset (cluster default runtime)"},
+                   {"value": "gvisor", "source": "website/docs/operator-guide/sandbox-and-pod-security.md:57,73 (gvisor for stronger isolation); production stress suite sets STRESS_RUNTIME_CLASS=gvisor (tests/stress/lib/k8s.sh:359)"}],
+        "source": "api/v1alpha1/agent_types.go AgentSpec.PodSpec.RuntimeClassName + internal/controller/server_builder.go:1263 (runs execute in the agent's server pod and inherit its runtime; precedence Agent > Template > KubeadpConfig, website/docs/operator-guide/sandbox-and-pod-security.md:83)",
+    },
 ]
 
 # Pairs of two values of the list above that the product refuses, each with
@@ -393,7 +401,7 @@ def _normalize(name, value):
         # (field absent) is not recorded - defaults are proven by the
         # crd_default surfaces instead.
         return "custom" if isinstance(value, dict) and value else None
-    if name in ("cron-concurrency", "deletion-policy", "caller", "caller-role"):
+    if name in ("cron-concurrency", "deletion-policy", "caller", "caller-role", "runtime"):
         return value if isinstance(value, str) else None
     return None
 
@@ -420,6 +428,7 @@ _EXTRACT_PATHS = {
     "memory": "hindsight",
     "jobs-per-agent": "maxConcurrentJobs",
     "cron-concurrency": "concurrencyPolicy",
+    "runtime": "podSpec.runtimeClassName",
 }
 
 
@@ -448,6 +457,8 @@ ABSENT_DEFAULTS = {
     "quota-mode": "Warn",
     # no spec.grants: no sandbox paths or grants
     "sandbox-access": "none",
+    # no spec.podSpec.runtimeClassName: the cluster default runtime runs the pod
+    "runtime": "default",
 }
 
 
@@ -539,7 +550,33 @@ SETTABLE = {
     "cron-concurrency": ("Allow", "Forbid", "Replace"),
     "caller": ("rest",),
     "caller-role": ("admin", "operator", "namespace-scoped", "custom-rules"),
+    # The plan may draw runtime=gvisor slots, but spec_patch has no runtime
+    # field: the runner strips "runtime" from plan slots, and the pass runtime
+    # reaches the object through the harness (the default pass leaves the
+    # field absent, the gvisor pass injects it into every applied Agent), so
+    # every other dimension of every slot is proven on both runtimes.
+    "runtime": ("gvisor",),
 }
+
+# The settings that change how a run is built; the catalogue takes all
+# allowed triples of their values (the "triples of core settings" points).
+# One place: the universe (coverage.py) and the recorder (a run proves the
+# triples it carried) both build on this tuple.
+CORE = ("engine", "hosts", "persistence", "sandbox", "sandbox-access",
+        "access-of-run", "settings-source", "memory", "repository")
+
+
+def triples_of(dims):
+    """The core-setting triples a set of dimension values carries: every
+    three of CORE that are present, 'name=value' joined by ' + ' in CORE
+    order -- the same strings the catalogue's 'triples of core settings'
+    universe is built from, so a run proves exactly the points it carried.
+    """
+    from itertools import combinations
+
+    return [" + ".join("%s=%s" % (n, dims[n]) for n in names)
+            for names in combinations(CORE, 3) if all(n in dims for n in names)]
+
 
 _TEMPLATE_NAME = "__TEMPLATE__"
 

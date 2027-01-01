@@ -73,8 +73,10 @@ class StubCluster:
         """The stub answers nothing."""
         return ""
 
-    def delete_kind(self, kind: str, name: str, namespace: str) -> None:
+    def delete_kind(self, kind: str, name: str, namespace: str,
+                    wait: bool = True) -> None:
         # Nothing was stored; nothing to delete.
+        del wait
         return None
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
@@ -103,7 +105,9 @@ class StubCluster:
         return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
                 "status": {"secrets": [], "agents": [], "conditions": []}}
 
-    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+    def create_agent(self, name: str, namespace: str, spec: Dict[str, Any],
+                     wait_ready: bool = True) -> Dict[str, Any]:
+        del wait_ready
         return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
                 "status": {"conditions": []}}
 
@@ -191,6 +195,16 @@ class StubCluster:
 
     def deployment_pod(self, namespace: str, deployment: str) -> Optional[str]:
         return None
+
+    def agent_server_pod(self, agent: str, namespace: str) -> tuple:
+        # The broken product has no server pod: an exec in it yields nothing,
+        # so a case asserting on the daemon's answer fails, not errors.
+        return ("stub-agent-pod", "kubeadp-agent")
+
+    def exec_in_pod(self, pod: str, namespace: str, command,
+                    container: Optional[str] = None) -> str:
+        # The broken product's pods answer nothing.
+        return ""
 
     def pod_memory_mb(self, pod: str, namespace: str) -> Optional[float]:
         return None
