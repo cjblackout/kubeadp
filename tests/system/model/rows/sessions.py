@@ -2074,6 +2074,17 @@ def session_share_links(world, engine=None, **_):
         code, info = ctx.env.rest.get_json("/s/%s/info" % token)
         ctx.assert_eq("session-share.info.read-only",
                       (code, (info or {}).get("readOnly")), (200, True))
+        # The CLI refuses a share of a session that is not there: non-zero
+        # exit with the server's 404 (HttpStatusError prints "HTTP 404 from
+        # <path>: <body>", the binary exits 1) - the 'no such object'
+        # refusal of the share and unshare commands.
+        rest, ns = ctx.env.rest, ctx.env.namespace
+        for cmd in ("share", "unshare"):
+            ctx.prove_cli("session %s" % cmd,
+                          ["session", cmd, "%s-missing" % name,
+                           "--server", rest.base, "--token", rest.token,
+                           "-n", ns],
+                          "HTTP 404", code=1, refusal="no such object")
         link = _open_ws(lambda: _share_ws(world, token, "ro"))
         ctx.assert_eq("session-share.link.open", link is not None, True,
                       "the share link opens as a websocket")

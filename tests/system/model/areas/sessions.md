@@ -551,6 +551,23 @@ start :1018, restart :1076, the 409 map :1539, the paused check :1664);
 while the real daemon refuses it (no live PTY -> `NotRunning`), so a
 Pending-state message refusal would pass offline and fail on the cluster.
 
+## Catalogue points of this area — owners
+
+Every catalogue family of the session slice, with its asserter. "open"
+means no asserter exists yet, with the reason; nothing else is unowned.
+
+| family (points) | owner |
+|-----------------|-------|
+| REST routes (21) | create/list/get/patch j7-01/j380/j390; delete j7-08/j366; start/stop/restart j7-05/j390/j32/j391 + scenarios; message j7-04 + `session_suspend_resume` refusal; log j7-07/j601; files j7/j601; cat j33/j601; share GET/POST/DELETE j73/j10/j32; terminal j502 + scenarios; access PUT j507/j31/j601; name-preview j370; cluster-wide list j10/j12; jobs/{name}/session(/messages) j34/j2 |
+| REST route x role, share + terminal (16) | j611 (route-role matrix), j502 (terminal roles), j10 (share roles) |
+| Daemon routes, session slice (16) | GET list, GET/{name}, attach, cat, files, log and the 3 DELETEs: j510 (+ rows `_daemon_session`/`_SESSION_LIST_SRC` for GET/{name}+list); PUT/{name}: rows `config_reapplied` (the effect of the operator's PUT re-apply, config_hash). **open (6):** POST message/start/stop/restart and PUT access-token/credentials are proven only through the operator proxy (lifecycle cases, `AccessToken=True/Issued`, creds rows); no case speaks to the daemon directly |
+| Daemon route x refusal, session slice (32) | mechanism: j36-03 (a run's own token is refused 401 on the agent daemon) - both refusal flavors are the same auth middleware. **open (32):** the per-route expansion is mechanical |
+| kubeadp-cli commands (15) | bare `session` + apply/ls/get/start/stop/restart/delete/message/files/share/unshare: j365; logs + cat: j517. **open (1):** `session attach` (interactive PTY; the terminal surface itself is proven by j502 and the terminal scenarios over websockets) |
+| command x refusal, share/unshare (6) | `no such object` x2: `session_share_links` (prove_cli on a missing session, `HTTP 404`, exit 1). **open (4):** `no right` needs a non-admin caller token (the harness token is admin), `no server` a dead-server cli run |
+| Condition states (55) | Granted/NoAccess/AccessRefused j592/j601/j78; AccessToken Issued/Delivered/Revoked j601/j592; AgentReady all 4 j601/j33/j78; Applied + RequiresPodRoll j601/j456 + rows; ConfigValid Valid/InvalidProject/ProjectNotFound j78/j585; Credentials Delivered/Issued/AccessRefused/Revoked j601/j22/j593 + creds rows; EngineSignedOut `session_signin_expired`; QuotaDenied j9/j20; ShareReady all 5 j601/j73/j32 + share rows. **open (18):** fault posture -> cov-faults: Supervised=False failure family (OPEN-4/9), ClientBuildFailed, SessionStart/StopFailed, WorkerUnreachable, ReconcilePanic (OPEN-7), Memory SavesFailing (OPEN-13; the catalogue point itself is the phantom Q2), AccessToken/Credentials failure families (DeliveryFailed, ProviderQuotaOK, ServerTokenPending, SettingsInvalid, TokenRequestFailed, Unsupported), AppliedPendingRestart/ApplyFailed (OPEN-4), ConfigValid InvalidConfig/InvalidGrants/JobStalled; transient windows nobody can hold: AccessPending, Supervised AgentStarting; the healthy `Supervised=True` reason is missing from the catalogue (surfaces.py gap) |
+| Event reasons (2) | `Session` bare reason is the catalogue artifact Q1 (owner: catalogue owner). **open (1):** DeleteSessionTimeout needs the 2-minute real-time wait; superseded by the new away-delete expectation (J601-07) until the product implements it |
+| Scenarios of use, session + agent group | 12 session lines x engines + the agent-group cascade line: the scenario functions in `model/rows/sessions.py`. **open (2 lines):** subagents (OPEN-19, no product surface), second repository grant (OPEN-15, engine-side git) |
+
 ## Scenarios of use — mapping
 
 `session` scenarios (x engine): terminal in the console (J502-01..03 for the
