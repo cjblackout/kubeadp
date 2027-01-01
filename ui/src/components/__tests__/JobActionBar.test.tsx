@@ -120,6 +120,22 @@ describe('JobActionBar retry', () => {
     items = openActions();
     expect(items).toContain('Resume');
     expect(items).not.toContain('Pause');
+
+    // An interrupted job keeps its slot and continues via Message/Retry: Pause
+    // is refused (the attempt is over) and Resume is paused-only, so neither
+    // shows, but Message and Retry remain available to continue the turn.
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <JobActionBar namespace="ns" name="j" jobId="j1" workerStatus="interrupted" />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    items = openActions();
+    expect(items).not.toContain('Pause');
+    expect(items).not.toContain('Resume');
+    expect(items).toContain('Message');
+    expect(items).toContain('Retry');
   });
 
   it('exports directly (no commit message) when the job has no uncommitted changes', async () => {

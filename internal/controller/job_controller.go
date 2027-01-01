@@ -118,8 +118,14 @@ func isJobTimedOut(job *kubeadpv1alpha1.Job) bool {
 	if job.Spec.Timeout == nil {
 		return false
 	}
-	if job.Status.Worker != nil && job.Status.Worker.Status == workerStatusPaused {
-		return false
+	if job.Status.Worker != nil {
+		switch job.Status.Worker.Status {
+		case workerStatusPaused, workerStatusInterrupted:
+			// A paused or an interrupted Job is not working: its timeout does not
+			// count until it is resumed or continued (interrupted keeps its slot
+			// and waits for a message or a retry, exactly like paused).
+			return false
+		}
 	}
 	ref := jobTimeoutReference(job)
 	if ref == nil {
@@ -158,6 +164,13 @@ type JobReconciler struct {
 
 // workerStatusPaused is the worker status of a job whose engine is stopped until it is resumed.
 const workerStatusPaused = "paused"
+
+// workerStatusInterrupted is the worker status of a job whose running turn was
+// cut short by an interrupt: the worktree and conversation are preserved and the
+// job keeps its slot until it is continued with a message or a retry. Unlike the
+// other terminal worker statuses, the operator keeps the Job in its Running
+// phase (it does not free the slot or end the job).
+const workerStatusInterrupted = "interrupted"
 
 const (
 	runningMetaFetchInterval = 15 * time.Second

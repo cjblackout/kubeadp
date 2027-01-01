@@ -247,7 +247,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
     ...action('message', 'Message', () => open('message')),
     ...action('retry', 'Retry', () => open('retry')),
     ...action('interrupt', 'Interrupt', now('interrupt'), { show: !isCompleted }),
-    ...action('pause', 'Pause', now('pause'), { show: !isCompleted && workerStatus !== 'paused' }),
+    ...action('pause', 'Pause', now('pause'), { show: !isCompleted && workerStatus !== 'paused' && workerStatus !== 'interrupted' }),
     ...action('resume', 'Resume', () => open('resume'), { show: workerStatus === 'paused' }),
     ...action('compact', 'Compact', now('compact')),
     ...action('fork', 'Fork', () => open('fork')),
