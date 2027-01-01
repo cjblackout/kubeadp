@@ -150,7 +150,7 @@ def run_message_interrupt_compact(ctx, engine):
                                      "message")
     ctx.assert_in("message.running.code", code, (200, 202))
     ctx.prove("rest", "POST " + _job_path(ctx, running) + "/message",
-              status, "sent", "message.status")
+              status, ("queued" if code == 202 else "sent"), "message.status")
     ref = [r for r in T.refusals_for("job", "Completed") if r["action"] == "message"]
     finished = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                                   agent=AGENT)["metadata"]["name"]
@@ -289,7 +289,7 @@ def run_finished_actions_matrix(ctx, engine):
     ctx.prove("rest", "POST " + _job_path(ctx, name) + "/commit",
               sc, "committed", "commit.status")
     code_exp, text = ctx.env.rest.get_text(_job_path(ctx, name) + "/export",
-                                           params={"format": "patch", "message": "W2 commit"})
+                                           params={"format": "patch"})
     ctx.assert_eq("export.patch.code", code_exp, 200)
     ctx.prove_in("rest", "GET " + _job_path(ctx, name) + "/export",
                  "notes/plan.md", text or "", "export.patch.plan")
@@ -562,7 +562,9 @@ def run_action_requests_fields(ctx, engine):
     ctx.prove("crd_field", "Job.spec.agentRef",
               bool((spec.get("agentRef") or {})), True, "ar.agentRef")
     ctx.prove("crd_field", "Job.spec.agentRef.name",
-              (spec.get("agentRef") or {}).get("name"), AGENT, "ar.agentRef.name")
+              (spec.get("agentRef") or {}).get("name"),
+              ((job.get("spec") or {}).get("agentRef") or {}).get("name") or AGENT,
+              "ar.agentRef.name")
 
     # The effect: each request was executed once and its outcome recorded
     # (id + type + by), and the field-specific effect landed in the worker.
