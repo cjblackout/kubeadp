@@ -30,7 +30,7 @@ import ConfirmDialog from '../../components/ConfirmDialog';
 import { DeleteIconButton } from '../../components/ActionIconButtons';
 import { ResourceTable, type ResourceColumn } from '../../components/ResourceTable';
 import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
-import type { NsRow, ResourceKindSpec } from './types';
+import type { NsRow, ResourceDetailKindSpec } from './types';
 
 const FolderIcon = () => (
   <svg
@@ -445,7 +445,7 @@ function memRow(label: string, value: string, mono = false) {
   );
 }
 
-export const projectsKind: ResourceKindSpec<NsRow<Project>> = {
+export const projectsKind: ResourceDetailKindSpec<NsRow<Project>> = {
   id: 'projects',
   label: 'Project',
   noun: 'project',

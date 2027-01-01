@@ -7,7 +7,7 @@ import CopyButton from '../../components/CopyButton';
 import ConfigForm from '../../components/ConfigForm';
 import ConfigOverview from '../../components/ConfigOverview';
 import { iconGear, iconGrid } from './icons';
-import type { ResourceKindSpec } from './types';
+import type { ResourceDetailKindSpec } from './types';
 
 const CONFIG_TEMPLATE = `apiVersion: kubeadp.io/v1alpha1
 kind: KubeadpConfig
@@ -18,7 +18,7 @@ spec:
     ttlSecondsAfterFinished: 3600
     maxRetainedJobs: 100`;
 
-export const configKind: ResourceKindSpec<ConfigResponse> = {
+export const configKind: ResourceDetailKindSpec<ConfigResponse> = {
   id: 'config',
   label: 'Configuration',
   noun: 'configuration',

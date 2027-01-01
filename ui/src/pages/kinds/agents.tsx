@@ -16,14 +16,14 @@ import { useListParam } from '../../hooks/useFilterState';
 import { LIST_PAGE_SIZE, useListAll } from '../../hooks/useListAll';
 import { LABEL_AGENT_TEMPLATE } from '../../utils/labels';
 import { addLabel, ageCol, monoLink, nameLink, none, nsCol, useFilterOptions } from './columns';
-import type { ResourceKindSpec } from './types';
+import type { ResourceDetailKindSpec } from './types';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../contexts/ToastContext';
 import { formatDateTime, formatISODate } from '../../utils/time';
-import { ConditionsSection } from '../../components/ConditionsSection';
+import ConditionsSection from '../../components/ConditionsSection';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import CopyButton from '../../components/CopyButton';
 import CreateButton from '../../components/CreateButton';
@@ -31,7 +31,7 @@ import { DisplayName } from '../../components/DisplayName';
 import Labels from '../../components/Labels';
 import AgentTemplateCard from '../../components/AgentTemplateCard';
 import MessagingCard from '../../components/messaging/MessagingCard';
-import AgentWorkerTabs from '../../components/AgentWorkerTabs';
+import { AgentWorkerTabs } from '../../components/AgentWorkerTabs';
 import TerminalPanel from '../../components/TerminalPanel';
 import AgentPodLogsViewer from '../../components/AgentPodLogsViewer';
 import SessionDrawer from '../../components/SessionDrawer';
@@ -720,12 +720,12 @@ function AgentOverview({ agent }: { agent: Agent }) {
 }
 
 const agentTabs: DetailTab<Agent>[] = [
-  { id: 'overview', label: 'Overview', icon: iconGrid, render: (ctx) => <AgentOverview agent={ctx.item} /> },
-  { id: 'projects', label: 'Projects', icon: iconFolder, render: (ctx) => <AgentProjectsPanel agent={ctx.item} /> },
+  { id: 'overview', label: 'Overview', icon: iconGrid(), render: (ctx) => <AgentOverview agent={ctx.item} /> },
+  { id: 'projects', label: 'Projects', icon: iconFolder(), render: (ctx) => <AgentProjectsPanel agent={ctx.item} /> },
   {
     id: 'sessions',
     label: 'Sessions',
-    icon: iconMonitor,
+    icon: iconMonitor(),
     hidden: (ctx) => !agentHostsSessions(ctx.item),
     render: (ctx) => (
       <SessionDrawer
@@ -736,11 +736,11 @@ const agentTabs: DetailTab<Agent>[] = [
       />
     ),
   },
-  { id: 'jobs', label: 'Jobs', icon: iconFile, hidden: (ctx) => !agentHostsJobs(ctx.item), render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="jobs" /> },
+  { id: 'jobs', label: 'Jobs', icon: iconFile(), hidden: (ctx) => !agentHostsJobs(ctx.item), render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="jobs" /> },
   {
     id: 'terminal',
     label: 'Terminal',
-    icon: iconTerminal,
+    icon: iconTerminal(),
     hidden: (ctx) => !ctx.item.serverStatus?.ready,
     render: (ctx) => (
       <div className="p-4">
@@ -751,17 +751,17 @@ const agentTabs: DetailTab<Agent>[] = [
   {
     id: 'logs',
     label: 'Logs',
-    icon: iconList,
+    icon: iconList(),
     render: (ctx) => (
       <div className="p-4">
         <AgentPodLogsViewer namespace={ctx.namespace!} agentName={ctx.name} />
       </div>
     ),
   },
-  { id: 'models', label: 'Models', icon: iconGrid, render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="models" /> },
-  { id: 'quota', label: 'Quota', icon: iconClock, render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="quota" /> },
-  { id: 'auth', label: 'Auth', icon: iconLock, render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="auth" /> },
-  { id: 'maintenance', label: 'Maintenance', icon: iconWrench, render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="maintenance" /> },
+  { id: 'models', label: 'Models', icon: iconGrid(), render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="models" /> },
+  { id: 'quota', label: 'Quota', icon: iconClock(), render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="quota" /> },
+  { id: 'auth', label: 'Auth', icon: iconLock(), render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="auth" /> },
+  { id: 'maintenance', label: 'Maintenance', icon: iconWrench(), render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="maintenance" /> },
 ];
 
 const agentsDetail: ResourceDetailSpec<Agent> = {
@@ -920,7 +920,7 @@ const agentsDetail: ResourceDetailSpec<Agent> = {
   ],
 };
 
-export const agentsKind: ResourceKindSpec<Agent> = {
+export const agentsKind: ResourceDetailKindSpec<Agent> = {
   id: 'agents',
   label: 'Agent',
   noun: 'agent',

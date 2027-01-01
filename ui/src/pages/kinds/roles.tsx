@@ -13,7 +13,7 @@ import { DetailSkeleton } from '../../components/Skeleton';
 import TimeAgo from '../../components/TimeAgo';
 import { useListParam } from '../../hooks/useFilterState';
 import { KUBEADP_ROLE_LABEL_SELECTOR, roleDetailPath, roleEditPath, roleUserPath } from '../../utils/roleRoutes';
-import type { ResourceKindSpec } from './types';
+import type { ResourceDetailKindSpec } from './types';
 
 function ShieldIcon() {
   return (
@@ -94,7 +94,7 @@ function RoleOverview({ item }: { item: RoleItem }) {
   );
 }
 
-export const rolesKind: ResourceKindSpec<RoleItem> = {
+export const rolesKind: ResourceDetailKindSpec<RoleItem> = {
   id: 'roles',
   label: 'Role',
   noun: 'role',
@@ -346,13 +346,15 @@ export const rolesKind: ResourceKindSpec<RoleItem> = {
     raw: {
       queryKey: (ns, name, isCluster) => ['role', isCluster ? 'cluster' : ns, name],
       loadYaml: (ns, name, item) =>
-        resourceToYaml(
-          item.object ?? {
-            apiVersion: 'rbac.authorization.k8s.io/v1',
-            kind: item.kind,
-            metadata: { name, ...(ns ? { namespace: ns } : {}) },
-            rules: item.rules,
-          },
+        Promise.resolve(
+          resourceToYaml(
+            item.object ?? {
+              apiVersion: 'rbac.authorization.k8s.io/v1',
+              kind: item.kind,
+              metadata: { name, ...(ns ? { namespace: ns } : {}) },
+              rules: item.rules,
+            },
+          ),
         ),
       resource: 'Role',
       subtitle: (ns, name) => `${ns ? ns : 'Cluster'}/${name}`,

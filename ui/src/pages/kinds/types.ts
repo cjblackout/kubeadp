@@ -105,7 +105,7 @@ export interface ResourceDetailSpec<T> {
   /** Always called by the page (rules-of-hooks safe); lets a kind run its own
    *  secondary queries (history, referencing agents, team jobs) and hand the
    *  results to tabs/counts via `ctx.extras`. Return undefined when none. */
-  useExtras?: <E>(ns: string | undefined, name: string, isCluster: boolean) => E;
+  useExtras?: (ns: string | undefined, name: string, isCluster: boolean) => unknown;
   /** Choose the initial tab from the address (e.g. an agent opened with ?session=). */
   initialTab?: (search: URLSearchParams) => string | undefined;
   enabled?: (ns: string | undefined, name: string, isCluster: boolean) => boolean;

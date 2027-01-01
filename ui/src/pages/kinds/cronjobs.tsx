@@ -22,7 +22,7 @@ import { describeCronExpression } from '../../utils/cron';
 import { jobStateLabel } from '../../utils/jobStatus';
 import { ageCol, monoLink, nameLink, none, nsCol, projectCell } from './columns';
 import { iconClock, iconGrid } from './icons';
-import type { DetailContext, DetailTab, ResourceKindSpec } from './types';
+import type { DetailContext, DetailTab, ResourceDetailKindSpec } from './types';
 
 interface CronExtras {
   history: Job[];
@@ -53,7 +53,7 @@ const cronTabs: DetailTab<CronJob>[] = [
   },
 ];
 
-export const cronjobsKind: ResourceKindSpec<CronJob> = {
+export const cronjobsKind: ResourceDetailKindSpec<CronJob> = {
   id: 'cronjobs',
   label: 'Cron Job',
   noun: 'cron job',

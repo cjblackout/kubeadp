@@ -66,14 +66,6 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const query = useQuery({
-    queryKey: detail.queryKey(namespace, name, isCluster),
-    queryFn: () => detail.load(namespace, name, isCluster, globalNs),
-    enabled: detail.enabled ? detail.enabled(namespace, name, isCluster) : detail.fixed || !!name,
-    refetchInterval: detail.refetchInterval,
-  });
-  const { data: item, isLoading, error, refetch } = query;
-
   const deleteMutation = useMutation({
     mutationFn: () => (detail.deleteOne ? detail.deleteOne(namespace, name, isCluster) : Promise.resolve()),
     onSuccess: () => {
@@ -87,8 +79,33 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
     },
   });
 
+  const deleting = deleteMutation.isPending || deleteMutation.isSuccess;
+  const query = useQuery({
+    queryKey: detail.queryKey(namespace, name, isCluster),
+    queryFn: () => detail.load(namespace, name, isCluster, globalNs),
+    enabled: (detail.enabled ? detail.enabled(namespace, name, isCluster) : detail.fixed || !!name) && !deleteMutation.isSuccess,
+    refetchInterval: (q) =>
+      deleting ? false : typeof detail.refetchInterval === 'function' ? detail.refetchInterval(q) : detail.refetchInterval ?? false,
+  });
+  const { data: item, isLoading, error, refetch } = query;
+
   if (isLoading && !item) {
     return <DetailSkeleton />;
+  }
+
+  if (deleting) {
+    return (
+      <div className="animate-fade-in">
+        <Breadcrumbs items={detail.breadcrumbs(detail.fixed ? '' : name)} />
+        <div className="bg-white rounded-xl overflow-hidden shadow-card flex items-center justify-center gap-2 py-16 text-stone-500">
+          <span
+            className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-stone-300 border-t-primary-600"
+            aria-hidden
+          />
+          <span>Deleting {spec.noun}...</span>
+        </div>
+      </div>
+    );
   }
 
   const ctx: DetailContext<T> = {

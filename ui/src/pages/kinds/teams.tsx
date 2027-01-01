@@ -18,7 +18,7 @@ import { resourceToYaml } from '../../lib/yaml';
 import { ActionIconButton, RestartIcon } from '../../components/ActionIconButtons';
 import { ResourceTable, type ResourceColumn } from '../../components/ResourceTable';
 import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
-import type { NsRow, ResourceKindSpec } from './types';
+import type { NsRow, ResourceDetailKindSpec } from './types';
 
 const UsersIcon = () => (
   <svg
@@ -35,12 +35,6 @@ const UsersIcon = () => (
     <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
   </svg>
 );
-
-function teamPolicyLabel(team: Team): string {
-  const a2a = team.spec?.a2a;
-  if (!a2a) return 'Default';
-  return a2a.enabled === false ? 'Disabled' : 'Enabled';
-}
 
 function teamPolicyLabel(team: Team): string {
   const a2a = team.spec?.a2a;
@@ -109,7 +103,7 @@ function TeamOverview({ row }: { row: NsRow<Team> }) {
     const byJob = new Map<string, { agent: string; name: string }>();
     for (const m of team.members) {
       for (const s of m.sessions || []) {
-        for (const jn of s.jobs || []) byJob.set(jn, { agent: m.name, name: s.name });
+        for (const jn of s.jobs || []) byJob.set(jn.name, { agent: m.name, name: s.name });
       }
     }
     return jobs.data
@@ -248,7 +242,7 @@ function TeamOverview({ row }: { row: NsRow<Team> }) {
   );
 }
 
-export const teamsKind: ResourceKindSpec<NsRow<Team>> = {
+export const teamsKind: ResourceDetailKindSpec<NsRow<Team>> = {
   id: 'teams',
   label: 'Team',
   noun: 'team',

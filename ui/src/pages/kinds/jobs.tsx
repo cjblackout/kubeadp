@@ -10,7 +10,7 @@ import ConditionsSection from '../../components/ConditionsSection';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import CopyButton from '../../components/CopyButton';
 import { DisplayName, displayNameText } from '../../components/DisplayName';
-import EditIconButton from '../../components/EditIconButton';
+import { EditIconButton } from '../../components/EditIconButton';
 import EffectiveSettingsPanel from '../../components/EffectiveSettingsPanel';
 import { JobIcon } from '../../components/EmptyState';
 import { EngineLabel } from '../../components/EngineLabel';
@@ -19,7 +19,7 @@ import HindsightMemoryRows from '../../components/HindsightMemoryRows';
 import JobActionBar from '../../components/JobActionBar';
 import JobDiffViewer from '../../components/JobDiffViewer';
 import JobForm from '../../components/JobForm';
-import JobReport from '../../components/JobReport';
+import { JobReport } from '../../components/JobReport';
 import JobTodoViewer from '../../components/JobTodoViewer';
 import JobTranscriptViewer from '../../components/JobTranscriptViewer';
 import { JobActionsPanel, JobWorkerPanel } from '../../components/JobWorkerPanel';
@@ -35,8 +35,8 @@ import { jobStateLabel } from '../../utils/jobStatus';
 import { LABEL_AGENT, LABEL_CRONJOB } from '../../utils/labels';
 import { formatDateTime } from '../../utils/time';
 import { addLabel, ageCol, monoLink, none, nsCol, projectCell, useFilterOptions } from './columns';
-import { iconFile, iconFolder, iconGrid, iconList, iconLock, iconLog, iconTerminal } from './icons';
-import type { DetailContext, DetailTab, ResourceKindSpec } from './types';
+import { iconDiff, iconFile, iconFolder, iconGrid, iconList, iconLock, iconLog, iconTerminal } from './icons';
+import type { DetailContext, DetailTab, ResourceDetailKindSpec } from './types';
 
 /** The server sorts all jobs before cutting the page: column key to API sort key. */
 const JOB_SORT_KEYS: Record<string, ListJobsParams['sortBy']> = {
@@ -133,7 +133,7 @@ export const jobTabs: DetailTab<Job>[] = [
   },
 ];
 
-export const jobsKind: ResourceKindSpec<Job> = {
+export const jobsKind: ResourceDetailKindSpec<Job> = {
   id: 'jobs',
   label: 'Job',
   noun: 'job',
@@ -723,10 +723,10 @@ function JobOverview({ ctx }: { ctx: DetailContext<Job> }) {
         </KvRow>
         <KvRow label="Duration">{job.duration || '—'}</KvRow>
         <KvRow label="Start Time">
-          {job.startTime ? <TimeAgo time={job.startTime} /> : '—'}
+          {job.startTime ? <TimeAgo date={job.startTime} /> : '—'}
         </KvRow>
         <KvRow label="Completion">
-          {job.completionTime ? <TimeAgo time={job.completionTime} /> : '—'}
+          {job.completionTime ? <TimeAgo date={job.completionTime} /> : '—'}
         </KvRow>
         {job.timeout && <KvRow label="Timeout">{job.timeout}</KvRow>}
         {(job.hindsightBank || job.hindsightMemory) && (

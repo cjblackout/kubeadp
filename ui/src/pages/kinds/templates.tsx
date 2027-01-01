@@ -14,7 +14,7 @@ import { formatConditionMessage, formatConditionType, formatReason, formatStatus
 import { templateScope } from '../../utils/templates';
 import { iconGrid, iconRobot } from './icons';
 import { ageCol, countCol, nameLink, nsCol } from './columns';
-import type { DetailContext, DetailTab, ResourceKindSpec } from './types';
+import type { DetailContext, DetailTab, ResourceDetailKindSpec } from './types';
 
 function TemplateOverview({ item }: { item: AgentTemplate }) {
   const sectionCls = 'bg-stone-50 rounded-xl p-5 border border-stone-100';
@@ -173,7 +173,7 @@ const templateTabs: DetailTab<AgentTemplate>[] = [
   },
 ];
 
-export const templatesKind: ResourceKindSpec<AgentTemplate> = {
+export const templatesKind: ResourceDetailKindSpec<AgentTemplate> = {
   id: 'templates',
   label: 'Template',
   noun: 'template',
