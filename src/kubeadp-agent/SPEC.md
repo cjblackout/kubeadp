@@ -608,16 +608,12 @@ is set to the worktree (opencode has no `--dir` flag).
 | `todo` | Y | Y | emulated | emulated | emulated |
 | `permissions` | Y | Y | unsupported (empty list) | unsupported (empty list) | unsupported (empty list) |
 | `workspace.*` | Y | Y | native | native | native |
-| `a2a.send_message` | Y | Y | emulated | emulated | native |
+| `a2a.send_message` | Y | Y | emulated | emulated | emulated |
 | `a2a.inject` | Y | Y | native: `hook`, `tool_result`, `idle_turn` | native: `hook`, `tool_result`, `idle_turn` | native: `hook`, `tool_result`, `idle_turn` |
 
 `job.*` and `workspace.*` operate on the job row and the worktree and are
 therefore engine-independent: they are `native` for every engine by
-construction. `a2a.send_message` is `native` for opencode: a running job's
-private `opencode serve` child stores the message in the engine's own
-conversation (the model sees it as the newest message, steered into the
-running turn or starting the next one), and a not-running job queues through
-the shared layer; claude-code and antigravity report it `emulated`
+construction. `a2a.send_message` is reported `emulated` by all three engines
 (delivery/queuing is fronted by the shared layer and `mcp-a2a`, §8).
 `a2a.inject` is `native` for every engine with an engine-specific channel
 ladder (§7.14): antigravity, claude, and opencode all expose `hook`, `tool_result` and

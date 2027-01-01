@@ -1682,12 +1682,14 @@ impl Engine for OpenCodeEngine {
         // the antigravity live-stream PTY. `compact` is native: it is the
         // server-backed session's own `/compact` (POST + `session.compaction`
         // events). `interrupt`/`pause`/`fork`/`revert`/`todo` are emulated by
-        // the E4 layer, never 501. `a2a.send_message` is native: a running
-        // job's private `opencode serve` child stores the message in the
-        // conversation (steered into the running turn or starting the next
-        // one); a not-running job queues via the E4 layer. The A2A
-        // inject channels are `hook`, `tool_result` and `idle_turn`,
-        // carried by the harness plugin + `mcp-a2a` config (SPEC §7.14).
+        // the E4 layer, never 501. `a2a.send_message` stays declared
+        // `emulated` like the batch harnesses (parity, SPEC §3.5), but a
+        // running job's delivery is the engine's own: its private `opencode
+        // serve` child stores the message in the conversation (steered into
+        // the running turn or starting the next one), and a not-running job
+        // queues via the E4 layer. The A2A inject channels are `hook`,
+        // `tool_result` and `idle_turn`, carried by the harness plugin +
+        // `mcp-a2a` config (SPEC §7.14).
         let native: &[crate::engine::capability::CapEndpointKey] = &[
             "job.start",
             "job.status",
@@ -1698,12 +1700,12 @@ impl Engine for OpenCodeEngine {
             "job.result",
             "workspace.*",
             "a2a.inject",
-            "a2a.send_message",
             "compact",
         ];
         let emulated: &[crate::engine::capability::CapEndpointKey] = &[
             "interrupt",
             "pause",
+            "a2a.send_message",
             "fork",
             "revert",
             "todo",
