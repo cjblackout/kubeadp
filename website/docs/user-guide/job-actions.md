@@ -37,6 +37,8 @@ Use **Pause** when you expect to continue later, **Interrupt** when you want to 
 
 Actions appear only when the Agent's engine supports them; items labeled `emulated` are simulated by kubeadp when an engine lacks a native command.
 
+Message results by engine: an **OpenCode** job stores the message in the engine's own conversation through the job's private `opencode serve` child, so the result is `delivered` or `stored`. A **Claude Code** or **Antigravity** job has no live channel for a running job (the engine's stdin is consumed by its own driver), so the message always reports `queued` and is injected at the start of the next turn (resume or retry).
+
 ## Use shortcut annotations with kubectl
 
 For quick scripting without editing `spec.actionRequests`:
