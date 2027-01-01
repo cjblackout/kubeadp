@@ -441,33 +441,23 @@ mod tests {
     #[test]
     fn fresh_tmp_and_shm_are_mounted() {
         let policy = base_policy();
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
         let pos = |s: &str| args.iter().position(|x| x == s);
         assert!(pos("--tmpfs").is_some());
         assert!(pos("/tmp") < pos("/dev/shm"));
         // private tmp dir created
         assert!(args.iter().any(|x| x == "--dir"));
-        // whole tree locked read-only last
-        let rb = pos("--ro-bind").unwrap();
-        assert!(rb > args.iter().position(|x| x == "/").unwrap());
+        // whole tree locked read-only last: the argv ends with --ro-bind / /
+        let n = args.len();
+        assert_eq!(&args[n - 3..], ["--ro-bind", "/", "/"]);
     }
 
     #[test]
     fn writable_paths_are_reopened_readwrite() {
         let mut policy = base_policy();
         policy.rw = vec!["/workspace/a".into(), "/workspace".into()];
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
         // shallowest first: /workspace before /workspace/a
         let ws = args.iter().position(|x| x == "/workspace").unwrap();
@@ -483,12 +473,7 @@ mod tests {
         let mut policy = base_policy();
         policy.ro = vec!["/usr".into()];
         policy.rw = vec!["/usr/local/lib".into()];
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
         let lib = args.iter().position(|x| x == "/usr/local/lib").unwrap();
         assert_eq!(args[lib - 1], "--bind", "nested rw under ro must be rw");
@@ -499,14 +484,14 @@ mod tests {
         let mut policy = base_policy();
         policy.hide = vec!["/secret".into()];
         policy.rw = vec!["/secret/keep".into()];
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
-        assert_eq!(plan.hides.len(), 1);
-        let h = &plan.hides[0];
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
+        assert!(plan.hides.iter().any(|h| h.target == Path::new("/secret")));
+        let hidx = plan
+            .hides
+            .iter()
+            .position(|h| h.target == Path::new("/secret"))
+            .expect("secret hide");
+        let h = &plan.hides[hidx];
         assert_eq!(h.target, Path::new("/secret"));
         assert!(h
             .preserved
@@ -531,12 +516,7 @@ mod tests {
         std::fs::create_dir_all(tmpdir()).unwrap();
         std::fs::write(&path, b"x").unwrap();
         policy.hide = vec![path.clone()];
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         assert!(plan.file_hides.iter().any(|f| f == &path));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
         let pos = args
@@ -554,15 +534,12 @@ mod tests {
             fd: 3,
             dest: "secret".into(),
         });
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
-        let mut opts = BwrapOpts::default();
-        opts.secret_fd = Some(3);
-        opts.secret_dest = Some("secret".into());
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
+        let mut opts = BwrapOpts {
+            secret_fd: Some(3),
+            secret_dest: Some("secret".into()),
+            ..Default::default()
+        };
         let args = bwrap_argv(&plan, &opts);
         let fi = args.iter().position(|x| x == "--file").unwrap();
         assert_eq!(args[fi - 2], "--perms");
@@ -578,12 +555,7 @@ mod tests {
             source: "/host/cred".into(),
             dest: "/etc/kubeadp-run/cred".into(),
         }];
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
         let i = args.iter().position(|x| x == "/host/cred").unwrap();
         assert_eq!(args[i - 1], "--ro-bind");
@@ -598,12 +570,7 @@ mod tests {
     fn ro_path_under_tmp_is_re_exposed_read_only() {
         let mut policy = base_policy();
         policy.ro = vec!["/tmp/roshare".into()];
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
         let i = args.iter().position(|x| x == "/tmp/roshare").unwrap();
         assert_eq!(args[i - 1], "--ro-bind");
@@ -614,12 +581,7 @@ mod tests {
         let mut policy = base_policy();
         policy.rw = vec!["/workspace".into()];
         policy.hide = vec!["/workspace".into()];
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         assert!(!plan
             .hides
             .iter()
@@ -629,12 +591,7 @@ mod tests {
     #[test]
     fn derived_roots_are_hidden() {
         let policy = base_policy();
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let targets: Vec<&Path> = plan.hides.iter().map(|h| h.target.as_path()).collect();
         assert!(targets.contains(&Path::new("/s")));
         assert!(targets.contains(&Path::new("/j")));
@@ -651,14 +608,11 @@ mod tests {
     #[test]
     fn policy_file_is_emitted_between_private_tmp_dir_and_final_ro_bind() {
         let policy = base_policy();
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
-        let mut opts = BwrapOpts::default();
-        opts.policy_file = Some((7, PathBuf::from("/tmp/agent-sandbox-agent/policy.json")));
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
+        let mut opts = BwrapOpts {
+            policy_file: Some((7, PathBuf::from("/tmp/agent-sandbox-agent/policy.json"))),
+            ..Default::default()
+        };
         let args = bwrap_argv(&plan, &opts);
 
         // The policy file is written with --perms 0400 --file <fd> <dest>.
@@ -688,17 +642,14 @@ mod tests {
     #[test]
     fn relay_socket_is_emitted_between_private_tmp_dir_and_final_ro_bind() {
         let policy = base_policy();
-        let plan = bwrap_plan(
-            &policy,
-            &Path::new("/s"),
-            &Path::new("/j"),
-            &Path::new("/r"),
-        );
-        let mut opts = BwrapOpts::default();
-        opts.relay_socket = Some((
-            PathBuf::from("/tmp/kubeadp-relay-agent/proxy.sock"),
-            PathBuf::from("/tmp/agent-sandbox-agent/.relay.sock"),
-        ));
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
+        let mut opts = BwrapOpts {
+            relay_socket: Some((
+                PathBuf::from("/tmp/kubeadp-relay-agent/proxy.sock"),
+                PathBuf::from("/tmp/agent-sandbox-agent/.relay.sock"),
+            )),
+            ..Default::default()
+        };
         let args = bwrap_argv(&plan, &opts);
 
         // The socket is bound with --bind <src> <dest>.
