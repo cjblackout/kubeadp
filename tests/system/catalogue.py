@@ -25,8 +25,8 @@ and the present tests, each counted once, in four states:
 The folders given are read for the records and reports of tests/system
 (surfaces/*.json and system-*.json; self-proof runs do not count), the
 report.json of tests/stress, the Playwright results.json of tests/system/ui
-and tests/ui and the junit XML of e2e. A test that became a scenario counts
-once: the scenario is a point, the case is a test. The total is the one
+and tests/ui and the junit XML of e2e. The cases that only carry
+points (the scenarios J606, the worlds J19-W) are no tests of their own. The total is the one
 number; --strict exits 1 while anything is not passed, --open lists every
 not-passed point and every failed test with its reason.
 """
@@ -89,6 +89,9 @@ def _journey_ids() -> dict[tuple[str, str], str]:
     ids = {}
     for m in run.load_journeys():
         for c in m.CASES:
+            # A scenario and a world only carry points; counted as points.
+            if c.case_id.startswith(("J606-", "J19-W")):
+                continue
             for e in c.engines:
                 ids[(c.case_id, e)] = "%s %s: %s" % (c.case_id, e, c.title)
     return ids
