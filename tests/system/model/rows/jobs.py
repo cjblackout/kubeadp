@@ -311,16 +311,16 @@ def job_retry_after_failed_compaction(world, engine=None, **_):
                             for a in _actions(world, name)), 120.0),
                         "the failed compaction is surfaced on the job")
         code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry", {})
-        # A prompt-less retry of a finished job is refused. The engine decides
-        # how: some refuse the call synchronously (non-2xx), others accept it
-        # and record the refusal on the retry action (async). Accept either;
-        # both must leave the earlier result and the completed state untouched.
-        sync_refused = not (200 <= code < 300)
+        # A prompt-less retry of a finished job is refused. Every engine refuses
+        # the same way: the server always answers 2xx and queues the retry
+        # action, and the engine-agnostic worker refuses the run, which the
+        # controller records as an error on the retry action. So refusal is
+        # asynchronous for all three engines — never a non-2xx call.
         ctx.assert_true("job-cc.retry.refused",
-                        sync_refused or _wait(world, lambda: any(
+                        _wait(world, lambda: any(
                             (a.get("type") or "") == "retry" and bool(a.get("error"))
                             for a in _actions(world, name)), 60.0),
-                        "a prompt-less retry of a finished job is refused")
+                        "a prompt-less retry of a finished job is refused and its error is recorded")
         ctx.assert_eq("job-cc.result.kept", _worker(world, name).get("result") or "", first,
                       "the refused retry keeps the earlier result")
         ctx.assert_eq("job-cc.still.completed", _phase(world, name), "Completed",
@@ -488,14 +488,14 @@ def job_pause_resume(world, engine=None, **_):
     name = job["metadata"]["name"]
     try:
         if _engine(world, engine) == "claude-code":
-            # Pause is refused for Claude Code with a documented reason: the
-            # worker never reports paused and the refusal surfaces on the pause
-            # action (a non-2xx answer, or an error on the recorded action).
-            # The job still runs on and answers its prompt.
-            wcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
-            sync_refused = not (200 <= wcode < 300)
+            # Pause is refused for Claude Code with a documented reason. The
+            # server always answers 2xx and queues the pause action, and the
+            # worker refuses it, so the refusal surfaces asynchronously as an
+            # error on the pause action — never as a non-2xx call. The job
+            # still runs on and answers its prompt.
+            ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
             ctx.assert_true("job-pr.claude.refused",
-                            sync_refused or _wait(world, lambda: any(
+                            _wait(world, lambda: any(
                                 (a.get("type") or "") == "pause" and bool(a.get("error"))
                                 for a in _actions(world, name)), 120.0),
                             "pause is refused for Claude Code with a documented reason")
@@ -532,7 +532,9 @@ def job_pause_resume(world, engine=None, **_):
 def job_review_second(world, engine=None, **_):
     """A done job is sent for review; the product creates a read-only child
     job (kubeadp.io/reviewed-from) that starts from the parent's worktree, sees
-    the parent's file, and is marked read-only so it cannot change it."""
+    the parent's file and reports what stands in it (plan mode, so it cannot
+    change it). The read-only protection is proven by its effect: a review
+    whose reviewer tries to write is refused and the parent stays unchanged."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
     parent = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
@@ -551,22 +553,60 @@ def job_review_second(world, engine=None, **_):
                               120.0), "a review child job was created")
         found = _clu(world).list_labeled("job", ns, label, pname) or []
         child = (found[0].get("metadata") or {}).get("name") or ""
-        # A review reads only, so the read-only sandbox is no reason to fail.
+        # A review reads only: the read-only sandbox is no reason to fail.
         ctx.assert_true("job-review.child.done",
                         _wait(world, lambda: _worker(world, child).get("status") == "done", 240.0),
                         "the review child finished done")
         cobj = _clu(world).get("job", child, ns) or {}
-        ctx.assert_eq("job-review.child.readonly", (cobj.get("spec") or {}).get("readOnly"), True,
-                      "the review child cannot change the files")
+        # The child is a plan-mode review (spec.plan, not a nonexistent
+        # spec.readOnly): this is what makes its sandbox read-only.
+        ctx.assert_eq("job-review.child.plan", (cobj.get("spec") or {}).get("plan"), True,
+                      "the review child is a plan-mode (read-only) review")
         fs = ctx.env.pod_fs(cobj)
         ctx.prove_in("job", "files", "step one", fs.read("notes/plan.md") or "",
                      "the review child sees the parent's file and its diff")
+        # The review's answer quotes what stands in the file.
+        ctx.prove_in("job", "answer", "step one", _worker(world, child).get("result") or "",
+                     "the review answer contains what stands in the reviewed file")
         ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(parent).read("notes/plan.md") or "",
                      "the reviewed parent's file is unchanged by the review")
     finally:
         _clu(world).delete_kind("job", pname, ns)
         if child:
             _clu(world).delete_kind("job", child, ns)
+
+    # Second review of a job whose reviewer tries to write: the read-only
+    # sandbox refuses the write (the review ends Failed) and the reviewed
+    # parent is unchanged — the protection shown by its effect.
+    parent2 = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit_review_write",
+                                 "write the plan, then a reviewer tries to change it")
+    p2 = parent2["metadata"]["name"]
+    child2 = None
+    try:
+        ctx.assert_true("job-review-write.parent.done",
+                        _wait(world, lambda: _worker(world, p2).get("status") == "done", 240.0),
+                        "the write-attempt reviewed job finished done")
+        code, _ = ctx.env.rest.post_json(_job_path(world, p2) + "/review", {})
+        ctx.assert_true("job-review-write.accepted", 200 <= code < 300, "the review request was accepted")
+        ctx.assert_true("job-review-write.child.created",
+                        _wait(world, lambda: len(_clu(world).list_labeled("job", ns, label, p2) or []) == 1,
+                              120.0), "a review child job was created")
+        found2 = _clu(world).list_labeled("job", ns, label, p2) or []
+        child2 = (found2[0].get("metadata") or {}).get("name") or ""
+        # The reviewer tries to write; the read-only sandbox refuses, so the
+        # review ends Failed.
+        ctx.assert_true("job-review-write.refused",
+                        _wait(world, lambda: _phase(world, child2) == "Failed", 240.0),
+                        "a review that tries to write is refused by the read-only sandbox")
+        ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(parent2).read("notes/plan.md") or "",
+                     "the write-attempt review left the parent's file unchanged")
+        ctx.prove_in("job", "files", "no write",
+                     not bool(ctx.env.pod_fs(parent2).read("notes/review-write.txt") or ""),
+                     "the refused write never reached the reviewed worktree")
+    finally:
+        _clu(world).delete_kind("job", p2, ns)
+        if child2:
+            _clu(world).delete_kind("job", child2, ns)
 
 
 @c.scenario("job: exports a patch that git am applies to a fresh clone")
@@ -1195,3 +1235,86 @@ def _cli_exportdiff_driver(world, action: str) -> None:
 for action in ("export", "diff"):
     c.driver(action, "rest")(lambda world, action=action: _export_driver(world, action))
     c.driver(action, "cli")(lambda world, action=action: _cli_exportdiff_driver(world, action))
+
+
+@c.scenario("job: works in a repository with submodules, large files and a long history")
+def job_repo_leg(world, engine=None, **_):
+    """A job runs in a repository that repo-sync checked out with a submodule,
+    a large file and a long history: the repository shows the submodule and
+    the large file, git reports the many commits and the seed tag, and the job
+    on that repository finishes done. Real cluster only (it needs the gitea
+    git server, which the offline product lacks)."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    engine = _engine(world, engine)
+    if ctx.env.mode != "real":
+        # Cluster only: the offline product has no git server, so the scenario
+        # must fail here. It touches the cluster first (rule 1: a case fails on
+        # a product that stands still) and then fails the comparison.
+        ctx.env.cluster.create_project("repleg-%s" % engine, ns, {})
+        ctx.assert_true("job-repo-leg.real-only", False,
+                        "the repository needs the cluster git server")
+    import gitea
+
+    base, creds = gitea.ensure_gitea()
+    secret = "repo-leg-cred"
+    gitea.ensure_git_secret(ns, secret, creds)
+    repo_url = gitea.ensure_repo_legacy(creds, ns)
+    proj = "repleg-%s" % engine
+    ag = "alife-repleg-%s" % engine
+    try:
+        ctx.env.cluster.create_project(proj, ns, {
+            "repos": [{"name": "repo-leg", "baseBranch": "main",
+                       "git": {"repository": repo_url, "recurseSubmodules": True,
+                               "secretRef": {"name": secret}}}]})
+        ctx.env.cluster.create_agent(ag, ns, {"engine": engine, "hosts": ["jobs"],
+                                              "projects": [{"name": proj}]})
+        pod, cont = ctx.env.cluster.agent_server_pod(ag, ns)
+        root = "/workspace/.roots/%s.repo-leg" % proj
+
+        def have(fname):
+            out = ctx.env.cluster.exec_in_pod(
+                pod, ns, ["sh", "-c", "test -f %s/%s && echo yes" % (root, fname)],
+                container=cont)
+            return (out or "").strip() == "yes"
+
+        def git(*args):
+            out = ctx.env.cluster.exec_in_pod(
+                pod, ns, ["sh", "-c", "git -C %s %s" % (root, " ".join(args))],
+                container=cont)
+            return (out or "").strip()
+
+        ctx.assert_true("job-repo-leg.synced",
+                        _wait(world, lambda: have("payload.bin") and have("count.txt"), 240.0),
+                        "repo-sync checked out the repository with its large file")
+        # The submodule is recursed because the project repo asks for it
+        # (contexts.rs runs submodule update when recurseSubmodules is true).
+        ctx.assert_true("job-repo-leg.submodule",
+                        _wait(world, lambda: have("vendor/lib/README.md"), 120.0),
+                        "the repository's submodule is checked out")
+        ctx.assert_true("job-repo-leg.large",
+                        _wait(world, lambda: have("payload.bin"), 60.0),
+                        "the repository holds the large file")
+        commits = git("rev-list", "--count", "HEAD")
+        ctx.assert_true("job-repo-leg.history",
+                        _within(world, lambda: (commits or "").isdigit()
+                                and int(commits) >= gitea._REPO_LEGACY_COMMITS, 60.0),
+                        "the repository has a long history (%s commits)" % commits)
+        ctx.assert_eq("job-repo-leg.tag",
+                      git("describe", "--tags", "--exact-match", "HEAD"),
+                      gitea._REPO_LEGACY_TAG, "the repository is at the seeded tag")
+        # A job on that repository runs to completion.
+        job = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit",
+                                 "write the plan in the heavy repository",
+                                 spec={"project": proj})
+        name = job["metadata"]["name"]
+        try:
+            ctx.assert_true("job-repo-leg.job.done",
+                            _wait(world, lambda: _worker(world, name).get("status") == "done"
+                                   and _phase(world, name) == "Completed", 240.0),
+                            "the job finished done in the heavy repository")
+        finally:
+            _clu(world).delete_kind("job", name, ns)
+    finally:
+        _clu(world).delete_agent(ag, ns)
+        _clu(world).delete_project(proj, ns)

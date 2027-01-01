@@ -24,7 +24,7 @@ HIDES = frozenset((
     "obj_created_readback", "up_old_agent_image"))
 LONG = frozenset(("agent_deletion_cascades_to_its_sessions", "cmd_concurrent"))
 # The number of lines on the day of the rule; a new one raises it.
-LINES = 222
+LINES = 223
 
 
 def _hides(fn) -> list:
