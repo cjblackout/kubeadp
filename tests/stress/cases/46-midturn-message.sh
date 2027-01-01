@@ -26,10 +26,10 @@ spec:
   description: 'RUN: { timeout 20 tail -f /dev/null; echo done; }'
 EOF
 
-  _job_running() {
+  _mt_job_running() {
     [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]
   }
-  poll_until 150 3 "job ${name} phase Running" _job_running || return 1
+  poll_until 150 3 "job ${name} phase Running" _mt_job_running || return 1
 
   # Baseline: how many model requests the mock has seen so far, so the marker
   # check below only looks at requests after the message was sent.
