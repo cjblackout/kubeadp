@@ -866,6 +866,12 @@ config_hash,source,remote_control}`; `source` is `"file"` or `"api"`, and
 session config JSON.
 `engine_ready` (a boolean) is additionally present for engines with a warm-up
 (opencode) and absent otherwise.
+`repo_note` (a string) is additionally present while the note file the
+session-clone init container wrote next to the session workdir exists
+(`moved-aside <kept> <old-url>`, `ref-blocked <ref>: <reason> | way out: ...`
+or `ref-applied <ref>`, separated by `"; "` when several facts hold): the
+control plane surfaces it in the AgentSession conditions (`RepoMovedAside`,
+`RefChangeBlocked`).
 `remote_control` (`{state,name,url,message}`; `name`/`url`/`message` optional)
 is present for sessions whose engine reports its remote control (Claude Code
 and Antigravity, unless switched off). The engine is asked through its own

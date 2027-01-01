@@ -20,6 +20,30 @@ use crate::core::workspace_layout::project_checkout;
 /// How often the source is looked at for commits to pass on.
 pub const PASS_ON_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Suffix of the note file the session-clone init container writes next to
+/// the session workdir when it changed the session's repository (the kept
+/// folder of a changed url, or a blocked ref change). The daemon reads it at
+/// every session start and never deletes it; the init container of a fresh
+/// clone removes it.
+pub const REPO_NOTE_SUFFIX: &str = "kubeadp-repo-note";
+
+/// Reads the one-line note next to the session workdir (the file named after
+/// the workdir plus [`REPO_NOTE_SUFFIX`]). `None` when the file is absent,
+/// empty, or unreadable: the absence of a note is not an error.
+pub fn read_repo_note(workdir: &Path) -> Option<String> {
+    let file_name = workdir.file_name()?.to_str()?;
+    let path = workdir
+        .parent()?
+        .join(format!("{file_name}.{REPO_NOTE_SUFFIX}"));
+    let content = std::fs::read_to_string(path).ok()?;
+    let line = content.lines().next()?.trim().to_string();
+    if line.is_empty() {
+        None
+    } else {
+        Some(line)
+    }
+}
+
 fn run(mut cmd: Command, what: &str) -> Result<String> {
     let out = crate::core::reaper::output_tracked(&mut cmd)
         .with_context(|| format!("failed to run git {what}"))?;
@@ -230,5 +254,32 @@ pub fn pass_on(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_repo_note_absent_empty_and_one_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let workdir = dir.path().join("sessions").join("s1");
+        std::fs::create_dir_all(&workdir).unwrap();
+
+        // No note file at all.
+        assert_eq!(read_repo_note(&workdir), None);
+
+        // An empty or whitespace-only note is absent.
+        let note = workdir.parent().unwrap().join("s1.kubeadp-repo-note");
+        std::fs::write(&note, "\n").unwrap();
+        assert_eq!(read_repo_note(&workdir), None);
+
+        // The one line the init container wrote.
+        std::fs::write(&note, "ref-applied feat\n").unwrap();
+        assert_eq!(
+            read_repo_note(&workdir).as_deref(),
+            Some("ref-applied feat")
+        );
     }
 }

@@ -551,6 +551,31 @@ fn session_remote_control_v17(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Adds `repo_note` to `session_state` (migration 21): the note the
+/// session-clone init container left next to the session workdir (the kept
+/// folder of a changed repository address, or a blocked ref change). The
+/// supervisor re-reads it at every session start; `None` (an absent column
+/// reads empty) when the workdir has no note.
+fn session_repo_note_v21(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(session_state)")
+            .context("Failed to inspect the session_state table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the session_state table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if !columns.iter().any(|c| c == "repo_note") {
+        if let Err(e) = conn.execute_batch("ALTER TABLE session_state ADD COLUMN repo_note TEXT;") {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context("Failed to add session_state.repo_note column");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn run_meta_paused_at_v15(conn: &Connection) -> Result<()> {
     let columns: Vec<String> = {
         let mut stmt = conn
@@ -713,6 +738,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 20,
         name: "jobs reason column",
         apply: jobs_reason_v20,
+    },
+    Migration {
+        version: 21,
+        name: "session_state repo_note column",
+        apply: session_repo_note_v21,
     },
 ];
 
