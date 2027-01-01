@@ -1839,6 +1839,11 @@ class FakeCluster:
             self._set_cond(job, "Ready", "False", "PodPending", "waiting for work")
             return
         worker["status"] = status
+        # The controller mirrors the worker-reported termination reason
+        # into status.worker.reason (job_sync.go: "empty clears it"); the
+        # first error line of the engine log is that reason.
+        if status in ("failed", "quota-exhausted"):
+            worker["reason"] = m["error"]
         self._set_terminal(job, status, max_runtime)
 
     def _set_terminal(self, job: Dict[str, Any], status: str,

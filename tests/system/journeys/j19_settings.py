@@ -228,6 +228,16 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
     # world; any other refusal is a failure.
     _model()
     import outcomes
+    # The fault world: the run executes the fault scenario (the FAULTS
+    # table in model/rows/agents.py), and the table entry is the
+    # run's expected outcome.
+    fault = settings.get("fault") or "none"
+    faulted = fault != "none"
+    if faulted:
+        from rows.agents import FAULTS
+        want_worker = {e["scenario"]: e for e in FAULTS}[fault]["worker"]
+    else:
+        want_worker = "done"
     # The stored agent is the truth (the rows walked so far drive it):
     # the expected outcome is read from it, not from the drawn settings.
     aspec = w.get("Agent").get("spec") or {}
@@ -237,11 +247,16 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
                     .get("enforcement") == "Strict")
     suspended = aspec.get("suspend") is True
     wakes = suspended and bool(aspec.get("standby"))
+    # The mock resolves the scenario named in the job instruction
+    # (spec.description is the prompt); the cron children's templates
+    # carry no instruction: the fault stays with this run.
+    scenario = fault if faulted else "noop"
+    prompt = ("scenario:%s" % fault if faulted
+              else "world %s %s" % (tag, kind))
     try:
-        ctx.env.cluster.create_job(job, ns, jspec, "noop",
+        ctx.env.cluster.create_job(job, ns, jspec, scenario,
                                    settings.get("engine", "opencode"),
-                                   "world %s %s" % (tag, kind),
-                                   wait_terminal=False)
+                                   prompt, wait_terminal=False)
     except Exception as e:
         # The quota webhook refuses at create (before the controller
         # admits): only a Strict world expects a refusal there. The
@@ -307,21 +322,27 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
             life_done[0] = True
     if not _wait_terminal(ctx, job, ns, tag, kind, fake):
         return False, None
-    # The run's truth: a no-fault run ends with the worker done. The phase
-    # is not the worker's state (a failed job may end in phase Completed).
+    if faulted:
+        # The outcome is now checkable: the run reached its end, and the
+        # invariant every_fault_ends_terminal verifies the FAULTS entry
+        # at every remaining integrity step.
+        w.notes["fault"] = fault
+    # The run's truth: the worker ends in the state the world expects
+    # (a no-fault run ends done; the phase is not the worker's state, a
+    # failed job may end in phase Completed).
     obj = ctx.env.cluster.get("job", job, ns) or {}
     ctx.assert_eq("world.%s.job.%s.worker" % (tag, kind),
                   (((obj.get("status") or {}).get("worker")) or {}).get("status"),
-                  "done")
+                  want_worker)
     if life is not None:
         _life_end(ctx, w, tag, job, life, fake, performed, skipped,
                   extra_jobs)
-        # The re-run must end with the worker done, too (the retry's own
+        # The re-run must end in the expected state, too (the retry's own
         # end check).
         obj = ctx.env.cluster.get("job", job, ns) or {}
         ctx.assert_eq("world.%s.job.%s.worker.retry" % (tag, kind),
                       (((obj.get("status") or {}).get("worker")) or {})
-                      .get("status"), "done")
+                      .get("status"), want_worker)
     sess = None
     if with_session:
         sspec = {"acceptTerms": True}

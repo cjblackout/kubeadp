@@ -52,6 +52,20 @@ def _coverage():
 # hosting rule itself).
 SESSION_DIMS = {"access-of-run", "remote-control", "session-share"}
 
+_FAULTS = None
+
+
+def _faults() -> dict:
+    """The fault table (model/rows/agents.py FAULTS) keyed by scenario:
+    the expected outcome of a fault world."""
+    global _FAULTS
+    if _FAULTS is None:
+        model()
+        import importlib
+        rows = importlib.import_module("rows.agents")
+        _FAULTS = {e["scenario"]: e for e in rows.FAULTS}
+    return _FAULTS
+
 
 def _fits(slot, dim, val):
     """Whether a value may be placed next to the settings already drawn."""
@@ -78,6 +92,16 @@ def _fits(slot, dim, val):
     if dim == "persistence" and val == "off" and \
             "deletion-policy" in slot:
         return False
+    # A fault scenario that only runs on one engine (its FAULTS entry
+    # names it) may sit next to that engine or next to no engine.
+    if dim == "fault" and val != "none":
+        eng = (_faults().get(val) or {}).get("engine")
+        if eng and slot.get("engine") not in (None, eng):
+            return False
+    if dim == "engine" and slot.get("fault", "none") != "none":
+        eng = (_faults().get(slot["fault"]) or {}).get("engine")
+        if eng and val != eng:
+            return False
     return True
 
 
@@ -87,6 +111,13 @@ def _settle(slot):
         slot.setdefault("sandbox", "on")
     if "deletion-policy" in slot:
         slot.setdefault("persistence", "on")
+    # A fault scenario that only runs on one engine takes that engine
+    # when the world drew none.
+    fault = slot.get("fault", "none")
+    if fault != "none":
+        eng = (_faults().get(fault) or {}).get("engine")
+        if eng:
+            slot.setdefault("engine", eng)
     return slot
 
 
