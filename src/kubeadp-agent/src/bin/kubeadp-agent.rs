@@ -143,7 +143,18 @@ fn run_worker() -> ! {
     exit(0);
 }
 
+/// glibc gives every thread a memory pool of its own and never returns what
+/// was freed in it: on a node with many cores the daemon holds ten times the
+/// memory it uses, in a pod whose limit its jobs need.
+#[cfg(target_env = "gnu")]
+fn limit_memory_pools() {
+    // SAFETY: mallopt only sets a number of the allocator; no thread runs yet.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
+}
+
 fn main() {
+    #[cfg(target_env = "gnu")]
+    limit_memory_pools();
     // Subcommands handled before the role dispatch: explicit, self-describing
     // entries that need no KUBEADP_ROLE.
     let first_arg = std::env::args().nth(1);
