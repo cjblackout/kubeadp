@@ -289,11 +289,18 @@ func TestPresentTruthRoutesViaWalk(t *testing.T) {
 
 	type key struct{ method, pattern string }
 	table := map[key]route{}
+	aliases := map[key]bool{} // opposite slash forms of namespace collection roots
 	for _, rt := range routes {
 		table[key{rt.method, rt.pattern}] = rt
+		if rt.zone == zAPI {
+			if a, ok := collectionAlias(rt.pattern); ok {
+				aliases[key{rt.method, a}] = true
+			}
+		}
 	}
 
 	var walked []key // walked routes that belong to the table
+	var walkedAliases []key
 	var unclassified []key
 	total := 0
 	rbacWalked := 0
@@ -305,6 +312,10 @@ func TestPresentTruthRoutesViaWalk(t *testing.T) {
 			if rt.right.kind == kRBAC {
 				rbacWalked++
 			}
+			return nil
+		}
+		if aliases[k] {
+			walkedAliases = append(walkedAliases, k)
 			return nil
 		}
 		if surfaceGlue(method, pattern) {
@@ -331,8 +342,19 @@ func TestPresentTruthRoutesViaWalk(t *testing.T) {
 		t.Fatalf("routes declared in the table but never mounted on the router: %v", neverMounted)
 	}
 
-	if total != 184 {
-		t.Errorf("router surface = %d (method, pattern) pairs, want 184", total)
+	var neverAliased []string
+	for _, k := range walkedAliases {
+		delete(aliases, k)
+	}
+	for k := range aliases {
+		neverAliased = append(neverAliased, k.method+" "+k.pattern)
+	}
+	if len(neverAliased) > 0 {
+		t.Errorf("collection aliases declared but never mounted on the router: %v", neverAliased)
+	}
+
+	if total != 184+18 {
+		t.Errorf("router surface = %d (method, pattern) pairs, want 202 (184 table+glue + 18 collection aliases)", total)
 	}
 	if rbacWalked != len(RouteAuthzTable) {
 		t.Errorf("walked RBAC rows = %d, RouteAuthzTable holds %d", rbacWalked, len(RouteAuthzTable))
