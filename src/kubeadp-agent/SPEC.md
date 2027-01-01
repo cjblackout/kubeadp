@@ -918,8 +918,8 @@ session config JSON.
 session-clone init container wrote next to the session workdir exists
 (`moved-aside <kept> <old-url>`, `ref-blocked <ref>: <reason> | way out: ...`
 or `ref-applied <ref>`, separated by `"; "` when several facts hold): the
-control plane surfaces it in the AgentSession conditions (`RepoMovedAside`,
-`RefChangeBlocked`).
+control plane surfaces it in the AgentSession condition `RepositoryInSync`
+(`InSync`, `MovedAside`, `RefChangeBlocked`).
 `remote_control` (`{state,name,url,message}`; `name`/`url`/`message` optional)
 is present for sessions whose engine reports its remote control (Claude Code
 and Antigravity, unless switched off). The engine is asked through its own

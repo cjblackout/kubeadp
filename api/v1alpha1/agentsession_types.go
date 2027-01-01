@@ -126,16 +126,14 @@ type AgentSessionSpec struct {
 	BaseBranch string `json:"baseBranch,omitempty"`
 
 	// Repo is the repository setting of 2026.12.1: a clone of this address at
-	// /workspace/sessions/<name>, independent of the Project. Use repository
-	// for new sessions. The clone init container keeps the folder in step
-	// with this setting: a changed url moves the old clone aside in the same
-	// directory (named with the time, never deleted) and clones the new
-	// repository, named on the Supervised condition (reason RepoMovedAside)
-	// and in one event; a changed ref is fetched and checked out only when
-	// nothing can be lost (otherwise Applied stays False, reason
-	// RefChangeBlocked, naming the reason and the way out); an unchanged
-	// repository is left untouched, and a clone cut off in the middle is
-	// repaired instead of re-cloned.
+	// /workspace/sessions/<name>, independent of the Project. Use repository for
+	// new sessions. The clone init container keeps the folder in step with this
+	// setting: a changed url moves the old clone aside in the same directory (named
+	// with the time, never deleted) and clones the new repository, named on the
+	// RepositoryInSync condition (reason MovedAside) and in one event; a changed ref
+	// is fetched and checked out only when nothing can be lost (otherwise
+	// RepositoryInSync stays False, reason RefChangeBlocked, naming the reason and the
+	// way out); an unchanged repository is left untouched.
 	// +optional
 	Repo *SessionRepo `json:"repo,omitempty"`
 

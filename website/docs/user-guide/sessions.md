@@ -78,7 +78,7 @@ The Session saves to the memory server of its Agent. Its condition `Memory` show
 
 ## Changing the repository
 
-`spec.repo`: a changed url keeps the old clone (named on `Supervised`); a changed ref applies when nothing is lost.
+`spec.repo`: a changed url keeps the old clone (on `RepositoryInSync`); a changed ref applies when nothing can be lost.
 
 ## Deleting a Session
 
