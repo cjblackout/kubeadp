@@ -159,8 +159,12 @@ def _check_transition(ctx, kind, rule):
     try:
         cl.apply(obj)  # store it, so the change has an oldSelf to compare with
         mod = copy.deepcopy(obj)
-        mod.setdefault("spec", {})[field] = _changed(
-            obj.get("spec", {}).get(field))
+        if lr.transition_remove(rule):
+            # has(oldSelf.X) == has(self.X): removing the field violates it
+            lr.remove_field(mod, rule)
+        else:
+            mod.setdefault("spec", {})[field] = _changed(
+                obj.get("spec", {}).get(field))
         rc, out = cl.check(mod)
         after = cl.get(kind, name, ns) or {}
     finally:
