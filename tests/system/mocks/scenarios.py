@@ -10,6 +10,9 @@ worker's quota ledger / API instead of merely checking that usage exists.
 
 Exemption policy: none. Every scenario below passes on a correct product;
 there are no known-failure markers in this release.
+
+A prompt that names no scenario but ``RUN: <command>`` runs the command in the
+worktree and ends like ``noop``.
 """
 
 SCENARIOS = {
@@ -457,4 +460,6 @@ STUB_SCENARIO = {
 def get(name):
     if name is None:
         return SCENARIOS["noop"]
+    if name.startswith("run:"):
+        return dict(SCENARIOS["noop"], shell=name[len("run:"):])
     return SCENARIOS.get(name, SCENARIOS["noop"])
