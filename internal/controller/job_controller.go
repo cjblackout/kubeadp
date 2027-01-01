@@ -166,6 +166,14 @@ const workerStatusPaused = "paused"
 // phase (it does not free the slot or end the job).
 const workerStatusInterrupted = "interrupted"
 
+// workerStatusWaiting is the worker status of a job that is waiting for its
+// per-run credentials to be (re-)delivered after a restart of the agent pod: the
+// job has not ended, it resumes in the same conversation and worktree once the
+// credentials arrive. Unlike the other terminal worker statuses, the operator
+// keeps the Job in its Running phase and re-delivers the credentials instead of
+// freeing the slot or ending the job.
+const workerStatusWaiting = "waiting"
+
 const (
 	runningMetaFetchInterval = 15 * time.Second
 	// runningMetaFetchStale bounds how long a throttle entry of a Job that is no
