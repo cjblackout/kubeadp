@@ -490,11 +490,18 @@ struct AntigravityCompactProbe {
 enum CompactError {
     /// A checkpoint step ran but did not reach DONE: the engine explicitly
     /// refused the compaction. Not retried.
-    EngineFailure { text: String },
+    EngineFailure {
+        text: String,
+    },
     /// A clean end (exit 0, SUCCESS result) with no checkpoint at all: the
     /// `/compact` line was consumed as a text prompt. Retried by the caller.
-    NotConfirmed { text: String },
-    NonZero { code: Option<i32>, last: String },
+    NotConfirmed {
+        text: String,
+    },
+    NonZero {
+        code: Option<i32>,
+        last: String,
+    },
     Timeout,
     Probe(String),
 }

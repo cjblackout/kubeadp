@@ -596,7 +596,39 @@ fn compact_and_launch(
     plan: &RetryPlan,
     attempt: &crate::core::compacting::RetryCompaction,
 ) -> Result<()> {
-    compact_conversation(config, job_engine, claimed, attempt)?;
+    // Whether this retry explicitly asked for a compaction, either on the retry
+    // itself (`--compact on`) or on the job record (`compact_before_retry: true`
+    // stored on the row). A compaction that was only turned on by the agent's
+    // default `before_retry` (no explicit ask anywhere) is NOT explicit. When
+    // it is not explicit, a failed or slow compaction must not stop the retry:
+    // the summary is left out and the retry continues without compacting.
+    let compact_requested = match args.compact_before_retry {
+        Some(crate::core::args::CompactFlag::On) => true,
+        _ => claimed.compact_before_retry == Some(true),
+    };
+    if let Err(e) = compact_conversation(config, job_engine, claimed, attempt) {
+        if compact_requested {
+            // Asked for explicitly: keep the refusal and stop the retry, so the
+            // caller restores the job to its pre-retry state.
+            return Err(e);
+        }
+        // Not asked for explicitly: a failed or slow compaction must not stop
+        // the retry. Say in one line that the summary was left out, then fall
+        // through and start the retry without compacting.
+        let reason = format!("{e:#}").replace(['\r', '\n'], " ");
+        crate::core::hindsight::append_to_log_file(
+            &plan.log_path,
+            &format!(
+                "{}the summary was left out (the compaction before the retry failed): {reason}",
+                crate::core::job::RECOVERY_LINE_PREFIX
+            ),
+        );
+        tracing::info!(
+            component = "retry",
+            job = %claimed.job_id,
+            "the compaction before the retry failed; the summary was left out and the retry continues without it"
+        );
+    }
     // The row may have changed in the meantime.
     let mut meta = JobMetadata::load(&config.state_root, &claimed.job_id)?;
     if attempt.stopped()
@@ -3044,10 +3076,13 @@ mod tests {
         meta.save(&config.state_root).unwrap();
         let marker = fake_antigravity_compact_refused(&config.antigravity_path, &worktree);
 
-        // The request answers immediately with compacting:true; the compaction
-        // runs on a background thread.
-        let out = run(&config, &retry_args("jfailc", None))
-            .expect("a compaction-due retry must answer immediately");
+        // An explicitly-requested compaction (`--compact on`) that the engine
+        // cannot confirm ends the attempt: the refusal is kept and the job is
+        // put back where it was. The request answers immediately with
+        // compacting:true; the compaction runs on a background thread.
+        let mut args = retry_args("jfailc", None);
+        args.compact_before_retry = Some(crate::core::args::CompactFlag::On);
+        let out = run(&config, &args).expect("a compaction-due retry must answer immediately");
         assert_eq!(
             out.data["compacting"],
             serde_json::json!(true),
@@ -3089,6 +3124,147 @@ mod tests {
         assert!(
             lines.iter().all(|l| l != "start"),
             "a failed compaction must never start the real turn, got: {lines:?}"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn test_retry_proceeds_when_default_compaction_fails() {
+        // A compaction that was only turned on by the agent's default
+        // before_retry (not asked for explicitly) must not stop the retry: the
+        // summary is left out, one log line says so, and the retry proceeds
+        // without compacting.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            antigravity_path: temp.path().join("fake-bad"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        save_job(
+            &config.state_root,
+            "jproceed",
+            None,
+            Some(1),
+            Some("conv-proceed"),
+            &worktree,
+        );
+        let mut meta = JobMetadata::load(&config.state_root, "jproceed").unwrap();
+        meta.engine = Some("antigravity".to_string());
+        meta.compact_before_retry = None; // opt back in: the shared fixture turns beforeRetry off
+        meta.save(&config.state_root).unwrap();
+        let marker = fake_antigravity_compact_refused(&config.antigravity_path, &worktree);
+
+        // No explicit `--compact on`: the compaction is due only by default.
+        let out = run(&config, &retry_args("jproceed", None))
+            .expect("a compaction-due retry must answer immediately");
+        assert_eq!(
+            out.data["compacting"],
+            serde_json::json!(true),
+            "the retry must answer compacting:true before the background fail, got: {}",
+            out.data
+        );
+
+        // The background compaction fails, but because it was not asked for
+        // explicitly the retry must NOT be stopped: the job starts and the log
+        // records in one line that the summary was left out.
+        let lines = read_marker_until(&marker, "start");
+        assert!(
+            lines.contains(&"start".to_string()),
+            "a default (not explicit) compaction failure must not stop the retry, got: {lines:?}"
+        );
+        let log = std::fs::read_to_string(JobMetadata::log_path(&config.state_root, "jproceed"))
+            .unwrap_or_default();
+        assert!(
+            log.contains("the summary was left out"),
+            "the log must say in one line that the summary was left out, got: {log}"
+        );
+        assert!(
+            !log.contains("left unchanged"),
+            "a default compaction failure must not refuse the retry, got: {log}"
+        );
+        assert!(
+            !log.contains("--compact off"),
+            "a default compaction failure must not demand --compact off, got: {log}"
+        );
+
+        let after = JobMetadata::load(&config.state_root, "jproceed").unwrap();
+        assert_eq!(
+            after.retry_count, 1,
+            "the retry must have proceeded past the failed default compaction"
+        );
+        assert_ne!(
+            after.status,
+            Some(JobStatus::Failed),
+            "the job must not be failed by a default (not explicit) compaction failure"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
+    fn test_retry_proceeds_when_default_compaction_fails_claude() {
+        // Same as above but the engine is claude-code: its compaction fails
+        // fast (the fake child exits non-zero) and, because compaction was not
+        // asked for explicitly, the retry proceeds with the summary left out.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let claude_bin = temp.path().join("fake-claude");
+        std::fs::write(&claude_bin, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&claude_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            claude_code_path: claude_bin.clone(),
+            antigravity_path: temp.path().join("fake-antigravity"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        save_job(
+            &config.state_root,
+            "jcproc",
+            None,
+            Some(1),
+            Some("conv-cproc"),
+            &worktree,
+        );
+        let mut meta = JobMetadata::load(&config.state_root, "jcproc").unwrap();
+        meta.engine = Some("claude-code".to_string());
+        meta.compact_before_retry = None; // opt back in: the shared fixture turns beforeRetry off
+        meta.save(&config.state_root).unwrap();
+
+        let out = run(&config, &retry_args("jcproc", None))
+            .expect("a compaction-due retry must answer immediately");
+        assert_eq!(
+            out.data["compacting"],
+            serde_json::json!(true),
+            "the retry must answer compacting:true, got: {}",
+            out.data
+        );
+
+        // The claude compaction fails (exit 1) but was not explicit, so the
+        // retry is not refused: it proceeds and the log says the summary was
+        // left out.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let log = std::fs::read_to_string(JobMetadata::log_path(&config.state_root, "jcproc"))
+            .unwrap_or_default();
+        assert!(
+            log.contains("the summary was left out"),
+            "the log must say in one line that the summary was left out, got: {log}"
+        );
+        assert!(
+            !log.contains("left unchanged"),
+            "a default compaction failure must not refuse the retry, got: {log}"
+        );
+        let after = JobMetadata::load(&config.state_root, "jcproc").unwrap();
+        assert_eq!(
+            after.retry_count, 1,
+            "the retry must have proceeded past the failed default compaction"
         );
     }
 
@@ -3174,9 +3350,11 @@ mod tests {
         .unwrap();
         let marker = fake_antigravity_compact_refused(&config.antigravity_path, &worktree);
 
-        // A follow-up retry of a done job is compaction-due and answers at once.
-        let out = run(&config, &retry_args("jdonec", Some("please continue")))
-            .expect("a compaction-due follow-up must answer immediately");
+        // An explicitly-requested follow-up retry of a done job is
+        // compaction-due and answers at once.
+        let mut args = retry_args("jdonec", Some("please continue"));
+        args.compact_before_retry = Some(crate::core::args::CompactFlag::On);
+        let out = run(&config, &args).expect("a compaction-due follow-up must answer immediately");
         assert_eq!(
             out.data["compacting"],
             serde_json::json!(true),
@@ -3197,9 +3375,8 @@ mod tests {
             Some(0),
             "the done job's exit code must be kept after a refused compaction"
         );
-        let log =
-            std::fs::read_to_string(JobMetadata::log_path(&config.state_root, "jdonec"))
-                .unwrap_or_default();
+        let log = std::fs::read_to_string(JobMetadata::log_path(&config.state_root, "jdonec"))
+            .unwrap_or_default();
         assert!(
             log.contains("not started: compacting the conversation failed"),
             "the log must record the compaction refusal, got: {log}"
