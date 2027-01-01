@@ -2004,7 +2004,7 @@ fn format_session_log_line(line: &str, json_mode: bool) -> Option<String> {
         if serde_json::from_str::<Value>(trimmed).is_ok() {
             return Some(trimmed.to_string());
         }
-        return Some(serde_json::to_string(&json!({ "line": trimmed })).ok()?);
+        return serde_json::to_string(&json!({ "line": trimmed })).ok();
     }
     Some(render_session_log_line(line))
 }
@@ -2609,10 +2609,10 @@ fn start_job_matches_existing(req: &Value, existing: &Value) -> bool {
     }
     // Compare optional fields whenever the server response exposes them.
     for key in ["gitRef", "effort"] {
-        if existing.get(key).is_some() || existing.get("spec").and_then(|s| s.get(key)).is_some() {
-            if job_field_str(req, key) != job_field_str(existing, key) {
-                return false;
-            }
+        if (existing.get(key).is_some() || existing.get("spec").and_then(|s| s.get(key)).is_some())
+            && job_field_str(req, key) != job_field_str(existing, key)
+        {
+            return false;
         }
     }
     for key in ["sandbox", "plan"] {
