@@ -461,12 +461,12 @@ func (r *JobReconciler) submitJobToWorker(
 			preparingEnd = "The agent refused the job"
 			msg := directSubmitRefusalMessage(apiErr)
 			logger.Info("direct worker submit refused, failing job", "status", apiErr.Status, "code", apiErr.Code, "error", msg)
-			if res, err := r.finish(ctx, job, kubeadpv1alpha1.JobPhaseFailed, sanitizeCondition(metav1.Condition{
+			if res, err := r.finish(ctx, job, kubeadpv1alpha1.JobPhaseFailed, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeReady,
 				Status:  metav1.ConditionFalse,
 				Reason:  reasonSubmitRefused,
 				Message: msg,
-			})); err != nil || res.Requeue {
+			}); err != nil || res.Requeue {
 				return res, err
 			}
 			if r.Recorder != nil {
@@ -508,12 +508,12 @@ func (r *JobReconciler) submitJobToWorker(
 		if attempts >= directSubmitMaxAttempts {
 			msg := fmt.Sprintf("Direct agent submit failed after %d attempts: %s", attempts, err.Error())
 			logger.Info("direct worker submit reached retry limit, failing job", "attempts", attempts, "error", err)
-			if res, err := r.finish(ctx, job, kubeadpv1alpha1.JobPhaseFailed, sanitizeCondition(metav1.Condition{
+			if res, err := r.finish(ctx, job, kubeadpv1alpha1.JobPhaseFailed, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeReady,
 				Status:  metav1.ConditionFalse,
 				Reason:  reasonSubmitFailed,
 				Message: msg,
-			})); err != nil || res.Requeue {
+			}); err != nil || res.Requeue {
 				return res, err
 			}
 			if r.Recorder != nil {

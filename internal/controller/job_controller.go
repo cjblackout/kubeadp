@@ -742,7 +742,7 @@ func (r *JobReconciler) finish(ctx context.Context, job *kubeadpv1alpha1.Job, ph
 	job.Status.Phase = phase
 	now := metav1.NewTime(r.now())
 	job.Status.CompletionTime = &now
-	meta.SetStatusCondition(&job.Status.Conditions, cond)
+	setStatusConditionSanitized(&job.Status.Conditions, cond)
 	return r.writeStatus(ctx, job, "finish "+string(phase))
 }
 
