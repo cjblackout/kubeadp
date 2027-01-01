@@ -155,6 +155,7 @@ fn create_copy(config: &Config, repository: &SessionRepository, dir: &Path) -> R
         &base,
     ])
     .with_context(|| format!("the session cannot start from '{base}'"))?;
+    crate::core::contexts::populate_submodules_from_checkout(dir, &checkout)?;
     Ok(())
 }
 

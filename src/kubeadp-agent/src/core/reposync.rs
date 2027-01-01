@@ -5,7 +5,7 @@
 //! exposed through an atomically-flipped relative symlink `link`, and stale
 //! worktrees are pruned by [`cleanup`]. Port of kubernetes/git-sync v4.7.1
 //! adapted to "one process for all repos from one TOML" (out of scope: hooks,
-//! HTTP/metrics, submodules, sparse/partial clone, pid1, SSH/cookie/GitHub
+//! HTTP/metrics, sparse/partial clone, pid1, SSH/cookie/GitHub
 //! app auth, `env.go` flags; see DOCS.md).
 //!
 //! One cycle per repo (under a flock): store credentials, [`init_repo`], read
@@ -128,6 +128,9 @@ pub struct RepoFile {
     /// Name of the env var holding THIS repo's git username (optional; overrides file-level `username_env`).
     #[serde(default)]
     pub username_env: Option<String>,
+    /// Recursively initialize and update Git submodules in each checkout.
+    #[serde(default)]
+    pub recurse_submodules: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +149,8 @@ pub struct Repo {
     pub token_env: Option<String>,
     /// Env var holding this repo's own git username; `None` uses the file-level `username_env`.
     pub username_env: Option<String>,
+    /// Whether to recursively populate Git submodules in each checkout.
+    pub recurse_submodules: bool,
 }
 
 impl Repo {
@@ -391,6 +396,7 @@ fn resolve_file_config(file: RepoSyncFile) -> Result<RepoSyncConfig> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
+            recurse_submodules: r.recurse_submodules,
         });
     }
     if repos.is_empty() {
@@ -1795,7 +1801,63 @@ fn configure_worktree(repo: &Repo, sha: &str, worktree: &Worktree) -> Result<()>
             worktree.path().display()
         )
     })?;
+    update_submodules(repo, worktree)?;
     Ok(())
+}
+
+/// Validates `.gitmodules` and recursively initializes submodules when
+/// `repo.recurse_submodules` is enabled. When disabled, performs no git call.
+fn update_submodules(repo: &Repo, worktree: &Worktree) -> Result<()> {
+    if !repo.recurse_submodules {
+        return Ok(());
+    }
+    let entries = crate::core::contexts::validate_gitmodules(worktree.path())
+        .with_context(|| format!("invalid .gitmodules in repository '{}'", repo.name))?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let wt = worktree.path().to_string_lossy();
+    let depth = (repo.depth > 0).then_some(repo.depth);
+    let sub_args = crate::core::contexts::submodule_update_args(depth);
+    let mut cmd = git_base_command()?;
+    cmd.arg("-C")
+        .arg(wt.as_ref())
+        .args([
+            "-c",
+            "protocol.file.allow=never",
+            "-c",
+            "protocol.ext.allow=never",
+        ])
+        .args(&sub_args);
+    let out = run_git_with_timeout(&mut cmd, repo.fetch_timeout).with_context(|| {
+        format!(
+            "failed to update submodules for repository '{}' ({}s timeout)",
+            repo.name,
+            repo.fetch_timeout.as_secs()
+        )
+    })?;
+    if !out.status.success() {
+        bail!(
+            "submodule update failed for repository '{}': {}",
+            repo.name,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// Returns whether a linked worktree still needs submodule population when
+/// `repo.recurse_submodules` is enabled (always `false` when disabled).
+fn worktree_missing_submodules(repo: &Repo, worktree: &Worktree) -> bool {
+    if !repo.recurse_submodules {
+        return false;
+    }
+    let Ok(entries) = crate::core::contexts::validate_gitmodules(worktree.path()) else {
+        return true;
+    };
+    entries
+        .iter()
+        .any(|(_, rel)| !worktree.path().join(rel).join(".git").exists())
 }
 
 /// Number of commits in `new` that are not reachable from `old`, i.e. the
@@ -1861,7 +1923,11 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     let sha = resolve_fetched_hash(repo)?;
     let elapsed = || started.elapsed();
 
-    if old.as_deref() == Some(sha.as_str()) {
+    if old.as_deref() == Some(sha.as_str())
+        && !current
+            .as_ref()
+            .is_some_and(|wt| worktree_missing_submodules(repo, wt))
+    {
         // Already at the fetched commit; no update needed. Log nothing: an
         // unchanged sync is not a state change.
         return Ok(CycleOutcome::UpToDate {
@@ -2562,6 +2628,7 @@ link = "/workspace/c"
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
                 token_env: None,
                 username_env: None,
+                recurse_submodules: false,
             };
             init_repo(&repo).unwrap();
             assert!(root.join(".git").is_dir(), ".git must exist after init");
@@ -2632,6 +2699,7 @@ link = "/workspace/c"
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
                 token_env: None,
                 username_env: None,
+                recurse_submodules: false,
             };
             assert!(!sanity_check_repo(&repo), "garbage dir must fail sanity");
             init_repo(&repo).unwrap();
@@ -2679,6 +2747,7 @@ link = "/workspace/c"
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
                 token_env: None,
                 username_env: None,
+                recurse_submodules: false,
             };
 
             // First sync: the worktree has no checkout yet -> old is None -> the
@@ -2827,6 +2896,7 @@ link = "/workspace/c"
             fetch_timeout: Duration::from_secs(5),
             token_env: None,
             username_env: None,
+            recurse_submodules: false,
         };
         // First publication is atomic too.
         publish_symlink(&repo, &Worktree(a.clone())).unwrap();
