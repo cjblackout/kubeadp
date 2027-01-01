@@ -223,6 +223,8 @@ HIDES = frozenset((
     "support.py:_creds_dirs_expr",
     "support.py:_engine_home",
     "support.py:_engine_model_seen",
+    "support.py:_job_invocation",
+    "support.py:_job_procs",
     "support.py:_launch_flag_seen",
     "support.py:_mcp_entries",
     "support.py:_open_ws",

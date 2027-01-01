@@ -94,6 +94,49 @@ def _engine_model_seen(world, want) -> bool:
         return want in (rec.get("argv") or [])
     return False
 
+def _job_invocation(world, job):
+    """The mock engine's last job launch from the invocation log in the
+    agent's server container ($HOME/.kubeadp-mock/invocations.jsonl, one JSON
+    per launch, mode "job"): the independent record of the command the product
+    assembled for a job run, read apart from the worker result it reports for
+    it. None when the log holds no job launch (a not-happened read). The agent
+    is read from the job's spec, not the world's fixture agent: a job's agent
+    is provisioned per job."""
+    agent = ((job.get("spec") or {}).get("agentRef") or {}).get("name") or ""
+    pod, container = world.ctx.env.cluster.agent_server_pod(
+        agent, world.ctx.env.namespace)
+    out = world.ctx.env.cluster.exec_in_pod(
+        pod, world.ctx.env.namespace,
+        ["sh", "-c",
+         'tail -n 40 "$HOME/.kubeadp-mock/invocations.jsonl" 2>/dev/null;'
+         " true"], container)
+    for line in reversed([l for l in (out or "").splitlines() if l.strip()]):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("mode") == "job":
+            return rec
+    return None
+
+def _job_procs(world, job):
+    """The /proc entries in the job's agent server container whose cwd sits in
+    the job's worktree (an engine process of this run); None when the worktree
+    is unknown -- an empty list must not read as 'no process left', an unknown
+    worktree fails the proof."""
+    workdir = ((job.get("status") or {}).get("worker") or {}).get("worktree") or ""
+    if not workdir:
+        return None
+    agent = ((job.get("spec") or {}).get("agentRef") or {}).get("name") or ""
+    pod, container = world.ctx.env.cluster.agent_server_pod(
+        agent, world.ctx.env.namespace)
+    out = world.ctx.env.cluster.exec_in_pod(
+        pod, world.ctx.env.namespace,
+        ["sh", "-c",
+         'for p in /proc/[0-9]*/cwd; do readlink "$p" 2>/dev/null; done;'
+         " true"], container)
+    return [l for l in (out or "").splitlines() if workdir in l]
+
 def _session_procs(world):
     """The /proc entries in the agent's server container whose cwd sits in
     the session workdir (an engine process of this session); None when the

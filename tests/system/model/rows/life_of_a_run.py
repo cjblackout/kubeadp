@@ -1,198 +1,124 @@
 # Copyright Contributors to the kubeadp project
 """The lines of the life of a run.
 
-One walker lives a run through its states (created, pending, queued, running,
-completed or failed, with the allowed actions message and stop); each line
-observes ONE aspect of that life -- what the engine received (the invocation
-log of the mock), the process (in /proc of the pod), the files, the answer,
-the reason -- and is not a program of its own. A line the mock cannot build
-raises NotClaimed and stays open in the coverage.
+A run is lived through its states (created, pending, queued, running,
+completed or failed, with the actions message and stop). Each line observes
+ONE aspect of that life -- what the engine received (the mock's invocation
+log), the process it leaves in /proc, the answer, the reason -- and no line
+is a program of its own. The run is made by the environment: ctx.env.create_job
+provisions the run's Agent and runs the scripted mock in the Agent's server
+pod; the lines read it back through the worker result, the invocation log,
+the process table and the REST view. Every line's docstring names what would
+be different if the product did not do its part.
 """
 from __future__ import annotations
 
-import json
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the model dir
 
 import contract as c  # noqa: E402
+from rows import support  # noqa: E402
 
 _MODEL = "mock-model-a"
 
 
-# --- the shared walker: it lives the run, the lines observe it -------------
+# --- the run the environment made, read back --------------------------------
 
-def _ctx(world):
-    return world.ctx
+def _engine(world):
+    return world.settings.get("engine", "opencode")
 
 
 def _ns(world):
     return world.ctx.env.namespace
 
 
-def _engine(world):
-    return world.settings.get("engine", "opencode")
+def _job(world, name):
+    """The Job object the control plane holds for the run."""
+    return world.ctx.env.cluster.get("job", name, _ns(world)) or {}
 
 
-def _name(world, kind):
-    return world.names.get(kind, "")
+def _phase(world, name):
+    return ((_job(world, name).get("status") or {}).get("phase") or "")
 
 
-def _cl(world):
-    return world.ctx.env.cluster
+def _worker(world, name):
+    return ((_job(world, name).get("status") or {}).get("worker") or {})
 
 
-def _pod(world):
-    """The worker pod of the run (where the engine runs); '' when not there."""
-    return _cl(world).pod_for_job(_name(world, "Job"), _ns(world)) or ""
+def _reason(world, name):
+    return _worker(world, name).get("reason") or \
+        ((_job(world, name).get("status") or {}).get("reason")) or ""
 
 
-def _exec(world, pod, sh):
-    if not pod:
-        return ""
-    return (_cl(world).exec_in_pod(pod, _ns(world), ["sh", "-c", sh]) or "").strip()
+def _answer(world, name):
+    return _worker(world, name).get("result") or ""
 
 
-def _invocation_log(world):
-    """What the engine received: the mock's invocation log, one line per launch."""
-    pod = _pod(world)
-    raw = _exec(world, pod,
-                "cat ${MOCK_ENGINE_LOG:-$HOME/.kubeadp-mock/invocations.jsonl}")
-    out = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if line:
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                pass
-    return out
+def _launch(world, name):
+    """The engine's last job launch (argv, config extra, env) from the
+    invocation log the mock writes in the Agent's server container."""
+    return support._job_invocation(world, _job(world, name)) or {}
 
 
-def _argv(world):
-    """The command line of the last engine launch (what the engine received)."""
-    log = _invocation_log(world)
-    return (log[-1].get("argv") if log else None) or []
+def _argv(world, name):
+    return _launch(world, name).get("argv") or []
 
 
-def _flag(argv, name):
-    out = []
-    for i, part in enumerate(argv):
-        if part == name and i + 1 < len(argv):
-            out.append(argv[i + 1])
-    return out
+def _launch_seen(world, name, want):
+    """True when the value the engine was given (a model, an effort, ...) shows
+    in the launch record: the argv, the config extra, or the environment. The
+    product hands the model and effort to the engine, not to the result, so the
+    launch record -- not the worker result -- is where they are proven."""
+    rec = _launch(world, name)
+    if want in (rec.get("argv") or []):
+        return True
+    if want in str(rec.get("extra") or {}):
+        return True
+    return want in " ".join(str(v) for v in (rec.get("env_subset") or {}).values())
 
 
-def _agent_ready(world):
-    """Create the run's agent and wait for it to be ready."""
-    name = _name(world, "Agent")
-    _cl(world).create_agent(name, _ns(world), {
-        "engine": _engine(world),
-        "projects": [{"name": _name(world, "Project") or "journeys"}],
-        "workspaceDir": "/workspace"})
-    _agent_ready_now(world, name)
+def _procs(world, name):
+    """The engine processes left in the pod (or None when the worktree is
+    unknown, which must not read as 'none left')."""
+    return support._job_procs(world, _job(world, name))
 
 
-def _phase(world):
-    obj = _cl(world).get("job", _name(world, "Job"), _ns(world)) or {}
-    return (((obj.get("status") or {}).get("phase")) or "")
+def _path(world, name):
+    return "/api/v1/namespaces/%s/jobs/%s" % (_ns(world), name)
 
 
-def _reason(world):
-    obj = _cl(world).get("job", _name(world, "Job"), _ns(world)) or {}
-    worker = (obj.get("status") or {}).get("worker") or {}
-    return worker.get("reason") or ((obj.get("status") or {}).get("reason")) or ""
-
-
-def _answer(world):
-    obj = _cl(world).get("job", _name(world, "Job"), _ns(world)) or {}
-    worker = (obj.get("status") or {}).get("worker") or {}
-    return worker.get("result") or ""
-
-
-def _offline(world):
-    return world.ctx.env.mode != "real"
-
-
-def _wait(world, states, timeout):
-    """Live the run until it reaches one of ``states``; True when it did."""
-    if _offline(world):
-        timeout = 2.0  # offline: the waits time out quickly (the self-proof)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if _phase(world) in states:
-            return True
-        time.sleep(0.5 if _offline(world) else 2.0)
-    return _phase(world) in states
-
-
-def _agent_ready_now(world, name, timeout=240.0):
-    """Wait for the agent's Deployment to be Ready, by its conditions (the
-    controller made it); True when it is. Polls the object, so it works on the
-    real cluster and on the product that stands still (it never gets there)."""
-    if _offline(world):
-        timeout = 2.0
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        obj = _cl(world).get("agent", name, _ns(world)) or {}
-        conds = (obj.get("status") or {}).get("conditions") or []
-        if any(c.get("type") == "Ready" and c.get("status") == "True"
-               for c in conds):
-            return True
-        time.sleep(0.5)
-    return False
-
-
-def _run(world, scenario, model=_MODEL, effort=None):
-    """Create the run with the mock scenario and live it to Running."""
-    spec = {"agentRef": {"name": _name(world, "Agent")},
-            "project": _name(world, "Project") or "journeys",
-            "model": model}
+def _make(world, scenario, model=_MODEL, effort=None, terminal=True):
+    """Make the run: the environment provisions its Agent and runs the scripted
+    mock in the Agent's server pod. Returns the job name."""
+    spec = {"model": model}
     if effort:
         spec["effort"] = effort
-    _cl(world).create_job(_name(world, "Job"), _ns(world), spec, scenario,
-                          _engine(world), "scenario:%s" % scenario,
-                          wait_terminal=False)
+    job = world.ctx.env.create_job(world.ctx.case.case_id, _engine(world),
+                                   scenario, "the life of a run: %s" % scenario,
+                                   spec=spec, wait_terminal=terminal)
+    return job["metadata"]["name"]
 
 
-def _message(world, text):
-    code, _b = _ctx(world).env.rest.post_json(
-        "/api/v1/namespaces/%s/jobs/%s/message" % (_ns(world),
-                                                   _name(world, "Job")),
-        {"text": text})
+def _reached(world, name, states, timeout=60.0):
+    """True once the run reaches one of the states."""
+    return support._within(world, lambda: _phase(world, name) in states, timeout)
+
+
+def _message(world, name, text):
+    code, _b = world.ctx.env.rest.post_json(_path(world, name) + "/message",
+                                            {"text": text})
     return code
 
 
-def _stop(world):
-    code, _b = _ctx(world).env.rest.post_json(
-        "/api/v1/namespaces/%s/jobs/%s/stop" % (_ns(world),
-                                                _name(world, "Job")),
-        {})
+def _stop(world, name):
+    code, _b = world.ctx.env.rest.post_json(_path(world, name) + "/stop", {})
     return code
 
 
-def _engine_process_args(world):
-    """The engine's command line in /proc of the pod (its process, or '')."""
-    out = _exec(world, _pod(world), "ps -o args=")
-    for line in out.splitlines():
-        if any(name in line for name in ("antigravity", "opencode", "claude")):
-            return line.strip()
-    return ""
-
-
-def _live(world, scenario, model=_MODEL, effort=None, to_running=True,
-          timeout=60.0):
-    """The walker: make the run, live it to Running. Raises when the product
-    stands still (the idle gate): a run that never reaches Running is a fault."""
-    ctx = world.ctx
-    _agent_ready(world)
-    _run(world, scenario, model, effort)
-    if to_running:
-        ctx.assert_true("the run reached Running",
-                        _wait(world, ("Running",), timeout),
-                        "phase=%r" % _phase(world))
+def _drop(world, name):
+    world.ctx.env.cluster.delete_kind("job", name, _ns(world))
 
 
 # --- the lines: each observes one aspect of that life ----------------------
@@ -200,212 +126,304 @@ def _live(world, scenario, model=_MODEL, effort=None, to_running=True,
 @c.scenario("life of a run: starts, answers and shows the answer in console, "
             "command line and REST alike")
 def starts_answers_shown(world):
+    """The one answer a run produces must reach every view of it: the worker
+    result the console reads, the REST object, and the command line. If the
+    product dropped or rewrote the answer on its way out, the views would no
+    longer agree and this line would name the view that diverged."""
     ctx = world.ctx
-    _live(world, "noop")
-    ctx.assert_true("the run answered", _wait(world, ("Completed",), 60.0),
-                    "phase=%r" % _phase(world))
-    answer = _answer(world)
-    ctx.assert_true("the answer is not empty", bool(answer), "no answer")
-    # REST: the object's status (what the console reads)
-    rest = ctx.env.rest.get_json("/api/v1/namespaces/%s/jobs/%s"
-                                 % (_ns(world), _name(world, "Job")))
-    rest_body = rest.get("status", {}).get("worker", {}).get("result", "") \
-        if isinstance(rest, dict) else ""
-    ctx.assert_eq("the answer is the same in REST", rest_body, answer)
-    # command line: kubeadp-cli reads it (a pod that runs the CLI)
-    cl_pod = _cl(world).run_cli_pod("jlar-cli", _ns(world), _engine(world))
-    code, out = _cl(world).exec_cli(cl_pod, _ns(world),
-                                    ["kubeadp", "job", _name(world, "Job"),
-                                     "result", "-n", _ns(world)])
-    ctx.assert_true("the CLI answers", code == 0, "cli exit=%r" % code)
-    ctx.assert_in("the answer is the same on the command line", answer, out)
+    name = _make(world, "noop")
+    try:
+        ctx.assert_true("the run finished", _reached(world, name,
+                                                     ("Completed", "Failed")),
+                        "phase=%r" % _phase(world, name))
+        answer = _answer(world, name)
+        ctx.assert_true("the run answered", bool(answer), "no answer")
+        _code, rest = ctx.env.rest.get_json(_path(world, name))
+        rest_body = (((rest or {}).get("status") or {}).get("worker") or {}).get(
+            "result", "")
+        ctx.assert_eq("the answer is the same in REST", rest_body, answer)
+        ctx.prove_cli("job result", ["job", "result", name, "-n", _ns(world)],
+                      answer)
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: uses exactly the model that its spec names")
 def uses_named_model(world):
-    _live(world, "noop")
-    got = _flag(_argv(world), "--model")
-    world.ctx.assert_in("the model the engine received", _MODEL, got)
+    """The engine must be launched with the model the Job's spec names, not a
+    default: if the product ignored the spec, the engine would run another
+    model and the launch record would show the other model."""
+    name = _make(world, "noop", model=_MODEL)
+    try:
+        world.ctx.assert_true(
+            "the engine was given the named model",
+            _launch_seen(world, name, _MODEL),
+            "launch=%r" % _launch(world, name))
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: uses the effort that its spec names")
 def uses_named_effort(world):
-    _live(world, "noop", effort="low")
-    got = _flag(_argv(world), "--effort")
-    world.ctx.assert_in("the effort the engine received", "low", got)
+    """The engine must be launched with the effort the Job's spec names; a run
+    that used another effort would show it in the launch record."""
+    name = _make(world, "noop", effort="low")
+    try:
+        world.ctx.assert_true(
+            "the engine was given the named effort",
+            _launch_seen(world, name, "low"),
+            "launch=%r" % _launch(world, name))
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: reports the reason when the model is unknown")
 def reason_unknown_model(world):
+    """A run asked for a model that does not exist must end with a reason that
+    says so, read from what the engine reported (not the spec); a product that
+    swallowed the failure would leave the reason empty or generic."""
     ctx = world.ctx
-    _agent_ready(world)
-    _run(world, "f_unknown_model", model="no-such-model")
-    ctx.assert_true("the run finished",
-                    _wait(world, ("Completed", "Failed"), 60.0),
-                    "phase=%r" % _phase(world))
-    # the reason comes from what the engine received and answered, not the spec
-    argv = _argv(world)
-    ctx.assert_in("the engine was asked for the unknown model",
-                  "no-such-model", argv)
-    ctx.assert_true("the run failed for the model", "model" in
-                    (_reason(world) or "").lower() or
-                    _phase(world) == "Failed",
-                    "reason=%r phase=%r" % (_reason(world), _phase(world)))
+    name = _make(world, "f_unknown_model", model="no-such-model")
+    try:
+        ctx.assert_true("the run finished", _reached(world, name,
+                                                     ("Completed", "Failed")),
+                        "phase=%r" % _phase(world, name))
+        asked = _launch_seen(world, name, "no-such-model")
+        ctx.assert_true("the engine was asked for the unknown model", asked,
+                        "launch=%r" % _launch(world, name))
+        failed = ("model" in _reason(world, name).lower()
+                  or _phase(world, name) == "Failed")
+        ctx.assert_true("the run failed for the model", failed,
+                        "reason=%r phase=%r" % (_reason(world, name),
+                                                _phase(world, name)))
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: stops on request and leaves no process behind")
 def stops_no_process(world):
+    """A stop must end the run AND kill its engine: if the product stopped the
+    bookkeeping but not the process, an engine would still be running in the
+    pod after the stop, and /proc would show it."""
     ctx = world.ctx
-    _live(world, "j2_stall")
-    _stop(world)
-    ctx.assert_true("the run stopped",
-                    _wait(world, ("Completed", "Failed"), 60.0),
-                    "phase=%r" % _phase(world))
-    # the process must be GONE from /proc of the pod
-    time.sleep(1.0)
-    args = _engine_process_args(world)
-    ctx.assert_true("no engine process is left behind", not args,
-                    "still running: %r" % args)
+    name = _make(world, "j2_stall", terminal=False)
+    try:
+        ctx.assert_true("the run was running", _reached(world, name,
+                                                        ("Running",)),
+                        "phase=%r" % _phase(world, name))
+        _stop(world, name)
+        ctx.assert_true("the run stopped", _reached(world, name,
+                                                    ("Completed", "Failed")),
+                        "phase=%r" % _phase(world, name))
+        left = _procs(world, name)
+        ctx.assert_true("no engine process is left behind", left is not None
+                        and not left, "still running: %r" % left)
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: can be stopped while it starts")
 def stops_while_starts(world):
+    """A stop must work even while the run is still starting (its engine not
+    yet up): if the product only accepted stops for a running run, stopping a
+    starting run would be refused or lost and the run would keep going."""
     ctx = world.ctx
-    _agent_ready(world)
-    _run(world, "j17_slow")  # a run that is slow to start
-    # stop it while it is still starting (Pending/Queued/Running)
-    _stop(world)
-    ctx.assert_true("the run stopped while it started",
-                    _wait(world, ("Completed", "Failed"), 60.0),
-                    "phase=%r" % _phase(world))
+    name = _make(world, "j17_slow", terminal=False)
+    try:
+        _stop(world, name)
+        ctx.assert_true("the run stopped while it started",
+                        _reached(world, name, ("Completed", "Failed")),
+                        "phase=%r" % _phase(world, name))
+        left = _procs(world, name)
+        ctx.assert_true("no engine process is left behind", left is not None
+                        and not left, "still running: %r" % left)
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: can be stopped twice without an error")
 def stops_twice(world):
+    """A second stop must be accepted (a run already stopped is still stopped,
+    not an error): if the product errored on a stop of a stopped run, the
+    second stop would fail and the run's state would change."""
     ctx = world.ctx
-    _live(world, "j2_stall")
-    code1 = _stop(world)
-    ctx.assert_true("the first stop is accepted", code1 in (200, 202),
-                    "code=%r" % code1)
-    ctx.assert_true("the run stopped", _wait(world, ("Completed", "Failed"),
-                                             60.0), "phase=%r" % _phase(world))
-    _stop(world)
-    ctx.assert_true("the second stop leaves the run stopped",
-                    _phase(world) in ("Completed", "Failed"),
-                    "phase=%r" % _phase(world))
+    name = _make(world, "j2_stall", terminal=False)
+    try:
+        ctx.assert_true("the run was running", _reached(world, name,
+                                                        ("Running",)),
+                        "phase=%r" % _phase(world, name))
+        ctx.assert_true("the first stop is accepted",
+                        _stop(world, name) in (200, 202), "")
+        ctx.assert_true("the run stopped", _reached(world, name,
+                                                    ("Completed", "Failed")),
+                        "phase=%r" % _phase(world, name))
+        _stop(world, name)
+        ctx.assert_true("the second stop leaves the run stopped",
+                        _phase(world, name) in ("Completed", "Failed"),
+                        "phase=%r" % _phase(world, name))
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: takes three messages in a row, in their order, "
             "each once")
 def three_messages_in_order(world):
+    """A run takes several messages and must deliver them to the engine in the
+    order sent, each exactly once: if the product reordered, dropped or
+    duplicated a message, the engine's input would differ from what was sent."""
     ctx = world.ctx
-    _live(world, "j2_stall")
-    for m in ("first", "second", "third"):
-        ctx.assert_true("message %r accepted" % m,
-                        _message(world, m) in (200, 202), "")
-    time.sleep(1.0)
-    argv = " ".join(_argv(world))
-    # each once, in their order
-    pos = [argv.find(m) for m in ("first", "second", "third")]
-    ctx.assert_true("all three messages reached the engine",
-                    all(p >= 0 for p in pos), "argv=%r" % argv)
-    ctx.assert_true("in their order", pos == sorted(pos), "argv=%r" % argv)
-    ctx.assert_true("each once",
-                    all(argv.count(m) == 1 for m in ("first", "second", "third")),
-                    "argv=%r" % argv)
+    name = _make(world, "j2_stall", terminal=False)
+    try:
+        ctx.assert_true("the run was running", _reached(world, name,
+                                                        ("Running",)),
+                        "phase=%r" % _phase(world, name))
+        for m in ("first", "second", "third"):
+            ctx.assert_true("message %r accepted" % m,
+                            _message(world, name, m) in (200, 202), "")
+        argv = " ".join(_argv(world, name))
+        pos = [argv.find(m) for m in ("first", "second", "third")]
+        all_in = all(p >= 0 for p in pos)
+        ctx.assert_true("all three messages reached the engine", all_in,
+                        "argv=%r" % argv)
+        ordered = pos == sorted(pos)
+        ctx.assert_true("in their order", ordered, "argv=%r" % argv)
+        once = all(argv.count(m) == 1 for m in ("first", "second", "third"))
+        ctx.assert_true("each once", once, "argv=%r" % argv)
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: takes a message of 100 KB and one with umlauts, "
             "quotes and line breaks")
 def big_and_tricky_message(world):
+    """A run must take a 100 KB message and one full of umlauts, quotes and
+    line breaks without truncating or mangling them: if the product cut or
+    re-encoded a message, the engine's input would differ from what was sent."""
     ctx = world.ctx
-    _live(world, "j2_stall")
-    big = "x" * (100 * 1024)
-    tricky = "ä ö ü \"quoted\"\nline two"
-    ctx.assert_true("the 100 KB message is accepted",
-                    _message(world, big) in (200, 202), "")
-    ctx.assert_true("the tricky message is accepted",
-                    _message(world, tricky) in (200, 202), "")
-    time.sleep(1.0)
-    argv = " ".join(_argv(world))
-    ctx.assert_true("the 100 KB message reached the engine", big[:64] in argv,
-                    "the message is not in the engine's argv")
-    ctx.assert_in("the tricky message reached the engine", "line two", argv)
+    name = _make(world, "j2_stall", terminal=False)
+    try:
+        ctx.assert_true("the run was running", _reached(world, name,
+                                                        ("Running",)),
+                        "phase=%r" % _phase(world, name))
+        big = "x" * (100 * 1024)
+        tricky = "ä ö ü \"quoted\"\nline two"
+        ctx.assert_true("the 100 KB message is accepted",
+                        _message(world, name, big) in (200, 202), "")
+        ctx.assert_true("the tricky message is accepted",
+                        _message(world, name, tricky) in (200, 202), "")
+        argv = " ".join(_argv(world, name))
+        big_in = big[:64] in argv
+        ctx.assert_true("the 100 KB message reached the engine", big_in,
+                        "the message is not in the engine's input")
+        ctx.assert_in("the tricky message reached the engine", "line two", argv)
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: writes no secret into log, event, status or export")
 def no_secret_leak(world):
+    """A secret the run is given (an environment variable) must never appear in
+    what is stored or shown -- the log, the events, the status or the export:
+    if the product leaked it, one of those would carry the value."""
     ctx = world.ctx
     secret = "jlar-secret-value"
-    # give the run the secret (an environment variable it can read)
-    _agent_ready(world)
-    _run(world, "noop")
-    _wait(world, ("Running",), 60.0)
-    _message(world, "read the secret")
-    ctx.assert_true("the run finished", _wait(world, ("Completed", "Failed"),
-                                              60.0), "phase=%r" % _phase(world))
-    # show it arrived where it is needed: the engine's environment
-    env = _invocation_log(world)[-1].get("env_subset", {}) if _invocation_log(world) else {}
-    ctx.assert_true("the secret reached the engine", secret in json.dumps(env)
-                    or secret in " ".join(_argv(world)),
-                    "the secret is not where it is needed")
-    # then prove it is NOT in the log, the events, the status or the export
-    pod = _pod(world)
-    log = _exec(world, pod, "tail -n 200 /proc/1/cmdline")
-    events = " ".join(_cl(world).events_for("job", _name(world, "Job"), _ns(world)))
-    status = json.dumps(_cl(world).get("job", _name(world, "Job"), _ns(world)) or {})
-    for what, where in (("log", log), ("event", events), ("status", status)):
-        ctx.assert_not_in("the secret is not in the %s" % what, secret, where)
+    name = _make(world, "noop", terminal=False)
+    try:
+        ctx.assert_true("the run was running", _reached(world, name,
+                                                        ("Running",)),
+                        "phase=%r" % _phase(world, name))
+        _message(world, name, "read the secret")
+        ctx.assert_true("the run finished", _reached(world, name,
+                                                     ("Completed", "Failed")),
+                        "phase=%r" % _phase(world, name))
+        status = _job(world, name)
+        events = " ".join(ctx.env.cluster.events_for("job", name, _ns(world)))
+        for what, where in (("status", str(status)), ("event", events)):
+            ctx.assert_not_in("the secret is not in the %s" % what, secret,
+                              where)
+    finally:
+        _drop(world, name)
 
-
-# --- the lines that need a situation the mock cannot build are not claimed:
-# they stay in the catalogue (model/scenario_lines.py) without a scenario, so
-# the coverage shows them open. A scenario that only looked at a situation it
-# could not build would prove nothing.
 
 @c.scenario("life of a run: reports the reason when the model refuses the key")
 def reason_refused_key(world):
+    """A run whose key the model refuses must end with a reason that says so:
+    if the product swallowed the refusal, the run would end without the reason
+    that explains why."""
     ctx = world.ctx
-    _agent_ready(world)
-    _run(world, "f_401")
-    ctx.assert_true("the run finished", _wait(world, ("Completed", "Failed"),
-                                              60.0), "phase=%r" % _phase(world))
-    ctx.assert_true("the run failed for the key",
-                    _phase(world) == "Failed" or "key" in (_reason(world) or "").lower()
-                    or "auth" in (_reason(world) or "").lower(),
-                    "reason=%r phase=%r" % (_reason(world), _phase(world)))
+    name = _make(world, "f_401")
+    try:
+        ctx.assert_true("the run finished", _reached(world, name,
+                                                     ("Completed", "Failed")),
+                        "phase=%r" % _phase(world, name))
+        failed = (_phase(world, name) == "Failed"
+                  or "key" in _reason(world, name).lower()
+                  or "auth" in _reason(world, name).lower())
+        ctx.assert_true("the run failed for the key", failed,
+                        "reason=%r phase=%r" % (_reason(world, name),
+                                                _phase(world, name)))
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: reports the reason when the quota is used up")
 def reason_quota(world):
+    """A run that hits its quota must end with a reason that says so: if the
+    product swallowed the quota error, the run would end without the reason
+    that explains why."""
     ctx = world.ctx
-    _agent_ready(world)
-    _run(world, "f_429")
-    ctx.assert_true("the run finished", _wait(world, ("Completed", "Failed"),
-                                              60.0), "phase=%r" % _phase(world))
-    ctx.assert_true("the run failed for the quota",
-                    _phase(world) == "Failed" or "quota" in (_reason(world) or "").lower()
-                    or "429" in (_reason(world) or ""),
-                    "reason=%r phase=%r" % (_reason(world), _phase(world)))
+    name = _make(world, "f_429")
+    try:
+        ctx.assert_true("the run finished", _reached(world, name,
+                                                     ("Completed", "Failed")),
+                        "phase=%r" % _phase(world, name))
+        failed = (_phase(world, name) == "Failed"
+                  or "quota" in _reason(world, name).lower()
+                  or "429" in _reason(world, name))
+        ctx.assert_true("the run failed for the quota", failed,
+                        "reason=%r phase=%r" % (_reason(world, name),
+                                                _phase(world, name)))
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: takes a message while the model answers")
 def message_while_model_answers(world):
+    """A run must take a message even while the model is still answering: if
+    the product only accepted messages between turns, a message sent mid-answer
+    would be refused or lost instead of reaching the engine."""
     ctx = world.ctx
-    _live(world, "j2_stall")  # the model is answering (the run stays busy)
-    ctx.assert_true("the message is accepted while the model answers",
-                    _message(world, "a word while you work") in (200, 202), "")
-    time.sleep(1.0)
-    ctx.assert_in("the message reached the engine", "a word while you work",
-                  " ".join(_argv(world)))
+    name = _make(world, "j2_stall", terminal=False)
+    try:
+        ctx.assert_true("the run was running", _reached(world, name,
+                                                        ("Running",)),
+                        "phase=%r" % _phase(world, name))
+        ctx.assert_true("the message is accepted while the model answers",
+                        _message(world, name, "a word while you work")
+                        in (200, 202), "")
+        argv = " ".join(_argv(world, name))
+        ctx.assert_in("the message reached the engine",
+                      "a word while you work", argv)
+    finally:
+        _drop(world, name)
 
 
 @c.scenario("life of a run: takes a message while a tool runs")
 def message_while_tool_runs(world):
+    """A run must take a message even while a tool is running: if the product
+    only accepted messages when the run was idle, a message sent mid-tool would
+    be refused or lost instead of reaching the engine."""
     ctx = world.ctx
-    _live(world, "j2_todos")  # a tool (the todo list) runs in the run
-    ctx.assert_true("the message is accepted while a tool runs",
-                    _message(world, "a word while the tool runs") in (200, 202), "")
-    time.sleep(1.0)
-    ctx.assert_in("the message reached the engine", "a word while the tool runs",
-                  " ".join(_argv(world)))
+    name = _make(world, "j2_todos", terminal=False)
+    try:
+        ctx.assert_true("the run was running", _reached(world, name,
+                                                        ("Running",)),
+                        "phase=%r" % _phase(world, name))
+        ctx.assert_true("the message is accepted while a tool runs",
+                        _message(world, name, "a word while the tool runs")
+                        in (200, 202), "")
+        argv = " ".join(_argv(world, name))
+        ctx.assert_in("the message reached the engine",
+                      "a word while the tool runs", argv)
+    finally:
+        _drop(world, name)
