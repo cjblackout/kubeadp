@@ -1,38 +1,28 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, {
-  agentHostsSessions,
-  engineDisplayName,
-  type AgentSession,
-  type AgentSessionRawSpec,
-} from '../api/client';
+import api, { agentHostsSessions, engineDisplayName, type AgentSession, type AgentSessionRawSpec } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import { filled, list, number, specChanges, specPatch, text } from '../forms/spec';
-import { errorClass, inputClass, invalidClass, monoInputClass } from '../lib/formStyles';
+import { cleanSpec, SETTINGS_GROUP, runSections } from '../forms/runSections';
+import { specChanges, specPatch } from '../forms/spec';
+import { pruned, specFields } from '../forms/specFields';
+import { errorClass, monoInputClass } from '../lib/formStyles';
 import { useAccessConfirm } from './AccessFormSection';
 import AgentPicker from './AgentPicker';
 import type { BreadcrumbItem } from './Breadcrumbs';
 import Checkbox from './Checkbox';
-import DurationInput from './DurationInput';
 import { EngineTermsLink } from './EngineTermsFields';
 import FormField from './FormField';
 import FormShell, { countSet, openFields, type FormSectionConfig } from './FormShell';
-import ListEditor from './ListEditor';
 import ModelPicker from './ModelPicker';
 import NameField, { nameError } from './NameField';
-import { SETTINGS_GROUP, runInputSections, runInputsFromSpec, runInputsToSpec } from './RunInputs';
 import SourcePicker from './SourcePicker';
-import TriSelect, { boolToTri, triToBool, type TriValue } from './TriSelect';
 
 export interface SessionFormProps {
   mode: 'create' | 'edit';
-  /** When provided, the session is bound to this agent and the form does not ask for one. */
   agent?: string;
-  /** Offer only the agents of this namespace; defaults to the namespace filter. */
   namespace?: string;
   initial?: AgentSession;
-  /** Names of the sessions that already exist on the agent. */
   existingNames?: string[];
   breadcrumbs?: BreadcrumbItem[];
   compact?: boolean;
@@ -40,39 +30,7 @@ export interface SessionFormProps {
   onCancel: () => void;
 }
 
-const gridClass = 'grid grid-cols-1 sm:grid-cols-2 gap-4';
-const str = (value: number | undefined) => (value == null ? '' : String(value));
-
-/** The fields of the form, seeded from the stored spec. */
-function sessionState(spec: AgentSessionRawSpec, initial?: AgentSession) {
-  const memory = spec.hindsight ?? {};
-  return {
-    displayName: spec.displayName ?? initial?.displayName ?? '',
-    project: spec.project ?? '',
-    model: spec.model ?? '',
-    acceptTerms: spec.acceptTerms ?? true,
-    sandbox: spec.sandbox ?? true,
-    // Tri-state, so a session that never set it stays unset when it is saved.
-    remoteControl: boolToTri(spec.remoteControl) as TriValue,
-    remoteName: spec.remoteName ?? '',
-    sessionId: spec.sessionId ?? '',
-    engineArgs: spec.claudeArgs ?? [],
-    repository: spec.repository ?? '',
-    baseBranch: spec.baseBranch ?? '',
-    memory: boolToTri(memory.enabled) as TriValue,
-    memoryAutoRetain: boolToTri(memory.autoRetain) as TriValue,
-    memoryTurnSync: boolToTri(memory.turnSync) as TriValue,
-    memoryTag: memory.tag ?? '',
-    readinessPollSecs: str(spec.readinessPollSecs),
-    hangTimeoutSecs: str(spec.hangTimeoutSecs),
-    killGraceSecs: str(spec.killGraceSecs),
-    maxCrashes: str(spec.maxCrashes),
-    crashWindowSecs: str(spec.crashWindowSecs),
-    failedCooldownSecs: str(spec.failedCooldownSecs),
-    suspended: spec.suspended ?? false,
-    inputs: runInputsFromSpec({ ...spec, access: spec.access ?? initial?.access }),
-  };
-}
+const grid = 'grid grid-cols-1 sm:grid-cols-2 gap-4';
 
 export default function SessionForm({
   mode,
@@ -98,8 +56,14 @@ export default function SessionForm({
     return known ? `${agentNamespace}/${known}` : '';
   });
   const [namespace, agentName = ''] = agentKey ? agentKey.split('/') : [agentNamespace];
-  const [state, setState] = useState(() => sessionState(stored, initial));
-  const set = (part: Partial<typeof state>) => setState((s) => ({ ...s, ...part }));
+  const [spec, setSpec] = useState<AgentSessionRawSpec>(() => ({
+    acceptTerms: true,
+    sandbox: true,
+    ...stored,
+    displayName: stored.displayName ?? initial?.displayName ?? '',
+    access: stored.access ?? initial?.access,
+  }));
+  const [original] = useState(spec);
   const [showValidation, setShowValidation] = useState(false);
   const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
 
@@ -111,119 +75,84 @@ export default function SessionForm({
   const engine = agent?.engine ?? initial?.engine;
   const wrongAgent = agent ? !agentHostsSessions(agent) : false;
 
-  // The stored spec is carried along in every field so that editing one field
-  // never drops its neighbours. Only what changed reaches the server.
-  const buildSpec = (): AgentSessionRawSpec => ({
-    ...stored,
-    ...runInputsToSpec(state.inputs),
-    agentRef: { name: agentName },
-    project: state.project,
-    model: state.model.trim(),
-    acceptTerms: state.acceptTerms,
-    displayName: state.displayName.trim(),
-    sandbox: state.sandbox,
-    remoteControl: engine === 'opencode' ? undefined : triToBool(state.remoteControl),
-    remoteName: text(state.remoteName),
-    sessionId: text(state.sessionId),
-    claudeArgs: list(state.engineArgs.map((a) => a.trim()).filter(Boolean)),
-    repository: text(state.repository),
-    baseBranch: text(state.baseBranch),
-    hindsight: filled({
-      ...stored.hindsight,
-      enabled: triToBool(state.memory),
-      tag: text(state.memoryTag),
-      autoRetain: triToBool(state.memoryAutoRetain),
-      turnSync: triToBool(state.memoryTurnSync),
-    }),
-    readinessPollSecs: number(state.readinessPollSecs),
-    hangTimeoutSecs: number(state.hangTimeoutSecs),
-    killGraceSecs: number(state.killGraceSecs),
-    maxCrashes: number(state.maxCrashes),
-    crashWindowSecs: number(state.crashWindowSecs),
-    failedCooldownSecs: number(state.failedCooldownSecs),
-    suspended: state.suspended,
-  });
-  const [original] = useState(buildSpec);
-  const changes = isEdit ? specChanges(original, buildSpec()) : [];
+  const clean = (s: AgentSessionRawSpec): AgentSessionRawSpec => {
+    const cleaned = cleanSpec(s);
+    const { hindsight, claudeArgs, ...rest } = cleaned;
+    return {
+      ...rest,
+      agentRef: { name: agentName },
+      displayName: (s.displayName ?? '').trim(),
+      model: (s.model ?? '').trim(),
+      remoteControl: engine === 'opencode' ? undefined : s.remoteControl,
+      claudeArgs: claudeArgs?.map((a) => a.trim()).filter(Boolean),
+      hindsight: pruned(hindsight),
+      suspended: s.suspended,
+    };
+  };
+  const changes = isEdit ? specChanges(clean(original), clean(spec)) : [];
+
+  const message = (err: Error & { status?: number }) =>
+    isEdit && err.status === 409
+      ? 'The session was modified by another user. Reload the page and repeat the change.'
+      : err.message || 'The session could not be saved.';
 
   const mutation = useMutation({
     mutationFn: () =>
       initial
         ? api.patchAgentSession(initial.namespace, initial.name, {
             generation: initial.generation,
-            spec: specPatch(original, buildSpec()),
+            spec: specPatch(clean(original), clean(spec)),
           })
         : api.createAgentSession(namespace, {
             name: name.trim(),
-            displayName: state.displayName.trim(),
+            displayName: (spec.displayName ?? '').trim(),
             agentName,
-            spec: buildSpec(),
+            spec: clean(spec),
           }),
     onSuccess: (saved) => {
-      queryClient.invalidateQueries({ queryKey: ['agentsessions'] });
-      queryClient.invalidateQueries({ queryKey: ['agentsession'] });
-      queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+      for (const key of ['agentsessions', 'agentsession', 'agent-sessions']) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
       addToast(`Session "${saved.displayName || saved.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(saved);
     },
     onError: (err: Error) => addToast(message(err), 'error'),
   });
-  const message = (err: Error & { status?: number }) =>
-    isEdit && err.status === 409
-      ? 'The session was modified by another user. Reload the page and repeat the change.'
-      : err.message || 'The session could not be saved.';
 
   const errors: Record<string, string> = {};
-  if (!isEdit && !state.displayName.trim()) errors.displayName = 'Display name is required.';
+  if (!isEdit && !(spec.displayName ?? '').trim()) errors.displayName = 'Display name is required.';
   if (!isEdit && nameError(name)) errors.name = nameError(name)!;
   if (!isEdit && name.trim() && existingNames?.includes(name.trim())) {
     errors.name = `A session named "${name.trim()}" already exists on this agent.`;
   }
   if (!agentName) errors.agent = 'Agent is required.';
-  if (!state.project) errors.project = 'Project is required.';
-  if (!state.model.trim()) errors.model = 'Model is required.';
-  if (!state.acceptTerms) errors.acceptTerms = 'A session starts only with accepted terms.';
+  if (!spec.project) errors.project = 'Project is required.';
+  if (!(spec.model ?? '').trim()) errors.model = 'Model is required.';
+  if (!spec.acceptTerms) errors.acceptTerms = 'A session starts only with accepted terms.';
   const shown: Record<string, string> = showValidation ? errors : {};
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setShowValidation(true);
     if (Object.keys(errors).length > 0) return;
-    confirmAccess(state.inputs.access, namespace, initial?.access, () => mutation.mutate());
+    confirmAccess(spec.access ?? {}, namespace, initial?.access, () => mutation.mutate());
   };
 
-  const seconds = (
-    key: 'readinessPollSecs' | 'hangTimeoutSecs' | 'killGraceSecs' | 'crashWindowSecs' | 'failedCooldownSecs',
-    label: string,
-    hint: string,
-    defaultValue: string,
-  ) => (
-    <FormField id={`session-${key}`} label={label} hint={hint}>
-      <DurationInput
-        id={`session-${key}`}
-        label={label}
-        base="seconds"
-        value={state[key]}
-        onChange={(next) => set({ [key]: next })}
-        defaultValue={defaultValue}
-      />
-    </FormField>
-  );
-
-  const inputs = runInputSections({
-    value: state.inputs,
-    onChange: (next) => set({ inputs: next }),
+  const f = specFields({ spec, onChange: setSpec, namespace, idPrefix: 'session-' });
+  const inputs = runSections({
+    spec,
+    onChange: setSpec,
     namespace,
     noun: 'session',
     idPrefix: 'session',
-    hideGrants: !state.sandbox,
+    hideGrants: !spec.sandbox,
     sandbox: {
-      setCount: countSet(!state.sandbox),
+      setCount: countSet(!spec.sandbox),
       fields: (
         <Checkbox
           id="session-sandbox"
-          checked={state.sandbox}
-          onChange={(sandbox) => set({ sandbox })}
+          checked={Boolean(spec.sandbox)}
+          onChange={(sandbox) => setSpec({ ...spec, sandbox })}
           label="Run in Sandbox"
           hint="When disabled, the session has access to the complete agent pod."
         />
@@ -239,31 +168,19 @@ export default function SessionForm({
       hasError: ['displayName', 'name', 'agent', 'project', 'model', 'acceptTerms'].some((k) => shown[k]),
       render: () => (
         <div className="space-y-4">
-          {wrongAgent && (
-            <p role="alert" className={errorClass}>
-              This agent does not host sessions.
-            </p>
-          )}
-          <div className={gridClass}>
+          {wrongAgent && <p role="alert" className={errorClass}>This agent does not host sessions.</p>}
+          <div className={grid}>
             {isEdit ? (
-              <FormField id="session-display-name" label="Display Name" hint={`Name: ${initial?.name ?? ''}`}>
-                <input
-                  id="session-display-name"
-                  type="text"
-                  value={state.displayName}
-                  onChange={(e) => set({ displayName: e.target.value })}
-                  className={inputClass}
-                />
-              </FormField>
+              f.text({ path: 'displayName', label: 'Display Name', hint: `Name: ${initial?.name ?? ''}` })
             ) : (
               <NameField
-                id="session-display-name"
+                id="session-displayName"
                 nameId="session-name"
                 resource="agentsessions"
                 namespace={namespace}
                 agent={agentName}
-                displayName={state.displayName}
-                onDisplayNameChange={(displayName) => set({ displayName })}
+                displayName={spec.displayName ?? ''}
+                onDisplayNameChange={(displayName) => setSpec({ ...spec, displayName })}
                 name={name}
                 onNameChange={setName}
                 required
@@ -290,8 +207,7 @@ export default function SessionForm({
                   value={agentKey}
                   onChange={(next) => {
                     setAgentKey(next);
-                    // Projects and models belong to the agent.
-                    if (next !== agentKey) set({ project: '', repository: '', baseBranch: '', model: '' });
+                    if (next !== agentKey) setSpec({ ...spec, project: '', repository: '', baseBranch: '', model: '' });
                   }}
                   error={shown.agent}
                 />
@@ -299,15 +215,15 @@ export default function SessionForm({
             )}
             {isEdit ? (
               <FormField id="project" label="Project" hint="Project, context and branch are immutable after creation.">
-                <input id="project" type="text" value={state.project} disabled readOnly className={monoInputClass} />
+                <input id="project" type="text" value={spec.project ?? ''} disabled readOnly className={monoInputClass} />
               </FormField>
             ) : (
               <SourcePicker
                 branchId="session-branch"
                 namespace={namespace}
                 agent={agentName ? agent : undefined}
-                value={{ project: state.project, repository: state.repository, branch: state.baseBranch }}
-                onChange={({ project, repository, branch }) => set({ project, repository, baseBranch: branch })}
+                value={{ project: spec.project ?? '', repository: spec.repository ?? '', branch: spec.baseBranch ?? '' }}
+                onChange={({ project, repository, branch }) => setSpec({ ...spec, project, repository, baseBranch: branch })}
                 projectError={shown.project}
               />
             )}
@@ -315,22 +231,18 @@ export default function SessionForm({
               id="session-model"
               namespace={namespace}
               agent={agentName}
-              value={state.model}
-              onChange={(model) => set({ model })}
+              value={spec.model ?? ''}
+              onChange={(model) => setSpec({ ...spec, model })}
               error={shown.model}
             />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <Checkbox
-                id="session-accept-terms"
-                checked={state.acceptTerms}
-                onChange={(acceptTerms) => set({ acceptTerms })}
-                label={
-                  <>
-                    Accept Terms of Service <span className="text-red-500">*</span>
-                  </>
-                }
+                id="session-acceptTerms"
+                checked={Boolean(spec.acceptTerms)}
+                onChange={(acceptTerms) => setSpec({ ...spec, acceptTerms })}
+                label={<>Accept Terms of Service <span className="text-red-500">*</span></>}
               />
               <EngineTermsLink engine={engine} />
             </div>
@@ -349,54 +261,15 @@ export default function SessionForm({
       group: SETTINGS_GROUP,
       title: 'Engine',
       description: 'Remote control, conversation and command-line arguments.',
-      setCount: countSet(state.remoteControl, state.remoteName, state.sessionId, state.engineArgs),
+      setCount: f.count('remoteControl', 'remoteName', 'sessionId', 'claudeArgs'),
       render: () => (
         <div className="space-y-4">
-          <div className={gridClass}>
-            {engine !== 'opencode' && (
-              <TriSelect
-                id="session-remote-control"
-                value={state.remoteControl}
-                onChange={(remoteControl) => set({ remoteControl })}
-                label="Remote Control"
-                hint="Makes the session available in the app of the engine."
-                effectiveDefault="On"
-              />
-            )}
-            <FormField
-              id="session-remote-name"
-              label="Remote Control Name"
-              hint="Name in the app. Not supported by Antigravity. Default: agent and session name."
-            >
-              <input
-                id="session-remote-name"
-                type="text"
-                value={state.remoteName}
-                onChange={(e) => set({ remoteName: e.target.value })}
-                className={inputClass}
-              />
-            </FormField>
-            <FormField id="session-session-id" label="Conversation ID" hint="ID of an existing engine conversation to continue.">
-              <input
-                id="session-session-id"
-                type="text"
-                value={state.sessionId}
-                onChange={(e) => set({ sessionId: e.target.value })}
-                placeholder="123e4567-e89b-12d3-a456-426614174000"
-                className={monoInputClass}
-              />
-            </FormField>
+          <div className={grid}>
+            {engine !== 'opencode' && f.onOff({ path: 'remoteControl', label: 'Remote Control', hint: 'Makes the session available in the app of the engine.', default: 'On' })}
+            {f.text({ path: 'remoteName', label: 'Remote Control Name', hint: 'Name in the app. Not supported by Antigravity. Default: agent and session name.' })}
+            {f.code({ path: 'sessionId', label: 'Conversation ID', hint: 'ID of an existing engine conversation to continue.', placeholder: '123e4567-e89b-12d3-a456-426614174000' })}
           </div>
-          <FormField id="session-engine-args" label="Command-Line Arguments" hint="Additional arguments for the engine command.">
-            <ListEditor
-              id="session-engine-args"
-              values={state.engineArgs}
-              onChange={(engineArgs) => set({ engineArgs })}
-              placeholder="--verbose"
-              addLabel="Add Option"
-              mono
-            />
-          </FormField>
+          {f.list({ path: 'claudeArgs', label: 'Command-Line Arguments', hint: 'Additional arguments for the engine command.', placeholder: '--verbose', addLabel: 'Add Option' })}
         </div>
       ),
     },
@@ -406,43 +279,15 @@ export default function SessionForm({
       group: SETTINGS_GROUP,
       title: 'Memory',
       description: 'Memory recall and retention in the memory bank of the project.',
-      setCount: countSet(state.memory, state.memoryAutoRetain, state.memoryTurnSync, state.memoryTag),
+      setCount: f.count('hindsight.enabled', 'hindsight.autoRetain', 'hindsight.turnSync', 'hindsight.tag'),
       render: () => (
-        <div className={gridClass}>
-          <TriSelect
-            id="session-hindsight-enabled"
-            value={state.memory}
-            onChange={(memory) => set({ memory })}
-            label="Memory"
-            effectiveDefault="inherited from project"
-          />
-          {state.memory !== 'false' && (
+        <div className={grid}>
+          {f.onOff({ path: 'hindsight.enabled', label: 'Memory', default: 'inherited from project' })}
+          {f.get('hindsight.enabled') !== false && (
             <>
-              <TriSelect
-                id="session-hindsight-turnsync"
-                value={state.memoryTurnSync}
-                onChange={(memoryTurnSync) => set({ memoryTurnSync })}
-                label="Save After Each Turn"
-                hint="Saves at most once every 10 minutes while the session runs."
-                effectiveDefault="inherited from project"
-              />
-              <TriSelect
-                id="session-hindsight-autoretain"
-                value={state.memoryAutoRetain}
-                onChange={(memoryAutoRetain) => set({ memoryAutoRetain })}
-                label="Save at Session End"
-                hint="Saves the turns that were not saved before. Default: the value of Save After Each Turn."
-                effectiveDefault="inherited from project"
-              />
-              <FormField id="session-hindsight-tag" label="Tag" hint="Assigned to saved entries. Default: the tag of the project.">
-                <input
-                  id="session-hindsight-tag"
-                  type="text"
-                  value={state.memoryTag}
-                  onChange={(e) => set({ memoryTag: e.target.value })}
-                  className={monoInputClass}
-                />
-              </FormField>
+              {f.onOff({ path: 'hindsight.turnSync', label: 'Save After Each Turn', hint: 'Saves at most once every 10 minutes while the session runs.', default: 'inherited from project' })}
+              {f.onOff({ path: 'hindsight.autoRetain', label: 'Save at Session End', hint: 'Saves the turns that were not saved before. Default: the value of Save After Each Turn.', default: 'inherited from project' })}
+              {f.code({ path: 'hindsight.tag', label: 'Tag', hint: 'Assigned to saved entries. Default: the tag of the project.' })}
             </>
           )}
         </div>
@@ -453,36 +298,17 @@ export default function SessionForm({
       group: SETTINGS_GROUP,
       title: 'Lifecycle',
       description: 'Suspension and restart behaviour.',
-      setCount: countSet(
-        state.suspended, state.readinessPollSecs, state.hangTimeoutSecs, state.killGraceSecs,
-        state.maxCrashes, state.crashWindowSecs, state.failedCooldownSecs,
-      ),
+      setCount: f.count('suspended', 'readinessPollSecs', 'hangTimeoutSecs', 'killGraceSecs', 'maxCrashes', 'crashWindowSecs', 'failedCooldownSecs'),
       render: () => (
         <div className="space-y-4">
-          <Checkbox
-            id="session-suspended"
-            checked={state.suspended}
-            onChange={(suspended) => set({ suspended })}
-            label={isEdit ? 'Suspended' : 'Create Suspended'}
-            hint="The session is not started until it is resumed."
-          />
-          <div className={gridClass}>
-            <FormField id="session-max-crashes" label="Crash Limit" hint="Crashes until the session fails. 0: unlimited.">
-              <input
-                id="session-max-crashes"
-                type="number"
-                min={0}
-                value={state.maxCrashes}
-                onChange={(e) => set({ maxCrashes: e.target.value })}
-                placeholder="5"
-                className={inputClass}
-              />
-            </FormField>
-            {seconds('crashWindowSecs', 'Counted Within', 'Time window for counting crashes.', '60')}
-            {seconds('failedCooldownSecs', 'Failure Cooldown', 'Time until a failed session is restarted.', '300')}
-            {seconds('hangTimeoutSecs', 'Output Timeout', 'Restarts a session without output. 0: disabled.', '0')}
-            {seconds('killGraceSecs', 'Termination Grace Period', 'Time to exit before the engine is killed.', '5')}
-            {seconds('readinessPollSecs', 'Sign-In Check Interval', 'Interval until the engine is signed in.', '5')}
+          {f.check({ path: 'suspended', label: isEdit ? 'Suspended' : 'Create Suspended', hint: 'The session is not started until it is resumed.' })}
+          <div className={grid}>
+            {f.number({ path: 'maxCrashes', label: 'Crash Limit', hint: 'Crashes until the session fails. 0: unlimited.', min: 0, placeholder: 5 })}
+            {f.duration({ path: 'crashWindowSecs', label: 'Counted Within', hint: 'Time window for counting crashes.', base: 'seconds', default: '60' })}
+            {f.duration({ path: 'failedCooldownSecs', label: 'Failure Cooldown', hint: 'Time until a failed session is restarted.', base: 'seconds', default: '300' })}
+            {f.duration({ path: 'hangTimeoutSecs', label: 'Output Timeout', hint: 'Restarts a session without output. 0: disabled.', base: 'seconds', default: '0' })}
+            {f.duration({ path: 'killGraceSecs', label: 'Termination Grace Period', hint: 'Time to exit before the engine is killed.', base: 'seconds', default: '5' })}
+            {f.duration({ path: 'readinessPollSecs', label: 'Sign-In Check Interval', hint: 'Interval until the engine is signed in.', base: 'seconds', default: '5' })}
           </div>
         </div>
       ),
@@ -495,7 +321,7 @@ export default function SessionForm({
       <FormShell
         kind="session"
         mode={mode}
-        title={isEdit ? `Edit ${state.displayName || initial?.name || 'Session'}` : 'New Session'}
+        title={isEdit ? `Edit ${spec.displayName || initial?.name || 'Session'}` : 'New Session'}
         subtitle={
           isEdit
             ? 'Changes to the model, context or command-line arguments restart the session.'
@@ -510,15 +336,15 @@ export default function SessionForm({
         submitLabel={isEdit ? 'Save Changes' : 'Create'}
         isSubmitting={mutation.isPending}
         submitDisabled={wrongAgent}
-        isDirty={isEdit ? changes.length > 0 : !!(state.displayName || name)}
+        isDirty={isEdit ? changes.length > 0 : !!(spec.displayName || name)}
         changes={changes}
         open={openFields(errors, {
-          displayName: ['session-display-name', 'Display Name'],
+          displayName: ['session-displayName', 'Display Name'],
           name: ['session-name', 'Name'],
           agent: ['session-agent', 'Agent'],
           project: ['project', 'Project'],
           model: ['session-model', 'Model'],
-          acceptTerms: ['session-accept-terms', 'Terms of Service'],
+          acceptTerms: ['session-acceptTerms', 'Terms of Service'],
         })}
         formError={mutation.error ? message(mutation.error) : null}
         compact={compact}
