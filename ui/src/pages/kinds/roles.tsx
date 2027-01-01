@@ -41,7 +41,7 @@ function usedByText(item: RoleItem): string {
     .join(', ');
 }
 
-const pluralCount = (n: number, word: string) => `${n} ${n === 1 ? word : `${word}s`}`;
+const pluralCount = (n: number, word: string, more = false) => `${n}${more ? '+' : ''} ${n === 1 ? word : `${word}s`}`;
 
 function RoleOverview({ item }: { item: RoleItem }) {
   const users = item.usedBy ?? [];
@@ -59,11 +59,16 @@ function RoleOverview({ item }: { item: RoleItem }) {
           <p className="mt-1 text-sm text-stone-500">{item.availableError}</p>
         )}
       </Section>
-      <Section title="Rules">
+      <Section
+        title="Rules"
+        actions={<span className="text-xs text-stone-400">{pluralCount(item.rules?.length ?? 0, 'rule')}</span>}
+      >
         <RoleRuleRows rules={item.rules} />
-        <p className="mt-2 text-xs text-stone-400">{pluralCount(item.rules?.length ?? 0, 'rule')}</p>
       </Section>
-      <Section title={`${pluralCount(users.length, 'user')}${item.usedByIncomplete ? '+' : ''}`}>
+      <Section
+        title="Used By"
+        actions={<span className="text-xs text-stone-400">{pluralCount(users.length, 'user', item.usedByIncomplete)}</span>}
+      >
         {item.usedByIncomplete && (
           <p className="mb-2 text-sm text-amber-700">
             The list of users of this role is incomplete; more may reference it.
