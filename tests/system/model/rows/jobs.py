@@ -551,13 +551,10 @@ def job_review_second(world, engine=None, **_):
                               120.0), "a review child job was created")
         found = _clu(world).list_labeled("job", ns, label, pname) or []
         child = (found[0].get("metadata") or {}).get("name") or ""
-        # Since this build the review child's sandbox is read-only, a child that
-        # tries to write may end failed or may answer about the refusal: accept
-        # every ended state, and prove the reviewed files are unchanged and that
-        # the child could read them.
-        ctx.assert_true("job-review.child.ended",
-                        _wait(world, lambda: _phase(world, child) in ("Completed", "Failed"), 240.0),
-                        "the review child reached an ended state")
+        # A review reads only, so the read-only sandbox is no reason to fail.
+        ctx.assert_true("job-review.child.done",
+                        _wait(world, lambda: _worker(world, child).get("status") == "done", 240.0),
+                        "the review child finished done")
         cobj = _clu(world).get("job", child, ns) or {}
         ctx.assert_eq("job-review.child.readonly", (cobj.get("spec") or {}).get("readOnly"), True,
                       "the review child cannot change the files")
