@@ -11,7 +11,7 @@ import type {
 import { filled, list, text } from './spec';
 import AccessFormSection from '../components/AccessFormSection';
 import ContextsEditor, { cleanContextItem } from '../components/ContextsEditor';
-import CredentialsEditor, { credentialRows, credentialSpecs } from '../components/CredentialsEditor';
+import CredentialsEditor, { cleanCredentials } from '../components/CredentialsEditor';
 import { countSet, type FormSectionConfig } from '../components/FormShell';
 import InstructionsEditor from '../components/InstructionsEditor';
 import MCPServersEditor from '../components/MCPServersEditor';
@@ -59,7 +59,7 @@ export function cleanSpec<T extends RunInputsSpec>(spec: T): T {
       : undefined,
     skills: list((spec.skills ?? []).map(cleanSkill)),
     mcpServers: list(spec.mcpServers ?? []),
-    credentials: credentialSpecs(credentialRows(spec.credentials)),
+    credentials: cleanCredentials(spec.credentials),
     grants: grants
       ? filled({
           ...grants,
@@ -100,7 +100,7 @@ export function runSections<T extends RunInputsSpec>({
   const instructions = spec.instructions ?? {};
   const skills = spec.skills ?? [];
   const mcpServers = spec.mcpServers ?? [];
-  const credentials = credentialRows(spec.credentials);
+  const credentials = spec.credentials ?? [];
   const grants = spec.grants ?? {};
   const access: AccessSpec = { roles: spec.access?.roles ?? [], rules: spec.access?.rules ?? [] };
 
@@ -153,7 +153,7 @@ export function runSections<T extends RunInputsSpec>({
       render: () => (
         <CredentialsEditor
           items={credentials}
-          onChange={(rows) => set({ credentials: credentialSpecs(rows) })}
+          onChange={(next) => set({ credentials: next })}
           namespace={namespace}
         />
       ),

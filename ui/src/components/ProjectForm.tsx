@@ -7,7 +7,7 @@ import { cleanSpec, INPUT_GROUP, SETTINGS_GROUP, runSections } from '../forms/ru
 import { list, specChanges, specPatch, text } from '../forms/spec';
 import { pruned, specFields } from '../forms/specFields';
 import ContextsEditor from './ContextsEditor';
-import CredentialsEditor, { credentialRows, credentialSpecs } from './CredentialsEditor';
+import CredentialsEditor from './CredentialsEditor';
 import FormShell, { openFields, type FormSectionConfig } from './FormShell';
 import IdentityFields from './IdentityFields';
 import { nameError } from './NameField';
@@ -92,7 +92,7 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
     noun: 'jobs and sessions',
     idPrefix: 'project',
   });
-  const credentials = credentialRows(spec.credentials);
+  const credentials = spec.credentials ?? [];
 
   const sections: FormSectionConfig[] = [
     {
@@ -143,7 +143,7 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       render: () => (
         <CredentialsEditor
           items={credentials}
-          onChange={(rows) => set({ credentials: credentialSpecs(rows) })}
+          onChange={(next) => set({ credentials: next })}
           namespace={namespace}
           external={{ items: spec.externalSecrets ?? [], onChange: (externalSecrets) => set({ externalSecrets }), project: name }}
         />
