@@ -2471,7 +2471,8 @@ def up_data_kept(w, from_):
               "worktree=intact secret=kept session_id=kept")
 
 
-@c.scenario("upgrade: updates the schemas and the database once and only once")
+@c.scenario("upgrade: updates the schemas and the database once and only once",
+            unproven="the migrations of the database are not counted")
 def up_schemas_once(w, from_):
     ctx = w.ctx
     t = _truth()

@@ -9,10 +9,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SYSTEM = ROOT / "tests/system"
-sys.path[:0] = [str(ROOT / p) for p in ("tests/system/model", "tests/system", "tests/coverage", "tests/system/runner")]
+sys.path[:0] = [str(ROOT / p) for p in ("tests/system/model", "tests/system", "tests/coverage", "tests/system/runner", "tests/system/mocks")]
 
 import contract as c  # noqa: E402
 import scenario_lines  # noqa: E402
+import scenarios as mock  # noqa: E402
 
 c.load()
 
@@ -85,6 +86,16 @@ class Rules(unittest.TestCase):
         self.assertEqual(none, [], "these name a fault and never call world.fault")
         runner = (SYSTEM / "journeys/j606_scenarios.py").read_text()
         self.assertIn('line.startswith("fault of") and not world.notes.get("faults_seen")', runner)
+
+    def test_the_named_mock_scenarios_exist(self):
+        unknown = {}
+        for file in [*(SYSTEM / "model/rows").glob("*.py"), *(SYSTEM / "journeys").glob("*.py")]:
+            named = set(re.findall(r'"((?:j\d+|f|h)_[a-z0-9_]+)"', file.read_text()))
+            named = {n for n in named if n not in mock.SCENARIOS and not n.endswith("_gen_cases")}
+            if named:
+                unknown[file.name] = sorted(named)
+        self.assertEqual(unknown, {})
+        self.assertRaises(KeyError, mock.get, "j1_not_there")
 
     def test_no_line_is_lost(self):
         self.assertEqual(sum(len(lines) for _, _, lines in scenario_lines.GROUPS), LINES,

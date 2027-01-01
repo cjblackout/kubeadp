@@ -1805,7 +1805,8 @@ def obj_wrong_value(world, kind=None, way=None, **_):
                       field in text, True)
 
 
-@c.scenario("object: is deleted, asks before in the console, and names what depends on it")
+@c.scenario("object: is deleted, asks before in the console, and names what depends on it",
+            unproven="the question in the console needs the browser")
 def obj_deleted(world, kind=None, way=None, **_):
     _object_way(kind, way)
     ctx = world.ctx

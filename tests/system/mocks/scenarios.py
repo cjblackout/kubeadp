@@ -988,4 +988,6 @@ def get(name):
         return SCENARIOS["noop"]
     if name.startswith("run:"):
         return dict(SCENARIOS["noop"], shell=name[len("run:"):])
-    return SCENARIOS.get(name, SCENARIOS["noop"])
+    if name not in SCENARIOS:
+        raise KeyError("the mock engine knows no scenario %r" % name)
+    return SCENARIOS[name]
