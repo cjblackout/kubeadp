@@ -209,10 +209,10 @@ function TeamOverview({ row }: { row: NsRow<Team> }) {
       {jobHostNames.length > 0 && (
         <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="font-display text-sm font-semibold text-stone-800">
-              Jobs
-              <span className="ml-2 text-xs font-normal text-stone-400">{teamJobRows.length}</span>
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="font-display text-sm font-semibold text-stone-800">Jobs</h3>
+              <span className="text-xs font-normal text-stone-400">{teamJobRows.length}</span>
+            </div>
             <div className="flex items-center gap-2">
               <ActionIconButton label="Refresh" onClick={() => jobs.refetch()}>
                 <RestartIcon />
