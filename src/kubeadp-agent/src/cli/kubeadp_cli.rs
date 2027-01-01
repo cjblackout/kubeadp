@@ -594,12 +594,13 @@ impl KubeadpCli {
         let global_json = self.global_opts.json;
         let eff_output = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
         match self.command {
-            TopCommand::Config { command } => run_config_command(command),
+            TopCommand::Config { command } => run_config_command(command, global_json),
             TopCommand::Auth { command } => run_auth_command(
                 command,
                 self.token.as_deref(),
                 self.server.as_deref(),
                 self.namespace.as_deref(),
+                global_json,
             ),
             TopCommand::Get(args) => {
                 let (server, ns, ca_bundle) =
@@ -786,7 +787,7 @@ impl KubeadpCli {
                 Ok(())
             }
             TopCommand::Version => {
-                println!("{}", cli_version());
+                println!("{}", format_version(cli_version(), global_json)?);
                 Ok(())
             }
         }
@@ -950,10 +951,9 @@ fn run_session_command(
             )?;
             let created = v.get("name").and_then(Value::as_str).unwrap_or("");
             println!(
-                "Session \"{}\" created on agent \"{}\".",
-                created, agent_name
+                "{}",
+                format_session_apply(&v, created, agent_name, global_json)?
             );
-            println!("{}", serde_json::to_string_pretty(&v)?);
         }
         SessionCommand::Files { name, path, depth } => print_files(
             client,
@@ -1019,7 +1019,9 @@ fn run_session_command(
                 ns, name
             ))?;
             for line in text.lines() {
-                println!("{}", render_session_log_line(line));
+                if let Some(rendered) = format_session_log_line(line, global_json) {
+                    println!("{}", rendered);
+                }
             }
         }
         SessionCommand::Attach { name, write } => {
@@ -1256,7 +1258,7 @@ fn run_job_command(
             let bytes = client.get_bytes(&path)?;
             if let Some(out) = &args.out {
                 std::fs::write(out, &bytes)?;
-                println!("Exported {} bytes to {}", bytes.len(), out);
+                println!("{}", format_job_export_out(out, bytes.len(), global_json)?);
             } else {
                 std::io::stdout().write_all(&bytes)?;
             }
@@ -1895,32 +1897,221 @@ fn resolve_cluster_target(
     Ok((server, namespace, ca_bundle))
 }
 
-fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
+fn format_version(version: &str, json_mode: bool) -> anyhow::Result<String> {
+    if json_mode {
+        Ok(serde_json::to_string_pretty(
+            &json!({ "version": version }),
+        )?)
+    } else {
+        Ok(version.to_string())
+    }
+}
+
+fn format_json_or_text(val: &Value, text: String, json_mode: bool) -> anyhow::Result<String> {
+    if json_mode {
+        Ok(serde_json::to_string_pretty(val)?)
+    } else {
+        Ok(text)
+    }
+}
+
+fn format_config_view(cfg: &CliConfig, json_mode: bool) -> anyhow::Result<String> {
+    if json_mode {
+        Ok(serde_json::to_string_pretty(cfg)?)
+    } else {
+        Ok(toml::to_string_pretty(cfg)?)
+    }
+}
+
+fn format_context_list(cfg: &CliConfig, json_mode: bool) -> anyhow::Result<String> {
+    if json_mode {
+        let items: Vec<Value> = cfg
+            .contexts
+            .iter()
+            .map(|(name, ctx)| {
+                let current = cfg.current_context.as_deref() == Some(name.as_str());
+                json!({
+                    "name": name,
+                    "current": current,
+                    "server": ctx.server,
+                    "namespace": ctx.namespace,
+                    "auth_method": ctx.auth_method,
+                    "ca_bundle": ctx.ca_bundle,
+                    "token_file": ctx.token_file,
+                })
+            })
+            .collect();
+        return Ok(serde_json::to_string_pretty(&items)?);
+    }
+    if cfg.contexts.is_empty() {
+        Ok("No contexts configured.".to_string())
+    } else {
+        let lines: Vec<String> = cfg
+            .contexts
+            .iter()
+            .map(|(name, ctx)| {
+                let marker = if cfg.current_context.as_deref() == Some(name.as_str()) {
+                    "*"
+                } else {
+                    " "
+                };
+                format!("{} {}\t{}\t{}", marker, name, ctx.server, ctx.namespace)
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+}
+
+fn format_session_apply(
+    v: &Value,
+    created: &str,
+    agent_name: &str,
+    json_mode: bool,
+) -> anyhow::Result<String> {
+    let pretty = serde_json::to_string_pretty(v)?;
+    if json_mode {
+        Ok(pretty)
+    } else {
+        Ok(format!(
+            "Session \"{}\" created on agent \"{}\".\n{}",
+            created, agent_name, pretty
+        ))
+    }
+}
+
+fn format_session_log_line(line: &str, json_mode: bool) -> Option<String> {
+    if json_mode {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if serde_json::from_str::<Value>(trimmed).is_ok() {
+            return Some(trimmed.to_string());
+        }
+        return Some(serde_json::to_string(&json!({ "line": trimmed })).ok()?);
+    }
+    Some(render_session_log_line(line))
+}
+
+fn format_job_export_out(out: &str, bytes_len: usize, json_mode: bool) -> anyhow::Result<String> {
+    format_json_or_text(
+        &json!({ "out": out, "bytes": bytes_len }),
+        format!("Exported {} bytes to {}", bytes_len, out),
+        json_mode,
+    )
+}
+
+fn format_a2a_policy_deleted(name: &str, v: &Value, json_mode: bool) -> anyhow::Result<String> {
+    format_json_or_text(v, format!("a2apolicy/{name} deleted"), json_mode)
+}
+
+fn format_auth_login(
+    server: &str,
+    user: &str,
+    mode: &str,
+    ctx_name: &str,
+    namespace: &str,
+    token_saved: bool,
+    json_mode: bool,
+) -> anyhow::Result<String> {
+    format_json_or_text(
+        &json!({
+            "server": server.trim(),
+            "user": user,
+            "auth_mode": mode,
+            "context": ctx_name,
+            "namespace": namespace.trim(),
+            "token_saved": token_saved,
+        }),
+        format!(
+            "Logged in to {} as {} (auth mode: {}, context \"{}\", namespace \"{}\").",
+            server.trim(),
+            user,
+            mode,
+            ctx_name,
+            namespace.trim()
+        ),
+        json_mode,
+    )
+}
+
+fn format_auth_whoami(
+    user: &str,
+    mode: &str,
+    server: &str,
+    ns: &str,
+    json_mode: bool,
+) -> anyhow::Result<String> {
+    format_json_or_text(
+        &json!({
+            "user": user,
+            "auth_mode": mode,
+            "server": server,
+            "namespace": ns,
+        }),
+        format!(
+            "User: {}\nAuth mode: {}\nServer: {}\nNamespace: {}",
+            user, mode, server, ns
+        ),
+        json_mode,
+    )
+}
+
+fn format_auth_logout(removed: Option<&str>, json_mode: bool) -> anyhow::Result<String> {
+    let text = match removed {
+        Some(active) => format!("Logged out: removed active context \"{}\".", active),
+        None => "No active context configured; nothing to remove.".to_string(),
+    };
+    format_json_or_text(&json!({ "removed": removed }), text, json_mode)
+}
+
+fn format_auth_status(
+    res: Option<&auth::ResolvedToken>,
+    json_mode: bool,
+) -> anyhow::Result<String> {
+    match res {
+        Some(res) => format_json_or_text(
+            &json!({
+                "authenticated": true,
+                "source": format!("{:?}", res.source),
+                "token": "<redacted>",
+            }),
+            format!(
+                "Authenticated (source: {:?}, token: <redacted>)",
+                res.source
+            ),
+            json_mode,
+        ),
+        None => format_json_or_text(
+            &json!({ "authenticated": false }),
+            "No credential resolved.".to_string(),
+            json_mode,
+        ),
+    }
+}
+
+fn run_config_command(cmd: ConfigCommand, global_json: bool) -> anyhow::Result<()> {
     let path = config::config_path()?;
     let mut cfg = CliConfig::load_from(&path)?;
     match cmd {
         ConfigCommand::View => {
-            println!("{}", toml::to_string_pretty(&cfg)?);
+            println!("{}", format_config_view(&cfg, global_json)?);
         }
         ConfigCommand::Context { command } => match command {
             ContextCommand::List => {
-                if cfg.contexts.is_empty() {
-                    println!("No contexts configured.");
-                } else {
-                    for (name, ctx) in &cfg.contexts {
-                        let marker = if cfg.current_context.as_deref() == Some(name.as_str()) {
-                            "*"
-                        } else {
-                            " "
-                        };
-                        println!("{} {}\t{}\t{}", marker, name, ctx.server, ctx.namespace);
-                    }
-                }
+                println!("{}", format_context_list(&cfg, global_json)?);
             }
             ContextCommand::Use { name } => {
                 cfg.use_context(&name)?;
                 cfg.save_to(&path)?;
-                println!("Switched to context \"{}\".", name);
+                println!(
+                    "{}",
+                    format_json_or_text(
+                        &json!({ "current_context": name }),
+                        format!("Switched to context \"{}\".", name),
+                        global_json,
+                    )?
+                );
             }
             ContextCommand::Add {
                 name,
@@ -1945,8 +2136,8 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
                 cfg.add_or_update(
                     name.clone(),
                     ContextEntry {
-                        server,
-                        namespace,
+                        server: server.clone(),
+                        namespace: namespace.clone(),
                         auth_method: method,
                         ca_bundle,
                         token_file: None,
@@ -1954,12 +2145,36 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
                     use_now,
                 );
                 cfg.save_to(&path)?;
-                println!("Context \"{}\" saved.", name);
+                let current = cfg.current_context.as_deref() == Some(name.as_str());
+                println!(
+                    "{}",
+                    format_json_or_text(
+                        &json!({
+                            "name": name,
+                            "server": server,
+                            "namespace": namespace,
+                            "auth_method": auth_method,
+                            "current": current,
+                        }),
+                        format!("Context \"{}\" saved.", name),
+                        global_json,
+                    )?
+                );
             }
             ContextCommand::Delete { name } => {
                 cfg.delete_context(&name)?;
                 cfg.save_to(&path)?;
-                println!("Context \"{}\" deleted.", name);
+                println!(
+                    "{}",
+                    format_json_or_text(
+                        &json!({
+                            "deleted": name,
+                            "current_context": cfg.current_context,
+                        }),
+                        format!("Context \"{}\" deleted.", name),
+                        global_json,
+                    )?
+                );
             }
         },
     }
@@ -2100,6 +2315,7 @@ fn run_auth_command(
     flag_token: Option<&str>,
     flag_server: Option<&str>,
     flag_namespace: Option<&str>,
+    global_json: bool,
 ) -> anyhow::Result<()> {
     match cmd {
         AuthSubcommand::Login {
@@ -2131,22 +2347,32 @@ fn run_auth_command(
                     file: token_file.as_deref(),
                 },
             )?;
-            println!(
-                "Logged in to {} as {} (auth mode: {}, context \"{}\", namespace \"{}\").",
-                server.trim(),
-                user,
-                mode,
-                ctx_name,
-                namespace.trim()
-            );
-            if token_stdin
+            let unsaved = token_stdin
                 || (token_file.is_none()
                     && std::env::var_os("KUBEADP_TOKEN").is_none()
-                    && flag_token.is_some())
-            {
-                println!(
-                    "The token is not saved. Set KUBEADP_TOKEN or KUBEADP_TOKEN_FILE for the next commands."
-                );
+                    && flag_token.is_some());
+            println!(
+                "{}",
+                format_auth_login(
+                    &server,
+                    &user,
+                    &mode,
+                    &ctx_name,
+                    &namespace,
+                    !unsaved,
+                    global_json,
+                )?
+            );
+            if unsaved {
+                if global_json {
+                    eprintln!(
+                        "The token is not saved. Set KUBEADP_TOKEN or KUBEADP_TOKEN_FILE for the next commands."
+                    );
+                } else {
+                    println!(
+                        "The token is not saved. Set KUBEADP_TOKEN or KUBEADP_TOKEN_FILE for the next commands."
+                    );
+                }
             }
             Ok(())
         }
@@ -2167,35 +2393,25 @@ fn run_auth_command(
                 .and_then(|m| m.as_str())
                 .unwrap_or("unknown");
             println!(
-                "User: {}\nAuth mode: {}\nServer: {}\nNamespace: {}",
-                user, mode, server, ns
+                "{}",
+                format_auth_whoami(user, mode, &server, &ns, global_json)?
             );
             Ok(())
         }
         AuthSubcommand::Logout => {
             let path = config::config_path()?;
             let mut cfg = CliConfig::load_from(&path)?;
-            if let Some(active) = cfg.current_context.clone() {
-                cfg.delete_context(&active)?;
+            let removed = cfg.current_context.clone();
+            if let Some(active) = &removed {
+                cfg.delete_context(active)?;
                 cfg.save_to(&path)?;
-                println!("Logged out: removed active context \"{}\".", active);
-            } else {
-                println!("No active context configured; nothing to remove.");
             }
+            println!("{}", format_auth_logout(removed.as_deref(), global_json)?);
             Ok(())
         }
         AuthSubcommand::Status | AuthSubcommand::Token => {
-            match auth::resolve_bearer_token(flag_token, flag_server)? {
-                Some(res) => {
-                    println!(
-                        "Authenticated (source: {:?}, token: <redacted>)",
-                        res.source
-                    );
-                }
-                None => {
-                    println!("No credential resolved.");
-                }
-            }
+            let resolved = auth::resolve_bearer_token(flag_token, flag_server)?;
+            println!("{}", format_auth_status(resolved.as_ref(), global_json)?);
             Ok(())
         }
     }
@@ -2595,8 +2811,8 @@ fn run_a2a_command(
             }
             A2aPoliciesCommand::Delete { name } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies/{name}");
-                let _ = client.delete_json(&path)?;
-                println!("a2apolicy/{name} deleted");
+                let v = client.delete_json(&path)?;
+                println!("{}", format_a2a_policy_deleted(&name, &v, global_json)?);
                 Ok(())
             }
         },
@@ -3591,6 +3807,214 @@ mod tests {
             bad.is_empty(),
             "messages must only name real kubeadp-cli commands:\n{}",
             bad.join("\n")
+        );
+    }
+
+    fn collect_leaf_commands(cmd: &clap::Command, prefix: &str, out: &mut Vec<String>) {
+        let subs: Vec<&clap::Command> = cmd
+            .get_subcommands()
+            .filter(|s| s.get_name() != "help")
+            .collect();
+        if subs.is_empty() {
+            if !prefix.is_empty() {
+                out.push(prefix.to_string());
+            }
+            return;
+        }
+        for sub in subs {
+            let next = if prefix.is_empty() {
+                sub.get_name().to_string()
+            } else {
+                format!("{prefix} {}", sub.get_name())
+            };
+            collect_leaf_commands(sub, &next, out);
+        }
+    }
+
+    /// Every leaf command in the CLI must declare how it handles `--json`, and
+    /// every command with its own formatter is verified to emit valid JSON.
+    #[test]
+    fn every_command_supports_json_output() {
+        let mut leaves = Vec::new();
+        collect_leaf_commands(&KubeadpCli::command(), "", &mut leaves);
+
+        // Commands that either stream raw content, open an interactive
+        // terminal, print shell completions, or produce no stdout.
+        let raw_or_interactive = [
+            "agent attach",
+            "completion",
+            "job cat",
+            "job diff",
+            "job logs",
+            "job wait",
+            "session attach",
+            "session cat",
+        ];
+
+        // Commands that always serialize JSON or delegate to eff_output /
+        // global_json in execute().
+        let always_json_or_eff_output = [
+            "a2a audit",
+            "a2a directory",
+            "a2a policies get",
+            "a2a policies list",
+            "agent auth",
+            "agent auth-cancel",
+            "agent gc",
+            "agent info",
+            "agent init",
+            "agent models",
+            "agent projects",
+            "agent quota",
+            "agent quota-refresh",
+            "agent repair",
+            "agent resume",
+            "agent suspend",
+            "cronjob resume",
+            "cronjob suspend",
+            "cronjob trigger",
+            "describe",
+            "get",
+            "job clean",
+            "job commit",
+            "job compact",
+            "job delete",
+            "job discard",
+            "job files",
+            "job fork",
+            "job get",
+            "job interrupt",
+            "job list",
+            "job message",
+            "job pause",
+            "job quota-override",
+            "job result",
+            "job retry",
+            "job revert",
+            "job review",
+            "job start",
+            "job stop",
+            "job todo",
+            "job watch",
+            "list",
+            "session delete",
+            "session files",
+            "session get",
+            "session ls",
+            "session message",
+            "session restart",
+            "session share",
+            "session start",
+            "session stop",
+            "session unshare",
+            "team describe",
+            "team ls",
+            "template describe",
+            "template get",
+        ];
+
+        let cfg = CliConfig::default();
+        let mut formatted: Vec<(&str, String)> = vec![
+            (
+                "config view",
+                format_config_view(&cfg, true).expect("config view json"),
+            ),
+            (
+                "config context list",
+                format_context_list(&cfg, true).expect("context list json"),
+            ),
+            (
+                "config context use",
+                format_json_or_text(
+                    &json!({ "current_context": "dev" }),
+                    "Switched to context \"dev\".".to_string(),
+                    true,
+                )
+                .expect("context use json"),
+            ),
+            (
+                "config context add",
+                format_json_or_text(
+                    &json!({ "name": "dev", "server": "https://s", "namespace": "default", "auth_method": "token", "current": true }),
+                    "Context \"dev\" saved.".to_string(),
+                    true,
+                )
+                .expect("context add json"),
+            ),
+            (
+                "config context delete",
+                format_json_or_text(
+                    &json!({ "deleted": "dev", "current_context": Value::Null }),
+                    "Context \"dev\" deleted.".to_string(),
+                    true,
+                )
+                .expect("context delete json"),
+            ),
+            (
+                "auth login",
+                format_auth_login("https://s", "alice", "token", "dev", "default", false, true)
+                    .expect("auth login json"),
+            ),
+            (
+                "auth whoami",
+                format_auth_whoami("alice", "token", "https://s", "default", true)
+                    .expect("auth whoami json"),
+            ),
+            (
+                "auth logout",
+                format_auth_logout(Some("dev"), true).expect("auth logout json"),
+            ),
+            (
+                "auth status",
+                format_auth_status(None, true).expect("auth status json"),
+            ),
+            (
+                "auth token",
+                format_auth_status(None, true).expect("auth token json"),
+            ),
+            (
+                "session apply",
+                format_session_apply(&json!({ "name": "s1" }), "s1", "a1", true)
+                    .expect("session apply json"),
+            ),
+            (
+                "session logs",
+                format_session_log_line("hello log line", true).expect("session logs json"),
+            ),
+            (
+                "a2a policies delete",
+                format_a2a_policy_deleted("p1", &json!({ "deleted": true }), true)
+                    .expect("a2a policies delete json"),
+            ),
+            (
+                "job export",
+                format_job_export_out("out.patch", 42, true).expect("job export json"),
+            ),
+            ("version", format_version("1.0.0", true).expect("version json")),
+        ];
+
+        for (name, out) in &formatted {
+            let parsed: Result<Value, _> = serde_json::from_str(out);
+            assert!(
+                parsed.is_ok(),
+                "command `{name}` with --json did not emit valid JSON: {out:?}"
+            );
+        }
+
+        let formatted_names: Vec<&str> = formatted.drain(..).map(|(n, _)| n).collect();
+        let mut missing = Vec::new();
+        for leaf in &leaves {
+            let s = leaf.as_str();
+            if !raw_or_interactive.contains(&s)
+                && !always_json_or_eff_output.contains(&s)
+                && !formatted_names.contains(&s)
+            {
+                missing.push(s);
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "new or unclassified commands missing --json coverage: {missing:?}"
         );
     }
 }
