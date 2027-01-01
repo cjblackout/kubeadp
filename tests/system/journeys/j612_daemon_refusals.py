@@ -39,7 +39,7 @@ if os.path.join(ROOT, "tests", "coverage") not in sys.path:
 import surfaces  # noqa: E402  the route tables, parsed from the code
 from framework import CaseSpec  # noqa: E402
 
-KIND = "daemon route x refusal"
+KIND = "worker_refusal"
 NO_TOKEN = "no token"
 RUN_TOKEN = "the token of a run"
 ENGINE = "opencode"

@@ -46,7 +46,7 @@ if os.path.join(ROOT, "tests", "coverage") not in sys.path:
 import surfaces  # noqa: E402  the route table, parsed from the code
 from framework import CaseSpec  # noqa: E402
 
-KIND = "REST route x role"
+KIND = "rest_role"
 ROLES = ("nobody", "viewer", "operator", "admin")
 ENGINE = "opencode"
 

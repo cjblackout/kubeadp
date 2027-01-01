@@ -24,6 +24,7 @@ Exit codes: 0 all pass (self-proof: all fail), 1 failures, 2 usage/env error.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib.util
 import json
 import os
@@ -228,6 +229,9 @@ def _write_surface(report_dir: str, r: "CaseResult") -> None:
     renamed over the old one), merging with the record of an earlier run of
     the same case and engine. The record of a case that passes is written
     the moment it passes: a run that is stopped must not lose it."""
+    if r.status != "pass" and r.parts:
+        # A sweep with a failed part: only what its passed parts proved.
+        r = dataclasses.replace(r, status="pass", surfaces=dict(r.surfaces, covered=r.parts, applied={}))
     if r.status != "pass" or not r.surfaces:
         return
     surfaces_dir = os.path.join(report_dir, "surfaces")
@@ -515,7 +519,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("  [%s] %s %s: %s" % (r.status.upper(), r.case_name, r.engine, "; ".join(r.failures[:3])))
 
     if args.self_proof:
-        ok = summary["fail"] == summary["total"] and summary["total"] > 0 and engine_counts_ok
+        passed_parts = ["%s %s: %s" % (r.case_id, k, p) for r in results for k, v in r.parts.items() for p in v]
+        for line in passed_parts:
+            print("  [PART] proven against the stub: %s" % line)
+        ok = (summary["fail"] == summary["total"] and summary["total"] > 0 and engine_counts_ok
+              and not passed_parts)
         print("self-proof: %s (all %d case runs must FAIL against the stub)" % ("OK" if ok else "BROKEN", summary["total"]))
     else:
         ok = summary["fail"] == 0 and summary["error"] == 0 and engine_counts_ok

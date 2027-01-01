@@ -12,39 +12,84 @@ SYSTEM = ROOT / "tests/system"
 sys.path[:0] = [str(ROOT / p) for p in ("tests/system/model", "tests/system", "tests/coverage", "tests/system/runner", "tests/system/mocks")]
 
 import contract as c  # noqa: E402
+import hides_baseline  # noqa: E402
 import scenario_lines  # noqa: E402
 import scenarios as mock  # noqa: E402
 
 c.load()
 
 MAX_LINES = 120
-# Scenarios flagged when the rule was added or when it learned to see the
-# whole rows (their hiding part sits in a helper). The sets only get
-# smaller.
-HIDES = frozenset((
-    "doc_commands", "doc_recipes", "iso_actions", "iso_creds", "iso_envlink",
-    "iso_grants", "iso_net", "iso_procs", "iso_sibling", "iso_token",
-    "iso_write", "obs_metrics", "up_old_agent_image"))
 LONG = frozenset(("agent_deletion_cascades_to_its_sessions", "cmd_concurrent"))
+# The assertion methods whose arguments must not combine two proofs with 'or'.
+_ASSERTS = ("assert_eq", "assert_ne", "assert_in", "assert_not_in",
+            "assert_is", "assert_is_none", "assert_is_not_none")
+# A literal that is a "value or default", not a second proof.
+_DEFAULT = (None, "", 0, False, {}, [])
+# A no-op that hides a result: '; true', '|| true', or a redirect to /dev/null.
+_SHELL_NOOP = re.compile(r";\s*true\b|\|\|\s*true\b|2>\s*/dev/null"
+                         r"|&>\s*/dev/null|(?<![0-9&])>\s*/dev/null")
 # The number of lines on the day of the rule; a new one raises it.
 LINES = 223
 
 
-_HIDES_CACHE = {}
+def _is_default(node) -> bool:
+    return isinstance(node, ast.Constant) and node.value in _DEFAULT
 
 
-def _hides_source(source: str) -> list:
-    """The hidden parts in one source: hasattr(, || true, and an except
-    handler whose whole body is pass. Cached per source text."""
-    if source in _HIDES_CACHE:
-        return _HIDES_CACHE[source]
-    tree = ast.parse(source.lstrip())
-    found = [n for n, pattern in (("hasattr", r"\bhasattr\("), ("|| true", r"\|\| *true\b"))
-             if re.search(pattern, source)]
-    found += ["empty except" for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)
-              and all(isinstance(b, ast.Pass) for b in n.body)]
-    _HIDES_CACHE[source] = found
-    return found
+def _offense_kinds(src, fn) -> set:
+    """The RULES.md failure-hiding patterns in one function: a bare or blanket
+    except, a no-op (hasattr, '; true', '|| true', a redirect to /dev/null) in
+    its source, an 'or' between two proofs in one assertion, or membership in
+    a list of status codes. A named error that stays named is allowed to remain."""
+    out = set()
+    seg = ast.get_source_segment(src, fn) or ""
+    if re.search(r"\bhasattr\(", seg):
+        out.add("hasattr")
+    if _SHELL_NOOP.search(seg):
+        out.add("shell-noop")
+    for sub in ast.walk(fn):
+        if isinstance(sub, ast.ExceptHandler):
+            t = sub.type
+            blanket = t is None or (isinstance(t, ast.Name)
+                                    and t.id in ("Exception", "BaseException"))
+            # a blanket or bare except may only re-raise (NotClaimed / a named
+            # error); returning a value or passing swallows the failure
+            if blanket and any(isinstance(s, (ast.Return, ast.Pass)) for s in sub.body):
+                out.add("except-blanket")
+        elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) \
+                and sub.func.attr in _ASSERTS:
+            for arg in sub.args:
+                for b in ast.walk(arg):
+                    if isinstance(b, ast.BoolOp) and isinstance(b.op, ast.Or) \
+                            and all(not _is_default(v) for v in b.values):
+                        out.add("or-in-assert")
+        elif isinstance(sub, ast.Compare):
+            for op, comp in zip(sub.ops, sub.comparators):
+                if isinstance(op, ast.In) and isinstance(comp, (ast.Tuple, ast.List)) \
+                        and len(comp.elts) >= 2 and all(isinstance(e, ast.Constant)
+                                                         and isinstance(e.value, int)
+                                                         for e in comp.elts):
+                    # A list of success codes (2xx) is a documented alternative
+                    # (an action that is queued or executed); a list that reaches
+                    # a non-success (3xx/4xx/5xx) accepts a refusal as an answer.
+                    if any(e.value < 200 or e.value >= 300 for e in comp.elts):
+                        out.add("status-list")
+    return out
+
+
+def _proof_functions():
+    """Every function in the proof files (model/rows and journeys): the ones a
+    scenario, probe, or case is or can reach."""
+    out = []
+    for d in ("model/rows", "journeys"):
+        for f in sorted((SYSTEM / d).glob("*.py")):
+            if f.name.startswith("_") or f.name == "__init__.py":
+                continue
+            src = f.read_text()
+            for node in ast.walk(ast.parse(src)):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    out.append((f.name, node.name, src, node))
+    return out
 
 
 def _reached(fn) -> list:
@@ -146,15 +191,15 @@ class Rules(unittest.TestCase):
                 self.assertIn(symbol, file.read_text(), name)
 
     def test_a_scenario_hides_nothing(self):
-        bad = {}
-        for _, fn in _scenarios():
-            found = set()
-            for src in _reached(fn):
-                found.update(_hides_source(src))
-            if found:
-                bad[fn.__name__] = sorted(found)
-        self.assertEqual({k: v for k, v in bad.items() if k not in HIDES}, {})
-        self.assertEqual(HIDES - set(bad), frozenset(), "repaired: take it out of HIDES")
+        # rules: nothing a scenario, probe or case can reach may hide a failure
+        offenders = {"%s:%s" % (fname, name)
+                     for fname, name, src, node in _proof_functions()
+                     if _offense_kinds(src, node)}
+        new = offenders - hides_baseline.HIDES
+        gone = hides_baseline.HIDES - offenders
+        self.assertEqual(new, set(), "these hide a failure: %s" % sorted(new))
+        self.assertEqual(gone, set(),
+                         "repaired - take them out of hides_baseline: %s" % sorted(gone))
 
     def test_a_scenario_stays_short(self):
         long = {fn.__name__ for _, fn in _scenarios() if len(inspect.getsource(fn).splitlines()) > MAX_LINES}

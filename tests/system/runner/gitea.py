@@ -6,6 +6,7 @@ import atexit
 import base64
 import json
 import os
+import random
 import secrets
 import shutil
 import socket
@@ -396,11 +397,11 @@ def ensure_git_secret(run_namespace: str, secret_name: str, creds: Optional[Tupl
     _kubectl(["apply", "-f", "-"], input_text=json.dumps(secret_obj))
 
 
-_REPO_LEGACY = "repo-leg"
+_REPO_LEGACY = "repo-heavy"
 _REPO_LEGACY_TAG = "v1.0"
 # A repository that is large and long by the measure of the seeded ones: a
-# payload of a few MiB and hundreds of commits (the seeded repos have ~two).
-_REPO_LEGACY_MODULES = 1024   # MiB of the deterministic payload file
+# payload of 64 MiB and hundreds of commits (the seeded repos have ~two).
+_REPO_LEGACY_PAYLOAD_MIB = 64  # size of the payload file
 _REPO_LEGACY_COMMITS = 300     # count.txt ticks this many times
 
 
@@ -420,7 +421,7 @@ def _git_available() -> bool:
 
 
 def ensure_repo_legacy(base_url: str, creds) -> str:
-    """Seed (or reuse) org mock/repo-leg: a repository with a submodule (-> the
+    """Seed (or reuse) org mock/repo-heavy: a repository with a submodule (-> the
     seeded mock/repo-s), a large deterministic payload file and a long history,
     tagged _REPO_LEGACY_TAG. Built with a local git client and pushed over the
     in-cluster Git server URL *base_url* that the world/environment provided
@@ -466,17 +467,16 @@ def ensure_repo_legacy(base_url: str, creds) -> str:
                 f.write("%d\n" % i)
             _git(repo, config, "add", "count.txt")
             _git(repo, config, "commit", "-qm", "commit %d" % i)
-        # large file: a deterministic payload, a few MiB
+        # large file: does not compress, the same in every run
         with open(os.path.join(repo, "payload.bin"), "wb") as f:
-            chunk = b"0123456789abcdef" * 64  # 1 KiB
-            for _ in range(_REPO_LEGACY_MODULES):  # MiB
-                f.write(chunk * 1024)
+            f.write(random.Random(0).randbytes(_REPO_LEGACY_PAYLOAD_MIB << 20))
         _git(repo, config, "add", "payload.bin")
         _git(repo, config, "commit", "-qm", "add the large payload")
         # submodule -> the seeded repo-s; base_url is already the svc URL, so
         # .gitmodules points at the service URL (what repo-sync will use)
         _git(repo, config, "submodule", "add", "%s/%s/repo-s.git" % (base_url, _ORG),
              "vendor/lib")
+        _git(repo, config, "commit", "-qm", "add the submodule")
         _git(repo, config, "tag", "-a", _REPO_LEGACY_TAG, "-m", _REPO_LEGACY_TAG)
         _git(repo, config, "push", "%s/%s/%s.git" % (base_url, _ORG, _REPO_LEGACY),
              "main:main", "--tags")
