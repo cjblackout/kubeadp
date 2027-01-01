@@ -405,17 +405,33 @@ Wherever the console displays an engine name (`Claude Code`, `Antigravity`, `Ope
 - A test that was selected and did not run is listed with its reason. Exit codes: `0` all selected tests passed, `1` a test failed, `2` wrong use or the cluster is not ready, `3` stopped or incomplete.
 - `status` gives the one figure of coverage, from the records of the runs.
 
-### 12.3 Helm lifecycle
+### 12.3 Installation and state of a run
 
-The suite `lifecycle` deploys the release candidate and runs before all other suites: uninstall, installation of the previous release, upgrade while a job and a session work, rollback, second upgrade, uninstall with objects present, new installation of the candidate.
+A new run (`run`) always starts from a clean installation of the release candidate. `run --continue` adds tests to the current run and keeps its installation.
+
+| State found at the start | Action |
+|---|---|
+| not installed | install |
+| installed by `kubeadp-test` | save, uninstall, install |
+| installed by others | refused; with `--allow-reinstall <release>`: save, uninstall, install |
+| incomplete (failed or pending Helm release, remains without a release) | the remains are listed, removed under the same ownership rule, then install |
+| another run is active | refused, the run is named |
+
+- The state lies on the cluster, in the ConfigMap `state` of the namespace `kubeadp-test`, which no uninstall removes: owner, run, build, current stage, place of the saved copy. What the cluster really contains is always read and compared with it; if they differ, the cluster is right and the difference is reported.
+- A run passes the stages `found`, `saved`, `removed`, `installed`, `testing`, `finished`. A stage is recorded after it is verified. After an interruption `run --continue` resumes at the last recorded stage; every stage can be repeated without harm.
+- Saved are the Helm values, the Secrets they refer to and the objects that the command did not create. The copy is verified before anything is removed, kept until the restored objects are compared with it, and holds Secrets only in Secrets on the cluster.
+- Objects made by tests carry the label of their run and are removed at its end. The release candidate stays installed, with the saved values and objects.
+- Results belong to the build, not to the installation: a new installation of the same build does not discard them.
+
+### 12.4 Helm lifecycle
+
+The suite `lifecycle` tests every stage of Helm and runs before all other suites: installation of the previous release, upgrade while a job and a session work, rollback, second upgrade, uninstall with objects present, new installation of the candidate.
 
 - After every installation, upgrade and rollback all workloads are ready, every object from before still has its `spec`, and a job and a session work on every engine.
 - Wrong values are refused with a clear message and leave nothing half installed.
 - The candidate stays installed at the end; the other suites run on this installation. After a failure or a stop it is installed again, or the run ends with exit code `3` and says so.
-- Values and objects that the command did not create are saved first, restored and compared.
-- The suite interrupts the product. It runs only with `--allow-reinstall`, and never against a release that has jobs or sessions of others unless this option names the release.
 
-### 12.4 Condition for a release
+### 12.5 Condition for a release
 
 A release candidate passes the lifecycle, every other suite and the long run on the deployed candidate. A failing case blocks the release. No case is skipped without a named, open issue.
 
