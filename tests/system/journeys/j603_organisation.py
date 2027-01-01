@@ -282,14 +282,15 @@ def _case_binding_removed(ctx, engine):
     ns = _ns(ctx)
     name = "j603-revoke"
     ag = "j603-rag-" + engine
-    surface = "GET /api/v1/namespaces/%s/agents" % ns
+    path = "/api/v1/namespaces/%s/agents" % ns
+    surface = "GET " + path
     c.create_agent(ag, ns, {"engine": engine})
     try:
         token = _granted_role_binding(ctx, name, _scoped_viewer_rules())
         _set_token(ctx, token)
 
         def _get():
-            return rest.request("GET", surface)
+            return rest.request("GET", path)
 
         code, _h, body = _get()
         _listed(ctx, surface, code, body, ag,
