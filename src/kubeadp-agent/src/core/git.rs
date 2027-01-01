@@ -1923,7 +1923,7 @@ pub fn worktree_job_commits(
     let start_refresh = !entry.in_flight
         && entry
             .answered_at
-            .map_or(true, |t| t.elapsed() > WORKTREE_COMMITS_REFRESH_AFTER);
+            .is_none_or(|t| t.elapsed() > WORKTREE_COMMITS_REFRESH_AFTER);
     if start_refresh {
         entry.in_flight = true;
     }
