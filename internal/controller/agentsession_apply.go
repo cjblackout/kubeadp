@@ -42,6 +42,14 @@ const (
 	// SessionReasonDeleteWaitingForAgent indicates the deletion of the session
 	// waits for the agent to confirm the removal of its session state.
 	SessionReasonDeleteWaitingForAgent = "DeleteWaitingForAgent"
+	// SessionReasonRepoMovedAside indicates the session-clone init container
+	// moved the previous clone aside because spec.repo.url changed; the message
+	// names the kept folder.
+	SessionReasonRepoMovedAside = "RepoMovedAside"
+	// SessionReasonRefChangeBlocked indicates a changed spec.repo.ref was not
+	// checked out because it would have lost work; the message names the reason
+	// and the way out.
+	SessionReasonRefChangeBlocked = "RefChangeBlocked"
 
 	sessionMinBackoff = 5 * time.Second
 	sessionMaxBackoff = 2 * time.Minute
