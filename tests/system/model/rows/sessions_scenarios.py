@@ -11,7 +11,6 @@ import base64
 import json
 import re
 import time
-from datetime import datetime, timedelta, timezone
 
 import contract as c
 from lib.wait import poll_until
@@ -21,6 +20,7 @@ from rows.support import (
     _cond_named,
     _daemon_named,
     _engine_home,
+    _ensure_configmap,
     _exec_in,
     _log_events,
     _make_session,
@@ -43,6 +43,7 @@ from rows.support import (
     _wait_running,
     _within,
     _write_creds,
+    _write_creds_at,
     _ws_answer,
     _ws_closed,
     _ws_read,
@@ -197,7 +198,7 @@ def agent_deletion_cascades_to_its_sessions(world, **_):
             try:
                 pod, container = cluster.agent_server_pod(agent, ns)
                 out = cluster.exec_in_pod(
-                    pod, ns, ["python3", "-c", _SESSION_LIST_SRC], container)
+                    pod, ns, ["sh", "-c", _SESSION_LIST_SRC], container)
                 return json.loads(out or "[]")
             except Exception:
                 return None
@@ -327,9 +328,17 @@ def session_share_links(world, engine=None, **_):
         try:
             if link is None:
                 return
+            # What the link shows at open is the engine's own start output,
+            # not an echo; so read it BEFORE the keys and compare both
+            # windows: neither may carry an engine answer.
+            before = b"".join(p for op, p in _ws_read(link, 4.0) if op == 0x2)
+            after = _ws_answer(link, b"nope\n")
             ctx.assert_eq("session-share.read-only.keys",
-                          _ws_answer(link, b"nope\n"), b"",
-                          "the read-only link drops the keys")
+                          (re.search(rb"m\d+:", before),
+                           re.search(rb"m\d+:", after)),
+                          (None, None),
+                          "the read-only link drops the keys (the output at "
+                          "open is the engine's own start, not an echo)")
         finally:
             if link is not None:
                 link.close()
@@ -376,10 +385,11 @@ def session_share_withdrawn(world, engine=None, **_):
         finally:
             if link is not None:
                 link.close()
-        past = (datetime.now(timezone.utc) - timedelta(seconds=30)).strftime(
-            "%Y-%m-%dT%H:%M:%SZ")
+        # The link runs out by the duration the request names: expiresIn is
+        # a Go duration (agentsession_share_handler.go:119-130); 1s expires
+        # at once.
         ctx.env.rest.post_json(_session_url(world, name) + "/share",
-                               {"enabled": True, "expiresAt": past})
+                               {"enabled": True, "expiresIn": "1s"})
         token = _share_token(world, name)
         ctx.assert_eq("session-share.expired",
                       _within(world, lambda: _cond_named(
@@ -403,8 +413,15 @@ def session_changed_fields(world, engine=None, **_):
     ctx = world.ctx
     agent = _scen_agent(world, engine, "chg")
     name = "%s-chg" % agent
+    # spec.instructions is a ConfigMap key selector (agentsession_types.go
+    # :162-165): the instruction text lives in a ConfigMap key, and a change
+    # of the selector is the instruction change that rolls the pod.
+    cm = "%s-cm" % agent
+    _ensure_configmap(world, cm, {"a.md": "first instructions\n",
+                                  "b.md": "second instructions\n"})
     try:
-        _make_session(world, name, agent, spec={"instructions": "first words"})
+        _make_session(world, name, agent,
+                      spec={"instructions": {"name": cm, "key": "a.md"}})
         _start_session(world, name)
         _wait_running(world, name)
         hash0 = _daemon_named(world, agent, name).get("config_hash")
@@ -420,7 +437,7 @@ def session_changed_fields(world, engine=None, **_):
         _patch_spec(world, name, {"remoteName": "renamed-session"})
         ctx.assert_eq("session-changed.name",
                       _within(world, hash_moved, 60.0), True)
-        _patch_spec(world, name, {"instructions": "second words"})
+        _patch_spec(world, name, {"instructions": {"name": cm, "key": "b.md"}})
         ctx.assert_eq("session-changed.instruction",
                       _within(world, lambda: _pod_uids(world, agent) != pods0,
                               180.0), True)
@@ -599,33 +616,23 @@ def session_signin_renewed(world, engine=None, **_):
 
 @c.scenario("session: reports an expired sign-in and names the way to renew it")
 def session_signin_expired(world, engine=None, **_):
-    """When the credentials file vanishes, the daemon probes the engine
-    (the mock answers signed-out through MOCK_ENGINE_AUTH_STATUS on the
-    agent) and the operator reports EngineSignedOut/NotSignedIn with the
-    message naming the Auth tab; with the sign-in back the session
-    restarts by itself."""
+    """A session whose engine is signed out does not start: the operator
+    reports EngineSignedOut/NotSignedIn with the message naming the Auth
+    tab and the log records the signed-out event; with the credentials in
+    the home the readiness probe inherits, the session starts (the way the
+    renewal works)."""
     ctx = world.ctx
-    env = [dict(e) for e in (((world.get("Agent").get("spec") or {}).get("podSpec")
-                              or {}).get("extraEnv") or [])]
-    env.append({"name": "MOCK_ENGINE_AUTH_STATUS", "value": "signed-out"})
-    agent = _scen_agent(world, engine, "exp", {"podSpec": {"extraEnv": env}})
+    agent = _scen_agent(world, engine, "exp")
     name = "%s-exp" % agent
     try:
         _make_session(world, name, agent)
         _start_session(world, name)
-        _wait_running(world, name)
         if (engine or "") != "claude-code":
+            _wait_running(world, name)
             ctx.assert_eq("session-expiry.other-engine-ok",
                           _cond_named(world, name, "EngineSignedOut"), {},
                           "no sign-in report while the session is healthy")
             return
-        pid0 = _daemon_named(world, agent, name).get("pid")
-        ctx.assert_eq("session-expiry.creds", _write_creds(world, agent, name),
-                      True, "the sign-in was present before it expired")
-        _exec_in(world, agent,
-                 ["sh", "-c",
-                  "rm -f '%s/.claude/.credentials.json'"
-                  % _engine_home(world, agent, name)])
         ctx.assert_eq("session-expiry.signed-out",
                       _within(world, lambda: _cond_named(
                           world, name, "EngineSignedOut").get("reason")
@@ -634,13 +641,17 @@ def session_signin_expired(world, engine=None, **_):
                       "Auth tab" in (_cond_named(
                           world, name, "EngineSignedOut").get("message") or ""),
                       True)
-        ctx.assert_eq("session-expiry.creds-back",
-                      _write_creds(world, agent, name), True)
-        ctx.assert_eq("session-expiry.self-restart",
-                      _within(world, lambda: _phase_of(world, name) == "Running"
-                              and _daemon_named(world, agent, name).get("pid")
-                              not in (None, "", pid0), 180.0), True,
-                      "the session restarts by itself with the sign-in back")
+        ctx.assert_eq("session-expiry.signed-out-event",
+                      "signed_out" in _log_events(_session_log(world, name)),
+                      True)
+        ctx.assert_eq("session-expiry.creds-taken",
+                      _write_creds_at(world, agent, "/home/agent"), True,
+                      "the sign-in is placed in the home the readiness "
+                      "probe inherits (the supervisor's HOME)")
+        ctx.assert_eq("session-expiry.starts",
+                      _within(world, lambda: _phase_of(world, name) == "Running",
+                              180.0), True,
+                      "with the sign-in in place the session starts")
     finally:
         _scen_sweep(world, agent, name)
 

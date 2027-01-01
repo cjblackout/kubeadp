@@ -22,6 +22,7 @@ import json
 import os
 import secrets
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -335,6 +336,52 @@ def cmd_serve(flags, positional):
     return 0
 
 
+def _serve_work(text, workdir):
+    """Perform a prompt's scripted work for real (delay, files, shell):
+    the turn runs while the caller has moved on."""
+    scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
+    sc = scenarios.get(scen_name)
+    delay_s = float(sc.get("delay_s") or 0)
+    files = list(sc.get("files") or [])
+    shell = sc.get("shell")
+
+    def run():
+        if delay_s > 0:
+            time.sleep(delay_s)
+        for entry in files:
+            common.write_file(workdir, entry[0], entry[1])
+        if shell:
+            common.run_shell(shell, workdir)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _serve_stdin():
+    """Answer typed keys (the PTY the daemon attaches): the terminal
+    session of the mock reads its stdin like the real TUI does."""
+    reply = 0
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            scen_name = common.scenario_from(line) or os.environ.get("MOCK_ENGINE_SCENARIO")
+            sc = scenarios.get(scen_name)
+            delay_s = float(sc.get("delay_s") or 0)
+            if delay_s > 0:
+                time.sleep(delay_s)
+            for entry in sc.get("files", []):
+                common.write_file(os.getcwd(), entry[0], entry[1])
+            if sc.get("shell"):
+                common.run_shell(sc["shell"], os.getcwd())
+            sys.stdout.write("m%d: %s\n" % (reply, sc.get("result_text") or "ok"))
+            reply += 1
+            sys.stdout.write("> ")
+            sys.stdout.flush()
+    except (KeyboardInterrupt, OSError, ValueError):
+        pass
+
+
 def _serve_loop(hostname, port):
     """Minimal opencode serve HTTP: readiness, create/get session, prompt_async.
 
@@ -474,6 +521,7 @@ def _serve_loop(hostname, port):
                     if text:
                         sys.stdout.write(f"[opencode-mock] session={sid} message={text}\n")
                         sys.stdout.flush()
+                        _serve_work(text, os.getcwd())
                     self._json(
                         200,
                         {
@@ -556,6 +604,7 @@ def _serve_loop(hostname, port):
     # The line of the real program; it is the start of the session log.
     sys.stdout.write(f"server listening on http://{hostname}:{actual_port}\n")
     sys.stdout.flush()
+    threading.Thread(target=_serve_stdin, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
