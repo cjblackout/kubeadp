@@ -1004,6 +1004,10 @@ mod tests {
         let plugin = src.join("node_modules").join(OPENCODE_PLUGIN_PKG);
         std::fs::create_dir_all(&plugin).unwrap();
         std::fs::write(plugin.join("index.js"), "// prebaked plugin\n").unwrap();
+        // An unscoped package alongside the scope, to cover both shapes.
+        let leftpad = src.join("node_modules").join("leftpad");
+        std::fs::create_dir_all(&leftpad).unwrap();
+        std::fs::write(leftpad.join("index.js"), "// prebaked leftpad\n").unwrap();
         let lock = r#"{"name":"opencode-deps","lockfileVersion":3,"packages":{"":{"dependencies":{"@opencode/plugin":"2.6.7"}},"node_modules/@opencode/plugin":{"version":"2.6.7"}}}"#;
         std::fs::write(src.join("package-lock.json"), lock).unwrap();
         std::fs::write(
@@ -1040,6 +1044,163 @@ mod tests {
         assert!(cfg.join("package-lock.json").is_file());
         assert!(cfg.join("package.json").is_file());
         assert!(deps_are_complete(&cfg), "tree is now complete");
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_fresh_config_dir_becomes_linked_tree() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let src = make_shipped_tree(t.path());
+        point_deps_dir(&src);
+        let home = t.path().join("home");
+
+        assert!(seed_opencode_deps(&home).unwrap());
+
+        let cfg = config_dir_for(&home);
+        let nm = cfg.join("node_modules");
+        // node_modules itself is a real directory so the user's npm can
+        // install into it.
+        let nm_meta = std::fs::symlink_metadata(&nm).unwrap();
+        assert!(
+            nm_meta.file_type().is_dir() && !nm_meta.file_type().is_symlink(),
+            "node_modules must be a real directory"
+        );
+        // Scoped packages live in a real scope directory holding the links.
+        let scope = nm.join("@opencode");
+        let scope_meta = std::fs::symlink_metadata(&scope).unwrap();
+        assert!(
+            scope_meta.file_type().is_dir() && !scope_meta.file_type().is_symlink(),
+            "the scope dir must be a real directory"
+        );
+        // The plugin is a link into the shipped image tree.
+        let plugin = nm.join(OPENCODE_PLUGIN_PKG);
+        assert!(
+            std::fs::symlink_metadata(&plugin)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the plugin must be a link into the image tree"
+        );
+        assert_eq!(
+            std::fs::read_link(&plugin).unwrap(),
+            src.join("node_modules").join(OPENCODE_PLUGIN_PKG),
+            "link target is the shipped package"
+        );
+        assert_eq!(
+            std::fs::read_to_string(plugin.join("index.js")).unwrap(),
+            "// prebaked plugin\n",
+            "the linked plugin resolves to the shipped file"
+        );
+        // Unscoped packages are links at the top level.
+        let leftpad = nm.join("leftpad");
+        assert!(
+            std::fs::symlink_metadata(&leftpad)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "unscoped packages are links too"
+        );
+        assert_eq!(
+            std::fs::read_link(&leftpad).unwrap(),
+            src.join("node_modules").join("leftpad")
+        );
+        assert!(deps_are_complete(&cfg));
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_replaces_a_copied_tree_when_package_json_is_shipped() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let src = make_shipped_tree(t.path());
+        point_deps_dir(&src);
+        let home = t.path().join("home");
+        let cfg = config_dir_for(&home);
+        // Simulate what an older release left behind: a real copy of the
+        // shipped tree plus the shipped package.json and lock.
+        std::fs::create_dir_all(&cfg).unwrap();
+        let plugin = cfg.join("node_modules").join(OPENCODE_PLUGIN_PKG);
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(plugin.join("index.js"), "// prebaked plugin\n").unwrap();
+        std::fs::copy(src.join("package.json"), cfg.join("package.json")).unwrap();
+        std::fs::copy(src.join("package-lock.json"), cfg.join("package-lock.json")).unwrap();
+        assert!(deps_are_complete(&cfg), "precondition: looks complete");
+
+        assert!(seed_opencode_deps(&home).unwrap());
+
+        // The copied tree is replaced by links into the current image, so an
+        // image update reaches the agent without a reinstall.
+        assert!(
+            std::fs::symlink_metadata(&plugin)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "a tree copied by an older release (shipped package.json) may be replaced"
+        );
+        assert_eq!(
+            std::fs::read_link(&plugin).unwrap(),
+            src.join("node_modules").join(OPENCODE_PLUGIN_PKG)
+        );
+        assert!(cfg.join("package-lock.json").is_file());
+        assert!(cfg.join("package.json").is_file());
+        std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn seed_keeps_a_complete_user_tree_alone() {
+        let _guard = lock_env();
+        let t = tempfile::tempdir().unwrap();
+        let src = make_shipped_tree(t.path());
+        point_deps_dir(&src);
+        let home = t.path().join("home");
+        let cfg = config_dir_for(&home);
+        // A user who installed their own dependencies: a complete real tree
+        // plus a package.json that adds one of their own dependencies.
+        std::fs::create_dir_all(&cfg).unwrap();
+        let plugin = cfg.join("node_modules").join(OPENCODE_PLUGIN_PKG);
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(plugin.join("index.js"), "// user installed\n").unwrap();
+        std::fs::create_dir_all(cfg.join("node_modules").join("my-thing")).unwrap();
+        let user_pkg = r#"{"name":"user-config","dependencies":{"@opencode/plugin":"2.6.7","my-thing":"1.0.0"}}"#;
+        std::fs::write(cfg.join("package.json"), user_pkg).unwrap();
+        std::fs::copy(src.join("package-lock.json"), cfg.join("package-lock.json")).unwrap();
+
+        let pkg_before = std::fs::read(cfg.join("package.json")).unwrap();
+        let lock_before = std::fs::read(cfg.join("package-lock.json")).unwrap();
+        let m_plugin = std::fs::metadata(plugin.join("index.js"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        assert!(
+            seed_opencode_deps(&home).unwrap(),
+            "a complete user tree stays usable"
+        );
+
+        assert_eq!(
+            std::fs::read(cfg.join("package.json")).unwrap(),
+            pkg_before,
+            "the user's package.json is untouched"
+        );
+        assert_eq!(
+            std::fs::read(cfg.join("package-lock.json")).unwrap(),
+            lock_before,
+            "the user's lock is untouched"
+        );
+        assert_eq!(
+            std::fs::metadata(plugin.join("index.js"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            m_plugin,
+            "the user-installed plugin is untouched"
+        );
+        assert!(cfg.join("node_modules").join("my-thing").is_dir());
         std::env::remove_var("KUBEADP_OPENCODE_DEPS_DIR");
     }
 
@@ -1178,9 +1339,18 @@ mod tests {
         );
         assert!(seed_opencode_deps(&home).unwrap());
 
-        // The broken tree is replaced with the shipped one: the target plugin is
-        // present and the foreign leftover is gone (whole-tree replace).
-        assert!(cfg.join("node_modules").join(OPENCODE_PLUGIN_PKG).is_dir());
+        // The broken tree is replaced with the linked one: the target plugin is
+        // present, links into the image tree, and the foreign leftover is gone
+        // (whole-tree replace).
+        let plugin = cfg.join("node_modules").join(OPENCODE_PLUGIN_PKG);
+        assert!(plugin.is_dir());
+        assert!(
+            std::fs::symlink_metadata(&plugin)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "repaired tree links into the image"
+        );
         assert!(!foreign.exists(), "broken tree replaced wholesale");
         // The lock was (re)written from the shipped lock, so it records the plugin.
         let lock = std::fs::read_to_string(cfg.join("package-lock.json")).unwrap();
