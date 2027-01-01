@@ -16,6 +16,8 @@
 // (light|dark), ROLE (viewer|operator|admin).
 
 const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const path = require('path');
 const { loadControlMap, routeList, controlsForRoute, splitId } = require('./control-map');
 const { loadTable, crossCheck } = require('./effect-table');
 const { pack, routesForShard, SHARDS } = require('./shards');
@@ -34,6 +36,20 @@ const myShard = Number(process.env.SHARD || '1');
 const myRoutes = routesForShard(packResult, myShard);
 
 const role = process.env.ROLE || 'operator';
+
+// Round-15 point 0: the viewer-refused proof is gated on the operator having
+// located the same (id, route) in this run. The operator shard writes its
+// located set for its shard; the viewer shard (same route set) seeds from it.
+// run-real.sh therefore runs the roles in the order 'operator viewer admin'.
+const LOCATED_DIR = path.join(__dirname, '..', 'test-results-walk-real');
+const locatedFile = () => path.join(LOCATED_DIR, `located-${myShard}.json`);
+function readLocated() {
+  try { return new Set(JSON.parse(fs.readFileSync(locatedFile(), 'utf8'))); }
+  catch { return new Set(); }
+}
+// One shared Set for all routes/controls of this shard process (operator fills
+// it, viewer is seeded from the operator's file).
+const sharedLocated = new Set(readLocated());
 
 // device/theme come from the Playwright project matrix (playwright.walk.config.js
 // names projects "desktop-light", "mobile-dark", ...). Fall back to env so the
@@ -57,6 +73,17 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
     await ensureFixtures();
   });
 
+  // Round-15 point 0: persist the operator's located set for the viewer shard
+  // of the same run/shard to read (see readLocated above).
+  test.afterAll(async () => {
+    if (role === 'operator') {
+      if (sharedLocated.size) {
+        fs.mkdirSync(LOCATED_DIR, { recursive: true });
+        fs.writeFileSync(locatedFile(), JSON.stringify([...sharedLocated]));
+      }
+    }
+  });
+
   for (const route of myRoutes) {
     test(`route ${route}`, async ({ page }, testInfo) => {
       const { device, theme } = deviceThemeFrom(testInfo.project.name);
@@ -67,6 +94,7 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
         map,
         table,
         ns: env.ns,
+        located: sharedLocated,
         report: (r) => {
           console.log(`WALKPOINT ${JSON.stringify(r)}`);
         },

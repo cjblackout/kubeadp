@@ -47,6 +47,17 @@ class Walk {
     this.points = new Set();
     this.failures = [];
     this.entries = opts.table ? opts.table.entries : [];
+    // (round-15 point 0) The (id, route) pairs whose locator an OPERATOR walk
+    // actually resolved to a visible element, in this same run. A viewer-refused
+    // twin's (b) proof is only sound when the operator found the same button: on
+    // a page without the button isVisible() is false and a wrong locator would
+    // otherwise still pass. The refuser is therefore gated on the twin being in
+    // this set (seeded from the operator run of the same run/shard).
+    this.located = opts.located || new Set();
+  }
+
+  _twinKey(id, route) {
+    return `${id}@@${route}`;
   }
 
   _fail({ route, control, state, expected, seen }) {
@@ -133,6 +144,11 @@ class Walk {
     if (entry.kind === 'refused') {
       return this._operateRefused(entry, { route, state });
     }
+    // Record that the operator genuinely located this control on this route (a
+    // visible element). The viewer-refused twin is gated on this set. A locate
+    // that throws is an error (the operator must fail), not swallowed.
+    const locatedEl = await this._locate(entry);
+    if (await locatedEl.isVisible().catch(() => false)) this.located.add(this._twinKey(id, route));
     const before = await this._captureBefore(entry);
     // Arm the request listener BEFORE operating: the request may fire during
     // the click itself (fetch), so it must be watching already.
@@ -160,6 +176,14 @@ class Walk {
   //       the object is unchanged.
   async _operateRefused(entry, { route, state }) {
     const id = entry.id;
+    // (b) proved against the SAME run's operator walk: the twin (id, route) must
+    // actually have been located on the operator page. If the operator never
+    // found this control (wrong locator, or the button is absent there too),
+    // the viewer's isVisible()==false proves nothing and this is a FAIL, not a
+    // pass (round-15 point 0).
+    if (!this.located.has(this._twinKey(id, route))) {
+      this._fail({ route, state, control: id, expected: `operator located twin ${id} on ${route}`, seen: 'refused twin not in the operator-located set (wrong locator, or button absent on the operator page)' });
+    }
     // (a) the object the button belongs to is present (read via REST).
     const before = await this._apiGet(entry.api);
     if (before === null || before === undefined || typeof before !== 'object') {
