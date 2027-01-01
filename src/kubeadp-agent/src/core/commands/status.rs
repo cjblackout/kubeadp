@@ -66,7 +66,15 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     // (job-tamperable) gitdir: run it in the job's sandbox while the job's
     // policy file is still available.
     let policy = crate::core::git::existing_job_policy(&config.state_root, &meta.job_id);
-    let commits = worktree_job_commits(&meta.worktree_path, &meta.base_ref, policy.as_deref());
+    let repo_dir = crate::core::repos::private_repo_path(config, &meta.project);
+    let commits = worktree_job_commits(
+        &meta.worktree_path,
+        &meta.base_ref,
+        policy.as_deref(),
+        &repo_dir,
+        &meta.job_id,
+        status.is_terminal(),
+    );
     if !commits.is_empty() {
         // Newest of base_ref..HEAD is the job's own tip (never the base).
         job["commit"] = json!(commits[0].clone());
@@ -816,6 +824,273 @@ mod tests {
             "no commits when the job made none: {}",
             out.data["job"]
         );
+    }
+
+    /// The status of a STARTING job (HEAD == base, no commits yet) must
+    /// answer without waiting for a program: the sandboxed git call is the
+    /// only spawn on this route, and it would be pointless here. A fake
+    /// launcher that only answers after 30 s must not make the route wait.
+    #[test]
+    fn test_status_of_a_starting_job_answers_without_a_program() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("repos"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "fast1");
+
+        // The job's private repository and a fresh worktree: HEAD == base.
+        let repo = crate::core::repos::private_repo_path(&config, "p");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&["init", "-q", "-b", "main"], &repo);
+        git(&["config", "user.name", "t"], &repo);
+        git(&["config", "user.email", "t@e.com"], &repo);
+        commit_in(&repo, "seed.txt", "base commit");
+        let wt = temp.path().join("ws").join("starting");
+        let base = crate::core::git::create_worktree(&repo, &wt, "job/starting", "main").unwrap();
+
+        let mut meta = JobMetadata::load(&config.state_root, "fast1").unwrap();
+        meta.worktree_path = wt.clone();
+        meta.base_ref = base;
+        meta.branch = "job/starting".to_string();
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(chrono::Utc::now());
+        meta.save(&config.state_root).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &config.state_root,
+            "fast1",
+            &wt,
+            Some(&repo),
+        );
+
+        // A launcher that only answers after 30 s: a status that waited on
+        // the sandboxed git call would be stuck long before then.
+        let marker = temp.path().join("spawned");
+        let launcher = temp.path().join("sleepy-launcher.sh");
+        std::fs::write(
+            &launcher,
+            format!("#!/bin/sh\ntouch {}\nsleep 30\n", marker.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", &launcher);
+
+        let started = std::time::Instant::now();
+        let out = run(
+            &config,
+            &JobIdArg {
+                job_id: "fast1".to_string(),
+            },
+        )
+        .unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(1),
+            "the status of a starting job waited on a program: {elapsed:?}"
+        );
+        assert_eq!(out.data["status"], "running");
+        assert!(
+            out.data["job"].get("commit").is_none(),
+            "a starting job has no commits: {}",
+            out.data["job"]
+        );
+        assert!(
+            !marker.exists(),
+            "the status of a starting job must not spawn the sandboxed git call"
+        );
+
+        std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
+    }
+
+    /// A RUNNING job whose HEAD moved past the base: the status must answer
+    /// at once with the last known commits (none yet) and pick up the real
+    /// list once the sandboxed git call finishes in the background -- it
+    /// never waits on it.
+    #[test]
+    fn test_status_of_a_running_job_never_waits_for_the_git_call() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("repos"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "fast2");
+
+        let repo = crate::core::repos::private_repo_path(&config, "p");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&["init", "-q", "-b", "main"], &repo);
+        git(&["config", "user.name", "t"], &repo);
+        git(&["config", "user.email", "t@e.com"], &repo);
+        commit_in(&repo, "seed.txt", "base commit");
+        let wt = temp.path().join("ws").join("running");
+        let base = crate::core::git::create_worktree(&repo, &wt, "job/running", "main").unwrap();
+        commit_in(&wt, "out.txt", "job commit");
+
+        let mut meta = JobMetadata::load(&config.state_root, "fast2").unwrap();
+        meta.worktree_path = wt.clone();
+        meta.base_ref = base;
+        meta.branch = "job/running".to_string();
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(chrono::Utc::now());
+        meta.save(&config.state_root).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &config.state_root,
+            "fast2",
+            &wt,
+            Some(&repo),
+        );
+
+        // A launcher that only answers once released: while unreleased it
+        // would hang any status call that waits on it.
+        let fake = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+        let marker = temp.path().join("spawned");
+        let release = temp.path().join("release");
+        let launcher = temp.path().join("gated-launcher.sh");
+        std::fs::write(
+            &launcher,
+            format!(
+                "#!/bin/sh\nwhile [ ! -f {} ]; do sleep 0.1; done\ntouch {}\necho {}\n",
+                release.display(),
+                marker.display(),
+                fake
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", &launcher);
+        // Released up front: a status call that waited on the sandboxed git
+        // would get the fake answer immediately and fail the assertion below
+        // instead of hanging.
+        std::fs::write(&release, "go").unwrap();
+
+        let started = std::time::Instant::now();
+        let first = run(
+            &config,
+            &JobIdArg {
+                job_id: "fast2".to_string(),
+            },
+        )
+        .unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(1),
+            "the status of a running job waited on the git call: {elapsed:?}"
+        );
+        assert!(
+            first.data["job"].get("commit").is_none(),
+            "the first answer is the last known commits, not a waited-on call: {}",
+            first.data["job"]
+        );
+
+        // The sandboxed call happens in the background; its answer flows in
+        // on a later poll.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let out = run(
+                &config,
+                &JobIdArg {
+                    job_id: "fast2".to_string(),
+                },
+            )
+            .unwrap();
+            if out.data["job"].get("commit").and_then(|v| v.as_str()) == Some(fake)
+                && marker.exists()
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the background git call never answered: {}",
+                out.data["job"]
+            );
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+
+        std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
+    }
+
+    /// A SETTLED job still goes through the sandboxed git call (a
+    /// job-tamperable gitdir is exactly why the sandbox exists) -- and the
+    /// route waits on it, since nothing changes anymore and the answer is
+    /// then served from the per-job cache.
+    #[test]
+    fn test_status_of_a_settled_job_keeps_the_sandboxed_git_call() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("repos"),
+            ..Default::default()
+        };
+        save_job(&config.state_root, "settled1");
+
+        let repo = crate::core::repos::private_repo_path(&config, "p");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&["init", "-q", "-b", "main"], &repo);
+        git(&["config", "user.name", "t"], &repo);
+        git(&["config", "user.email", "t@e.com"], &repo);
+        commit_in(&repo, "seed.txt", "base commit");
+        let wt = temp.path().join("ws").join("settled");
+        let base = crate::core::git::create_worktree(&repo, &wt, "job/settled", "main").unwrap();
+        commit_in(&wt, "out.txt", "job commit");
+
+        let mut meta = JobMetadata::load(&config.state_root, "settled1").unwrap();
+        meta.worktree_path = wt.clone();
+        meta.base_ref = base;
+        meta.branch = "job/settled".to_string();
+        meta.save(&config.state_root).unwrap();
+        crate::core::job::save_final_status_unless_killed(
+            &config.state_root,
+            "settled1",
+            JobStatus::Done,
+            Some(0),
+            None,
+            Some(0),
+        )
+        .unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &config.state_root,
+            "settled1",
+            &wt,
+            Some(&repo),
+        );
+
+        // A fast fake launcher: the sandboxed call still happens.
+        let fake = "cafebabecafebabecafebabecafebabecafebabe";
+        let marker = temp.path().join("spawned");
+        let launcher = temp.path().join("fake-launcher.sh");
+        std::fs::write(
+            &launcher,
+            format!("#!/bin/sh\ntouch {}\necho {}\n", marker.display(), fake),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", &launcher);
+
+        let out = run(
+            &config,
+            &JobIdArg {
+                job_id: "settled1".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out.data["job"].get("commit").and_then(|v| v.as_str()),
+            Some(fake),
+            "a settled job answers with the sandboxed git call's commits"
+        );
+        assert!(
+            marker.exists(),
+            "a settled job must still go through the sandboxed git call"
+        );
+
+        std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
     }
 
     #[test]

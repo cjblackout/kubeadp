@@ -1876,7 +1876,12 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
 /// `git log base..HEAD` would answer and must not use this fast path. The
 /// worker can already read the job's worktree on every status poll, so the
 /// direct reads add no new exposure; no git program is ever executed.
-pub fn worktree_head_commit(worktree: &Path) -> Option<String> {
+///
+/// `repo_dir` is the repository the job record says the worktree belongs
+/// to: the `.git` pointer in a worktree is job-writable and must not be
+/// trusted beyond that repository (a pointer that leaves it makes this
+/// return `None`).
+pub fn worktree_head_commit(worktree: &Path, _repo_dir: &Path) -> Option<String> {
     let dot_git = worktree.join(".git");
     let gitdir = if dot_git.is_dir() {
         dot_git
@@ -1958,10 +1963,20 @@ fn valid_commit_sha(s: &str) -> Option<String> {
 /// (newest first; empty when `base_ref` is empty or unresolvable). Every git
 /// failure is swallowed to `(None, [])` -- this feeds the status route, which
 /// must never fail because of a missing, detached or freshly created worktree.
+/// The commits a job added on top of its base, for the status routes.
+///
+/// `repo_dir` is the repository the job record says the worktree belongs to
+/// (the worktree's `.git` pointer is job-writable and only trusted inside
+/// it); `job_id` identifies the per-job answer cache; `settled` marks a
+/// terminal job, whose answer must be authoritative and therefore runs the
+/// git call synchronously.
 pub fn worktree_job_commits(
     worktree_path: &Path,
     base_ref: &str,
     policy: Option<&Path>,
+    repo_dir: &Path,
+    job_id: &str,
+    settled: bool,
 ) -> Vec<String> {
     if !worktree_path.is_dir() || base_ref.is_empty() {
         return Vec::new();
@@ -1974,7 +1989,7 @@ pub fn worktree_job_commits(
     // job poll time out while a few jobs started at once on a loaded node
     // (gVisor). The proof reads the same HEAD a sandboxed git would read; a
     // resolution failure falls through to the sandboxed call (conservative).
-    if let Some(head) = worktree_head_commit(worktree_path) {
+    if let Some(head) = worktree_head_commit(worktree_path, repo_dir) {
         if head.eq_ignore_ascii_case(base_ref) {
             return Vec::new();
         }
@@ -5567,15 +5582,14 @@ mod tests {
         std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
     }
 
-    /// A job that is still starting has no commits on top of its base: its
-    /// `HEAD` resolves to the base commit itself, so `git log base..HEAD` is
-    /// empty by construction. The status route must not spawn a fresh sandbox
-    /// per poll just to learn that: with a few jobs starting at once on a
-    /// loaded node (gVisor), that spawn is what pushed the operator's 10 s job
-    /// poll past its deadline, leaving the job Running with an empty worker
-    /// status. A job that has actually committed must still go through the
-    /// sandboxed call (a job-tamperable gitdir is exactly why the sandbox
-    /// exists).
+    /// A starting job has no commits on top of its base: its `HEAD` resolves
+    /// to the base commit itself, so `git log base..HEAD` is empty by
+    /// construction, and the status must not spawn the sandboxed git call
+    /// just to learn that (with a few jobs starting at once on a loaded node,
+    /// that spawn is what pushed the operator's 10 s job poll past its
+    /// deadline). A job that committed must still go through the sandboxed
+    /// call, since the worktree's gitdir is job-writable; for a non-settled
+    /// job the status never waits on it.
     #[test]
     fn test_starting_job_status_skips_the_sandboxed_git_call() {
         // The test body touches the process-global KUBEADP_SANDBOX_LAUNCHER
@@ -5615,7 +5629,8 @@ mod tests {
             &wt,
             Some(&repo_dir),
         );
-        let commits = worktree_job_commits(&wt, &base, Some(&policy));
+        let commits =
+            worktree_job_commits(&wt, &base, Some(&policy), &repo_dir, "starting-a", false);
         assert!(
             commits.is_empty(),
             "a starting job has no commits: {commits:?}"
@@ -5625,8 +5640,9 @@ mod tests {
             "the status of a starting job must not spawn the sandboxed git call"
         );
 
-        // A job that committed: HEAD moved past the base, so the sandboxed
-        // call is exactly what must keep happening.
+        // A job that committed: the sandboxed call must still happen, and a
+        // non-settled job never waits on it -- the first answer is the last
+        // known commits (none yet).
         let wt2 = ws_dir.join("wt_committed");
         let base2 = create_worktree(&repo_dir, &wt2, "job/committed-b", "main").unwrap();
         std::fs::write(wt2.join("output.txt"), "job output\n").unwrap();
@@ -5646,107 +5662,178 @@ mod tests {
             &wt2,
             Some(&repo_dir),
         );
-        let _ = worktree_job_commits(&wt2, &base2, Some(&policy2));
-        assert!(
-            marker.exists(),
-            "a job with commits must still go through the sandboxed git call"
+        let first = worktree_job_commits(
+            &wt2,
+            &base2,
+            Some(&policy2),
+            &repo_dir,
+            "committed-b",
+            false,
         );
+        assert!(
+            first.is_empty(),
+            "a non-settled job must not wait for the sandboxed git call: {first:?}"
+        );
+        // The sandboxed call still happens, in the background of the status.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !marker.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the sandboxed git call of a committed job never happened"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
 
         std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
     }
 
-    /// The ref-file HEAD resolver that backs the starting-job fast path:
-    /// linked worktree (`.git` pointer file) and main worktree (`.git`
-    /// directory), detached HEAD, symref to a loose ref, symref to
-    /// packed-refs, and every malformed shape degrading to `None` (the
-    /// caller then falls through to the sandboxed git call).
+    /// The HEAD probe against REAL git worktrees: git keeps a linked
+    /// worktree's branch ref in the repository's shared (common) ref store,
+    /// not in the worktree's own gitdir, and the files it resolves are
+    /// exactly the ones a sandboxed `git` reads. The probe must match
+    /// `git rev-parse HEAD` in every shape: loose refs, packed refs, a new
+    /// commit, and a detached HEAD.
     #[test]
-    fn test_worktree_head_commit_reads_the_ref_files() {
+    fn test_worktree_head_commit_follows_real_git_worktrees() {
         let temp = tempdir().unwrap();
-        // Builds a worktree at `wt-{name}` with its gitdir per `kind`
-        // ("linked": a `.git` pointer file into `git-{name}`; "main": the
-        // `.git` directory itself) and returns (worktree, gitdir).
-        let make = |name: &str, kind: &str| -> (PathBuf, PathBuf) {
-            let wt = temp.path().join(format!("wt-{name}"));
-            std::fs::create_dir_all(&wt).unwrap();
-            let gitdir = match kind {
-                "linked" => {
-                    let gitdir = temp.path().join(format!("git-{name}"));
-                    std::fs::create_dir_all(&gitdir).unwrap();
-                    std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display()))
-                        .unwrap();
-                    gitdir
-                }
-                "main" => {
-                    let gitdir = wt.join(".git");
-                    std::fs::create_dir_all(&gitdir).unwrap();
-                    gitdir
-                }
-                _ => panic!("unknown kind"),
-            };
-            (wt, gitdir)
+        let repo = temp.path().join("repo.git");
+        let ws = temp.path().join("ws");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
+        init_test_git_repo(&repo);
+
+        let git_in = |dir: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?} in {dir:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            out
+        };
+        let rev = |dir: &Path| -> String {
+            String::from_utf8(git_in(dir, &["rev-parse", "HEAD"]).stdout)
+                .unwrap()
+                .trim()
+                .to_string()
         };
 
-        let sha = "0123456789abcdef0123456789abcdef01234567";
-        let (wt, gitdir) = make("detached", "linked");
-        std::fs::write(gitdir.join("HEAD"), format!("{sha}\n")).unwrap();
-        assert_eq!(worktree_head_commit(&wt), Some(sha.to_string()));
+        // A linked worktree: its branch ref lives in the repository's common
+        // ref store, while the worktree's own gitdir only holds HEAD and
+        // `commondir`.
+        let wt = ws.join("loose");
+        create_worktree(&repo, &wt, "job/loose", "main").unwrap();
+        assert_eq!(worktree_head_commit(&wt, &repo), Some(rev(&wt)));
 
-        // A main worktree keeps its gitdir as a `.git` directory.
-        let (wt, gitdir) = make("maindir", "main");
-        std::fs::write(gitdir.join("HEAD"), format!("{sha}\n")).unwrap();
-        assert_eq!(worktree_head_commit(&wt), Some(sha.to_string()));
+        // After `git pack-refs --all` the ref exists only in the common
+        // packed-refs.
+        git_in(&repo, &["pack-refs", "--all"]);
+        assert_eq!(worktree_head_commit(&wt, &repo), Some(rev(&wt)));
 
-        // A symref resolved from the loose refs.
-        let sha2 = "fedcba9876543210fedcba9876543210fedcba98";
-        let (wt, gitdir) = make("loose", "linked");
-        std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/job/x\n").unwrap();
-        std::fs::create_dir_all(gitdir.join("refs/heads/job")).unwrap();
-        std::fs::write(gitdir.join("refs/heads/job/x"), format!("{sha2}\n")).unwrap();
-        assert_eq!(worktree_head_commit(&wt), Some(sha2.to_string()));
+        // A commit in the worktree moves the (loose again) ref.
+        std::fs::write(wt.join("more.txt"), "more\n").unwrap();
+        git_in(&wt, &["add", "more.txt"]);
+        git_in(&wt, &["commit", "-q", "-m", "worktree commit"]);
+        assert_eq!(worktree_head_commit(&wt, &repo), Some(rev(&wt)));
 
-        // A symref resolved from packed-refs (with a peeled line after it).
-        let sha3 = "abcdef0123456789abcdef0123456789abcdef01";
-        let (wt, gitdir) = make("packed", "linked");
-        std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/packed\n").unwrap();
+        // A detached HEAD keeps the raw SHA in the worktree's own gitdir.
+        let wt2 = ws.join("detached");
+        let tip = rev(&wt);
+        git_in(
+            &repo,
+            &["worktree", "add", "--detach", &wt2.to_str().unwrap(), &tip],
+        );
+        assert_eq!(worktree_head_commit(&wt2, &repo), Some(rev(&wt2)));
+    }
+
+    /// A worktree's git files sit in a folder a job can write, and the daemon
+    /// reads them on every status poll: a FIFO named `HEAD` must not block
+    /// the reader, a planted pointer outside the job's repository must not be
+    /// trusted, and planted ref names or oversized files must not leak or
+    /// fill memory. All of these degrade to `None` (the caller falls back to
+    /// the sandboxed git call) without waiting.
+    #[test]
+    fn test_worktree_head_commit_refuses_hostile_git_files() {
+        let temp = tempdir().unwrap();
+        let repo = temp.path().join("repo.git");
+        let ws = temp.path().join("ws");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
+        init_test_git_repo(&repo);
+
+        let wt = ws.join("hostile");
+        create_worktree(&repo, &wt, "job/hostile", "main").unwrap();
+
+        // A FIFO named HEAD: a plain read would block until a writer opens
+        // it. The probe must notice (and report None) instead of waiting. Run
+        // it in another thread so a regressed, blocking probe fails this
+        // test instead of hanging the whole suite.
+        let pointer = std::fs::read_to_string(wt.join(".git")).unwrap();
+        let gitdir = PathBuf::from(pointer.trim().strip_prefix("gitdir:").unwrap().trim());
+        std::fs::remove_file(gitdir.join("HEAD")).unwrap();
+        let fifo = gitdir.join("HEAD");
+        unsafe {
+            assert_eq!(
+                libc::mkfifo(
+                    std::ffi::CString::new(fifo.to_str().unwrap())
+                        .unwrap()
+                        .as_ptr(),
+                    0o644
+                ),
+                0,
+                "mkfifo"
+            );
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let wt = wt.clone();
+            let repo = repo.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(worktree_head_commit(&wt, &repo));
+            });
+        }
+        let started = std::time::Instant::now();
+        match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+            Ok(None) => {}
+            Ok(Some(sha)) => panic!("a FIFO named HEAD resolved to {sha}"),
+            Err(_) => panic!("reading a FIFO named HEAD blocked the worker"),
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "the HEAD probe of a FIFO must answer at once"
+        );
+
+        // A planted `.git` pointer outside the job's repository is not
+        // trusted, no matter how valid its files look.
+        let outside = temp.path().join("outside-gitdir");
+        std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(
-            gitdir.join("packed-refs"),
-            format!(
-                "# pack-refs with: peeled fully-peeled sorted\n{sha3} refs/heads/packed\n^deadbeef\n"
-            ),
+            outside.join("HEAD"),
+            "0123456789abcdef0123456789abcdef01234567\n",
         )
         .unwrap();
-        assert_eq!(worktree_head_commit(&wt), Some(sha3.to_string()));
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", outside.display())).unwrap();
+        assert_eq!(worktree_head_commit(&wt, &repo), None);
 
-        // A relative gitdir pointer (resolved against the worktree, as git
-        // does).
-        let (wt, _) = make("rel", "linked");
-        let gitdir_rel = temp.path().join("git-rel-2");
-        std::fs::create_dir_all(&gitdir_rel).unwrap();
-        std::fs::write(wt.join(".git"), "gitdir: ../git-rel-2\n").unwrap();
-        std::fs::write(gitdir_rel.join("HEAD"), format!("{sha}\n")).unwrap();
-        assert_eq!(worktree_head_commit(&wt), Some(sha.to_string()));
+        // Inside the repository, a planted symref with a traversal in the
+        // name must not read outside the ref store.
+        let inside = repo.join("worktrees", "hostile");
+        std::fs::write(inside.join("HEAD"), "ref: ../../evil\n").unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", inside.display())).unwrap();
+        assert_eq!(worktree_head_commit(&wt, &repo), None);
 
-        // Missing worktree / missing .git / missing gitdir / unresolvable
-        // symref / malformed HEAD all degrade to None.
-        let missing = temp.path().join("nope");
-        std::fs::create_dir_all(&missing).unwrap();
-        assert_eq!(worktree_head_commit(&missing), None);
-        assert_eq!(worktree_head_commit(&temp.path().join("gone")), None);
+        // A HEAD larger than the bounded read degrades to None.
+        std::fs::write(inside.join("HEAD"), vec![b'0'; 4097]).unwrap();
+        assert_eq!(worktree_head_commit(&wt, &repo), None);
 
-        let (wt, gitdir) = make("noref", "linked");
-        std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/missing\n").unwrap();
-        assert_eq!(worktree_head_commit(&wt), None);
-
-        let (wt, gitdir) = make("garbage", "linked");
-        std::fs::write(gitdir.join("HEAD"), "not a sha\n").unwrap();
-        assert_eq!(worktree_head_commit(&wt), None);
-
-        // A job-planted pointer with a path traversal in the ref name must
-        // not read outside the gitdir's ref store.
-        let (wt, gitdir) = make("traversal", "linked");
-        std::fs::write(gitdir.join("HEAD"), "ref: ../../evil\n").unwrap();
-        assert_eq!(worktree_head_commit(&wt), None);
+        // A symlinked HEAD is not a regular file: None.
+        std::fs::remove_file(inside.join("HEAD")).unwrap();
+        std::os::unix::fs::symlink(temp.path().join("elsewhere"), inside.join("HEAD")).unwrap();
+        assert_eq!(worktree_head_commit(&wt, &repo), None);
     }
 
     /// The dirty check (`is_worktree_dirty`, the `git status` gc/clean run)

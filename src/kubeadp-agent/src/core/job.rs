@@ -4400,7 +4400,14 @@ plain line from attempt two
         });
 
         // Newest first; the newest (== the job's tip) is what becomes `commit`.
-        let commits = crate::core::git::worktree_job_commits(&wt, "main", None);
+        let commits = crate::core::git::worktree_job_commits(
+            &wt,
+            "main",
+            None,
+            temp.path(),
+            "job-commits-two",
+            true,
+        );
         assert_eq!(commits.len(), 2, "two job commits: {commits:?}");
         assert_eq!(commits[0], tip, "newest commit is the tip: {commits:?}");
         // The base commit is never reported as one of the job's commits.
@@ -4420,15 +4427,35 @@ plain line from attempt two
             git_in(&empty, &["commit", "-q", "-m", "base"]).ok_or(())?;
             Ok(())
         });
-        let none = crate::core::git::worktree_job_commits(&empty, "main", None);
+        let none = crate::core::git::worktree_job_commits(
+            &empty,
+            "main",
+            None,
+            temp.path(),
+            "job-commits-none",
+            true,
+        );
         assert!(none.is_empty(), "no job commits -> empty: {none:?}");
 
         // A missing worktree and an empty base ref both yield none.
-        assert!(
-            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main", None)
-                .is_empty()
-        );
-        assert!(crate::core::git::worktree_job_commits(&wt, "", None).is_empty());
+        assert!(crate::core::git::worktree_job_commits(
+            &temp.path().join("nope"),
+            "main",
+            None,
+            temp.path(),
+            "job-commits-missing",
+            true
+        )
+        .is_empty());
+        assert!(crate::core::git::worktree_job_commits(
+            &wt,
+            "",
+            None,
+            temp.path(),
+            "job-commits-nobase",
+            true
+        )
+        .is_empty());
     }
 
     #[test]
