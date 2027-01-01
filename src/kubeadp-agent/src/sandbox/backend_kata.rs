@@ -48,7 +48,7 @@
 use super::detect::probe_landlock_abi;
 use super::exec::exec_target;
 use super::init_shim::{arm_pdeathsig, kill_tree_and_reap, zeroize_bytes};
-use super::policy::SandboxPolicy;
+use super::policy::{NetMode, SandboxPolicy};
 use super::relay as relay_lib;
 use std::ffi::CString;
 use std::fs;
@@ -548,10 +548,9 @@ pub fn execute_kata(
     env: &[(String, String)],
 ) -> Result<i32, String> {
     // Network mode: fail closed on an unknown value, deterministically before
-    // any probe or fork; `relay` opts into the private network namespace +
-    // unix-socket relay (see super::relay). `host`/`shared` keep today's
-    // behaviour byte-for-byte.
-    let relay = kata_net_relay(&policy.net)?;
+    // any probe or fork.
+    let net = NetMode::parse(&policy.net)?;
+    let relay = net == NetMode::Relay;
     let abi = probe_landlock_abi();
     if !kata_abi_ok(abi) {
         return Err(format!(
@@ -742,14 +741,18 @@ pub fn execute_kata(
     // the proxy (the parent does), and it `_exit`s rather than returns, so it
     // must forget the guard.
     std::mem::forget(_relay_scope);
-    // Relay mode: the child (and everything forked from it -- the relay-inner
-    // and the agent) gets its OWN network namespace, loopback only. The
+    // A private network: the child (and everything forked from it -- the
+    // relay-inner and the agent) gets its OWN network namespace. The
     // launcher (our parent) keeps the pod's network namespace and runs the
     // outer proxy there. The unshares MUST happen before the Landlock domain
     // is applied: the domain allows /proc read-only, and the uid_map writes
     // the user-namespace setup performs would be denied behind it.
-    if relay {
-        if let Err(e) = kata_relay_unshare_private_net() {
+    if net.is_private() {
+        let ready = kata_unshare_private_net().and_then(|()| match net {
+            NetMode::Relay => relay_lib::bring_loopback_up(),
+            _ => Ok(()),
+        });
+        if let Err(e) = ready {
             eprintln!("kubeadp-agent sandbox setup error: {e}");
             unsafe { libc::_exit(125) };
         }
@@ -762,7 +765,7 @@ pub fn execute_kata(
     // always start. If a step is not permitted (no unprivileged user namespaces,
     // no tmpfs mount), the launch goes on without it and /dev/shm stays
     // read-only under the Landlock policy (no rw rule for the shared /dev/shm).
-    if let Err(e) = kata_prepare_private_shm(relay) {
+    if let Err(e) = kata_prepare_private_shm(net.is_private()) {
         super::note(&format!(
             "kubeadp-agent sandbox warning: private /dev/shm not available: {e}"
         ));
@@ -887,19 +890,6 @@ pub fn execute_kata(
     // capabilities after exec. PR_SET_NO_NEW_PRIVS and Landlock restrict_self
     // remain in place.
     execute_target(cmd, args, &final_env);
-}
-
-/// Pure decision for the Kata backend's network mode: `true` when the policy
-/// selects the relay mode, `false` for `host`/`shared` (today's behaviour,
-/// byte-for-byte). Unknown values fail closed, mirroring the gVisor backend.
-pub fn kata_net_relay(net: &str) -> Result<bool, String> {
-    match net {
-        "relay" => Ok(true),
-        "host" | "shared" => Ok(false),
-        other => Err(format!(
-            "unknown net value '{other}' (accepted: host, shared, relay)"
-        )),
-    }
 }
 
 /// The namespace flags the Kata child unshares for the private network
@@ -1280,25 +1270,23 @@ fn kata_apply_ssh_client_config(stage: &Path) -> Result<(), String> {
 /// child: unshare(CLONE_NEWUSER) with the caller's own uid/gid mapped 1:1
 /// (works unprivileged, as with the gVisor backend), then
 /// unshare(CLONE_NEWNET) -- allowed by the capabilities the fresh user
-/// namespace grants -- and bring loopback up inside the new namespace (no
-/// external `ip` binary; see [`relay_lib::bring_loopback_up`]). Fails closed
+/// namespace grants. Fails closed
 /// with the missing capability named: without unprivileged user namespaces
 /// the private network namespace cannot be created, so the launch aborts
 /// (exit 125) rather than running with weaker network isolation.
-fn kata_relay_unshare_private_net() -> Result<(), String> {
+fn kata_unshare_private_net() -> Result<(), String> {
     let (_user_flag, net_flag) = kata_relay_unshare_flags();
-    kata_unshare_user_ns("relay")?;
+    kata_unshare_user_ns("private network")?;
 
     unsafe {
         if libc::unshare(net_flag) != 0 {
             let err = std::io::Error::last_os_error();
             return Err(format!(
-                "kubeadp-agent relay: unshare(CLONE_NEWNET) failed: {err}"
+                "kubeadp-agent sandbox: unshare(CLONE_NEWNET) failed: {err}"
             ));
         }
     }
-
-    relay_lib::bring_loopback_up()
+    Ok(())
 }
 
 /// Applies the Landlock domain ruleset to the current process.
@@ -2590,17 +2578,6 @@ mod tests {
     // domain is applied. These tests are hermetic: they pin the pure decisions
     // of the kata relay path; the unshare plumbing itself is not exercised (no
     // real namespaces in unit tests).
-
-    #[test]
-    fn test_kata_net_mode_selects_relay() {
-        // The pure net-mode decision: relay on, host/shared off (today's
-        // behaviour byte-for-byte), unknown values fail closed.
-        assert_eq!(kata_net_relay("relay"), Ok(true));
-        assert_eq!(kata_net_relay("host"), Ok(false));
-        assert_eq!(kata_net_relay("shared"), Ok(false));
-        let err = kata_net_relay("bridged").unwrap_err();
-        assert!(err.contains("unknown net value"), "err: {err}");
-    }
 
     #[test]
     fn test_kata_refuses_unknown_net_before_probe_or_fork() {

@@ -1753,7 +1753,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>` (a helper: `…-helper-<pid>`); else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
 | `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID","GIT_AUTHOR_NAME","GIT_AUTHOR_EMAIL","GIT_COMMITTER_NAME","GIT_COMMITTER_EMAIL","KUBEADP_SERVER_CA_FILE","CLAUDE_CODE_AUTO_COMPACT_WINDOW","DISABLE_AUTO_COMPACT","AGY_CLI_AUTO_COMPACT_OVERRIDE","DISABLE_AUTOUPDATER","OPENCODE_DISABLE_AUTOUPDATE","AGY_CLI_DISABLE_AUTO_UPDATE"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE` - with the single exception of `KUBEADP_TOKEN_FILE` whose value is the `server-token` inside the run's own private directory named by the policy (`run_access_dir`), §6.6a - and `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
-| `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
+| `net` | `host`/`shared`/`relay`/`none` | `host` | `shared` = legacy alias of `host`; §6.7 |
 
 `grants` (`GrantsConfig`): `ro_paths`,
 `rw_paths` (entries may be directories -- granted recursively, read-only for
@@ -2060,9 +2060,11 @@ of the ssh client configuration in place of the original:
 The sandbox does not isolate the network by default: `host`/`shared` (the
 default) retains the pod's network namespace, so a run's egress is whatever
 the cluster allows. Network access limits come from the cluster's
-NetworkPolicies (pod level), not from the sandbox; the only sandbox-level
-network restriction is the opt-in `relay` mode.
+NetworkPolicies (pod level), not from the sandbox; the sandbox-level
+network restrictions are the opt-in `relay` mode and `none`.
 - `host`/`shared`: agent retains the pod netns.
+- `none`: a netns of its own without any way out and without a proxy. The
+  one-command sandbox of a worker-side git command uses it.
 - `relay`: loopback-only netns; no direct external/pod-local connectivity.
   - Outer proxy runs in the pod netns as a child process forked before the first
     unshare (so it keeps the pod netns, may create connection threads, and never
@@ -2209,7 +2211,7 @@ not about the run's lifecycle. The safe forms are the only forms:
   object store and its own admin entry are writable, because a diff marks new
   files in the index; the run itself could write both. Nothing else is
   writable, no private tmp, an environment carrying nothing but `PATH`, and
-  relay-only network. The jobs root and the sessions root are added to the
+  no network (`none`). The jobs root and the sessions root are added to the
   policy's hidden paths (so the command cannot read any other run's
   worktree; the grants for the probed place itself take precedence), and the
   agent credentials stay hidden. A filter, fsmonitor or hook a run planted

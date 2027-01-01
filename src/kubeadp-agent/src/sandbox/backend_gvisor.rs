@@ -31,7 +31,7 @@ use super::init_shim::{
     arm_pdeathsig, block_shim_signals, close_fds_above_2, pending_end_signal, reset_child_signals,
     run_init_shim, zeroize_bytes,
 };
-use super::policy::SandboxPolicy;
+use super::policy::{NetMode, SandboxPolicy};
 use super::relay as relay_lib;
 use std::env;
 use std::ffi::CString;
@@ -95,17 +95,8 @@ pub fn execute_gvisor(
             ));
         }
     }
-    // Network mode: fail closed on an unknown value; `relay` opts into the
-    // private network namespace + unix-socket relay (see super::relay).
-    let relay = match policy.net.as_str() {
-        "relay" => true,
-        "host" | "shared" => false,
-        other => {
-            return Err(format!(
-                "unknown net value '{other}' (accepted: host, shared, relay)"
-            ))
-        }
-    };
+    let net = NetMode::parse(&policy.net)?;
+    let relay = net == NetMode::Relay;
     // 1. Capture outer uid/gid before unsharing.
     let uid = unsafe { libc::getuid() };
     let gid = unsafe { libc::getgid() };
@@ -246,21 +237,23 @@ pub fn execute_gvisor(
         }
     }
 
-    // Relay mode: this shim (and everything forked from it -- the relay-inner
-    // and the agent) gets its OWN network namespace, loopback only. The
+    // A private network: this shim (and everything forked from it -- the
+    // relay-inner and the agent) gets its OWN network namespace. The
     // unshare must happen here, in the forked shim: the launcher (our parent)
     // keeps the pod's network namespace and runs the outer proxy there. The
     // namespace is owned by the user namespace unshared above, where this
     // process holds the capabilities, so the loopback interface can be
     // brought up afterwards.
-    if relay {
+    if net.is_private() {
         unsafe {
             if libc::unshare(libc::CLONE_NEWNET) != 0 {
                 let err = std::io::Error::last_os_error();
-                eprintln!("kubeadp-agent relay: unshare(CLONE_NEWNET) failed: {err}");
+                eprintln!("kubeadp-agent sandbox: unshare(CLONE_NEWNET) failed: {err}");
                 libc::_exit(125);
             }
         }
+    }
+    if relay {
         if let Err(e) = relay_lib::bring_loopback_up() {
             eprintln!("kubeadp-agent sandbox setup error: {e}");
             unsafe { libc::_exit(125) };
