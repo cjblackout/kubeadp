@@ -254,7 +254,7 @@ func buildRepoSyncContainer(args, bin, image string, plan *repoSyncPlan, workspa
 	c := corev1.Container{
 		Name:            RepoSyncContainerName,
 		Image:           image,
-		ImagePullPolicy: DefaultKubeadpImagePullPolicy(),
+		ImagePullPolicy: kubeadpImagePullPolicy(image),
 		Command:         []string{bin, "repo-sync", args},
 		Env:             []corev1.EnvVar{{Name: "HOME", Value: DefaultHomeDir}},
 		VolumeMounts: append([]corev1.VolumeMount{

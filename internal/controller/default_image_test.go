@@ -116,9 +116,24 @@ func TestDefaultKubeadpImagePullPolicy(t *testing.T) {
 	}
 
 	for _, mode := range []string{"--once", "--loop"} {
-		c := buildRepoSyncContainer(mode, "/usr/local/bin/kubeadp-agent", "registry.example.org/kubeadp-agent@sha256:1111111111111111111111111111111111111111111111111111111111111111", &repoSyncPlan{}, "/workspace", nil, cfg)
+		c := buildRepoSyncContainer(mode, "/usr/local/bin/kubeadp-agent", DefaultKubeadpImage(), &repoSyncPlan{}, "/workspace", nil, cfg)
 		if c.ImagePullPolicy != corev1.PullAlways {
 			t.Fatalf("repo-sync (%s) ImagePullPolicy = %q, want %q", mode, c.ImagePullPolicy, corev1.PullAlways)
+		}
+	}
+
+	// An image of the Agent itself follows its tag.
+	for image, want := range map[string]corev1.PullPolicy{
+		"registry.example.org/own:latest": corev1.PullAlways,
+		"registry.example.org/own:1.2":    corev1.PullIfNotPresent,
+	} {
+		agent.Spec.KubeadpImage = image
+		SetDefaultKubeadpImagePullPolicy(corev1.PullNever)
+		own := BuildServerDeployment(agent, ResolveAgentConfig(agent), systemConfig{}, nil, nil, nil, nil, nil)
+		for _, c := range own.Spec.Template.Spec.Containers {
+			if c.Name == ServerContainerName && c.ImagePullPolicy != want {
+				t.Errorf("own image %s: ImagePullPolicy = %q, want %q", image, c.ImagePullPolicy, want)
+			}
 		}
 	}
 }

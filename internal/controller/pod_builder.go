@@ -329,6 +329,16 @@ func DefaultKubeadpImagePullPolicy() corev1.PullPolicy {
 	return corev1.PullIfNotPresent
 }
 
+// kubeadpImagePullPolicy returns the pull policy of an agent or repo-sync
+// container: the configured one for the default image; an image that the Agent
+// names itself follows its tag (":latest" is always pulled).
+func kubeadpImagePullPolicy(image string) corev1.PullPolicy {
+	if image == DefaultKubeadpImage() {
+		return DefaultKubeadpImagePullPolicy()
+	}
+	return inferImagePullPolicy(image)
+}
+
 const (
 	// FallbackKubeadpImage is the built-in fallback kubeadp-agent image used when
 	// neither --default-agent-image (or KUBEADP_DEFAULT_AGENT_IMAGE) nor
