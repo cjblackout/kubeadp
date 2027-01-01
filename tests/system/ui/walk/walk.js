@@ -76,27 +76,34 @@ class Walk {
     return this.byId.get(id);
   }
 
-  // Locate a control's element from its entry locator.
-  async _locate(entry) {
-    const L = entry.locator;
+  // Resolve a locator descriptor to a Playwright Locator (no actionability wait).
+  // Supported shapes: {role,name}, {testid}, {css}, {placeholder}, {label},
+  // {role,text}.
+  _locatorFor(L) {
     const p = this.page;
-    let loc;
-    if (L.role) {
-      loc = p.getByRole(L.role, { name: norm(L.name) });
-    } else if (L.testid) {
-      loc = p.getByTestId(L.testid);
-    } else if (L.text && L.role) {
-      loc = p.getByRole(L.role, { name: norm(L.text) });
-    } else {
-      throw new Error(`${entry.id}: no supported locator (need role/name or testid)`);
-    }
-    // Pick the first visible match (menus/tables render clones).
-    const all = loc;
-    for (let i = 0; i < 5; i += 1) {
-      const el = all.nth(i);
+    if (L.role) return p.getByRole(L.role, { name: norm(L.name ?? L.text) });
+    if (L.testid) return p.getByTestId(L.testid);
+    if (L.css) return p.locator(L.css);
+    if (L.placeholder) return p.getByPlaceholder(L.placeholder);
+    if (L.label) return p.getByLabel(L.label);
+    throw new Error(`no supported locator: ${JSON.stringify(L)}`);
+  }
+
+  // Find a locator descriptor's first actually-visible match (dialogs/tables
+  // render hidden clones; the headless engine chokes on actionability of
+  // animated elements, so we pick the visible element and dispatch directly).
+  async _el(L) {
+    const loc = this._locatorFor(L);
+    for (let i = 0; i < 6; i += 1) {
+      const el = loc.nth(i);
       if (await el.isVisible().catch(() => false)) return el;
     }
-    return all.first();
+    return loc.first();
+  }
+
+  // Locate a control's element from its entry locator.
+  async _locate(entry) {
+    return this._el(entry.locator);
   }
 
   async isVisible(id) {
@@ -109,17 +116,38 @@ class Walk {
     if (!this.byId.has(id)) {
       this._fail({ route, state, control: id, expected: 'an effect-table entry', seen: 'control operated without an entry' });
     }
-    const el = await this._locate(entry);
     const before = await this._captureBefore(entry);
+    // Arm the request listener BEFORE operating: the request may fire during
+    // the click itself (fetch), so it must be watching already.
+    let reqPromise = null;
+    if (entry.kind === 'action') reqPromise = this._waitForRequest(entry, 4000);
     try {
-      await el.click();
+      await this._applySteps(entry);
     } catch (e) {
       throw new Error(`${id}: unable to operate on ${route}/${state}: ${e.message}`);
     }
-    await this.page.waitForTimeout(150);
-    const ok = await this._assertEffect(entry, { before, route, state });
+    await this.page.waitForTimeout(180);
+    const ok = await this._assertEffect(entry, { before, route, state, reqPromise });
     if (ok) this._record(entry, { route, state });
     return ok;
+  }
+
+  // Multi-step operations (open a dialog, type into a field, press confirm, …)
+  // are described by `entry.steps`: [{type:'fill',locator,value} | {type:'click',locator}].
+  // Without `steps` the walk clicks the entry's own locator.
+  async _applySteps(entry) {
+    if (Array.isArray(entry.steps) && entry.steps.length) {
+      for (const s of entry.steps) {
+        const el = await this._el(s.locator);
+        if (s.type === 'fill') await el.fill(s.value ?? '');
+        else if (s.type === 'click') await el.click();
+        else throw new Error(`unknown step type ${s.type}`);
+        await this.page.waitForTimeout(80);
+      }
+      return;
+    }
+    const el = await this._locate(entry);
+    await el.click();
   }
 
   async _captureBefore(entry) {
@@ -147,7 +175,7 @@ class Walk {
     return f.call(this.api, arg?.name);
   }
 
-  async _assertEffect(entry, { before, route, state }) {
+  async _assertEffect(entry, { before, route, state, reqPromise }) {
     const id = entry.id;
     const p = this.page;
     switch (entry.kind) {
@@ -172,7 +200,7 @@ class Walk {
         return true;
       }
       case 'action': {
-        const req = await this._waitForRequest(entry, 3000);
+        const req = await (reqPromise || this._waitForRequest(entry, 3000));
         if (!req) {
           this._fail({ route, state, control: id, expected: `${entry.method} ${entry.path}`, seen: 'no matching request' });
         }
@@ -184,7 +212,9 @@ class Walk {
       }
       case 'filter-sort': {
         const rows = await this._visibleRows();
-        const exp = entry.expected(rows, this);
+        const exp = typeof entry.expected === 'function'
+          ? await entry.expected(rows, this)
+          : await this._filterSortExpected(entry, rows);
         if (!exp.ok) this._fail({ route, state, control: id, expected: exp.expected, seen: `rows: ${rows.join(', ')}` });
         return true;
       }
@@ -202,15 +232,36 @@ class Walk {
     }
   }
 
+  async _filterSortExpected(entry, rows) {
+    const ref = entry.ref || {};
+    const via = ref.via;
+    if (!via || typeof this.api[via] !== 'function') {
+      throw new Error(`${entry.id}: filter-sort entry needs ref.via naming a rest method`);
+    }
+    const data = await this.api[via](ref.query);
+    const list = ref.listKey
+      ? (data[ref.listKey] || [])
+      : (Array.isArray(data) ? data : (data.jobs || data.agents || data.items || []));
+    const names = list.map((r) => r.displayName || r.name).filter(Boolean);
+    const norm = (a) => JSON.stringify([...new Set(a)].sort());
+    const ok = norm(rows) === norm(names);
+    return { ok, expected: `rows equal ${via}(${JSON.stringify(ref.query)}): ${names.join(', ')}` };
+  }
+
   async _waitForRequest(entry, ms) {
     const wanted = entry;
+    // A path like "regex:^..." is treated as a RegExp source (JSON has no
+    // RegExp literal), so dynamic paths (a job of unknown name) can be matched.
+    const pathRe = typeof wanted.path === 'string' && wanted.path.startsWith('regex:')
+      ? new RegExp(wanted.path.slice('regex:'.length))
+      : (wanted.path instanceof RegExp ? wanted.path : null);
     return new Promise((resolve) => {
       const timer = setTimeout(() => { this.page.off('request', h); resolve(null); }, ms);
       const h = (req) => {
         const method = req.method().toUpperCase();
         const url = req.url();
         const path = url.split('?')[0];
-        const pathOk = wanted.path instanceof RegExp ? wanted.path.test(path) : path.endsWith(wanted.path);
+        const pathOk = pathRe ? pathRe.test(path) : path.endsWith(wanted.path);
         let bodyOk = true;
         if (wanted.body !== undefined) {
           try {

@@ -1,0 +1,232 @@
+'use strict';
+
+// proof.js — offline proof of the Step B walk TABLE + DRIVER.
+//
+// Live-browser interaction inside this pod is not reliable (headless Chromium
+// "Target crashed" on interaction under the pod memory limit), so per KA-181 §5
+// we prove "the table and the driver against recorded pages": the recorded DOM
+// of the console (elements/attributes captured from a real probe) is replayed
+// through a fake `page` + fake REST that behave like the real console + API, and
+// the SAME Walk driver (walk/walk.js) and the SAME effect table
+// (walk/effect-table.json) the real run uses are exercised over it.
+//
+// What it proves:
+//   1. HAPPY PATH — with a correctly behaving console+API, operating each
+//      control records its coverage point (control:<id>, page, state) and no
+//      failure is raised.
+//   2. THE THREE PLANTED FAULTS ARE FOUND BY NAME — planting
+//        a) a button that sends no request,
+//        b) a save that does not store a field,
+//        c) a filter that does not filter,
+//      makes the SAME driver+table FAIL and name page/state/control/expected/seen.
+//
+// Run:  node walk/proof.js   (from tests/system/ui)
+
+const { Walk } = require('./walk');
+const { loadTable } = require('./effect-table');
+const { loadControlMap } = require('./control-map');
+
+const table = loadTable(__dirname + '/effect-table.json');
+const map = loadControlMap();
+
+/* ------------------------------------------------------------------ *
+ * A tiny recorded-DOM emulation: a fake Playwright `page`.            *
+ * The recorded data (jobs, toast, rows) lives in a single `store`     *
+ * that every control mutates, so rows always mirror what the API      *
+ * would return — the same invariant the real walk asserts.            *
+ * ------------------------------------------------------------------ */
+function spec() {
+  return {
+    jobs: [
+      { name: 'migrate-database', displayName: undefined, namespace: 'staging' },
+      { name: 'fix-auth-bug', displayName: 'Auth hotfix', namespace: 'default', phase: 'Running' },
+      { name: 'deploy-staging', displayName: undefined, namespace: 'platform' },
+    ],
+    filterName: null,
+    toastText: null,
+  };
+}
+
+function rowsFor(s) {
+  let jobs = s.jobs.slice();
+  if (s.filterName) jobs = jobs.filter((j) => j.name.includes(s.filterName) || (j.displayName || '').includes(s.filterName));
+  return jobs.map((j) => j.displayName || j.name);
+}
+
+// The recorded console elements (real attributes captured by the probe).
+const ELEMENTS = [
+  { tag: 'button', title: 'Delete migrate-database', aria: 'Delete migrate-database', role: 'button', text: '', id: 'delete' },
+  { tag: 'button', text: 'Delete', id: 'confirm-delete', role: 'button' },
+  { tag: 'button', aria: 'Edit Display Name', title: 'Edit Display Name', role: 'button', text: '', id: 'edit' },
+  { tag: 'input', placeholder: 'Display name', id: 'name-input' },
+  { tag: 'button', text: 'Save', id: 'save', role: 'button' },
+  { tag: 'input', placeholder: 'Filter jobs by name', id: 'filter-name' },
+  { tag: 'button', text: 'Apply', id: 'apply', role: 'button' },
+];
+
+// The three "planted faults" the walk must find: which recorded control is
+// broken and what it no longer does (mirrors the product defects we ship as the
+// deliberately-broken console in a real round).
+const FAULTS = {
+  noRequest: ({ el, s }) => { if (el.id === 'confirm-delete') return true; return false; },
+  notStored: ({ el, s }) => { if (el.id === 'save') return true; return false; },
+  filterNoop: ({ el, s }) => { if (el.id === 'apply') return true; return false; },
+};
+
+// Normal (correct) behavior of each recorded control.
+function behave(s, el) {
+  if (el.id === 'confirm-delete') {
+    s.jobs = s.jobs.filter((j) => j.name !== 'migrate-database');
+    s.toastText = 'Job "migrate-database" deleted';
+    return { method: 'DELETE', url: '/api/v1/namespaces/staging/jobs/migrate-database' };
+  }
+  if (el.id === 'name-input') { s.nameInput = el.value; return null; }
+  if (el.id === 'save') {
+    const j = s.jobs.find((x) => x.name === 'fix-auth-bug');
+    if (j) j.displayName = s.nameInput;             // field IS stored
+    return null;
+  }
+  if (el.id === 'filter-name') { s.filterDraft = el.value; return null; }
+  if (el.id === 'apply') { s.filterName = s.filterDraft || ''; return null; }
+  return null;
+}
+
+class FakeLocator {
+  constructor(doc, resolve) { this.doc = doc; this.resolve = resolve; }
+  first() { return this; }
+  nth() { return this; }
+  async isVisible() { const el = await this.resolve(); return !!(el && el.visible); }
+  async click() { const el = await this.resolve(); if (el) this.doc.activate(el); }
+  async fill(v) { const el = await this.resolve(); if (!el) return; el.value = v; this.doc.activate(el); }
+  async allInnerTexts() { return this.doc.rows(); }
+}
+
+class FakePage {
+  // faultKey: one of the FAULTS keys, or null for happy path.
+  constructor(faultKey) {
+    this.s = spec();
+    this.listeners = { request: [] };
+    this.elements = ELEMENTS.map((e) => ({ ...e, visible: true, value: '' }));
+    this.faultKey = faultKey || null;
+  }
+  rows() { return rowsFor(this.s); }
+  activate(el) {
+    const broken = FAULTS[this.faultKey];
+    if (broken && broken({ el, s: this.s })) return; // planted fault: control does nothing
+    const req = behave(this.s, el);
+    if (req) this.emitRequest(req);
+  }
+  emitRequest(req) { this.listeners.request.forEach((h) => h({ method: () => req.method, url: () => req.url, postDataJSON: () => null })); }
+  on(evt, h) { if (evt === 'request') this.listeners.request.push(h); }
+  off(evt, h) { if (evt === 'request') this.listeners.request = this.listeners.request.filter((x) => x !== h); }
+
+  _match(pred) { return async () => this.elements.find(pred) || null; }
+  getByRole(role, opts) {
+    const name = opts && opts.name != null ? String(opts.name) : null;
+    return new FakeLocator(this, this._match((e) =>
+      e.role === role && (!name || (e.title || '').includes(name) || (e.aria || '').includes(name) || (e.text || '').includes(name))));
+  }
+  getByPlaceholder(ph) { return new FakeLocator(this, this._match((e) => e.placeholder === ph)); }
+  getByLabel(label) { return new FakeLocator(this, this._match((e) => e.label === label)); }
+  getByTestId(t) { return new FakeLocator(this, this._match((e) => e.testid === t)); }
+  getByText(text) {
+    const t = String(text);
+    return new FakeLocator(this, async () =>
+      (this.s.toastText && this.s.toastText.includes(t) ? { visible: true } : null)
+      || this._match((e) => (e.text || '').includes(t)));
+  }
+  locator(sel) {
+    // Resolve the small css patterns used by the effect table:
+    //   tag[attr^="..."]  attribute starts-with
+    //   tag[attr*="..."]  attribute contains
+    //   tag:has-text("...")
+    return new FakeLocator(this, async () => {
+      const attrM = sel.match(/\[([a-z-]+)(\^=|\*=)"([^"]+)"\]/);
+      const attrName = attrM && attrM[1];
+      const attrOp = attrM && attrM[2];
+      const attrVal = attrM && attrM[3];
+      const starM = sel.match(/:has-text\("([^"]+)"\)/);
+      const tagM = (sel.match(/^\[role=dialog\]\s*([a-z]+)/) || [])[1] || (sel.match(/^([a-z]+)\[/) || [])[1] || null;
+      return this.elements.find((e) => {
+        if (attrName) {
+          const a = String(e[attrName] || '');
+          if (attrOp === '^=' && !a.startsWith(attrVal)) return false;
+          if (attrOp === '*=' && !a.includes(attrVal)) return false;
+        }
+        if (starM && !(e.text || '').includes(starM[1])) return false;
+        if (tagM && e.tag !== tagM) return false;
+        return true;
+      }) || null;
+    });
+  }
+  async waitForTimeout() { return Promise.resolve(); }
+  async evaluate() { return null; }
+  context() { return { grantPermissions: async () => {} }; }
+  async screenshot() { return null; }
+}
+
+function makeApi(page) {
+  return {
+    // Independent source of truth — mirrors the mock GET single job.
+    job: async (ns, name) => page.s.jobs.find((j) => j.namespace === ns && j.name === name) || null,
+    // Independent source of truth — mirrors the mock /jobs?name= query.
+    listJobsQ: async (q) => {
+      const name = (q && q.name) || '';
+      const filtered = page.s.jobs.filter((j) => j.name.includes(name) || (j.displayName || '').includes(name));
+      return { jobs: filtered, total: filtered.length, pagination: {} };
+    },
+  };
+}
+
+async function run(faultKey) {
+  const page = new FakePage(faultKey);
+  const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {} });
+  const out = [];
+  for (const entry of table.entries) {
+    const route = /ResourceFilter|ActionIconButtons/.test(entry.id) ? '/jobs' : '/jobs/default/fix-auth-bug';
+    try {
+      const ok = await walk.operate(entry, { route, state: 'proof' });
+      out.push({ id: entry.id, ok, points: [...walk.points].filter((p) => p.startsWith('control:')), failures: walk.failures });
+    } catch (e) {
+      const err = String((e && e.message) || e);
+      out.push({ id: entry.id, ok: false, error: err, failures: walk.failures });
+    }
+  }
+  return out;
+}
+
+async function main() {
+  let pass = 0, fail = 0;
+  const check = (cond, label, detail = '') => { if (cond) { pass++; console.log('  PASS ' + label); } else { fail++; console.log('  FAIL ' + label + (detail ? ' :: ' + detail : '')); } };
+
+  console.log('== 1. happy path: each control records a point, no failure ==');
+  const happy = await run(null);
+  for (const r of happy) check(!!(r.points && r.points.length) && !r.error && r.ok !== false, `${r.id} records point`, JSON.stringify(r.error || r.points));
+
+  console.log('== 2. three planted faults are found by name ==');
+  const expected = {
+    noRequest: { id: /ActionIconButtons/, re: /no matching request/ },
+    notStored: { id: /EditIconButton/, re: /displayName/ },
+    filterNoop: { id: /ResourceFilter/, re: /rows equal listJobsQ/ },
+  };
+  for (const key of ['noRequest', 'notStored', 'filterNoop']) {
+    const res = await run(key);
+    const r = res.find((x) => expected[key].id.test(x.id));
+    const label = { noRequest: 'delete-button-without-request', notStored: 'field-not-stored', filterNoop: 'filter-does-nothing' }[key];
+    check(!!r && !r.ok, `fault: ${label} fails by name`, (r && (r.error || 'no failure')) || '');
+    check(!!r && expected[key].re.test(r.error || ''), `fault: ${label} reports expected/seen`, r && r.error);
+  }
+
+  console.log('== 3. every failure names page/state/control/expected/seen ==');
+  for (const key of ['noRequest', 'notStored', 'filterNoop']) {
+    const res = await run(key);
+    const r = res.find((x) => !x.ok);
+    const msg = r && (r.error || '');
+    check(!!msg && /page:/.test(msg) && /state:/.test(msg) && /control:/.test(msg) && /expected:/.test(msg) && /seen:/.test(msg), `fault ${key} names all five fields`, msg || '');
+  }
+
+  console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch((e) => { console.error('PROOF CRASH', e); process.exit(1); });

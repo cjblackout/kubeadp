@@ -33,16 +33,24 @@ const packResult = pack(map, table);
 const myShard = Number(process.env.SHARD || '1');
 const myRoutes = routesForShard(packResult, myShard);
 
-const device = process.env.DEVICE || 'desktop';
-const theme = process.env.THEME || 'light';
 const role = process.env.ROLE || 'operator';
+
+// device/theme come from the Playwright project matrix (playwright.walk.config.js
+// names projects "desktop-light", "mobile-dark", ...). Fall back to env so the
+// program is equally drivable without the matrix (direct SHARD/DEVICE/THEME).
+function deviceThemeFrom(projectName) {
+  const sl = String(projectName || '').split('-');
+  const device = sl.includes('mobile') ? 'mobile' : sl.includes('desktop') ? 'desktop' : (process.env.DEVICE || 'desktop');
+  const theme = sl.includes('dark') ? 'dark' : sl.includes('light') ? 'light' : (process.env.THEME || 'light');
+  return { device, theme };
+}
 
 // Direct `node walk.spec.js` runs only the pure-helper self-test (routes /
 // shards / cross-check / gap count); the describe() below is registered only
 // when Playwright loads the file as a test suite.
 const AS_SPEC = require.main !== module;
 
-if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (${device}/${theme}/${role})`, () => {
+if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () => {
   test.beforeAll(async () => {
     const missing = crossCheck(table, map);
     if (missing.length) throw new Error('effect table cross-check: ' + missing.join('; '));
@@ -51,6 +59,7 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (${device}/${theme}/
 
   for (const route of myRoutes) {
     test(`route ${route}`, async ({ page }, testInfo) => {
+      const { device, theme } = deviceThemeFrom(testInfo.project.name);
       const runner = new UIRunner(page, env.token, theme);
       runner.attach();
       const walk = new Walk(page, {

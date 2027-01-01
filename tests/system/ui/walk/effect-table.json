@@ -1,1 +1,44 @@
-{"entries":[]}
+{
+  "version": 1,
+  "note": "Step B offline-proof slice. Bounded set covering the three fault-critical kinds (action / object / filter-sort) on /jobs + the job-detail page. Full route x control coverage (incl. opens and copy-download) lands in a following round; controls without an entry are reported as gaps (PROOF mode) and tolerated. Locators mirror the real console DOM (probed).",
+  "entries": [
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "locator": { "css": "button[title^=\"Delete \"]" },
+      "kind": "action",
+      "method": "DELETE",
+      "path": "regex:^/api/v1/namespaces/[^/]+/jobs/[^/]+$",
+      "answer": "deleted",
+      "note": "Row delete on /jobs: open the confirm dialog, confirm, assert a DELETE job request went out and the toast answer is shown. (Fault: a button without a request.)",
+      "steps": [
+        { "type": "click", "locator": { "css": "button[title^=\"Delete \"]" } },
+        { "type": "click", "locator": { "css": "[role=dialog] button:has-text(\"Delete\")" } }
+      ]
+    },
+    {
+      "id": "src/components/EditIconButton.tsx button#1",
+      "locator": { "css": "button[aria-label*=\"Edit Display Name\"]" },
+      "kind": "object",
+      "api": { "fn": "job", "arg": { "ns": "default", "name": "fix-auth-bug" } },
+      "changed": "displayName",
+      "to": "Auth hotfix v2",
+      "note": "Edit Display Name on /jobs/default/fix-auth-bug: renames the job, which PATCHes displayName; read the job from the API before/after and assert the stored field changed. (Fault: a field that is not stored.)",
+      "steps": [
+        { "type": "click", "locator": { "css": "button[aria-label*=\"Edit Display Name\"]" } },
+        { "type": "fill", "locator": { "placeholder": "Display name" }, "value": "Auth hotfix v2" },
+        { "type": "click", "locator": { "css": "button:has-text(\"Save\")" } }
+      ]
+    },
+    {
+      "id": "src/components/ResourceFilter.tsx button#2",
+      "locator": { "css": "button:has-text(\"Apply\")" },
+      "kind": "filter-sort",
+      "ref": { "via": "listJobsQ", "query": { "name": "fix" }, "listKey": "jobs" },
+      "note": "Filter jobs by name then Apply: the visible rows must equal exactly what the API returns for that query. (Fault: a filter that does nothing.)",
+      "steps": [
+        { "type": "fill", "locator": { "placeholder": "Filter jobs by name" }, "value": "fix" },
+        { "type": "click", "locator": { "css": "button:has-text(\"Apply\")" } }
+      ]
+    }
+  ]
+}
