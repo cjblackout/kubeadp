@@ -591,7 +591,7 @@ impl OpenCodeEngine {
         .await
         .map_err(|e| EngineError::Internal(format!("opencode job message task failed: {e}")))
         .map(|r| r.map_err(|e| EngineError::Internal(format!("opencode job message: {e}"))))
-        .and_then(Ok)
+        .transpose()
     }
 
     /// The process-wide config this engine runs jobs under.
