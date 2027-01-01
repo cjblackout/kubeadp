@@ -92,6 +92,7 @@ DRIVERS: Dict[str, Dict[str, Callable]] = {}
 OBSERVERS: Dict[str, Callable] = {}
 INVARIANTS: Dict[str, Callable] = {}
 SCENARIOS: Dict[str, Callable] = {}
+FIXTURES: Dict[str, Callable] = {}
 
 
 def _add(table: Dict[str, Any], key: str, value: Any) -> Any:
@@ -125,6 +126,42 @@ def invariant(f: Callable) -> Callable:
 def scenario(line: str) -> Callable:
     """line: "<area>: <line>" as in model/scenarios.py, without dimensions."""
     return lambda f: _add(SCENARIOS, line, f)
+
+
+def fixture(*prefixes: str) -> Callable:
+    """Register a fixture for every row whose point starts with a prefix.
+
+    The helper runs once per row before the walker proves it: it creates what
+    this world needs and RETURNS the values of this world (None keeps the
+    row's own values). It never writes a row: Row is frozen and every world
+    shares it. The caller keeps the returned values in
+    world.notes["fixture_values"] under the row's point; values_of hands them
+    out. Offline (env.mode != "real") a fixture only computes values from
+    world.notes, so the table test can run every fixture without a cluster.
+    """
+    def bind(fn: Callable) -> Callable:
+        for prefix in prefixes:
+            _add(FIXTURES, prefix, fn)
+        return fn
+    return bind
+
+
+def fixture_for(row: Row) -> Callable | None:
+    """The fixture helper of the row: the longest registered prefix that
+    names its point."""
+    best = None
+    for prefix in FIXTURES:
+        if row.point.startswith(prefix) and (best is None or len(prefix) > len(best)):
+            best = prefix
+    return FIXTURES[best] if best else None
+
+
+def values_of(world: "World", row: Row) -> Tuple[Any, ...]:
+    """The values of this world: what the fixture of the row returned (kept
+    in world.notes["fixture_values"] under the row's point), else the row's
+    own values."""
+    got = world.notes.get("fixture_values", {}).get(row.point)
+    return tuple(got) if got is not None else row.good
 
 
 def prove_row(world: World, row: Row, value: Any) -> None:

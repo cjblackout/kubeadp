@@ -44,5 +44,35 @@ class Tables(unittest.TestCase):
         self.assertEqual(c.ROWS["Agent.spec.suspend"].patch(True), {"spec": {"suspend": True}})
 
 
+class Fixtures(unittest.TestCase):
+    """Every fixture runs offline, returns the values of its world and never
+    writes a row (Row is frozen and every world shares it)."""
+
+    def test_every_fixture_runs(self):
+        env = NS(mode="fake", cluster=NS(apply=lambda *a, **k: {}), rest=NS(), namespace="ns")
+        world = c.World(NS(env=env), {}, {"Agent": "cov-a", "AgentSession": "cov-s"})
+        for point, row in sorted(c.ROWS.items()):
+            before = row.good
+            fn = c.fixture_for(row)
+            if fn is None:
+                self.assertEqual(c.values_of(world, row), before, point)
+                continue
+            got = fn(world, row)
+            self.assertEqual(row.good, before, "%s: a fixture must not write the row" % point)
+            want = got if got is not None else before
+            if got is not None:
+                world.notes.setdefault("fixture_values", {})[point] = got
+            values = c.values_of(world, row)
+            self.assertEqual(values, want, point)
+            self.assertGreaterEqual(len({repr(v) for v in values}), 2,
+                                    "%s: the values of the world need two different entries" % point)
+            self.assertEqual(fn(world, row), got, "%s: the fixture is not idempotent" % point)
+
+    def test_every_fixture_covers_a_row(self):
+        for prefix in c.FIXTURES:
+            self.assertTrue(any(p.startswith(prefix) for p in c.ROWS),
+                            "fixture %r covers no row" % prefix)
+
+
 if __name__ == "__main__":
     unittest.main()

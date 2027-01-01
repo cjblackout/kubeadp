@@ -133,23 +133,18 @@ def _session_procs(world):
 # --- fixtures -------------------------------------------------------------------
 #
 # The walker calls a fixture helper before the row that needs it (the fixture
-# belongs into the world, not into the row). A helper is idempotent and may
-# rewrite row.good with materialized values (the in-cluster Git URL). The
-# registry maps a point prefix to its helper.
+# belongs into the world, not into the row). A helper is idempotent and RETURNS
+# the values of this world (None keeps the row's own); the caller keeps them in
+# world.notes["fixture_values"] under the row's point and contract.values_of
+# hands them out. A helper never writes a row: Row is frozen and every world
+# shares it. Offline (env.mode != "real") a helper only seeds world.notes and
+# computes values, so the table test can run every fixture without a cluster.
 #
 # Whole-list rule: every point whose path contains "[]" (a list item or a leaf
 # under one) carries whole-list payloads in good, and the walker applies the
 # parent field. Scalar leaves under a struct (repo.url) carry the leaf value.
 
-FIXTURES = {}
-
-
-def _fixture(*prefixes):
-    def bind(fn):
-        for prefix in prefixes:
-            FIXTURES[prefix] = fn
-        return fn
-    return bind
+FIXTURES = c.FIXTURES  # the walker's registry; defined by contract.fixture
 
 
 def _ensure_secret(world, name, string_data):
@@ -166,56 +161,72 @@ def _ensure_configmap(world, name, data):
         "data": data})
 
 
-@_fixture("AgentSession.spec.repo")
+def _in_cluster(world) -> bool:
+    """True when the fixture may touch the cluster (a real walk); offline the
+    fixture only computes values from world.notes."""
+    return getattr(world.ctx.env, "mode", "real") == "real"
+
+
+def _repo_url(world, value):
+    """One repo value of this world: the URL at the in-cluster Git server."""
+    base = world.notes["gitea.base"]
+    if isinstance(value, str):
+        return "%s/org/%s" % (base, value.split("/org/")[-1])
+    out = dict(value)
+    if "url" in out:
+        out["url"] = "%s/org/%s" % (base, str(out["url"]).split("/org/")[-1])
+    return out
+
+
+def _use_gitea(world):
+    """The Git server of this world: ensures it and its credential Secrets on
+    the cluster, seeds the offline base into world.notes, and returns None
+    either way (the base lands in world.notes["gitea.base"])."""
+    if _in_cluster(world):
+        from gitea import ensure_git_secret, ensure_gitea
+
+        base, creds = ensure_gitea()
+        ensure_git_secret(world.ctx.env.namespace, "cov-git-cred-a", creds)
+        ensure_git_secret(world.ctx.env.namespace, "cov-git-cred-b", creds)
+        world.notes["gitea.base"] = base
+        world.notes["gitea.creds"] = creds
+    else:
+        world.notes.setdefault("gitea.base", "http://gitea.fake.svc:3000")
+
+
+@c.fixture("AgentSession.spec.repo")
 def _fix_repo(world, row):
-    """The Git server and its credential Secrets. Rewrites the repo URLs in
-    row.good with the in-cluster address the agent pod can clone from."""
-    from gitea import ensure_git_secret, ensure_gitea
-
-    base, creds = ensure_gitea()
-    ns = world.ctx.env.namespace
-    ensure_git_secret(ns, "cov-git-cred-a", creds)
-    ensure_git_secret(ns, "cov-git-cred-b", creds)
-    world.notes["gitea.base"] = base
-
-    def url(repo):
-        return "%s/org/%s" % (base, repo)
-
-    def with_urls(value):
-        if isinstance(value, dict) and "url" in value:
-            out = dict(value)
-            out["url"] = url(str(value["url"]).split("/org/")[-1])
-            return out
-        return value
-
-    row.good = tuple(with_urls(v) if not isinstance(v, str) else
-                     url(v.split("/org/")[-1]) for v in row.good)
+    """The Git server and its credential Secrets. Returns the repo values of
+    this world: the URLs rewritten to the in-cluster address the agent pod
+    clones from."""
+    _use_gitea(world)
+    return tuple(_repo_url(world, v) for v in row.good)
 
 
-@_fixture("AgentSession.spec.contexts[].git")
+@c.fixture("AgentSession.spec.contexts[].git")
 def _fix_git_context(world, row):
-    """The Git server for Git contexts; rewrites the repository URLs."""
-    _fix_repo(world, row)
+    """The Git server for Git contexts; returns the context values of this
+    world with the repository URLs rewritten."""
+    _use_gitea(world)
 
     def with_urls(value):
         out = json.loads(json.dumps(value))
         for item in (out if isinstance(out, list) else [out]):
             repo = ((item.get("git") or {}).get("repository") or "")
             if repo:
-                item["git"]["repository"] = "%s/org/%s" % (
-                    world.notes["gitea.base"], repo.split("/org/")[-1])
+                item["git"]["repository"] = _repo_url(world, repo)
         return out
 
-    row.good = tuple(with_urls(v) for v in row.good)
+    return tuple(with_urls(v) for v in row.good)
 
 
-@_fixture("AgentSession.spec.contexts[].configMap",
-          "AgentSession.spec.contexts[].type",
-          "AgentSession.spec.contexts[].fileMode",
-          "AgentSession.spec.contexts[].mountPath",
-          "AgentSession.spec.contexts[].text",
-          "AgentSession.spec.contexts[].name",
-          "AgentSession.spec.contexts[].description")
+@c.fixture("AgentSession.spec.contexts[].configMap",
+           "AgentSession.spec.contexts[].type",
+           "AgentSession.spec.contexts[].fileMode",
+           "AgentSession.spec.contexts[].mountPath",
+           "AgentSession.spec.contexts[].text",
+           "AgentSession.spec.contexts[].name",
+           "AgentSession.spec.contexts[].description")
 def _fix_context_configmaps(world, row):
     _ensure_configmap(world, "cov-ctx-cm-a", {"one.md": "cov-configmap-marker-a\n",
                                               "two.md": "cov-configmap-marker-b\n"})
@@ -223,11 +234,13 @@ def _fix_context_configmaps(world, row):
                                               "two.md": "cov-configmap-marker-d\n"})
 
 
-@_fixture("AgentSession.spec.mcpServers")
+@c.fixture("AgentSession.spec.mcpServers")
 def _fix_mcp_packages(world, row):
     """A fake npm package per server package name, placed where the daemon
     resolves MCP servers from (the plugin-init volume): package.json with a
     bin entry and a bin script, so the daemon can build a launch."""
+    if not _in_cluster(world):
+        return None
     pod, container = _agent_pod(world)
 
     def install(package):
@@ -249,13 +262,17 @@ def _fix_mcp_packages(world, row):
             names.add(item["package"])
     for package in sorted(names):
         install(package)
+    return None
 
 
-@_fixture("AgentSession.spec.credentials")
+@c.fixture("AgentSession.spec.credentials")
 def _fix_credentials(world, row):
+    if not _in_cluster(world):
+        return None
     _ensure_secret(world, "cov-cred-secret-a", {"token": "cov-cred-value-a",
                                                 "token2": "cov-cred-value-a2"})
     _ensure_secret(world, "cov-cred-secret-b", {"token": "cov-cred-value-b"})
+    return None
 
 
 # --- in-pod readers for the batch-3 probes --------------------------------------
