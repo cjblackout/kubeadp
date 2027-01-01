@@ -38,6 +38,9 @@ CONFIGMAP = "configmap"     # a field of a ConfigMap the controller made
 BINDING = "binding"         # a field of a Role/ClusterRoleBinding
 EXTERNALSECRET = "externalsecret"  # a field of an ExternalSecret
 DAEMON = "daemon_answer"    # a field of the agent daemon's REST answer
+CA_BUNDLE = "ca_bundle"     # the env var path + the mounted certificate file
+ADD_DIR = "add_dir"         # an --add-dir argument of the engine
+MCP = "mcp"                 # an entry of the plugin-init container's packages
 BEHAVIOUR = "behaviour"     # no static place; proven by scenarios
 
 # (place_kind, place_name, conversion).  The prefixes below the spec are matched
@@ -57,7 +60,7 @@ _A = (
     ("proxy.http",                   ENV, "HTTP_PROXY", None),
     ("proxy.https",                  ENV, "HTTPS_PROXY", None),
     ("proxy.noProxy",                ENV, "NO_PROXY", None),
-    ("caBundle",                     ENV, "CUSTOM_CA_CERT_PATH", "env + volume mount"),
+    ("caBundle",                     CA_BUNDLE, "CUSTOM_CA_CERT_PATH", "env + volume mount"),
     ("otel.endpoint",                ENV, "OTEL_EXPORTER_OTLP_ENDPOINT", None),
     ("otel.headers",                 ENV, "OTEL_EXPORTER_OTLP_HEADERS", None),
     ("otel.resourceAttributes",      ENV, "OTEL_RESOURCE_ATTRIBUTES", "csv"),
@@ -86,7 +89,7 @@ _A = (
 _J = (
     ("model",       DAEMON, "run model", None),
     ("contexts",    MOUNT, "context mount", "context-init"),
-    ("addDirs",     MOUNT, "addDir mount", None),
+    ("addDirs",     ADD_DIR, "engine --add-dir", None),
     ("credentials", SECRET, "credential secretRef", "env/volume"),
     ("grants",      ENV, "KUBEADP_SANDBOX_RO_PATHS", "roPaths"),
     ("hindsight",   ENV, "AGENT_RUN_HINDSIGHT_*", None),
@@ -100,7 +103,7 @@ _P = (  # Project: repos/skills/contexts are delivered to the agent's workspace
     ("repos",   MOUNT, "workspace contexts <repo>", "git clone"),
     ("skills",  MOUNT, "/skills/<name>", "git clone"),
     ("contexts", MOUNT, "context mount", "context-init"),
-    ("mcpServers", MOUNT, "mcp server", "delivered to the run"),
+    ("mcpServers", MCP, "plugin-init PLUGIN_PACKAGES", "delivered to the run"),
 )
 
 _T = (  # A2APolicy: the daemon enforces the rules

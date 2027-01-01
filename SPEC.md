@@ -369,6 +369,8 @@ Wherever the console displays an engine name (`Claude Code`, `Antigravity`, `Ope
 ### 11.2 Upgrade
 
 - `helm list` → read the release notes of the target version (breaking changes!) → `helm upgrade` → apply CRDs manually → verify pods.
+- An upgrade, a rollback and a second upgrade to the same version keep every object with its `spec`. Work that is in progress continues afterwards. An upgrade that fails leaves the installed version working, and the next upgrade succeeds.
+- An uninstall removes the objects of the Helm release. CRDs stay, and with them every kubeadp object; no object hangs in deletion.
 
 ### 11.3 Release
 
@@ -378,18 +380,75 @@ Wherever the console displays an engine name (`Claude Code`, `Antigravity`, `Ope
 
 ## 12. Tests that prove the rules
 
-| Rule group | Test |
-|---|---|
-| CRD validation, defaults, immutability, status | `make test` unit + `internal/controller` integration tests (`make integration-test`, envtest) |
-| Operator behavior end to end (agents, jobs, actions, sessions, teams, projects, A2A, REST table, resilience, engine parity) | `tests/stress/run.sh` — production-safe, namespace `kubeadp-stress`, mock LLM, report.json + JUnit |
-| Console coverage (pages, forms, states, terminals, theme, accessibility, screenshots) | `tests/ui` (Playwright), desktop + mobile, light + dark, baselines committed |
-| REST route authorization (default deny, per-route verbs) | stress suite route table cases against every role level |
-| Engine parity (same endpoint answers for every engine) | agent conformance suite `tests/conformance.rs` + stress engine matrix |
-| Agent program rules | [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §12 (cargo gates, integration tests, black-box harnesses, image smoke) |
-| Form ↔ CRD field coverage | `ui/src/forms/coverage.ts` against the CRD schemas |
-| System surface inventory | `tests/system/matrix_gen.py` (every REST/CLI surface) |
+### 12.1 Two kinds of tests
 
-A release is called done only when the stress suite and the UI suite pass against the deployed release; a failing case blocks closing the release. No case is skipped without a named, open issue in the skip reason.
+- **Gates** need no deployed product: Go unit and integration tests, Rust tests, types, tests and build of the console. They run before an image is built.
+- **Tests on a deployed release** are everything else. One command runs them: `tests/kubeadp-test`. It is the only way to start them, by hand, in CI and for a release candidate.
+
+| Rule group | Proven by |
+|---|---|
+| CRD validation, defaults, immutability, status | gate: `make test`, `make integration-test` (envtest) |
+| Form ↔ CRD field coverage | gate: `ui/src/forms/coverage.ts` against the CRD schemas |
+| Agent program rules | gate: [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §12 |
+| Engine parity | gate: agent conformance suite `tests/conformance.rs`; deployed: every case on every engine |
+| Operator behavior end to end (agents, jobs, actions, sessions, teams, projects, A2A, REST, resilience) | `kubeadp-test`: journeys, scenarios, worlds, stress |
+| REST route authorization (default deny, per-route verbs) | `kubeadp-test`: route table against every role |
+| Console (pages, forms, states, terminals, theme, accessibility, screenshots) | `kubeadp-test`: console, visual; desktop and mobile, light and dark |
+| Installation, upgrade, rollback, uninstall (§11) | `kubeadp-test`: lifecycle |
+| Stability over time (memory, processes, files, schedules, renewals) | `kubeadp-test`: long run of one day |
+
+### 12.2 kubeadp-test
+
+- Commands: `list`, `run`, `status`, `causes`, `show`, `watch`, `stop`, `clean`, `check` (without a cluster), `doctor` (is the cluster ready).
+- Selection, freely combined: suite, section, single case, point that is proven, engine, runtime, role, device, theme, state of the last run, files changed since a git ref, time available, stored profile. `run` without a selection runs nothing and lists the sections; `--all` runs everything.
+- A test that passed on the installed build is not repeated unless asked for. A stopped run continues where it ended.
+- A test that was selected and did not run is listed with its reason. Exit codes: `0` all selected tests passed, `1` a test failed, `2` wrong use or the cluster is not ready, `3` stopped or incomplete.
+- `status` gives the one figure of coverage, from the records of the runs.
+
+### 12.3 Tests are stateless, the command holds the state
+
+**Tests.** A test knows nothing about the installation, the run or other tests. It gets what it needs as input (address, credentials, namespace, engine, runtime), creates its own objects, checks, and removes them. It can run alone, in any order, in parallel and repeatedly, with the same result. It installs nothing, stores nothing between runs and does not read results of another test. A test that changes something for the whole cluster declares it, puts it back, and the command runs it alone.
+
+**Command.** `kubeadp-test` alone installs and uninstalls, and alone keeps the state, in its own state folder (`--state-dir`): the cluster, the installed build, the run and its current step, the saved values, the result of every test.
+
+A new run (`run`) starts from a clean installation of the release candidate:
+
+| The command finds on the cluster | It does |
+|---|---|
+| product not installed | install |
+| product installed | save values and foreign objects, uninstall, install |
+| incomplete installation (failed or pending release, remains) | the same, the remains are listed |
+
+- What is installed is always read from the cluster, never taken from the state folder alone.
+- An installation that is not in the state folder is not the command's own: it is replaced only with `--allow-reinstall <release>`.
+- `run --continue` goes on with the current run after an interruption, or adds tests to it, without a new installation. Every step can be repeated without harm. One run at a time per cluster.
+- At the end the release candidate stays installed, with the saved values and foreign objects put back.
+- Results belong to the build: a new installation of the same build does not discard them.
+
+### 12.4 Any Kubernetes cluster
+
+The tests assume a Kubernetes cluster (version as in §11.1) and an account that may install the product. Nothing else: no name of a cluster, node, domain, storage class, runtime or release stands in a test. Everything further is added when a selected test needs it.
+
+- **Declared needs.** A test declares what it needs (`needs`): a service, or an ability of the cluster. The command adds up the needs of the selection, provides them before the first test and removes them at the end.
+- **Services** are provided by the command in a namespace of their own: model endpoint, OpenID Connect provider, memory server, Git server, webhook receiver, container registry, MCP server. Each is a stand-in by default; the environment file can name a real one instead. Tests get the address as input and do not know which it is.
+- **Abilities of the cluster** are detected, never assumed: storage class and its access modes, volume expansion, gVisor or another runtime class, enforced network policies, metrics, processor architecture, number of nodes, quota, egress. What can be added without changing a node, the command adds when it is needed and permitted; the rest is reported by `doctor`.
+- **A missing ability** is never a silent skip: the tests that need it are listed as not run, with the ability. A release needs every test to have passed; the results of several clusters for the same build count together.
+- **Environment file** (`--env`, optional): Helm values of the cluster, real services, image mirror, limits. Without one the command uses the defaults of the chart and what it detects. `env import` writes one from an existing installation. It lies outside the repository and refers to secrets (environment variable, file, Secret on the cluster), it never contains them.
+- **Order of the Helm values**: defaults of the chart, environment file, values that a test group declares. Image versions always come from the selected release candidate.
+- **Secrets** appear in no log, result or state folder. A Secret that exists only on the cluster stays there during a new installation.
+- **Dependencies of the environment** are pinned by version and digest and can all be taken from a mirror.
+
+### 12.5 Helm lifecycle
+
+The suite `lifecycle` covers every stage of Helm and runs before all other suites. The command carries out the stages: installation of the previous release, upgrade while a job and a session work, rollback, second upgrade, uninstall with objects present, new installation of the candidate. After each stage it runs the same stateless checks; what was there before the stage is handed to them as input.
+
+- After every installation, upgrade and rollback all workloads are ready, every object from before still has its `spec`, and a job and a session work on every engine.
+- Wrong values are refused with a clear message and leave nothing half installed.
+- The candidate stays installed at the end; the other suites run on this installation. After a failure or a stop it is installed again, or the run ends with exit code `3` and says so.
+
+### 12.6 Condition for a release
+
+A release candidate passes the lifecycle, every other suite and the long run on the deployed candidate. A failing case blocks the release. No case is skipped without a named, open issue.
 
 ## 13. Task-tracker bridge
 

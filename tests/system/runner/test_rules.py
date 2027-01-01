@@ -1,6 +1,7 @@
 # Copyright Contributors to the kubeadp project
 """The rules of RULES.md that a program can check on the scenarios themselves."""
 import ast
+import builtins
 import inspect
 import re
 import sys
@@ -12,29 +13,84 @@ SYSTEM = ROOT / "tests/system"
 sys.path[:0] = [str(ROOT / p) for p in ("tests/system/model", "tests/system", "tests/coverage", "tests/system/runner", "tests/system/mocks")]
 
 import contract as c  # noqa: E402
+import hides_baseline  # noqa: E402
 import scenario_lines  # noqa: E402
 import scenarios as mock  # noqa: E402
 
 c.load()
 
 MAX_LINES = 120
-# Scenarios that were there before the rule. The sets only get smaller.
-HIDES = frozenset((
-    "doc_commands", "doc_recipes", "iso_actions", "iso_grants", "iso_net", "obj_changed",
-    "obj_created_readback", "up_old_agent_image"))
 LONG = frozenset(("agent_deletion_cascades_to_its_sessions", "cmd_concurrent"))
+# The assertion methods whose arguments must not combine two proofs with 'or'.
+_ASSERTS = ("assert_eq", "assert_ne", "assert_in", "assert_not_in",
+            "assert_is", "assert_is_none", "assert_is_not_none")
+# A literal that is a "value or default", not a second proof.
+_DEFAULT = (None, "", 0, False, {}, [])
+# A no-op that hides a result: '; true', '|| true', or a redirect to /dev/null.
+_SHELL_NOOP = re.compile(r";\s*true\b|\|\|\s*true\b|2>\s*/dev/null"
+                         r"|&>\s*/dev/null|(?<![0-9&])>\s*/dev/null")
 # The number of lines on the day of the rule; a new one raises it.
-LINES = 222
+LINES = 228
 
 
-def _hides(fn) -> list:
-    source = inspect.getsource(fn)
-    tree = ast.parse(source.lstrip())
-    found = [n for n, pattern in (("hasattr", r"\bhasattr\("), ("|| true", r"\|\| *true\b"))
-             if re.search(pattern, source)]
-    found += ["empty except" for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)
-              and all(isinstance(b, ast.Pass) for b in n.body)]
-    return found
+def _is_default(node) -> bool:
+    return isinstance(node, ast.Constant) and node.value in _DEFAULT
+
+
+def _offense_kinds(src, fn) -> set:
+    """The RULES.md failure-hiding patterns in one function: a bare or blanket
+    except, a no-op (hasattr, '; true', '|| true', a redirect to /dev/null) in
+    its source, an 'or' between two proofs in one assertion, or membership in
+    a list of status codes. A named error that stays named is allowed to remain."""
+    out = set()
+    seg = ast.get_source_segment(src, fn) or ""
+    if re.search(r"\bhasattr\(", seg):
+        out.add("hasattr")
+    if _SHELL_NOOP.search(seg):
+        out.add("shell-noop")
+    for sub in ast.walk(fn):
+        if isinstance(sub, ast.ExceptHandler):
+            t = sub.type
+            blanket = t is None or (isinstance(t, ast.Name)
+                                    and t.id in ("Exception", "BaseException"))
+            # a blanket or bare except may only re-raise (NotClaimed / a named
+            # error); returning a value or passing swallows the failure
+            if blanket and any(isinstance(s, (ast.Return, ast.Pass)) for s in sub.body):
+                out.add("except-blanket")
+        elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) \
+                and sub.func.attr in _ASSERTS:
+            for arg in sub.args:
+                for b in ast.walk(arg):
+                    if isinstance(b, ast.BoolOp) and isinstance(b.op, ast.Or) \
+                            and all(not _is_default(v) for v in b.values):
+                        out.add("or-in-assert")
+        elif isinstance(sub, ast.Compare):
+            for op, comp in zip(sub.ops, sub.comparators):
+                if isinstance(op, ast.In) and isinstance(comp, (ast.Tuple, ast.List)) \
+                        and len(comp.elts) >= 2 and all(isinstance(e, ast.Constant)
+                                                         and isinstance(e.value, int)
+                                                         for e in comp.elts):
+                    # A list of success codes (2xx) is a documented alternative
+                    # (an action that is queued or executed); a list that reaches
+                    # a non-success (3xx/4xx/5xx) accepts a refusal as an answer.
+                    if any(e.value < 200 or e.value >= 300 for e in comp.elts):
+                        out.add("status-list")
+    return out
+
+
+def _proof_functions():
+    """Every function in the proof files (model/rows and journeys): the ones a
+    scenario, probe, or case is or can reach."""
+    out = []
+    for d in ("model/rows", "journeys"):
+        for f in sorted((SYSTEM / d).glob("*.py")):
+            if f.name.startswith("_") or f.name == "__init__.py":
+                continue
+            src = f.read_text()
+            for node in ast.walk(ast.parse(src)):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    out.append((f.name, node.name, src, node))
+    return out
 
 
 def _reached(fn) -> list:
@@ -56,6 +112,67 @@ def _scenarios():
     return sorted((line, fn.args[0]) for line, fn in c.SCENARIOS.items())
 
 
+# A "<name>_before" value must be read BEFORE the act it gates, never after it:
+# reading it after the act (e.g. after the POST that starts the change) can no
+# longer tell the state that existed before, so the proof cannot fail. An
+# assignment to such a name that comes after every mutating request of the same
+# function is an error: there is no act left for it to be "before". A mutating
+# request is a method call on the rest/cluster/env receiver whose name is a
+# mutation verb (create/delete/post/patch/restart/...); pure readers (get/read/
+# list/...) and assertion calls (ctx.assert_*, _wait, cluster.get) never count.
+_MUTATE_VERB = re.compile(
+    r"^(create|delete|post|put|patch|apply|update|annotate|restart|free|dequeue|"
+    r"provision|scale|drain|kill|write|stop|resume|retry|compact|review|grant|"
+    r"revoke|set|renew|reopen|unpause)$|^(post|put|patch|delete|create|apply|update|"
+    r"annotate|restart|free|dequeue|provision|scale|drain|kill|write|stop|resume|"
+    r"retry|compact|review|grant|revoke|set|renew|reopen|unpause)_")
+
+
+def _mutating_call(node: ast.Call) -> bool:
+    fn = node.func
+    if not isinstance(fn, ast.Attribute):
+        return False
+    if not _MUTATE_VERB.match(fn.attr or ""):
+        return False
+    base = fn.value
+    name = getattr(ast, "unparse", None) and ast.unparse(base) or ""
+    return name.rstrip(")").endswith((".rest", ".cluster", ".env")) or \
+        name in ("rest", "cluster", "env")
+
+
+def _before_read_before_act_violations(files) -> list:
+    """Functions that assign a name ending in `_before` after every mutating
+    request (rule: a before-value is read before the act)."""
+    bad = []
+    for file in files:
+        try:
+            tree = ast.parse(file.read_text())
+        except OSError:
+            continue
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            acts = [n.lineno for n in ast.walk(fn)
+                    if isinstance(n, ast.Call) and _mutating_call(n)]
+            before = []
+            for n in ast.walk(fn):
+                if not isinstance(n, (ast.Assign, ast.AnnAssign)):
+                    continue
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                for t in targets:
+                    if isinstance(t, ast.Name) and t.id.endswith("_before"):
+                        before.append((t.id, n.lineno))
+            if not before or not acts:
+                continue
+            last_act = max(acts)
+            for name, line in before:
+                if line > last_act:
+                    bad.append("%s:%d %r read after its act (last mutating "
+                               "request at line %d)" % (file.name, line, name, last_act))
+    return bad
+
+
+
 class Rules(unittest.TestCase):
     def test_every_rule_has_its_enforcer(self):
         text = (SYSTEM / "RULES.md").read_text()
@@ -70,9 +187,15 @@ class Rules(unittest.TestCase):
                 self.assertIn(symbol, file.read_text(), name)
 
     def test_a_scenario_hides_nothing(self):
-        bad = {fn.__name__: _hides(fn) for _, fn in _scenarios() if _hides(fn)}
-        self.assertEqual({k: v for k, v in bad.items() if k not in HIDES}, {})
-        self.assertEqual(HIDES - set(bad), frozenset(), "repaired: take it out of HIDES")
+        # rules: nothing a scenario, probe or case can reach may hide a failure
+        offenders = {"%s:%s" % (fname, name)
+                     for fname, name, src, node in _proof_functions()
+                     if _offense_kinds(src, node)}
+        new = offenders - hides_baseline.HIDES
+        gone = hides_baseline.HIDES - offenders
+        self.assertEqual(new, set(), "these hide a failure: %s" % sorted(new))
+        self.assertEqual(gone, set(),
+                         "repaired - take them out of hides_baseline: %s" % sorted(gone))
 
     def test_a_scenario_stays_short(self):
         long = {fn.__name__ for _, fn in _scenarios() if len(inspect.getsource(fn).splitlines()) > MAX_LINES}
@@ -86,6 +209,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(none, [], "these name a fault and never call world.fault")
         runner = (SYSTEM / "journeys/j606_scenarios.py").read_text()
         self.assertIn('line.startswith("fault of") and not world.notes.get("faults_seen")', runner)
+
+    def test_before_value_is_read_before_the_act(self):
+        files = [*(SYSTEM / "model/rows").glob("*.py"), *(SYSTEM / "journeys").glob("*.py")]
+        self.assertEqual(_before_read_before_act_violations(files), [],
+                         "a before-value is read before the act, never after it")
 
     def test_the_named_mock_scenarios_exist(self):
         unknown = {}
@@ -105,6 +233,31 @@ class Rules(unittest.TestCase):
                 for n in ast.walk(ast.parse(file.read_text())):
                     if isinstance(n, ast.IfExp) and ast.dump(n.body) == ast.dump(n.orelse):
                         found.append("%s:%d" % (file.name, n.lineno))
+        self.assertEqual(found, [])
+
+    def test_every_name_is_defined(self):
+        """A name that nothing defines fails on the cluster only."""
+        found = []
+        for folder in ("model", "runner", "journeys", "lib"):
+            for file in sorted((SYSTEM / folder).rglob("*.py")):
+                known, used, star = set(dir(builtins)) | {"__file__"}, [], False
+                for n in ast.walk(ast.parse(file.read_text())):
+                    if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+                        known.add(n.name)
+                    elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                        star = star or any(a.name == "*" for a in n.names)
+                        known.update((a.asname or a.name).split(".")[0] for a in n.names)
+                    elif isinstance(n, ast.arg):
+                        known.add(n.arg)
+                    elif isinstance(n, ast.ExceptHandler) and n.name:
+                        known.add(n.name)
+                    elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+                        used.append(n)
+                    elif isinstance(n, ast.Name):
+                        known.add(n.id)
+                if not star:
+                    found += ["%s:%d %s" % (file.name, n.lineno, n.id)
+                              for n in used if n.id not in known]
         self.assertEqual(found, [])
 
     def test_no_line_is_lost(self):

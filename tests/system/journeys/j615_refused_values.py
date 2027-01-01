@@ -1,114 +1,222 @@
 # Copyright Contributors to the kubeadp project
-"""J615 - the live area's refused values: every bad value against the API
-server, with a server dry run.
+"""J615 - the live area's CRD validation rules, against the API server.
 
-The live area derives, for every CRD spec field, a bad value that the CRD
-rule refuses (model/rows/live_values.py). This journey asks the API server for
-each of them: the object is applied with --dry-run=server (nothing is stored,
-no pod needed) and the answer must be a refusal whose message names the field.
-One case per kind, over every field of the kind that carries a bad value.
+surfaces lists every CRD validation rule - 1,004 of them across the eight
+kinds (required, pattern, enum, minimum, maximum, cel). For each rule this
+journey asks the API server, with a server dry run, two things: the base
+object with a valid value at the rule's place is accepted, and the same object
+with only this rule violated is refused - and the refusal names the field and
+fits the keyword (model/rows/live_rules.py builds both objects and the
+expected message). A rule that cannot be violated alone is named with its
+reason and stays open. One case per kind, over every rule of the kind; the
+dry runs run in a bounded pool so the sweep stays under a few minutes.
 
-On the stub (the broken product) the API server accepts everything, so every
-refusal assertion fails - the self-proof.
+The same way for the 65 CRD defaults (kind crd_default): the object WITHOUT
+the field is applied with a server dry run, and the object the API server
+would create carries the default. The dry run is the API server's own
+validation, the same for every engine, so one engine proves it. On the stub
+(the broken product) the server accepts everything and fills no default, so
+every check fails - the self-proof.
 """
 from __future__ import annotations
 
 import copy
 import importlib.util
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from framework import CaseSpec
 
 _MODEL = Path(__file__).resolve().parents[1] / "model" / "rows"
-_lv_spec = importlib.util.spec_from_file_location(
-    "live_values_j615", str(_MODEL / "live_values.py"))
-lv = importlib.util.module_from_spec(_lv_spec)  # type: ignore[arg-type]
+_lr_spec = importlib.util.spec_from_file_location(
+    "live_rules_j615", str(_MODEL / "live_rules.py"))
+lr = importlib.util.module_from_spec(_lr_spec)  # type: ignore[arg-type]
 sys.path.insert(0, str(_MODEL))
-_lv_spec.loader.exec_module(lv)
+_lr_spec.loader.exec_module(lr)
 
-_CLUSTER_SCOPED = {"KubeadpConfig"}
-_KINDS = lv.KINDS
-_SLUGS = {
-    "A2APolicy": "a2apolicy", "Agent": "agent", "AgentTemplate": "agenttemplate",
-    "CronJob": "cronjob", "Job": "job", "KubeadpConfig": "kubeadpconfig",
-    "Project": "project", "Team": "team",
-}
+_POOL = 20
 
 
-def _bad_points(kind):
-    """The kind's field points that carry a bad value (the whole `spec` point
-    is included: its bad value is refused too)."""
-    out = []
-    for point in lv._points(kind):
-        try:
-            _g1, _g2, bad, exc = lv.values_for(kind, point)
-        except Exception:
-            continue
-        if bad is not None and exc is None:
-            out.append((point, bad))
-    return out
-
-
-def _cr_with_bad(kind, point, bad, ns):
-    """A valid object of the kind with `point` set to its bad value (the same
-    build live_values' self_check uses, minus the repair: the bad value stays)."""
-    schema = lv._spec_schema(kind)
-    cr = copy.deepcopy(lv._golden(kind, schema))
-    parts = lv._parts(point)
-    anchor, sub = lv._anchor_and_sub(parts)
-    lv._place(cr, parts, anchor, sub, copy.deepcopy(bad))
-    lv._apply_job_defaults(kind, cr)
-    cr["metadata"]["name"] = "sys-ref-" + _SLUGS[kind]
-    if kind not in _CLUSTER_SCOPED:
-        cr["metadata"]["namespace"] = ns
-    return cr
-
-
-def _field_name(point):
-    parts = point.split(".")[1:]
-    if not parts:
-        return point
-    last = parts[-1]
-    return last[:-2] if last.endswith("[]") else last
+def _check_rule(cl, ns, kind, rule):
+    """The two dry runs for one rule: an open reason, or
+    (valid accepted, violation refused, names the field, fits the keyword,
+    the refusal text)."""
+    schema = lr._spec_schema(kind)
+    violated, reason = lr.violated_object(kind, rule, ns, schema)
+    if violated == "transition":
+        return ("transition", None)  # the immutable rule: the transition case
+    if violated is None:
+        return ("open", reason)
+    vrc, _vout = cl.check(lr.valid_object(kind, rule, ns, schema))
+    orc, oout = cl.check(violated)
+    return (vrc == 0, orc != 0,
+            lr.field_name(rule) in oout, lr.expected_message(rule) in oout,
+            oout[:240])
 
 
 def _make(kind):
     def _run(ctx, engine):
         ns = ctx.env.namespace
         cl = ctx.env.cluster
-        checked = 0
-        for point, bad in _bad_points(kind):
-            cr = _cr_with_bad(kind, point, bad, ns)
-            rc, out = cl.check(cr)
-            label = "J615-%s.%s" % (kind, point)
-            ctx.assert_true(label + " refused", rc != 0,
-                            "the API server accepted the bad value %r" % (bad,))
-            if point != "spec":
-                ctx.assert_in(label + " names the field", _field_name(point),
-                              out, "the refusal does not name the field")
-            checked += 1
-        ctx.summary = ("%s: %d bad values refused, each naming its field"
-                       % (kind, checked))
+        rules = lr.rules_of(kind)
+        results = {}
+        with ThreadPoolExecutor(max_workers=_POOL) as ex:
+            futs = {ex.submit(_check_rule, cl, ns, kind, r): r["id"]
+                    for r in rules}
+            for fut in as_completed(futs):
+                results[futs[fut]] = fut.result()
+        open_ = []
+        for rule in rules:
+            res = results[rule["id"]]
+            if res[0] == "transition":
+                continue  # proven by the transition case (J615T)
+            if res[0] == "open":
+                open_.append("%s (%s)" % (rule["id"], res[1]))
+                continue
+            valid_ok, refused, named, fit, detail = res
+            rid = rule["id"]
+            ctx.assert_true("J615 %s: the valid value is accepted" % rid,
+                            valid_ok, detail)
+            ctx.assert_true("J615 %s: the violation is refused" % rid,
+                            refused, detail)
+            ctx.assert_true("J615 %s: the refusal names the field" % rid,
+                            named, "field %r: %s" % (lr.field_name(rule), detail))
+            ctx.assert_true("J615 %s: the refusal fits the keyword" % rid,
+                            fit, "keyword %r: %s" % (lr.expected_message(rule), detail))
+            ctx.prove("crd_rule", rid, valid_ok and refused and named and fit,
+                      True, "J615 %s" % rid)
+        ctx.summary = ("%s: %d rules enforced on an accepted base; %d open, "
+                       "named: %s"
+                       % (kind, len(rules) - len(open_), len(open_),
+                          "; ".join(open_)[:400] if open_ else "none"))
+    return _run
+
+
+def _check_default(cl, ns, kind, d):
+    """The default dry run for one field: the object without the field is
+    accepted, and the object the API server would create carries the default."""
+    schema = lr._spec_schema(kind)
+    base = lr.default_base(kind, ns, schema, d["path"])
+    rc, obj = cl.check_create_object(base)
+    if rc != 0:
+        return (False, "the object without the field is not accepted (rc %s)" % rc)
+    if obj is None:
+        return (False, "the dry run returned no object")
+    got = lr._value_at(obj.get("spec", {}), lr.lv._parts(d["path"]))
+    return (got == d["value"],
+            "the server returned %r, the default is %r" % (got, d["value"]))
+
+
+def _make_default(kind):
+    def _run(ctx, engine):
+        ns = ctx.env.namespace
+        cl = ctx.env.cluster
+        ds = lr.defaults_of(kind)
+        results = {}
+        with ThreadPoolExecutor(max_workers=_POOL) as ex:
+            futs = {ex.submit(_check_default, cl, ns, kind, d):
+                    kind + "." + d["path"] for d in ds}
+            for fut in as_completed(futs):
+                results[futs[fut]] = fut.result()
+        for d in ds:
+            did = kind + "." + d["path"]
+            ok, detail = results[did]
+            ctx.assert_true("J615d %s: the server fills the default" % did,
+                            ok, detail)
+            ctx.prove("crd_default", did, ok, True, "J615d %s" % did)
+        ctx.summary = "%s: %d defaults filled by the server" % (kind, len(ds))
+    return _run
+
+
+def _changed(value):
+    """A different value of the same shape (the change that breaks an
+    immutable rule, keeping every other constraint satisfied)."""
+    if isinstance(value, dict):
+        return {k: (v + "-b") if isinstance(v, str) else v
+                for k, v in value.items()}
+    return value + "-b"
+
+
+def _check_transition(cl, ns, kind, rule):
+    """The immutable rule, proven by a change to a stored object: create the
+    object, attempt the change (the API server refuses it), read the object
+    back (still unchanged), and delete it."""
+    schema = lr._spec_schema(kind)
+    field = lr.transition_field(rule)
+    obj = lr._base(kind, ns, schema)
+    name = obj["metadata"]["name"]
+    cl.apply(obj)  # store it, so the change has an oldSelf to compare with
+    mod = copy.deepcopy(obj)
+    mod.setdefault("spec", {})[field] = _changed(obj.get("spec", {}).get(field))
+    rc, out = cl.check(mod)
+    after = cl.get(kind, name, ns) or {}
+    cl.delete_kind(kind, name, ns)
+    before = (obj.get("spec", {}) or {}).get(field)
+    after_field = (after.get("spec", {}) or {}).get(field)
+    return (rc != 0, field in out,
+            lr.expected_message(rule) in out, after_field == before, out[:240])
+
+
+def _make_transition(kind):
+    def _run(ctx, engine):
+        ns = ctx.env.namespace
+        cl = ctx.env.cluster
+        rules = lr.transition_rules_of(kind)
+        for rule in rules:
+            rid = rule["id"]
+            refused, named, fit, unchanged, detail = _check_transition(
+                cl, ns, kind, rule)
+            ctx.assert_true("J615T %s: the change is refused" % rid, refused,
+                            detail)
+            ctx.assert_true("J615T %s: the refusal names the field" % rid, named,
+                            "field %r: %s" % (lr.transition_field(rule), detail))
+            ctx.assert_true("J615T %s: the refusal fits the rule" % rid, fit,
+                            "rule %r: %s" % (lr.expected_message(rule), detail))
+            ctx.assert_true("J615T %s: the object is unchanged" % rid, unchanged,
+                            "the change to %r stuck on the stored object"
+                            % lr.transition_field(rule))
+            ctx.prove("crd_rule", rid, refused and named and fit and unchanged,
+                      True, "J615T %s" % rid)
+        ctx.summary = ("%s: %d immutable rules refuse the change to a stored "
+                       "object" % (kind, len(rules)))
     return _run
 
 
 def _cases():
     out = []
-    for kind in _KINDS:
-        n = len(_bad_points(kind))
-        if n == 0:
-            continue
+    for kind in lr.KINDS:
         out.append(CaseSpec(
             case_id="J615-%s" % kind,
-            title="%s refused values (%d fields)" % (kind, n),
+            title="%s CRD validation rules (%d)" % (kind, len(lr.rules_of(kind))),
             journey="J615",
-            description=("Every bad value the live area derives for %s, applied "
-                         "with --dry-run=server (nothing stored, no pod): each "
-                         "must be refused, and the refusal must name the field."
+            description=("Every %s validation rule, with a server dry run: the "
+                         "valid value is accepted, the violation is refused, "
+                         "and the refusal names the field and fits the keyword."
                          % kind),
             run=_make(kind),
-            engines=("opencode", "claude-code", "antigravity")))
+            engines=("opencode",)))
+        if lr.defaults_of(kind):
+            out.append(CaseSpec(
+                case_id="J615D-%s" % kind,
+                title="%s CRD defaults (%d)" % (kind, len(lr.defaults_of(kind))),
+                journey="J615",
+                description=("Every %s default: the object without the field is "
+                             "accepted, and the object the API server would "
+                             "create carries the default." % kind),
+                run=_make_default(kind),
+                engines=("opencode",)))
+        if lr.transition_rules_of(kind):
+            out.append(CaseSpec(
+                case_id="J615T-%s" % kind,
+                title="%s immutable CRD rules (%d)"
+                % (kind, len(lr.transition_rules_of(kind))),
+                journey="J615",
+                description=("Every %s immutable rule: the change to a stored "
+                             "object is refused, and the object stays "
+                             "unchanged." % kind),
+                run=_make_transition(kind),
+                engines=("opencode",)))
     return out
 
 

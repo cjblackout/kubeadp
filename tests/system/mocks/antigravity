@@ -82,16 +82,18 @@ def cmd_job(flags, positional):
         "MOCK_ENGINE_SCENARIO"
     ) or None
     scen_name, sc = common.resolve_scenario(scen_name, conv_resume, scenarios)
+    review = common.is_review_prompt(prompt)
 
     conv_id = conv_resume or common.new_conversation_id()
     common.record_session_scenario(conv_id, scen_name, sc)
     common.emit({"event": "init", "conversation_id": conv_id})
 
-    # Perform the scripted work for real.
-    for entry in sc.get("files", []):
-        rel, content = entry[0], entry[1]
-        common.write_file(workdir, rel, content)
-    if sc.get("shell"):
+    if not review:
+        # A review reads only: the worktree it is handed is read-only.
+        for entry in sc.get("files", []):
+            rel, content = entry[0], entry[1]
+            common.write_file(workdir, rel, content)
+    if not review and sc.get("shell"):
         rc, out = common.run_shell(sc["shell"], workdir)
         if out:
             common.emit({"event": "tool", "tool": "bash", "output": out})
@@ -108,7 +110,7 @@ def cmd_job(flags, positional):
                                                    "parameters": {"todos": todos}}}})
 
     usage = common.usage_obj("antigravity", sc.get("usage") or {})
-    result_text = sc.get("result_text") or ""
+    result_text = common.review_result_text(sc, workdir) if review else (sc.get("result_text") or "")
     status = sc.get("status")
 
     if status == "stall":
@@ -126,7 +128,7 @@ def cmd_job(flags, positional):
         # finish); a resumed attempt of the same conversation answers normally.
         if not conv_resume:
             common.emit({"event": "text", "text": "cut before finishing"})
-            return 1
+            os._exit(137)
     if status == "broken-json":
         # J602 broken JSON: emit a malformed line then die.
         common.emit_raw("this is not valid json {{{")

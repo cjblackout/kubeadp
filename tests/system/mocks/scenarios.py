@@ -39,6 +39,29 @@ SCENARIOS = {
         },
         "model": "mock-model-a",
     },
+    # A review whose reviewer tries to write: as a normal job (the parent) it
+    # writes plan.md and finishes done, exactly like j1_edit; but when it is
+    # reviewed, the reviewer deliberately attempts a write, which the product's
+    # read-only review sandbox refuses (PermissionError -> the review ends
+    # failed). The case proves the read-only protection by that effect.
+    "j1_edit_review_write": {
+        "description": "job write + a review that tries to write and is refused",
+        "files": [
+            ("notes/plan.md", "# Plan\n\n- step one\n- step two\n- step three\n"),
+            ("src/main.py", "print('hello kubeadp')\n"),
+        ],
+        "result_text": "Created and edited notes/plan.md, wrote src/main.py.",
+        "status": "success",
+        "review_try_write": True,
+        "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "thinking_tokens": 150,
+            "cache_read_tokens": 500,
+            "total_tokens": 1700,
+        },
+        "model": "mock-model-a",
+    },
     # J1 retry/fork variants reuse j1_edit work but different result text.
     "j1_edit_retry": {
         "description": "second attempt of j1_edit (used after retry banner)",
@@ -477,6 +500,30 @@ export KUBEADP_CLI_CONFIG="$cfg"
         "files": [],
         "large_files": [{"path": "big/file-20m.bin", "mb": 20, "ch": "b"}],
         "result_text": "wrote a 20 megabyte file",
+        "status": "success",
+        "usage": {"input_tokens": 900, "output_tokens": 100, "total_tokens": 1000},
+        "model": "mock-model-a",
+    },
+    # Load line "a log of 1 GB opens and scrolls in the console": the mock
+    # writes the log in a loop of 64 KiB text events until 1 GiB is out.
+    "j17_gb_log": {
+        "description": "emit a 1 GB engine log (64 KiB text events)",
+        "files": [],
+        "log_mb": 1024,
+        "result_text": "logged one gigabyte",
+        "status": "success",
+        "usage": {"input_tokens": 2000, "output_tokens": 10000, "total_tokens": 12000},
+        "model": "mock-model-a",
+    },
+    # Load line "a diff of 10,000 files is shown or refused with a text":
+    # a shell loop in the worktree writes the 10,000 files for real.
+    "j17_diff_10k": {
+        "description": "write 10,000 small worktree files (a 10,000-file diff)",
+        "files": [],
+        "shell": ("mkdir -p diff/files && for i in $(seq 1 10000); do "
+                  "echo x > diff/files/f$i.txt; done && "
+                  "echo diff-10k-ok > diff/ok.txt"),
+        "result_text": "wrote 10,000 files",
         "status": "success",
         "usage": {"input_tokens": 900, "output_tokens": 100, "total_tokens": 1000},
         "model": "mock-model-a",

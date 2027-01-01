@@ -33,6 +33,7 @@ _mp = str(Path(__file__).resolve().parents[1] / "model")
 if _mp not in sys.path:
     sys.path.insert(0, _mp)
 import contract as c  # noqa: E402
+from rows import support  # noqa: E402
 
 _MODEL = "mock-model-a"
 _TEAM = "journeys"
@@ -45,6 +46,63 @@ _CLEAR_GONE = ("live_env", "live_deployment", "live_mount", "live_config_file",
 def _c():
     c.load()
     return c
+
+
+# The certificate a caBundle value's reference ConfigMap carries: the probe
+# reads it back from the pod and compares it to the one shared, openssl-
+# readable constant, so a no-op product (which leaves the pod file empty)
+# cannot match. The same constant the live_ca_bundle probe compares against
+# (support.CA_CERT), not a private copy.
+CA_CERT = support.CA_CERT
+
+
+def _url(w, kind):
+    """The REST path of a kind; the cluster-scoped ones carry no namespace
+    (the KubeadpConfig lives under its one fixed name, `cluster`)."""
+    if kind == "KubeadpConfig":
+        return "/api/v1/kubeadpconfigs/cluster"
+    return w.url(kind)
+
+
+def _reference_objects(ctx, kind, ns, rows):
+    """Before the sweep: make the objects the group's values refer to (the
+    ConfigMap a caBundle names, the Secret a credential names), so a value
+    naming an existing object tests the field - a value naming nothing would
+    test the refusal, which j615 covers. One table by the kind of object
+    named."""
+    cl = ctx.env.cluster
+    seen = set()
+
+    def make(kind_of, name):
+        if kind_of in seen:
+            return
+        seen.add(kind_of)
+        if kind_of == "ConfigMap":
+            cl.apply({"apiVersion": "v1", "kind": "ConfigMap",
+                      "metadata": {"name": name, "namespace": ns},
+                      "data": {"ca-bundle.crt": CA_CERT, "config.json": "{}"}})
+        elif kind_of == "Secret":
+            cl.apply({"apiVersion": "v1", "kind": "Secret",
+                      "metadata": {"name": name, "namespace": ns},
+                      "type": "Opaque",
+                      "data": {"token": "dGVzdC10b2tlbg==", "k": "a2V5"}})
+
+    def refs(value):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                if k == "configMapRef" and isinstance(v, dict) and v.get("name"):
+                    make("ConfigMap", v["name"])
+                elif k == "secretRef" and isinstance(v, dict) and v.get("name"):
+                    make("Secret", v["name"])
+                else:
+                    refs(v)
+        elif isinstance(value, list):
+            for v in value:
+                refs(v)
+
+    for r in rows:
+        for value in r.good:
+            refs(value)
 
 
 def _live_rows(c):
@@ -114,8 +172,11 @@ def _base(kind, engine, names):
 
 
 def _obj(kind, name, ns, spec):
+    meta = {"name": name}
+    if ns is not None:  # the cluster-scoped kinds carry no namespace
+        meta["namespace"] = ns
     return {"apiVersion": "kubeadp.io/v1alpha1", "kind": kind,
-            "metadata": {"name": name, "namespace": ns}, "spec": spec}
+            "metadata": meta, "spec": spec}
 
 
 def _setup(ctx, kind, engine, names, ns):
@@ -130,7 +191,8 @@ def _setup(ctx, kind, engine, names, ns):
         cl.apply(_obj("AgentTemplate", names["AgentTemplate"], ns,
                       _base("AgentTemplate", engine, names)))
     if kind == "KubeadpConfig":
-        cl.apply(_obj("KubeadpConfig", names["KubeadpConfig"], ns,
+        # cluster-scoped, under its one fixed name (no namespace)
+        cl.apply(_obj("KubeadpConfig", names["KubeadpConfig"], None,
                       _base("KubeadpConfig", engine, names)))
     if kind in ("Agent", "AgentTemplate", "KubeadpConfig", "Project", "Job"):
         aspec = _base("Agent", engine, names)
@@ -176,19 +238,42 @@ def _wait_job_terminal(ctx, ns, job, fake):
 
 def _all_match(w, rows, values):
     for r in rows:
-        try:
-            seen, wanted = c.PROBES[r.probe](w, r, values[r.point])
-        except Exception:
-            return False
+        seen, wanted = c.PROBES[r.probe](w, r, values[r.point])
         if seen != wanted:
             return False
     return True
 
 
-def _probe_all(w, rows, values):
-    """Ask every probe of the group: each field is named by its point."""
+def _ask_all(w, rows, values):
+    """Ask every probe of the group once. Return (proven, wrong): proven are
+    the rows whose place carries the value, wrong are (point, expected, found)
+    for each that does not - one wrong field does not hide the other 106, they
+    are all reported."""
+    proven, wrong = [], []
     for r in rows:
+        try:
+            seen, wanted = c.PROBES[r.probe](w, r, values[r.point])
+        except Exception as e:
+            wrong.append((r.point, "the probe raised %r" % (e,), ""))
+            continue
+        if seen == wanted:
+            proven.append(r)
+        else:
+            wrong.append((r.point, wanted, seen))
+    return proven, wrong
+
+
+def _report(ctx, w, rows, values, tag):
+    """Prove every field of the group at once and, if any is wrong, fail at the
+    end with the complete list of them (point, expected, found)."""
+    proven, wrong = _ask_all(w, rows, values)
+    for r in proven:
         c.prove_row(w, r, values[r.point], live=True)
+    if wrong:
+        detail = "; ".join("%s: expected %r found %r" % (p, e, f)
+                           for (p, e, f) in wrong)
+        ctx.fail("%s: %d of %d fields wrong" % (tag, len(wrong), len(rows)),
+                 detail)
 
 
 def _values(rows, index):
@@ -210,7 +295,7 @@ def _apply(ctx, w, kind, index, rows, engine, names, ns, fake):
         _wait_job_terminal(ctx, ns, job, fake)
     else:
         code, _h, _raw = ctx.env.rest.request(
-            "PATCH", w.url(kind), {"spec": _group_spec(rows, index)})
+            "PATCH", _url(w, kind), {"spec": _group_spec(rows, index)})
         # recorded, not asserted: the stub answers 501 for these routes, and
         # the proof is the probe (the value at its place), which the cluster
         # answers with the delivered value and the stub with absence.
@@ -242,7 +327,7 @@ def _way_back(ctx, w, kind, rows, timeout, engine, names, ns, fake):
         w.names["Job"] = job
         _wait_job_terminal(ctx, ns, job, fake)
     else:
-        ctx.env.rest.request("PATCH", w.url(kind), rep.patch(None))
+        ctx.env.rest.request("PATCH", _url(w, kind), rep.patch(None))
     deadline = time.monotonic() + timeout
     gone = False
     while time.monotonic() < deadline:
@@ -258,6 +343,16 @@ def _way_back(ctx, w, kind, rows, timeout, engine, names, ns, fake):
               label="the field is gone at its place")
 
 
+def _restore_cluster(ctx, original, ns):
+    """Put the cluster's config back the way the case found it: re-apply the
+    original when there was one, delete it when the case created it."""
+    cl = ctx.env.cluster
+    if original:
+        cl.apply(original)
+    else:
+        cl.delete_kind("kubeadpconfig", "cluster", ns)
+
+
 def _walk(ctx, engine, kind, effect, rows):
     c = _c()
     ns = ctx.env.namespace
@@ -266,8 +361,21 @@ def _walk(ctx, engine, kind, effect, rows):
              for k, sfx in (("Project", "p"), ("Agent", "a"),
                             ("AgentTemplate", "t"), ("KubeadpConfig", "k"),
                             ("Job", "j"))}
+    if kind == "KubeadpConfig":
+        names["KubeadpConfig"] = "cluster"  # the one fixed name on a cluster
+    # the cluster config is a shared singleton: save it to restore after the
+    # sweep (the case must not leave it changed for the other cases)
+    cluster_original = None
+    if kind == "KubeadpConfig":
+        try:
+            cluster_original = ctx.env.cluster.get(
+                "kubeadpconfig", "cluster", ns)
+        except Exception:  # noqa: BLE001 - a missing config is created by the case
+            cluster_original = None
     with CleanupStack() as cleanup:
         for deleter, label in (
+                (lambda: _restore_cluster(ctx, cluster_original, ns),
+                 "restore the cluster config"),
                 (lambda: ctx.env.cluster.delete_job(names["Job"] + "-back", ns),
                  "delete way-back run"),
                 (lambda: ctx.env.cluster.delete_job(names["Job"] + "-v1", ns),
@@ -279,14 +387,12 @@ def _walk(ctx, engine, kind, effect, rows):
                 (lambda: ctx.env.cluster.delete_kind(
                     "agenttemplate", names["AgentTemplate"], ns),
                  "delete template"),
-                (lambda: ctx.env.cluster.delete_kind(
-                    "kubeadpconfig", names["KubeadpConfig"], ns),
-                 "delete config"),
                 (lambda: ctx.env.cluster.delete_project(names["Project"], ns),
                  "delete project")):
             cleanup.add(deleter, label)
 
         w = _setup(ctx, kind, engine, names, ns)
+        _reference_objects(ctx, kind, ns, rows)
         timeout = _budget(effect, ctx.env.mode)
         for index in (0, 1):
             _apply(ctx, w, kind, index, rows, engine, names, ns, fake)
@@ -294,7 +400,8 @@ def _walk(ctx, engine, kind, effect, rows):
             while time.monotonic() < deadline and not \
                     _all_match(w, rows, _values(rows, index)):
                 time.sleep(0.5 if fake else 2.0)
-            _probe_all(w, rows, _values(rows, index))
+            _report(ctx, w, rows, _values(rows, index),
+                    "%s value %d" % (kind, index))
         _way_back(ctx, w, kind, rows, timeout, engine, names, ns, fake)
         ctx.summary = ("%s fields, two values and the way back, effect=%s"
                        % (kind, effect))
