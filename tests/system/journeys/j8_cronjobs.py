@@ -383,7 +383,19 @@ def run_history(ctx, engine):
     ctx.prove("rest", "GET " + _base(ctx) + "/" + name + "/history",
               hist[0].get("name"), kids_sorted[0]["metadata"]["name"],
               "history.first_name.match")
-    observe.prove_outcome(ctx, "job", kids_sorted[0]["metadata"]["name"],
+    first_kid = kids_sorted[0]["metadata"]["name"]
+    if ctx.env.mode == "real":
+        try:
+            poll_until(
+                lambda: "kubeadp.io/worker-job" in (
+                    ((ctx.env.cluster.get("job", first_kid, ctx.env.namespace) or {}).get("metadata") or {}).get("finalizers") or []
+                ),
+                timeout=30.0, interval=1.0,
+                desc="cronjob child %s finalizer kubeadp.io/worker-job" % first_kid,
+            )
+        except TimeoutError:
+            ctx.env.cluster.get("job", first_kid, ctx.env.namespace)
+    observe.prove_outcome(ctx, "job", first_kid,
                           labels=["kubeadp.io/cronjob"],
                           finalizers=["kubeadp.io/worker-job"],
                           label="j8.outcome")
