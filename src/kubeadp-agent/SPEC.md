@@ -362,7 +362,13 @@ without its worktree, the job ends and the reason is in its log. Jobs that were
 finished, failed or killed before the restart are never continued. A continuation
 is a bare retry and never compacts first: the job was not asked to, and its
 conversation was fine a moment ago (every interrupted job summarising its
-conversation at once is what breaks them on a restart). Sandboxed job
+conversation at once is what breaks them on a restart). A job with credentials
+of its own that is interrupted this way has lost them (they were delivered to
+the pod that went down): it reports the non-terminal status `waiting` instead
+of `self-terminated`, so the operator keeps the job Running and re-delivers its
+per-run credentials and access token; when they arrive the job goes on in the
+same conversation and worktree, and if they do not arrive within a bounded time
+the job ends with a reason that says it timed out waiting for them. Sandboxed job
 processes run at nice 10, so a busy job does not starve the worker.
 
 ### 2.8 Job limits and redaction
