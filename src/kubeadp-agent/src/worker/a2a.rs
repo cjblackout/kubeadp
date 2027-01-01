@@ -605,15 +605,16 @@ impl JobMessageSink {
         let Some(pid) = meta.pid else {
             return ApplyOutcome::Held;
         };
-        let serve = crate::engine::opencode::serve;
-        let (port, password) = match serve::discover_job_serve(pid as i32) {
+        let (port, password) = match crate::engine::opencode::serve::discover_job_serve(pid as i32)
+        {
             Ok(d) => d,
             Err(_) => return ApplyOutcome::Held,
         };
-        let session_id = match serve::job_session_id(port, Some(password.as_str())) {
-            Ok(s) => s,
-            Err(_) => return ApplyOutcome::Held,
-        };
+        let session_id =
+            match crate::engine::opencode::serve::job_session_id(port, Some(password.as_str())) {
+                Ok(s) => s,
+                Err(_) => return ApplyOutcome::Held,
+            };
         for m in claimed {
             let id = format!(
                 "msg_{}",
@@ -625,7 +626,7 @@ impl JobMessageSink {
                 "message_id": m.message_id,
                 "hop": m.hop,
             });
-            if serve::job_message(
+            if crate::engine::opencode::serve::job_message(
                 port,
                 Some(password.as_str()),
                 &session_id,
