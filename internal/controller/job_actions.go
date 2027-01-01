@@ -526,16 +526,7 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1al
 	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
 		return nil, err
 	}
-	if agent.Status.URL == "" {
-		return nil, fmt.Errorf("agent %s has no URL", agentName)
-	}
-	secret := &corev1.Secret{}
-	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: job.Namespace}
-	if err := r.Get(ctx, secretKey, secret); err != nil {
-		return nil, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
-	}
-	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
-	return kubeadp.New(agent.Status.URL, token)
+	return buildWorkerClientForAgent(ctx, r.Client, agent)
 }
 
 // executeWorkerAction sends one action to the worker job. asRetry marks a
