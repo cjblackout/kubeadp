@@ -1,0 +1,145 @@
+# Copyright Contributors to the kubeadp project
+"""The job area of the contract: a scenario function for every line of the
+'job' and 'schedule' groups of model/scenarios.py, plus a driver for every
+run-control action. A scenario makes the situation of its line for real (an
+engine from world.settings), does the action through the product and compares
+the effect the product produces (the worker result, the pod files, the diff,
+the child job, the event) — never the status code of its own request. On
+runner/idle_product.py every line must fail, because that product only stores
+and shows what a test wrote and creates nothing.
+
+Only the 'job' (20 lines) and 'schedule' (7 lines) groups live here:
+'life of a run', 'clean-up' and 'load' belong to the sessions area, and
+'command line' to the platform area.
+"""
+from __future__ import annotations
+
+import contract as c
+from rows.support import _within
+
+
+def _engine(world, engine: str | None = None) -> str:
+    """The engine of this world: the dimension, else the setting, else the
+    default the walker uses when the line has no engine dimension."""
+    return engine or world.settings.get("engine") or "opencode"
+
+
+def _clu(world):
+    return world.ctx.env.cluster
+
+
+def _job_path(world, name: str) -> str:
+    return "/api/v1/namespaces/%s/jobs/%s" % (world.ctx.env.namespace, name)
+
+
+def _worker(world, name: str) -> dict:
+    return ((_clu(world).get("job", name, world.ctx.env.namespace) or {})
+            .get("status", {}).get("worker") or {})
+
+
+def _phase(world, name: str) -> str:
+    return ((_clu(world).get("job", name, world.ctx.env.namespace) or {})
+            .get("status", {}).get("phase") or "")
+
+
+def _wait(world, pred, timeout: float) -> bool:
+    return _within(world, pred, timeout)
+
+
+# --- 'job': changes files, commits and gives the diff that git shows --------
+
+@c.scenario("job: changes files, commits and gives the diff that git shows")
+def job_changes_commits_diff(world, engine=None, **_):
+    """A job edits two files; when it is done the pod filesystem holds the
+    change and the diff endpoint answers the same added lines git shows."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                             "edit the plan and the source")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-diff.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the job finished with the worker reporting done")
+        code, diff = ctx.env.rest.get_text(_job_path(world, name) + "/diff")
+        ctx.assert_eq("job-diff.code", code, 200)
+        ctx.prove_in("job", "diff", "+step one", diff,
+                     "the diff git shows carries the added plan line")
+        fs = ctx.env.pod_fs(job)
+        ctx.prove_in("job", "files", "step one", fs.read("notes/plan.md") or "",
+                     "the pod filesystem holds the edited plan")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("job: forks from a finished job with its files and leaves the first one unchanged")
+def job_fork_finished(world, engine=None, **_):
+    """A completed job is forked; the product creates a child job labelled
+    kubeadp.io/forked-from that starts from the parent's worktree, so its pod
+    filesystem shows the parent's file, and the parent is left done and
+    unchanged."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    parent = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                                "write the plan and the source")
+    pname = parent["metadata"]["name"]
+    child = None
+    try:
+        ctx.assert_true("job-fork.parent.done",
+                        _wait(world, lambda: _worker(world, pname).get("status") == "done", 240.0),
+                        "the parent job completed")
+        code, body = ctx.env.rest.post_json(_job_path(world, pname) + "/fork", {})
+        ctx.assert_true("job-fork.accepted", 200 <= code < 300, "the fork request was accepted")
+        label = "kubeadp.io/forked-from"
+        found = _clu(world).list_labeled("job", ns, label, pname) or []
+        ctx.assert_true("job-fork.child.created",
+                        _wait(world, lambda: len(_clu(world).list_labeled("job", ns, label, pname) or []) == 1,
+                              120.0), "a child job marked as forked was created")
+        found = _clu(world).list_labeled("job", ns, label, pname) or []
+        child = (found[0].get("metadata") or {}).get("name") or ""
+        ctx.assert_true("job-fork.child.done",
+                        _wait(world, lambda: _worker(world, child).get("status") == "done", 240.0),
+                        "the fork child completed")
+        cjob = _clu(world).get("job", child, ns) or {}
+        ctx.assert_eq("job-fork.child.fromWorktree",
+                      (cjob.get("spec") or {}).get("fromWorktree"),
+                      (parent.get("status") or {}).get("jobId"),
+                      "the child starts from the parent's worktree")
+        fs = ctx.env.pod_fs(cjob)
+        ctx.prove_in("job", "files", "step one", fs.read("notes/plan.md") or "",
+                     "the fork child has the parent's file")
+        ctx.assert_eq("job-fork.parent.unchanged", _worker(world, pname).get("status"), "done",
+                      "the first job is left done")
+    finally:
+        _clu(world).delete_kind("job", pname, ns)
+        if child:
+            _clu(world).delete_kind("job", child, ns)
+
+
+@c.scenario("job: forks from a running job")
+def job_fork_running(world, engine=None, **_):
+    """A long-running job can be forked before it finishes: the fork is
+    accepted while the parent still runs and a child job is created."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    parent = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j4_timeout",
+                                "keep running for a while", wait_terminal=False)
+    pname = parent["metadata"]["name"]
+    child = None
+    try:
+        ctx.assert_true("job-fork-run.phase.running",
+                        _wait(world, lambda: _phase(world, pname) in ("Running", "Queued"), 120.0),
+                        "the parent job is still running when forked")
+        code, body = ctx.env.rest.post_json(_job_path(world, pname) + "/fork", {})
+        ctx.assert_true("job-fork-run.accepted", 200 <= code < 300,
+                        "a fork of a running job is accepted")
+        label = "kubeadp.io/forked-from"
+        ctx.assert_true("job-fork-run.child.created",
+                        _wait(world, lambda: len(_clu(world).list_labeled("job", ns, label, pname) or []) == 1,
+                              120.0), "a fork child was created from the running parent")
+        found = _clu(world).list_labeled("job", ns, label, pname) or []
+        child = (found[0].get("metadata") or {}).get("name") or ""
+    finally:
+        _clu(world).delete_kind("job", pname, ns)
+        if child:
+            _clu(world).delete_kind("job", child, ns)
