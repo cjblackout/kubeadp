@@ -316,23 +316,115 @@ Rows carried so far (batch 1 + 2), by probe:
 - `grants_effective` — `grants.env`, `grants.roPaths`, `grants.rwPaths` (`status.effective.grants` with `grantsOrigin=session`).
 - `engine_args_seen` — `claudeArgs` (claude-code: the flags reach the engine argv; other engines: the `config_hash` moved).
 
+- `repo_effect` — `repo`, `repo.url`, `repo.ref`, `repo.secretRef`,
+  `repo.secretRef.name` (batch 3; the session-clone init container of the
+  agent pod carries `REPO_URL`/`REPO_REF` and the credential-helper envs; a
+  change rolls the pod, the clone happens once — a later change updates the
+  env but does not re-clone, so the workdir content stays as cloned).
+- `context_mount` — `contexts[].type`, `.configMap`, `.configMap.name`,
+  `.configMap.key`, `.mountPath`, `.text` (batch 3; the daemon writes a
+  mounted context into the session workdir without a commit,
+  `orchestrate/session.rs` `write_without_commit` — the file carries the
+  text or the ConfigMap key's data, a Git context its README).
+- `context_optional` — `contexts[].configMap.optional` (required mounts,
+  an optional context naming a missing ConfigMap is skipped and the session
+  stays healthy).
+- `context_file_mode` — `contexts[].fileMode` (the stat mode of the
+  mounted file; the CRD doc promises executable scripts, `0755`).
+- `context_delivered` — `contexts[].name`, `.description` (the name shows
+  in `status.effective.contexts`, the mounted content stays; a description
+  change documents, it does not alter the delivery).
+- `context_git` — `contexts[].git`, `.git.repository`, `.git.ref`,
+  `.git.sync.enabled` (the clone lands at `mountPath`; the ref selects the
+  branch — gitea's `repo-e` release README differs; sync is accepted and
+  ignored for run contexts, `context_types.go` GitSync).
+- `context_git_shallow` — `contexts[].git.depth` (depth 1 leaves
+  `.git/shallow`, depth 0 does not).
+- `mcp_effect` — `mcpServers[].name`, `.package`, `.args`, `.args[]`,
+  `.env` (batch 3; the names show in `status.effective.mcpServers`; the
+  engine's own entry — opencode `mcp` in `OPENCODE_CONFIG_CONTENT`,
+  claude-code `--mcp-config` file — carries the package bin path, the args
+  and the env names).
+- `creds_effect` — `credentials`, `credentials[].name`, `.secretRef`,
+  `.secretRef.name`, `.secretRef.key` (batch 3; the status entry carries
+  name/origin `session`/secretName/key/state `Delivered`, condition
+  `Credentials=True/Delivered`, `run_creds.go`).
+- `creds_env_effect` — `credentials[].env` (the env file
+  `creds/env/<ENV>` exists in the daemon's per-session credential
+  directory; the value is never read).
+- `creds_file_effect` — `credentials[].mountPath`, `.fileMode` (the file
+  `creds/files/<name>` with the requested mode; the bind target is the
+  mountPath).
+- `access_effect` — `access`, `access.roles`, `access.roles[]`,
+  `access.roles[].kind`, `access.roles[].name` (batch 3; the binding of the
+  grantable `ClusterRole/view` is `granted`, a non-grantable role `refused`
+  with the availability reason).
+- `access_rule_effect` — `access.rules`, `access.rules[]`,
+  `access.rules[].verbs`/`verbs[]`/`resources`/`resources[]`/`namespace`/
+  `apiGroups`/`apiGroups[]`/`resourceNames`/`resourceNames[]` (batch 3; an
+  own rule is refused in this posture and the reason names the rule content
+  — verbs, resources and, when set, the namespace,
+  `refusedOwnRuleReason` `access.go:320-333`).
+
+Fixtures (the walker calls the helper before the row; the registry
+`FIXTURES` in the rows file maps a point prefix to it):
+
+- `_fix_repo` — deploys the gitea fixture (`runner/gitea.py`), creates the
+  credential Secrets `cov-git-cred-a/b`, rewrites the repo URLs in
+  `row.good` with the in-cluster address.
+- `_fix_git_context` — same base for Git contexts.
+- `_fix_context_configmaps` — the ConfigMaps `cov-ctx-cm-a/b`.
+- `_fix_mcp_packages` — places a fake npm package (package.json with a bin
+  entry, a bin script) into the plugin volume per package name, where the
+  daemon resolves MCP servers from.
+- `_fix_credentials` — the Secrets `cov-cred-secret-a` (keys `token`,
+  `token2`) and `cov-cred-secret-b`.
+
+Whole-list rule: every point whose path contains `[]` (a list item or a
+leaf under one) carries whole-list payloads in `good`, and the walker
+applies the parent field. Scalar leaves under a struct (`repo.url`) carry
+the leaf value.
+
 Deferred rows, with the reason:
 
-- `repo` / `repo.url` / `repo.ref` / `repo.secretRef.name` — a repo change
-  clones through the session-clone init container on the agent pod
-  (`agentsession_apply.go:504+`); an uncloneable URL hangs the pod and kills
-  the world, so repo rows need a real git fixture and belong in a scenario.
-- `credentials[]` — needs a Secret fixture plus the payload channel
-  (scenario territory).
-- `access.roles[]` / `access.rules[]` beyond the first binding — the test
-  cluster posture is `grantAny=false`, `grantableRoles=[view]`
-  (`access.go:126-148`, `:190`); a second role/rule is refused. The granted
-  `ClusterRole/view` binding entry is proven in J601-06.
+- `repo` clone-content legs beyond the first value — the clone happens
+  once (`[ -e "$SESSION_DIR/.git" ] && exit 0`, orchestrator.go
+  `buildSessionCloneInit`); the rows assert the env-moves/content-stays
+  semantics instead. No doc promises a re-clone.
+- `credentials` refresh-when-the-Secret-changes (doc:
+  `skills-mcp-credentials.md` "refreshes it when the Secret changes without
+  restarting the pod") — provable only via the file mtime or by reading the
+  secret value; deferred with a reason (the delivery facts are the rows).
+- `credentials[].fileMode` with group/other bits — DEFECT CANDIDATE: both
+  the operator (`effectiveCredFileMode`, `run_creds.go:197-205`) and the
+  daemon (`owner_only_mode`, `run_creds.rs:370-377`) mask the requested
+  mode with `& 0o700`, so `0644` silently materializes as `0600`; the row
+  proves the owner-bit values (0600/0400), the clamp is reported.
+- `contexts[].git.secretRef` / `.git.secretRef.name` — a session Git
+  context may only use credentials of its Agent on the same host
+  (`agentUsesGitSecret`, `job_contexts.go:268-276`); the row needs an
+  agent-level Git context fixture (scenario territory).
+- `contexts[].git.path` / `.git.recurseSubmodules` — no subdirectory /
+  submodule fixture in the gitea seeding.
+- `contexts[].git.sync.interval` / `.sync.policy` — deprecated semantics
+  (`GitSync` doc: only interval is used, policy like HotReload via the
+  repo-sync sidecar); sync cycles are long-wait observations and the
+  repo-sync sidecar belongs to the Agent area.
+- `contexts[].url.*` (6 points) — the URL fetch happens at execution with
+  an HTTP fixture the daemon pod can reach; separate batch.
+- `contexts[].skill.*` (10 points) — needs a SKILL.md repository fixture
+  and the engine skill materialization; separate batch.
+- `contexts[].runtime` — the Runtime context injects a system prompt; the
+  prompt is not observable per-value in-pod.
+- `access.roles[].namespace` — the test cluster posture has no grantable
+  Role (only the `ClusterRole/view`); a namespace-qualified binding needs a
+  Role fixture plus a changed operator posture.
+- `access.rules[].apiGroups`/`resourceNames` value-distinction — the
+  refusal reason does not name apiGroups or resourceNames; the rows prove
+  the refused state and the stable reason text (posture-bound
+  invisibility, documented).
 - `hindsight.tag` / `autoRetain` / `turnSync` — need a memory service in the
   walker world; J601-05 proves the path on the cluster with an in-pod mock.
-- `contexts[]` / `skills[]` / `mcpServers[]` sub-fields and other list-item
-  points — the walker's list mechanics; the whole-list rows above already
-  prove the payload re-delivery effect.
 - `acceptTerms=false` — the refusal renders at start and would gate the
   world's health (journey posture, J601-01 proves the defaulted create).
 - `sessionId` value-level continuation (resume of a real prior conversation)
@@ -411,7 +503,7 @@ reasons are SessionStartFailed / SessionRestartFailed / SessionStopFailed).
 |------------|------|-----------|
 | new--submit-->Pending | J7-01, J601-01 | create leaves phase Pending |
 | Pending--start-->Running | J390-01, J7-05 | start moves Pending to Running |
-| Pending--stop-->Stopped | J391-01 | stop before the first start |
+| Pending--stop-->Stopped | J7-05 (racy: records `Pending` only when the stop lands before the first start - the phase read at create decides), `session_lifecycle` observer as the deterministic net | stop before the first start (the area table previously named J391-01 here; J391-01 always stops from Running) |
 | Pending--pod-roll-->Pending | J391-01, J469-01 | pod deleted while Pending stays Pending |
 | Running--restart-->Running | J390-01, J7-05 | restartCount bumps, same pods (model change) or new pods (instructions) per J601-04 |
 | Running--start-->Running | J390-01 | start on a Running session is a no-op success |
@@ -427,6 +519,54 @@ including the pod-roll chain; J456-01 (opencode only, engine child kill)
 records the crash-restart/fail pairs. The remaining combinations follow from
 the recorded transitions; the transition-pair figure counts them once the
 walker replays the journeys (cov-harness).
+
+### Watchers for the session transitions (`model/rows/sessions.py`)
+
+Where no case drives a transition, the model carries two watchers (not
+cases): the observer `session_lifecycle` records every unambiguous phase
+change of the world's sessions via `ctx.observe` (submit, start, stop,
+pod-roll, fail; `Running-->Running` and `Pending-->Pending` stay with the
+journeys that know the action), and the invariant
+`session_phase_is_known` reports a session phase the model does not know.
+Both run when worlds are walked; until then the journeys' inline
+`ctx.observe` calls are the recorders.
+
+### Allowed and refused session actions — who asserts them
+
+| entry (transitions.py) | owner |
+|------------------------|-------|
+| `message` allowed in Running | J7-04, J32; rows drivers `message session` (rest+cli); scenarios `session_backoff_recovery`, `session_suspend_resume` |
+| `share-enable` allowed in any phase | J73-10; share rows; scenarios `session_share_links`, `session_share_withdrawn` |
+| `share-disable` allowed in any phase | J10-08 (DELETE `/share`); scenario `session_share_withdrawn` (spec side) |
+| `delete` allowed in any phase | J7-08, J33, every journey's cleanup, scenario sweep |
+| `files` allowed in any phase | J7 (GET `/files` list + read) |
+| `message` refused in Pending/Stopped/Failed (409 `not_running`) | scenario `session_suspend_resume` (message to a paused session -> 409 `not_running`, sessions.rs:1664-1666 paused -> NotRunning, :1539 maps it). **Model gap:** the refusal codes `engine_setup_required` (409, terms not accepted, :1544), `rate_limited` (429), `not_ready` (503) and `interactive_tui_attached` (409) are missing from the REFUSED table |
+| `message` refused for empty text (400 `text is required`) | J7-04 |
+| `create` refused on a jobs-only agent (422) | J7-02, J33-01, J601-05 leg |
+
+**Model defects to report (transitions.py is cov-harness's file):** the
+session sources cite stale lines (sessions.rs moved: stop is now :988,
+start :1018, restart :1076, the 409 map :1539, the paused check :1664);
+`fake_30.py:214-217` lets a never-started Pending session accept a message
+while the real daemon refuses it (no live PTY -> `NotRunning`), so a
+Pending-state message refusal would pass offline and fail on the cluster.
+
+## Catalogue points of this area — owners
+
+Every catalogue family of the session slice, with its asserter. "open"
+means no asserter exists yet, with the reason; nothing else is unowned.
+
+| family (points) | owner |
+|-----------------|-------|
+| REST routes (21) | create/list/get/patch j7-01/j380/j390; delete j7-08/j366; start/stop/restart j7-05/j390/j32/j391 + scenarios; message j7-04 + `session_suspend_resume` refusal; log j7-07/j601; files j7/j601; cat j33/j601; share GET/POST/DELETE j73/j10/j32; terminal j502 + scenarios; access PUT j507/j31/j601; name-preview j370; cluster-wide list j10/j12; jobs/{name}/session(/messages) j34/j2 |
+| REST route x role, share + terminal (16) | j611 (route-role matrix), j502 (terminal roles), j10 (share roles) |
+| Daemon routes, session slice (16) | GET list, GET/{name}, attach, cat, files, log and the 3 DELETEs: j510 (+ rows `_daemon_session`/`_SESSION_LIST_SRC` for GET/{name}+list); PUT/{name}: rows `config_reapplied` (the effect of the operator's PUT re-apply, config_hash). **open (6):** POST message/start/stop/restart and PUT access-token/credentials are proven only through the operator proxy (lifecycle cases, `AccessToken=True/Issued`, creds rows); no case speaks to the daemon directly |
+| Daemon route x refusal, session slice (32) | mechanism: j36-03 (a run's own token is refused 401 on the agent daemon) - both refusal flavors are the same auth middleware. **open (32):** the per-route expansion is mechanical |
+| kubeadp-cli commands (15) | bare `session` + apply/ls/get/start/stop/restart/delete/message/files/share/unshare: j365; logs + cat: j517. **open (1):** `session attach` (interactive PTY; the terminal surface itself is proven by j502 and the terminal scenarios over websockets) |
+| command x refusal, share/unshare (6) | `no such object` x2: `session_share_links` (prove_cli on a missing session, `HTTP 404`, exit 1). **open (4):** `no right` needs a non-admin caller token (the harness token is admin), `no server` a dead-server cli run |
+| Condition states (55) | 28 owned: Granted/NoAccess/AccessRefused j592/j601/j78; AccessToken Issued/Delivered/Revoked j601/j592; AgentReady all 4 j601/j33/j78; Applied + RequiresPodRoll j601/j456 + rows; ConfigValid Valid/InvalidProject/ProjectNotFound j78/j585; Credentials Delivered/Issued/AccessRefused/Revoked j601/j22/j593 + creds rows; EngineSignedOut `session_signin_expired`; QuotaDenied j9/j20; ShareReady all 5 j601/j73/j32 + share rows; Supervised AgentSuspended j78. **open (27):** fault posture -> cov-faults: Supervised=False failure family incl. JobStalled (OPEN-4/9), ClientBuildFailed, SessionStart/StopFailed, WorkerUnreachable, ReconcilePanic (OPEN-7), Memory SavesFailing (OPEN-13; the catalogue point itself is the phantom Q2), AccessToken/Credentials failure families (DeliveryFailed, ProviderQuotaOK, ServerTokenPending, SettingsInvalid, TokenRequestFailed, Unsupported), AppliedPendingRestart/ApplyFailed (OPEN-4), ConfigValid InvalidConfig/InvalidGrants/JobStalled; transient windows nobody can hold: AccessPending, Supervised AgentStarting; the healthy `Supervised=True` reason is missing from the catalogue (surfaces.py gap) |
+| Event reasons (2) | `Session` bare reason is the catalogue artifact Q1 (owner: catalogue owner). **open (1):** DeleteSessionTimeout needs the 2-minute real-time wait; superseded by the new away-delete expectation (J601-07) until the product implements it |
+| Scenarios of use, session + agent group | 12 session lines x engines + the agent-group cascade line: the scenario functions in `model/rows/sessions.py`. **open (2 lines):** subagents (OPEN-19, no product surface), second repository grant (OPEN-15, engine-side git) |
 
 ## Scenarios of use — mapping
 
@@ -559,6 +699,37 @@ else is open. Each probe asserts by effect, never by status code alone.
 |------|-------|-------|
 | `agent: is deleted while runs are active, and leaves nothing or what the policy keeps` | implemented (session side) | `agent_deletion_cascades_to_its_sessions` in `model/rows/sessions.py`: a dedicated agent (persistence `deletionPolicy: Retain`) with two sessions, one running and one stopped, each with share Secret, ServiceAccount (`kubeadp-session-<name>`) and an access binding (label `kubeadp.io/access-owner-uid`); the agent is deleted and every dependent is polled gone - an object a finalizer still holds would stay visible. The agent is created again under the same name, the retained volume (and the daemon's `applied_sessions` store on it, `orchestrate/entry.rs`) comes back with it, and the new rule says it starts none of them: the daemon list, read over the in-pod session API, holds neither session and no object reappears. **The last legs fail until the product follows the new rule** (today the daemon reloads the sessions without an object in the cluster) |
 
+### Session lines as scenario functions (`model/rows/sessions.py`)
+
+Twelve of the fourteen `session` lines run as scenario functions (one per
+line, engine as dimension, own agent + sessions, sweep in `finally`); the
+websocket client is `tests/system/runner/ws.py` (`connect`/`WsClient`).
+Two lines stay open with reasons:
+
+| line | scenario function | notes |
+|------|-------------------|-------|
+| `is opened in the terminal of the console, takes keys, sizes and paste` | `session_terminal_keys` | state frame at once, keys answered (`m<n>:`), resize taken, stream alive after it. **Mock gap:** the opencode mock has no `attach` subcommand, so on opencode the open leg fails until cov-harness adds it (the daemon spawns `opencode attach`, `opencode.rs`) |
+| `shows two viewers the same terminal` | `session_two_viewers` | keys pasted in the rw viewer are echoed into the rw and the ro stream |
+| `is shared by a link read-only, and by a link that may write` | `session_share_links` | `/s/<token>/info` names the link read-only; the read-only bridge drops keys (`share_handler.go:243-257`); with `readOnly: false` the same link writes |
+| `loses its viewers at once when the link is withdrawn or runs out` | `session_share_withdrawn` | withdraw closes the viewer within the 15s revalidate tick (`share_handler.go:40` - doc says "at once", the tick is the code truth, Q6); an expired link reports `ShareReady=False/Expired` and refuses a new viewer at once |
+| `takes a changed model, name, instruction and grant as documented` | `session_changed_fields` | model and remoteName move the daemon `config_hash`, an instruction rolls the agent pod (recorded-spec semantics), a grant lands `granted` in the bindings |
+| `restarts alone; the other sessions of the agent go on` | `session_restarts_alone` | the restarted session gets a fresh engine pid while the witness keeps its pid and stays Running |
+| `is suspended and resumed with its conversation` | `session_suspend_resume` | suspended = daemon `paused` true + no `/proc` process in the workdir, and a message to the paused session is refused with 409 `not_running`; resumed = process back; log keeps the first `started`, `status.sessionId` unchanged |
+| `starts subagents and shows them` | **open** | no product surface (no status field, no log event, no REST route; only `claude_code/transcript.rs` internal parsing) - needs a product decision first (OPEN-19) |
+| `opens a second repository only with a grant` | **open** | the effect is engine-side git execution; the mock engines never run git - needs a mock tool-call scenario or a one-command git surface (OPEN-15) |
+| `reports remote control as on, off, waiting and not supported` | `session_remote_control` | opencode: field empty (not supported); claude-code: `Pending` after the start, then `On`/`Off` driven by rewriting the mock's sessions file (`bridgeSessionId` present/gone); `Unavailable` (60s without connection) stays unproven - the wait is longer than a world tolerates |
+| `accepts the terms of the engine as its spec says` | `session_accept_terms` | antigravity: `acceptTerms: false` is refused (log event `refused`, `EngineSetupRequired`), then starts with the terms accepted; other engines: starts without a gate |
+| `uses a renewed sign-in without a restart` | `session_signin_renewed` | credentials file present→present (claude-code): no restart for the whole window (pid stays), no `signed_out` event |
+| `reports an expired sign-in and names the way to renew it` | `session_signin_expired` | claude-code with `MOCK_ENGINE_AUTH_STATUS=signed-out` on the agent (mock additive flag): file gone → `EngineSignedOut`/`NotSignedIn` with the Auth-tab message, sign-in back → restarts by itself; other engines: no report while healthy |
+| `falls back to backoff when the engine ends at once, and recovers` | `session_backoff_recovery` | mock scenario `f_stream_cut` ends the engine: failure logged, fresh engine pid after the backoff, Running again, follow-up message taken |
+
+Shared scenario helpers live beside them (`_daemon_named`, `_session_log`,
+`_share_token`, `_term_ws`, `_share_ws`, `_ws_read`/`_ws_answer`/`_ws_closed`,
+`_open_ws`, `_within`, `_stays`, `_scen_agent`/`_scen_sweep`); the scenario
+leg on the mock claude-code `auth status --json` needs the additive
+`MOCK_ENGINE_AUTH_STATUS` env (default answer unchanged - flag for
+cov-harness).
+
 ## Open items (cases to write or extend)
 
 | id | item | plan | binding |
@@ -622,3 +793,11 @@ else is open. Each probe asserts by effect, never by status code alone.
   accepts a repository change silently. J601-04 keeps the documented
   expectation (PATCH refused, 4xx) and will fail on the cluster until one
   side changes; contradiction filed for the supervisor.
+- **Q6 doc vs code (share withdrawal)**: the scenario line says viewers are
+  lost "at once" when the link is withdrawn or runs out, but the server
+  revalidates an attached share on a 15s ticker
+  (`shareValidationInterval`, `agentsession_share_handler.go:40`), so an
+  attached viewer is closed within ~15-20s, not at once; new viewers are
+  refused at once (expiry is checked first, `share.go:180-183`). The
+  scenario asserts the tick window; if the product wants "at once", the
+  ticker needs a push on share change.
