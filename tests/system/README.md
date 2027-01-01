@@ -10,6 +10,10 @@ release gate (`tests/system/coverage.py`) fails while any surface is open.
 Python 3 standard library only. No pytest, no product builds, no network
 beyond the target cluster itself.
 
+The rules a test follows, and what enforces each, are in [RULES.md](RULES.md).
+`job_prompt.py <group>` prints the instructions for writing tests of a group,
+`accept.sh <ref>` is the only way a result is merged.
+
 ## Layout
 
 ```

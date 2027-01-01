@@ -1,0 +1,76 @@
+# Copyright Contributors to the kubeadp project
+"""The rules of RULES.md that a program can check on the scenarios themselves."""
+import ast
+import inspect
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SYSTEM = ROOT / "tests/system"
+sys.path[:0] = [str(ROOT / p) for p in ("tests/system/model", "tests/system", "tests/coverage", "tests/system/runner")]
+
+import contract as c  # noqa: E402
+import scenario_lines  # noqa: E402
+
+c.load()
+
+MAX_LINES = 120
+# Scenarios that were there before the rule. The sets only get smaller.
+HIDES = frozenset((
+    "doc_commands", "doc_recipes", "iso_actions", "iso_grants", "iso_net", "obj_changed",
+    "obj_created_readback", "up_old_agent_image"))
+LONG = frozenset(("agent_deletion_cascades_to_its_sessions", "cmd_concurrent"))
+# The number of lines on the day of the rule; a new one raises it.
+LINES = 222
+
+
+def _hides(fn) -> list:
+    source = inspect.getsource(fn)
+    tree = ast.parse(source.lstrip())
+    found = [n for n, pattern in (("hasattr", r"\bhasattr\("), ("|| true", r"\|\| *true\b"))
+             if re.search(pattern, source)]
+    found += ["empty except" for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)
+              and all(isinstance(b, ast.Pass) for b in n.body)]
+    return found
+
+
+def _scenarios():
+    return sorted((line, fn.args[0]) for line, fn in c.SCENARIOS.items())
+
+
+class Rules(unittest.TestCase):
+    def test_every_rule_has_its_enforcer(self):
+        text = (SYSTEM / "RULES.md").read_text()
+        rows = re.findall(r"^\| \d+ \|.*\| (`.+`) \|$", text, re.M)
+        self.assertGreaterEqual(len(rows), 12)
+        for names in rows:
+            for name in re.findall(r"`([^`]+)`", names):
+                path, _, symbol = name.split(" ")[0].partition("::")
+                file = next((p for p in (SYSTEM / path, SYSTEM / "runner" / path, SYSTEM / "model" / path)
+                             if p.is_file()), None)
+                self.assertIsNotNone(file, name)
+                self.assertIn(symbol, file.read_text(), name)
+
+    def test_a_scenario_hides_nothing(self):
+        bad = {fn.__name__: _hides(fn) for _, fn in _scenarios() if _hides(fn)}
+        self.assertEqual({k: v for k, v in bad.items() if k not in HIDES}, {})
+        self.assertEqual(HIDES - set(bad), frozenset(), "repaired: take it out of HIDES")
+
+    def test_a_scenario_stays_short(self):
+        long = {fn.__name__ for _, fn in _scenarios() if len(inspect.getsource(fn).splitlines()) > MAX_LINES}
+        self.assertEqual(long - LONG, set())
+        self.assertEqual(LONG - long, frozenset(), "shorter now: take it out of LONG")
+
+    def test_a_fault_scenario_makes_a_fault(self):
+        runner = (SYSTEM / "journeys/j606_scenarios.py").read_text()
+        self.assertIn('line.startswith("fault of") and not world.notes.get("faults_seen")', runner)
+
+    def test_no_line_is_lost(self):
+        self.assertEqual(sum(len(lines) for _, _, lines in scenario_lines.GROUPS), LINES,
+                         "a line went (only when the product lost it) or came: change LINES")
+
+
+if __name__ == "__main__":
+    unittest.main()
