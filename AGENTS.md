@@ -39,6 +39,7 @@ Concise rules and pointers for AI assistants working on **kubeadp** (Go 1.25, Ku
 - **CronJob cleanup**: a `CronJob` never deletes `Job`s (retention cleanup is handled by cluster-scoped `KubeadpConfig`).
 - **Open-work specs**: designs and specs for open work go to the issue tracker, not into the repository; repository docs describe what exists.
 - **Production suites gate releases**: both `tests/stress/` and `tests/ui/` run after every deployment, and any failing case blocks the release.
+- **System tests**: `tests/system/RULES.md` is binding; instructions for a job come from `tests/system/job_prompt.py <group>`, results are merged with `tests/system/accept.sh <ref>` only.
 - **Bug-fix order**: a defect found in production first becomes a failing case, then gets fixed.
 - **Docs stay in sync**: all relevant documentation is updated in the same change.
 

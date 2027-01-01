@@ -34,6 +34,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec  # noqa: E402
+from truth import wait_worker_worktree  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -90,7 +91,8 @@ def run_skills(ctx, engine) -> None:
         j = c.env.cluster.create_job(job, ns, spec, "noop", engine,
                                      "j556 skill repository fetch",
                                      max_runtime=30, wait_terminal=True)
-        pfs = c.env.pod_fs(j)
+        worktree_job = wait_worker_worktree(c.env.cluster, j["metadata"]["name"], ns)
+        pfs = c.env.pod_fs(worktree_job)
         c.prove("podfs", "skills[].git.repository fetched into the run",
                 pfs.read(".sk").strip(), "repo repo-a @ HEAD",
                 "the skill repository is fetched into the run's skills dir "

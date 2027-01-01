@@ -123,6 +123,8 @@ def job_to_response(job: Dict[str, Any]) -> Dict[str, Any]:
         "namespace": meta.get("namespace", ""),
         "phase": status.get("phase", ""),
     }
+    if spec.get("displayName"):
+        resp["displayName"] = spec["displayName"]
     if spec.get("description"):
         resp["description"] = spec["description"]
     if spec.get("timeout"):
@@ -600,6 +602,22 @@ class FakePodFS(PodFS):
     def read(self, rel: str) -> str:
         return self.wt.read(rel)
 
+    def read_when(self, rel: str, timeout: float = 60.0, want: Optional[str] = None) -> str:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                content = self.wt.read(rel)
+            except OSError:
+                content = ""
+            if want is None:
+                if content.strip():
+                    return content
+            elif content == want:
+                return content
+            if time.monotonic() >= deadline:
+                return ""
+            time.sleep(0.05)
+
     def exists(self, rel: str) -> bool:
         return self.wt.exists(rel)
 
@@ -686,6 +704,20 @@ class FakeCluster:
                      "kubeadp_quota_decisions_total", "kubeadp_a2a_messages_total",
                      "kubeadp_a2a_denied_total"):
             lines += ["# TYPE %s counter" % name, "%s %g" % (name, c.get(name, 0.0))]
+        jobs = c.get("kubeadp_jobs_total", 0.0)
+        if jobs:
+            # The controller's duration histogram (metrics.md: exponential
+            # buckets from 10s, factor 2, count 10); the fake's runs finish
+            # inside the first bucket.
+            lines.append("# TYPE kubeadp_job_duration_seconds histogram")
+            le = 10.0
+            for _ in range(10):
+                lines.append('kubeadp_job_duration_seconds_bucket{le="%g"} %g'
+                             % (le, jobs))
+                le *= 2
+            lines.append('kubeadp_job_duration_seconds_bucket{le="+Inf"} %g' % jobs)
+            lines.append("kubeadp_job_duration_seconds_sum %g" % (jobs * 0.05))
+            lines.append("kubeadp_job_duration_seconds_count %g" % jobs)
         for name, val in (("kubeadp_agent_capacity", 2.0),
                           ("kubeadp_agent_queue_length", 0.0),
                           ("kubeadp_quota_remaining_percent", 100.0),
@@ -720,6 +752,13 @@ class FakeCluster:
         if obj is not None and kind.lower() == "agent":
             self._reconcile_agent(obj)
         return obj
+
+    def _scale_agent_server(self, agent: str, ns: str, replicas: int) -> None:
+        dep = self.objects.get(("deployment", ns, "%s-server" % agent))
+        if dep is None:
+            return
+        dep["spec"]["replicas"] = replicas
+        dep["status"]["readyReplicas"] = replicas
 
     def _reconcile_agent(self, agent: Dict[str, Any]) -> None:
         """The controller's agent reconcile, as far as the journeys read
@@ -776,6 +815,7 @@ class FakeCluster:
             if life["state"] != "suspended":
                 life["state"] = "suspended"
                 st["ready"] = False
+                self._scale_agent_server(name, ns, 0)
                 standby = spec.get("standby") or {}
                 idle = standby.get("idleTimeout", "") if isinstance(standby, dict) else ""
                 if idle:
@@ -789,6 +829,7 @@ class FakeCluster:
         if life["state"] == "suspended":
             # Resumed: the controller scales the deployment back up.
             life["state"] = "ready"
+            self._scale_agent_server(name, ns, 1)
             life["activity"] = time.time()
             st["ready"] = True
             self._set_cond(agent, "Ready", "True", "Ready",
@@ -817,6 +858,7 @@ class FakeCluster:
                 spec["suspend"] = True
                 life["state"] = "suspended"
                 st["ready"] = False
+                self._scale_agent_server(name, ns, 0)
                 self._set_cond(
                     agent, "Ready", "False", "Suspended",
                     "Agent is suspended (standby configured with %s idle timeout)" % idle)
@@ -998,15 +1040,44 @@ class FakeCluster:
         self.objects[("pod", namespace, "%s-server-0" % name)] = {
             "apiVersion": "v1", "kind": "Pod",
             "metadata": {"name": "%s-server-0" % name, "namespace": namespace,
+                         "uid": str(uuid.uuid4()),
                          "labels": {"kubeadp.io/agent": name}},
             "spec": {"containers": [{"name": "kubeadp-agent"}]},
             "status": {"phase": "Running",
                        "containerStatuses": [{"ready": True, "restartCount": 0}]}}
+        # The server Deployment the suspend/resume probes read: suspend
+        # scales it to zero, resume scales it back.
+        self.objects[("deployment", namespace, "%s-server" % name)] = {
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": "%s-server" % name, "namespace": namespace,
+                         "uid": str(uuid.uuid4())},
+            "spec": {"replicas": 1},
+            "status": {"readyReplicas": 1}}
         if (spec.get("templateRef") or {}).get("name"):
             import fake_73; fake_73.reconcile_agent_template_with_creds(self, name, namespace)
         elif self.get("kubeadpconfig", "cluster", "default") is not None:
             import fake_73; fake_73.reconcile_agent_with_cluster_defaults(self, name, namespace)
         return obj
+
+    def _roll_agent_pod(self, agent: str, namespace: str) -> None:
+        """The operator rolls the agent server pod on a pod-classified
+        change (ClassifySessionChange, orchestrator.go:366-369): the pod is
+        replaced by the controller itself - a new pod, a new uid, same
+        labels and container."""
+        pname = "%s-server-0" % agent
+        key = ("pod", namespace, pname)
+        old = self.objects.get(key)
+        if old is None:
+            return
+        meta = old.get("metadata") or {}
+        self.objects[key] = {
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": {"name": pname, "namespace": namespace,
+                         "uid": str(uuid.uuid4()),
+                         "labels": dict(meta.get("labels") or {})},
+            "spec": dict(old.get("spec") or {"containers": [{"name": "kubeadp-agent"}]}),
+            "status": {"phase": "Running",
+                       "containerStatuses": [{"ready": True, "restartCount": 0}]}}
 
     def delete_project(self, name: str, namespace: str) -> None:
         self.objects.pop(("project", namespace, name), None)
@@ -1017,6 +1088,7 @@ class FakeCluster:
                  or {}).get("teamRef") or {}).get("name", "")
         self.objects.pop(("agent", namespace, name), None)
         self.objects.pop(("pod", namespace, "%s-server-0" % name), None)
+        self.objects.pop(("deployment", namespace, "%s-server" % name), None)
         if team:
             self._sync_team_member(namespace, team, name, add=False)
 
@@ -1188,15 +1260,35 @@ class FakeCluster:
         # keeps its jobs Queued (ReasonAgentServerNotReady) - nothing is
         # admitted while the agent is scaled down.
         agent_obj0 = self.get("agent", agent, namespace)
-        if agent_obj0 and (agent_obj0.get("spec") or {}).get("suspend"):
-            obj["status"]["phase"] = "Queued"
+        # job_controller.go:824: an agent that does not host jobs fails
+        # the job in its documented form, before any other admission.
+        hosts0 = (agent_obj0.get("spec") or {}).get("hosts") or []
+        if hosts0 and "jobs" not in hosts0:
+            obj["status"]["phase"] = "Failed"
+            obj["status"]["completionTime"] = _now()
             obj["status"]["conditions"] = [self._cond(
-                "Queued", "True", "AgentServerNotReady",
-                "Waiting for the agent server (suspended)")]
+                "Ready", "False", "AgentDoesNotHostJobs",
+                "Agent %s does not host jobs" % agent)]
             obj["metadata"]["creationTimestamp"] = _now()
             self._bump("kubeadp_job_state_decisions_total")
             self.objects[("job", namespace, name)] = obj
             return obj
+        if agent_obj0 and (agent_obj0.get("spec") or {}).get("suspend"):
+            # agent_controller.go reconcileStandby: a standby agent wakes
+            # for its queued jobs: the resume happens at admission and the
+            # run goes on (the offline product does it synchronously; the
+            # next agent read re-reconciles it ready).
+            if (agent_obj0.get("spec") or {}).get("standby"):
+                agent_obj0["spec"]["suspend"] = False
+            else:
+                obj["status"]["phase"] = "Queued"
+                obj["status"]["conditions"] = [self._cond(
+                    "Queued", "True", "AgentServerNotReady",
+                    "Waiting for the agent server (suspended)")]
+                obj["metadata"]["creationTimestamp"] = _now()
+                self._bump("kubeadp_job_state_decisions_total")
+                self.objects[("job", namespace, name)] = obj
+                return obj
         maxc = self._agent_max(namespace, spec)
         if maxc and self.running_count(namespace, agent, name) >= maxc:
             obj["status"]["phase"] = "Queued"
@@ -1641,6 +1733,9 @@ class FakeCluster:
         self.objects[("job", namespace, name)] = job
         return job
 
+    def server_ref(self):
+        return "kubeadp-server"
+
     def controller_ref(self) -> tuple:
         """(controller namespace, controller deployment) — the fake has no
         deployments; j17's memory phase is real-only and never calls this."""
@@ -1732,6 +1827,16 @@ class FakeCluster:
         env["MOCK_ENGINE_HOLD_S"] = "0"
         env["HOME"] = os.path.join(self.root, "home", name)
         os.makedirs(env["HOME"], exist_ok=True)
+        # Run-environment fidelity: the real agent daemon gives each run its
+        # own server, namespace and a short-lived token file; the fake run
+        # carries the same three (the token is a fixed fake value).
+        ns = job["metadata"]["namespace"]
+        tok_file = os.path.join(env["HOME"], ".kubeadp-token")
+        with open(tok_file, "w") as fh:
+            fh.write("fake-run-token\n")
+        env["KUBEADP_SERVER"] = "http://kubeadp-server.%s.svc:2746" % ns
+        env["KUBEADP_NAMESPACE"] = ns
+        env["KUBEADP_TOKEN_FILE"] = tok_file
         try:
             proc = subprocess.run(argv, input=(stdin_line + "\n") if stdin_line else "",
                                   capture_output=True, text=True, cwd=wt.root, env=env, timeout=60)
@@ -1777,6 +1882,11 @@ class FakeCluster:
             self._set_cond(job, "Ready", "False", "PodPending", "waiting for work")
             return
         worker["status"] = status
+        # The controller mirrors the worker-reported termination reason
+        # into status.worker.reason (job_sync.go: "empty clears it"); the
+        # first error line of the engine log is that reason.
+        if status in ("failed", "quota-exhausted"):
+            worker["reason"] = m["error"]
         self._set_terminal(job, status, max_runtime)
 
     def _set_terminal(self, job: Dict[str, Any], status: str,
@@ -1819,6 +1929,12 @@ class FakeCluster:
 
 class FakeREST(RESTMixin):
     """Implements the J1-J4 controller routes against a FakeCluster."""
+    base = "http://127.0.0.1:9"  # nothing listens here: a CLI way offline
+    # fails on the connection, not on the interface, like against the stub
+    # The token-leak invariant scans every stored object for the token
+    # string; the fake's must not be a substring of fixture data (a real
+    # cluster token is a long random string, never one).
+    token = "fake-rest-credential"  # the CLI way carries it like the real client
 
     def __init__(self, cluster: FakeCluster, namespace: str) -> None:
         self.cluster = cluster
@@ -1935,8 +2051,42 @@ class FakeREST(RESTMixin):
         spec_before = json.dumps(obj.get("spec"), sort_keys=True)
         anns_before = json.dumps((obj.get("metadata") or {}).get("annotations"),
                                  sort_keys=True)
+        # The product's PATCH rules, answered like the real server (a
+        # refusal stores nothing).
+        if kind == "job":
+            # Job PatchDisplayName: only spec.displayName may change
+            # (job_handler.go:402-413).
+            bad = [k for k in ((body or {}).get("spec") or {})
+                   if k != "displayName"]
+            if bad:
+                return self._err(
+                    "only spec.displayName can be changed on a job", 400,
+                    error="BadRequest")
+        if kind == "agentsession":
+            # The CRD rules refuse the immutable fields (agentsession_types
+            # .go:91/:98); the write lands nowhere.
+            im = [k for k in ((body or {}).get("spec") or {})
+                  if k in ("agentRef", "project")]
+            if im:
+                return self._err(
+                    'AgentSession.kubeadp.io "%s" is invalid: spec.%s: '
+                    "Forbidden: %s is immutable" % (name, im[0], im[0]),
+                    422)
         merge(obj, body or {})
         self.cluster.put(obj)
+        if kind == "agentsession":
+            # A repo/instructions change rolls the agent pod by itself
+            # (ClassifySessionChange, orchestrator.go:366-369); a model
+            # change restarts the engine child in place (no roll).
+            spec = obj.get("spec") or {}
+            before = json.loads(spec_before) or {}
+            if (json.dumps(spec.get("repo"), sort_keys=True)
+                    != json.dumps(before.get("repo"), sort_keys=True)
+                    or json.dumps(spec.get("instructions"), sort_keys=True)
+                    != json.dumps(before.get("instructions"), sort_keys=True)):
+                ref = ((spec.get("agentRef") or {}).get("name"))
+                if ref:
+                    self.cluster._roll_agent_pod(ref, self.namespace)
         if kind == "agent":
             life = self.cluster._agent_life.setdefault(
                 name, {"seens": 2, "state": "ready", "activity": time.time(),
@@ -2208,6 +2358,12 @@ class FakeREST(RESTMixin):
             return fake_44.r_a2apolicies(self.cluster, self.namespace, method, path, body, params)
         if path.startswith("/api/v1/a2a/v1/directory"):
             return self._r_a2a_directory(params)
+        if path.startswith("/api/v1/a2a/v1/audit"):
+            # The audit sink (a2a_audit_handler.go): daemons POST batches with
+            # mesh tokens, users GET the ring. The in-memory suite has no mesh
+            # daemons (J34: the message plane is real only), so the ring
+            # stays empty; the route answers with the product's shape.
+            return self._ok({"Rows": []})
         if "/a2a/can-message" in path:
             head, _, qs = path.partition("?")
             ns = head.split("/api/v1/namespaces/", 1)[1].split("/", 1)[0]
@@ -2594,6 +2750,49 @@ class FakeREST(RESTMixin):
         ]))
 
     # -- J15: Projects ------------------------------------------------------
+    def _project_to_response(self, proj: Dict[str, Any]) -> Dict[str, Any]:
+        """Mirror internal/server/handlers/projects.go projectToResponse:
+        the REST surface of a Project is a flat view (top-level scalars)
+        that still carries the full spec. The offline consumers that keep
+        reading metadata get it alongside the documented fields."""
+        meta = proj.get("metadata") or {}
+        spec = proj.get("spec") or {}
+        status = proj.get("status") or {}
+        conditions = status.get("conditions") or []
+        repos: List[Dict[str, Any]] = []
+        for r in spec.get("repos") or []:
+            git = r.get("git") or {}
+            repos.append({"name": r.get("name", ""),
+                          "url": git.get("repository", ""),
+                          "defaultBranch": git.get("ref", "")})
+        resp: Dict[str, Any] = {
+            "name": meta.get("name", ""),
+            "namespace": meta.get("namespace", self.namespace),
+            "generation": meta.get("generation", 0),
+            "displayName": spec.get("displayName", ""),
+            "description": spec.get("description", ""),
+            "repos": repos,
+            "agents": status.get("agents") or [],
+            # The real view carries the spec's contexts as items (with
+            # stable ids); offline the spec items are the view.
+            "contexts": spec.get("contexts") or [],
+            "valid": any(c.get("type") == "Valid" and c.get("status") == "True"
+                         for c in conditions),
+            "spec": spec,
+            "secrets": status.get("secrets") or [],
+            "metadata": meta,
+        }
+        if status.get("hindsightBank"):
+            resp["hindsightBank"] = status["hindsightBank"]
+        if conditions:
+            resp["conditions"] = [
+                {"type": c.get("type", ""), "status": str(c.get("status", "")),
+                 "reason": c.get("reason", ""), "message": c.get("message", "")}
+                for c in conditions]
+        if meta.get("creationTimestamp"):
+            resp["createdAt"] = meta["creationTimestamp"]
+        return resp
+
     def _r_projects(self, method: str, path: str, body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
         """J15 Projects (projects.go): POST creates the Project CR (inline
         spec fields), PUT/DELETE manage it; DELETE is refused while an Agent
@@ -2603,7 +2802,9 @@ class FakeREST(RESTMixin):
         if m:
             if method == "GET":
                 projects = self.cluster.list("project", ns)
-                return self._ok({"projects": projects, "total": len(projects)})
+                return self._ok({"projects": [self._project_to_response(p)
+                                               for p in projects],
+                                 "total": len(projects)})
             if method == "POST":
                 body = body or {}
                 name = body.get("name", "")
@@ -2624,7 +2825,7 @@ class FakeREST(RESTMixin):
             if method == "GET":
                 if proj is None:
                     return self._err("Project not found", 404)
-                return self._ok(proj)
+                return self._ok(self._project_to_response(proj))
             if method == "PUT":
                 if proj is None:
                     return self._err("Project not found", 404)
@@ -3476,7 +3677,12 @@ class FakeREST(RESTMixin):
 
     # -- POST actions (J1 + J2) -------------------------------------------
     def _do_action(self, job, name, action_type: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, str], bytes]:
-        wt = self.cluster.worktrees[name]
+        # A job that never ran has no worktree (the offline product admits
+        # the cron child but never finishes it): its actions on work are
+        # refused like a non-running job's, not a crash.
+        wt = self.cluster.worktrees.get(name)
+        if wt is None:
+            return self._err("job is not running", 409, error="ActionFailed")
         worker = job["status"].setdefault("worker", {})
         m = self.cluster.meta.setdefault(name, {})
         # The fake world is synchronous: an action that is executed is

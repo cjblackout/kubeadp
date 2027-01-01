@@ -1,0 +1,166 @@
+# Copyright Contributors to the kubeadp project
+"""Where the operator delivers each live field's value to the running system.
+
+For every CRD spec field this area owns, :func:`place_for` names the **place**
+the product carries the value to when it applies the field, and how the value
+is converted on the way.  A place is one of a small fixed set of kinds, each
+with its own probe (see ``live_probes.py``) that reads the value back from
+there -- in the running pod or in an object the controller made, never from the
+object that was written.
+
+The carriers come from the operator code: the agent server pod is built by
+``server_builder.go`` / ``pod_builder.go`` / ``orchestrator.go``; the
+orchestrator's ``config.json`` (mounted at ``/etc/agent-orchestrate/config.json``)
+carries the supervisor and engine-terms fields; contexts, repos and skills are
+delivered as mounts; credentials as secrets/volumes; the pod template carries
+image, args, env, resources and runtime.
+
+A field with no such place is **behaviour**: its value is acted on by the
+controller (scheduling, quota, standby, compaction, A2A policy) rather than
+carried to a static place, so it is proven by the area's scenarios instead of a
+field probe.  AgentTemplate, KubeadpConfig and Project values arrive at the
+AGENT (merged by ``template_merge.go`` / ``agentDefaults`` / the project
+controller), and the Agent's own value wins.
+
+This module is a data table only: it registers no rows or probes, so importing
+it (via ``contract.load()``) is harmless.
+"""
+from __future__ import annotations
+
+# place kinds -- each has exactly one probe in live_probes.py.
+ENV = "env"                 # an environment variable of the running pod
+ARG = "arg"                 # a container argument of the running pod
+CONFIG_FILE = "config_file" # a key in a file mounted in the pod
+MOUNT = "mount"             # a file / directory present in the pod
+DEPLOYMENT = "deployment"   # a field of the agent Deployment
+SECRET = "secret"           # a field of a Secret the controller made
+CONFIGMAP = "configmap"     # a field of a ConfigMap the controller made
+BINDING = "binding"         # a field of a Role/ClusterRoleBinding
+EXTERNALSECRET = "externalsecret"  # a field of an ExternalSecret
+DAEMON = "daemon_answer"    # a field of the agent daemon's REST answer
+CA_BUNDLE = "ca_bundle"     # the env var path + the mounted certificate file
+ADD_DIR = "add_dir"         # an --add-dir argument of the engine
+MCP = "mcp"                 # an entry of the plugin-init container's packages
+BEHAVIOUR = "behaviour"     # no static place; proven by scenarios
+
+# (place_kind, place_name, conversion).  The prefixes below the spec are matched
+# longest-first per kind.  A field not matched is BEHAVIOUR.
+_A = (
+    ("workspaceDir",                 ENV, "AGENT_RUN_WORKSPACE_ROOT", None),
+    ("engine",                       ENV, "AGENT_RUN_DEFAULT_ENGINE", None),
+    ("port",                         ENV, "AGENT_RUN_API_LISTEN", "0.0.0.0:<port>"),
+    ("hosts",                        ENV, "HOSTS", "comma-joined"),
+    ("stateRoot",                    ENV, "AGENT_RUN_STATE_ROOT", None),
+    ("persistence",                  MOUNT, "session workspace", "mount when on"),
+    ("hindsight.bank",               ENV, "AGENT_RUN_HINDSIGHT_BANK", None),
+    ("hindsight.tag",                ENV, "AGENT_RUN_HINDSIGHT_TAG", None),
+    ("hindsight.saveAtEnd",          ENV, "AGENT_RUN_HINDSIGHT_AUTO_RETAIN", "strconv(bool)"),
+    ("hindsight.apiKey",             SECRET, "hindsight api key", "env AGENT_RUN_HINDSIGHT_API_KEY"),
+    ("hindsight",                    ENV, "AGENT_RUN_HINDSIGHT_*", None),
+    ("proxy.http",                   ENV, "HTTP_PROXY", None),
+    ("proxy.https",                  ENV, "HTTPS_PROXY", None),
+    ("proxy.noProxy",                ENV, "NO_PROXY", None),
+    ("caBundle",                     CA_BUNDLE, "CUSTOM_CA_CERT_PATH", "env + volume mount"),
+    ("otel.endpoint",                ENV, "OTEL_EXPORTER_OTLP_ENDPOINT", None),
+    ("otel.headers",                 ENV, "OTEL_EXPORTER_OTLP_HEADERS", None),
+    ("otel.resourceAttributes",      ENV, "OTEL_RESOURCE_ATTRIBUTES", "csv"),
+    ("otel.recordContent",           ENV, "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "true/false"),
+    ("image",                        DEPLOYMENT, "containers[0].image", None),
+    ("kubeadpImage",                 DEPLOYMENT, "containers[0].image", "defaulted"),
+    ("podSpec.resources",            DEPLOYMENT, "containers[0].resources", None),
+    ("podSpec.securityContext",      DEPLOYMENT, "pod.spec.securityContext", None),
+    ("podSpec.runtimeClassName",     DEPLOYMENT, "pod.spec.runtimeClassName", None),
+    ("podSpec.initContainerOverrides", DEPLOYMENT, "pod.spec.initContainers", None),
+    ("engineTerms.dataSharing",      CONFIG_FILE, "config.json#engineTerms.dataSharing", None),
+    ("orchestrator.supervisor.heartbeatIntervalSecs", CONFIG_FILE, "config.json#heartbeatIntervalSecs", None),
+    ("orchestrator.supervisor.staleHeartbeatSecs",    CONFIG_FILE, "config.json#staleHeartbeatSecs", None),
+    ("orchestrator.supervisor.shutdownGraceSecs",     CONFIG_FILE, "config.json#shutdownGraceSecs", None),
+    ("orchestrator.supervisor.defaultSandbox",        CONFIG_FILE, "config.json#defaultSandbox", None),
+    ("credentials",                  SECRET, "credential secretRef", "env/volume buildCredentials"),
+    ("repos",                        MOUNT, "workspace contexts <repo>", "git clone"),
+    ("skills",                       MOUNT, "/skills/<name>", "git clone"),
+    ("configRef",                    CONFIGMAP, "configRef configMap", None),
+    ("externalSecrets",              EXTERNALSECRET, "ExternalSecret", None),
+    ("access.roles",                 BINDING, "RoleBinding", None),
+    ("plugins",                      MOUNT, "plugin dir", "plugin-init"),
+    ("replicas",                     DEPLOYMENT, "spec.replicas", None),
+)
+
+_J = (
+    ("model",       DAEMON, "run model", None),
+    ("contexts",    MOUNT, "context mount", "context-init"),
+    ("addDirs",     ADD_DIR, "engine --add-dir", None),
+    ("credentials", SECRET, "credential secretRef", "env/volume"),
+    ("grants",      ENV, "KUBEADP_SANDBOX_RO_PATHS", "roPaths"),
+    ("hindsight",   ENV, "AGENT_RUN_HINDSIGHT_*", None),
+)
+
+_K = (  # KubeadpConfig: defaults arrive at the agent via agentDefaults
+    ("agentDefaults", ENV, "agent defaults", "merged into the Agent"),
+)
+
+_P = (  # Project: repos/skills/contexts are delivered to the agent's workspace
+    ("repos",   MOUNT, "workspace contexts <repo>", "git clone"),
+    ("skills",  MOUNT, "/skills/<name>", "git clone"),
+    ("contexts", MOUNT, "context mount", "context-init"),
+    ("mcpServers", MCP, "plugin-init PLUGIN_PACKAGES", "delivered to the run"),
+)
+
+_T = (  # A2APolicy: the daemon enforces the rules
+    ("rules", DAEMON, "a2a policy rules", None),
+)
+
+_TABLES = {
+    "Agent": _A,
+    "AgentTemplate": _A,
+    "Job": _J,
+    "KubeadpConfig": _K,
+    "Project": _P,
+    "A2APolicy": _T,
+    "Team": (),
+    "CronJob": (("jobTemplate.spec", DAEMON, "CronJob jobTemplate", "becomes a Job"),),
+}
+
+
+def _prefix_of(point):
+    ps = point.split(".")
+    if not ps or ps[0] != "spec":
+        return point
+    if len(ps) < 2:
+        return ""
+    return ".".join(ps[1:])
+
+
+def place_for(kind, point):
+    """(place_kind, place_name, conversion) for a spec field point.
+
+    Falls back to ``("behaviour", "", None)`` when no carrier is known.
+    """
+    tables = _TABLES.get(kind, ())
+    body = _prefix_of(point)
+    # a CronJob jobTemplate point behaves like a Job point below it, and a
+    # KubeadpConfig agentDefaults point like the matching Agent point
+    if kind == "CronJob" and body.startswith("jobTemplate"):
+        body = body[len("jobTemplate"):].lstrip(".")
+        if body.startswith("spec"):
+            body = body[len("spec"):].lstrip(".")
+        kind, tables = "Job", _J
+    elif kind == "KubeadpConfig" and body.startswith("agentDefaults"):
+        body = body[len("agentDefaults"):].lstrip(".")
+        kind, tables = "Agent", _A
+    best = None
+    for prefix, kind_p, name, conv in tables:
+        if body == prefix or body.startswith(prefix + "."):
+            if best is None or len(prefix) > len(best[0]):
+                best = (prefix, kind_p, name, conv)
+    if best is None:
+        return (BEHAVIOUR, "", None)
+    return (best[1], best[2], best[3])
+
+
+def place_kind_for(kind, point):
+    return place_for(kind, point)[0]
+
+
+def with_place(kind, point):
+    return place_kind_for(kind, point) != BEHAVIOUR

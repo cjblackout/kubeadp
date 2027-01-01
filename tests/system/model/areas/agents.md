@@ -5,7 +5,7 @@ only when a **case that passes on the deployed test cluster** proves it with
 `ctx.prove` / `ctx.observe`. The full list of points and present tests is
 `tests/system/catalogue.py` (12,601 points, 1,527 present cases) — points come
 from the code (`coverage.py` universe) plus the "scenarios of use" of
-`tests/system/model/scenarios.py`. This document lists, for every open point of
+`tests/system/model/scenario_lines.py`. This document lists, for every open point of
 the area, the journey + case + assertion that proves it. Present journeys come
 first — most points are already carried by them and only have to run. Where no
 case exists yet, the point is marked **OPEN** and a new case is written in a
@@ -161,7 +161,7 @@ The following are **OPEN** and need a new journey case (the fault encodings in
 These are iterative; the orchestrator runs each round and reports what remains
 open, and this ledger is updated so every point has one case+assertion.
 
-## 10. Scenarios of use of the area (tests/system/model/scenarios.py)
+## 10. Scenarios of use of the area (tests/system/model/scenario_lines.py)
 
 The catalogue repeats each scenario line over its dimensions (engine, hosts,
 service, fault, part, moment, ...). The groups that belong to this area and the
@@ -179,3 +179,63 @@ not by a status code):
 
 The `load` group repeats the whole busy day "again while faults of the parts
 happen in between": that is the `J17` + `J602` combination this area owns.
+
+## 11. Architecture contribution (model/rows/agents.py)
+
+Under the stress-test architecture (the user's decision: points are not
+written one by one; an area supplies knowledge and `model/contract.py` turns
+it into cases), this area owns the **fault layer** and the **behaviour of
+agents as scenarios**. After the change of split, per-field rows of
+`Agent.spec.*`, `AgentTemplate.spec.*` and `KubeadpConfig.spec.*` are no
+longer written here — `cov-live` generates a row for every field (value from
+the schema, place where it arrives). What this file holds instead:
+
+- The **fault layer**: a `FAULTS` table (13 entries — slow model 5/20/40 s,
+  empty answer, large answer, 500, 503, 401, unknown model, 429 with and
+  without Retry-After, stream cut, broken JSON) as `fault x moment`
+  (`start`, `works`), matching the `f_*` scenarios of
+  `tests/system/mocks/scenarios.py` that the mock engine binaries honor.
+  Each entry names the **exact terminal state**: `status.worker.status`
+  (done / failed / incomplete / quota-exhausted — the worker-status values,
+  not Job phases), the Succeeded condition (status and reason
+  Failed/Incomplete/QuotaExhausted), the cause marker the product records in
+  `status.worker.reason` from branch `job/fixes-2027.1.1` on, and the engine
+  when a fault is opencode-only.
+- The `every_fault_ends_terminal` **invariant**: after a fault the world's
+  run must reach exactly that worker status and Succeeded condition. It
+  never accepts a bare `Completed` phase (a job that fails still has phase
+  `Completed`; the phase alone proves nothing).
+
+- The **behaviour of agents as scenarios**: `@c.scenario` functions bound to
+  the existing scenario-of-use lines of `model/scenario_lines.py`, each proving a
+  behaviour by an **effect** — a condition, a phase, a rendered replicas
+  count — never a re-read of the field just written: a full agent queues and
+  starts in order (`maxConcurrentJobs`), an over-budget run reports its quota
+  reason, an idle agent reaches standby and wakes for a new run, a held
+  engine is recognised as stalled and handled by the policy, an update waits
+  for idle without losing a run, a template is followed and the agent's own
+  value wins, a suspended agent is resumed with its runs, and killing an
+  agent pod or draining a node loses no run.
+
+The file is checked by `tests/system/runner/test_contract.py` (every
+`@c.scenario` line is a point of the catalogue; with no per-field rows the
+rows/probes tables are empty, which is valid). The walker that runs these
+scenarios and invariants is built by cov-harness; until it lands this file
+is validated by `test_contract` and lint only, and this area's `J602`
+journey remains the present proof of the model-service faults (per "present
+cases are kept while they are the only proof").
+
+## 12. Defects and quirks found in the fault area
+
+- `J590-05` (documented, expectation kept): a worker Agent cannot reach the
+  documented `InstructionsMissing` state — the controller mounts a
+  configured global-instructions ConfigMap (`applyWorkerInstructions`,
+  `orchestrator.go:713-730`) but never sets `KUBEADP_INSTRUCTIONS_FILE`, and
+  the worker daemon gates `state="missing"` on that env var
+  (`src/kubeadp-agent/src/core/commands/info.rs:548`). Reported with
+  file:line; the case keeps the documented expectation.
+- The failure cause is exposed on the Job object only from branch
+  `job/fixes-2027.1.1` on (as `status.worker.reason`). On 2026.12.4 and in
+  fake the field is absent, so the object-cause assertion of the J602
+  failed/quota cases fails there; that is expected and is not a defect — the
+  cases follow the documented expectation.

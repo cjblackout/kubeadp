@@ -22,6 +22,7 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec  # noqa: E402
 from lib.wait import poll_until  # noqa: E402
+from truth import wait_worker_worktree  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -71,7 +72,8 @@ def run_hindsight(ctx, engine) -> None:
         # hindsight.enabled + query are carried to the worker and the run
         # completes: the hindsight package is accepted.
         _wait_phase(ctx, job, "Completed", 180.0)
-        done = ctx.env.pod_fs(jo).read(".done").strip()
+        worktree_job = wait_worker_worktree(ctx.env.cluster, jo["metadata"]["name"], ns)
+        done = ctx.env.pod_fs(worktree_job).read(".done").strip()
         ctx.prove("crd_field", "Job.spec.hindsight.enabled",
                   done, "ok",
                   "the hindsight-enabled job runs its probe to completion")

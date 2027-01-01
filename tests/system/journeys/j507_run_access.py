@@ -96,7 +96,7 @@ def run_run_access(ctx, engine) -> None:
         code, _sr = c.env.rest.post_json(
             "/api/v1/namespaces/%s/agentsessions" % ns,
             {"name": sess, "agentName": ag, "project": proj,
-             "sandbox": False})
+             "model": "mock-model-a", "sandbox": False})
         c.assert_eq("j507.session.create.code", code, 201)
         spath = "/api/v1/namespaces/%s/agentsessions/%s/access" % (ns, sess)
         status, resp = _put_parsed(

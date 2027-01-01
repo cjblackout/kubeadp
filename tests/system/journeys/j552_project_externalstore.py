@@ -50,6 +50,24 @@ def _wait_object(ctx, kind, name, timeout_s=240.0):
     return last[0]
 
 
+def _eso_installed(ctx) -> bool:
+    """True when the cluster serves the ExternalSecret resource (dry-run)."""
+    rc, out = ctx.env.cluster.check({
+        "apiVersion": "external-secrets.io/v1",
+        "kind": "ExternalSecret",
+        "metadata": {"name": "j552-probe", "namespace": ctx.env.namespace},
+        "spec": {
+            "secretStoreRef": {"name": "j552-store",
+                               "kind": "ClusterSecretStore"},
+            "refreshInterval": "1h",
+            "data": [{"secretKey": "k", "remoteRef": {"key": "k"}}],
+        },
+    })
+    del rc
+    # kubectl names the missing resource type even with --dry-run=server.
+    return "does not have a resource type" not in (out or "")
+
+
 def run_project_external_secret(ctx, engine):
     if ctx.env.mode != "real":
         _offline_marker(ctx)
@@ -74,6 +92,37 @@ def run_project_external_secret(ctx, engine):
             }],
         },
     })
+    if not _eso_installed(ctx):
+        # The deployment has no External Secrets Operator, which the
+        # documented feature needs (docs project.md:33). The controller then
+        # creates no ExternalSecret and reports the entry in status.secrets
+        # as not ready with the fixed message (project_external.go:78-97),
+        # independently of any agent. Prove that documented state instead of
+        # waiting for a CR the controller will never create.
+        def _entry():
+            p = ctx.env.cluster.get("project", proj, ns) or {}
+            for st in ((p.get("status") or {}).get("secrets") or []):
+                if (st or {}).get("name") == "j552-ext":
+                    return st
+            return None
+
+        st = poll_until(_entry, timeout=120.0, interval=2.0,
+                        desc="the j552-ext entry in the project status") or {}
+        ctx.prove("condition", "Project:Secrets[j552-ext]",
+                  st.get("ready"), False,
+                  "without the ESO the entry is reported not ready "
+                  "(project_external.go:96-97)")
+        ctx.prove("condition", "Project:Secrets[j552-ext]",
+                  st.get("message"),
+                  "External Secrets Operator is not installed "
+                  "(no ExternalSecret resource)",
+                  "the documented no-ESO message (project_external.go:97)")
+        ctx.prove("crd_field", "Project.spec.externalSecrets",
+                  ctx.env.cluster.get("externalsecret", proj + "-j552-ext", ns),
+                  None,
+                  "without the ESO the controller creates no ExternalSecret")
+        ctx.env.cluster.delete_kind("project", proj, ns)
+        return
     try:
         ctx.env.cluster.create_agent(agent, ns, {
             "engine": engine,

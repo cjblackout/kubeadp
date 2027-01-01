@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import contract as c
 from lib.wait import poll_until
+from rows.shared import snapshot as _snapshot, within as _within  # the shared poll helper
 
 _TUNING = (
     ("readinessPollSecs", (30, 45)),
@@ -23,6 +24,33 @@ _TUNING = (
     ("crashWindowSecs", (300, 420)),
     ("failedCooldownSecs", (60, 120)),
 )
+
+
+# The one fixed self-signed CA the caBundle references carry: the value the
+# reference ConfigMap holds and the live_ca_bundle probe expects in the pod.
+# A fixed constant (not read from the ConfigMap), openssl-readable, so a stub
+# that delivers nothing cannot make the read-back match. Shared by the live
+# probes and the live sweep instead of each carrying its own copy.
+CA_CERT = """-----BEGIN CERTIFICATE-----
+MIIDRTCCAi2gAwIBAgIUA4+XzpidaNuX6+YtX5OU6MMjkp8wDQYJKoZIhvcNAQEL
+BQAwMjEYMBYGA1UEAwwPa3ViZWFkcC10ZXN0LWNhMRYwFAYDVQQKDA1rdWJlYWRw
+LXRlc3RzMB4XDTI3MDEwMTEyNDUxMVoXDTM2MTIyOTEyNDUxMVowMjEYMBYGA1UE
+AwwPa3ViZWFkcC10ZXN0LWNhMRYwFAYDVQQKDA1rdWJlYWRwLXRlc3RzMIIBIjAN
+BgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwF4Xl7/j1ApvuWHbZOiI3njjr7TH
+7frSxtCaV+8G2qAW/UfYSwWZLuTWMdq7Z5QKDGQUqV1EEM13nPU10GERZuBIU22C
+lSjj8LNhvkf9zMuV69nqePpCo3P0a0HzXyLa+xkNK/A2vJ8r8q68rQ3Z901tKLth
+GjYyvT7UDM3S+/dfNR4rK0bNkBTlAUuDj2mP9xtF+VDSGiSc4BAuZLg0fr2+op99
+DGNPHFMPLeYXZKmcIvndRbJDkZyn/sfZdNTZ/VxNMsxBCy6qIWEKlfTfvCFcO2hX
+YE9DTiR6enjwMJiNCfUQCN+Nx/aDkhBj/jHh5/tn8m1gHMs8A1ZiFAogFQIDAQAB
+o1MwUTAdBgNVHQ4EFgQUQQA181ickSrSblECWnq5BENXdAgwHwYDVR0jBBgwFoAU
+QQA181ickSrSblECWnq5BENXdAgwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
+AQsFAAOCAQEAfo22yUnaBeKUfc9Ff9199h2PH7I76yGfm5DzgQL5AxEjLRdRK1cn
+whbk0zryQ0sT/VyeeGsAMYLB1tbGnBdMvpOiayrC9na5zw8/OIXoioVZ2i8/q1zH
+xXgHwlb3NmJIPVIkbG2j+0fbX+1AObo2e2d8DW24liwx2AhwK5KbrB/6SWinFpd2
+yihesXr8XIBLXUmpLDKNqed9shrdl4rzqmMj0nae/fLaYUCb2RwhVMzZvghRvgoy
+xqRJFFkJ38E5rXDd4wOiuqp/w9pveEnW+ibXfmRmEpYe7iCedT27Fw2SFvpZUUpo
+DYU5W/cJyP7Y0TKO6os7VyJsYtog7xdUWA==
+-----END CERTIFICATE-----"""
 
 
 # Read one daemon session (its applied configuration among the fields) from
@@ -93,6 +121,7 @@ def _engine_model_seen(world, want) -> bool:
             return (rec.get("extra") or {}).get("model") == want
         return want in (rec.get("argv") or [])
     return False
+
 
 def _session_procs(world):
     """The /proc entries in the agent's server container whose cwd sits in
@@ -337,21 +366,14 @@ _SESSION_LIST_SRC = (
     "items = data if isinstance(data, list) else (data.get('sessions') or [])\n"
     "print(json.dumps([e.get('name') for e in items if isinstance(e, dict)]))\n")
 
-def _within(world, fn, timeout, interval=2.0):
-    """True once fn() is truthy inside the timeout, else False (the caller
-    asserts, so a timeout is a plain False and never an error)."""
-    try:
-        poll_until(fn, timeout=timeout, interval=interval, desc="the scenario")
-        return True
-    except TimeoutError:
-        return False
-
-def _stays(fn, timeout, interval=2.0) -> bool:
+def _stays(fn, timeout, interval=2.0, world=None) -> bool:
     """True while fn() holds for the WHOLE window (a quiet leg: the first
     poll that violates it ends the proof as False)."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if not fn():
+            if world is not None:
+                world.ctx.wait_diag = _snapshot(world)
             return False
         time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
     return True
@@ -368,7 +390,7 @@ def _open_ws(connect_fn):
 
 # --- session scenario helpers --------------------------------------------------
 #
-# The scenario functions below prove the session lines of model/scenarios.py
+# The scenario functions below prove the session lines of model/scenario_lines.py
 # that the journeys do not carry. Each is self-contained like the cascade
 # above: it provisions its own agent (the engine is a dimension), runs its
 # sessions over REST and sweeps everything it created.

@@ -89,6 +89,7 @@ def run_cronjob_git_depth(ctx, engine):
                     "contexts": [
                         {"name": "git-depth",
                          "type": "Git",
+                         "mountPath": "vendor",
                          "git": {"repository": "https://example.test/r.git",
                                  "depth": 3, "ref": "main"}},
                     ],

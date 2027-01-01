@@ -46,7 +46,17 @@ def cmd_job(flags, positional):
     prompt = os.environ.get("MOCK_ENGINE_PROMPT") or ""
     conv_resume = flags.get("--conversation")
     if conv_resume and "/compact" in prompt:
-        # The finished checkpoint step is what confirms a compaction.
+        # The finished checkpoint step is what confirms a compaction. A job whose
+        # scenario asks for a failing compaction answers a non-confirming step
+        # and a nonzero exit instead, so the real compaction reader reports the
+        # engine failure (antigravity.rs checks step_type == checkpoint &&
+        # state == DONE to confirm).
+        _, csc = common.resolve_scenario(None, conv_resume, scenarios)
+        if (csc or {}).get("compact") == "fail":
+            common.emit({"event": "init", "conversation_id": conv_resume})
+            common.emit({"event": "step_update",
+                         "step_update": {"step_index": 0, "step_type": "checkpoint", "state": "FAILED"}})
+            return 1
         common.emit({"event": "init", "conversation_id": conv_resume})
         common.emit({"event": "step_update",
                      "step_update": {"step_index": 0, "step_type": "checkpoint", "state": "DONE"}})
@@ -68,20 +78,23 @@ def cmd_job(flags, positional):
             sys.stdout.write(usage_text)
         sys.stdout.flush()
         sys.exit(0)
+    common.record_prompt(workdir, prompt)
     scen_name = common.scenario_from(prompt) or os.environ.get(
         "MOCK_ENGINE_SCENARIO"
     ) or None
     scen_name, sc = common.resolve_scenario(scen_name, conv_resume, scenarios)
+    review = common.is_review_prompt(prompt)
 
     conv_id = conv_resume or common.new_conversation_id()
     common.record_session_scenario(conv_id, scen_name, sc)
     common.emit({"event": "init", "conversation_id": conv_id})
 
-    # Perform the scripted work for real.
-    for entry in sc.get("files", []):
-        rel, content = entry[0], entry[1]
-        common.write_file(workdir, rel, content)
-    if sc.get("shell"):
+    if not review:
+        # A review reads only: the worktree it is handed is read-only.
+        for entry in sc.get("files", []):
+            rel, content = entry[0], entry[1]
+            common.write_file(workdir, rel, content)
+    if not review and sc.get("shell"):
         rc, out = common.run_shell(sc["shell"], workdir)
         if out:
             common.emit({"event": "tool", "tool": "bash", "output": out})
@@ -98,7 +111,7 @@ def cmd_job(flags, positional):
                                                    "parameters": {"todos": todos}}}})
 
     usage = common.usage_obj("antigravity", sc.get("usage") or {})
-    result_text = sc.get("result_text") or ""
+    result_text = common.review_result_text(sc, workdir) if review else (sc.get("result_text") or "")
     status = sc.get("status")
 
     if status == "stall":
@@ -111,12 +124,23 @@ def cmd_job(flags, positional):
         # J602 stream cut mid-turn: die with a nonzero exit, no clean result.
         common.emit({"event": "text", "text": "cut before finishing"})
         return 1
+    if status == "cut-recover":
+        # A transient loss: the FIRST attempt is cut (nonzero exit, no clean
+        # finish); a resumed attempt of the same conversation answers normally.
+        if not conv_resume:
+            common.emit({"event": "text", "text": "cut before finishing"})
+            os._exit(137)
     if status == "broken-json":
         # J602 broken JSON: emit a malformed line then die.
         common.emit_raw("this is not valid json {{{")
         return 1
 
-    # J602: a very large answer (answer_mb megabytes of text events).
+    # J602: a very large answer (answer_mb megabytes of assistant text).  It
+    # must be emitted as the assistant-text event the antigravity parser routes
+    # to the data plane (step_update, step_type "" / text_delta -> Assistant,
+    # engine/antigravity.rs), so the bytes reach the job log the REST API
+    # serves.  A top-level {"event":"text"} line falls into the catch-all and
+    # is classified Control plane, which the data-plane log route drops.
     answer_mb = float(sc.get("answer_mb") or 0)
     if answer_mb > 0:
         payload = "A" * (64 * 1024)
@@ -124,7 +148,12 @@ def cmd_job(flags, positional):
         counter = 0
         while emitted < answer_mb * 1024 * 1024:
             counter += 1
-            common.emit({"event": "text", "text": "%06d:%s" % (counter, payload)})
+            common.emit(
+                {
+                    "event": "step_update",
+                    "step_update": {"step_type": "", "text_delta": "%06d:%s" % (counter, payload)},
+                }
+            )
             emitted += 64 * 1024 + 12
 
     # J602: a slow model (a real delay before the turn ends), held at Running.
@@ -319,7 +348,8 @@ def main():
     os.environ["MOCK_ENGINE_SCENARIO"] = scen_name or ""
     os.environ["MOCK_ENGINE_PROMPT"] = prompt
     exit_code = cmd_job(flags, positional)
-    common.invocation_log("antigravity", argv_orig, mode, scen_name, exit_code)
+    common.invocation_log("antigravity", argv_orig, mode, scen_name, exit_code,
+                          {"model": flags.get("--model"), "effort": flags.get("--effort")})
     sys.exit(exit_code)
 
 

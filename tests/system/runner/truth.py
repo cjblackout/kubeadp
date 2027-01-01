@@ -16,7 +16,10 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import yaml
 
 _SYSTEM_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 if _SYSTEM_DIR not in sys.path:
@@ -32,14 +35,18 @@ from lib.wait import poll_until
 # wins over the operator-rendered config.toml, which never sets the *_path
 # keys). See Cluster.provision_agent.
 MOCK_ENGINES = ["antigravity", "claude-code", "opencode"]
-MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.py"]
+MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.py", "cli_matrix.py"]
 MOCK_CONFIGMAP = "sys-mock-engines"
 MOCK_MOUNT = "/mocks"
 # The mock engines are Python and the agent image has none: the interpreter
 # comes from an image volume, under /usr so that a job sees it too.
 PYTHON_IMAGE = "docker.io/library/python:3.13-slim-bookworm"
 PYTHON_MOUNT = "/usr/local/mock-python"
-MOCK_SHEBANG = ("#!/usr/bin/env -S LD_LIBRARY_PATH={0}/lib PYTHONHOME={0} PYTHONDONTWRITEBYTECODE=1 {0}/bin/python3"
+# The first line stays short: gVisor cuts it after 128 characters. The second one
+# starts the interpreter for sh and is a string without effect for Python.
+MOCK_SHEBANG = ("#!/bin/sh\n"
+                "'exec' 'env' 'LD_LIBRARY_PATH={0}/lib' 'PYTHONHOME={0}' 'PYTHONDONTWRITEBYTECODE=1' "
+                "'{0}/bin/python3' \"$0\" \"$@\""
                 .format(PYTHON_MOUNT + "/usr/local"))
 MOCK_VOLUME_MOUNTS = [{"name": "mocks", "mountPath": MOCK_MOUNT},
                       {"name": "python", "mountPath": PYTHON_MOUNT, "readOnly": True}]
@@ -256,6 +263,22 @@ class Cluster:
             input=json.dumps(obj).encode(), capture_output=True,
         )
         return proc.returncode, (proc.stderr + proc.stdout).decode("utf-8", "replace")
+
+    def check_create_object(self, obj: Dict[str, Any]) -> tuple:
+        """Validate `obj` as a NEW object against the API server WITHOUT
+        storing it, and return the object the server WOULD create: (rc,
+        defaulted_object). The server-side dry run applies the defaults the
+        API server fills in, so the returned object carries them; a product
+        that leaves a default out returns it missing. The object is None when
+        the dry run is refused (rc != 0)."""
+        proc = subprocess.run(
+            ["kubectl", "create", "--dry-run=server", "-o", "json", "-f", "-"],
+            input=json.dumps(obj).encode(), capture_output=True,
+        )
+        out = proc.stdout.decode("utf-8", "replace")
+        if proc.returncode != 0:
+            return proc.returncode, None
+        return 0, json.loads(out)
 
     def delete_kind(self, kind: str, name: str, namespace: str,
                     wait: bool = True) -> None:
@@ -929,6 +952,16 @@ class Cluster:
         self._run("kubectl", "delete", "pod", name, "-n", namespace,
                   "--ignore-not-found", "--wait=false")
 
+    def server_ref(self) -> str:
+        """The name of the operator server Deployment beside the controller, by its label."""
+        out = self._run("kubectl", "get", "deployment", "-n", self.controller_ref()[0],
+                        "-l", "app.kubernetes.io/component=server", "-o",
+                        "jsonpath={.items[*].metadata.name}")
+        names = (out or "").split()
+        if len(names) != 1:
+            raise ClusterError("expected one server Deployment, found %r" % names)
+        return names[0]
+
     def controller_ref(self) -> tuple:
         """(namespace, name) of the operator controller Deployment, found by
         label; KUBEADP_CONTROLLER_DEPLOYMENT=<ns>/<name> overrides."""
@@ -1200,33 +1233,15 @@ class Cluster:
     # one admin token, so to exercise the viewer/operator RBAC surface the
     # journey mints a short-lived token for a ServiceAccount bound to the
     # chart's example ClusterRole and sends it as the Authorization header.
-    _RBAC_GROUPS = ["kubeadp.io"]
-
     def _j10_role_rules(self, role: str):
-        # Mirrors charts/kubeadp/templates/rbac/example-clusterroles.yaml.
-        if role == "viewer":
-            return [
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["jobs", "cronjobs", "agents", "agenttemplates",
-                               "projects", "agentsessions", "kubeadpconfigs"],
-                 "verbs": ["get", "list", "watch"]},
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["agents/teams"], "verbs": ["get", "list"]},
-                {"apiGroups": [""], "resources": ["pods", "pods/log"], "verbs": ["get", "list"]},
-            ]
-        if role == "operator":
-            rules = self._j10_role_rules("viewer")
-            rules = rules + [
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["jobs", "agentsessions"],
-                 "verbs": ["create", "update", "patch", "delete"]},
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["cronjobs/trigger"], "verbs": ["create"]},
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["agents/terminal"], "verbs": ["create"]},
-                {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]},
-            ]
-            return rules
+        """The rules of an example role as the chart ships it."""
+        text = (Path(__file__).resolve().parents[3] /
+                "charts/kubeadp/templates/rbac/example-clusterroles.yaml").read_text()
+        text = re.sub(r"\{\{ include .*?\}\}", "chart", text)
+        text = "\n".join(l for l in text.splitlines() if "{{" not in l)
+        for doc in yaml.safe_load_all(text):
+            if doc and doc["metadata"]["name"] == "chart-" + role:
+                return doc["rules"]
         raise ValueError("unknown role: %s" % role)
 
     def role_token(self, role: str, namespace: str) -> str:
@@ -1313,6 +1328,25 @@ class PodFS:
     def read(self, rel: str) -> str:
         return self._exec(["cat", self._path(rel)])
 
+    def read_when(self, rel: str, timeout: float = 60.0, want: Optional[str] = None) -> str:
+        """Read *rel* repeatedly until it equals *want* (or, when *want* is
+        None, is non-empty) within *timeout* seconds, returning the content it
+        finally shows, or \"\" on timeout. A file that is written only after
+        the run starts (e.g. once the job id is assigned) needs this instead of
+        a bare read: the wait is the proof, the value is from the product."""
+        deadline = time.monotonic() + timeout
+        while True:
+            content = self.read(rel)
+            if want is None:
+                if content.strip():
+                    return content
+            elif content == want:
+                return content
+            if time.monotonic() >= deadline:
+                return ""
+            time.sleep(2.0)
+
+
     def exists(self, rel: str) -> bool:
         # an absent file is an answer, not a failed exec
         return self._exec(["sh", "-c", "if test -f '%s'; then echo present; else echo absent; fi"
@@ -1344,6 +1378,39 @@ def job_spec_agent(job: Dict[str, Any]) -> str:
 def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:
     status = job.get("status", {}) or {}
     return status.get("worker") or {}
+
+
+def job_state(job: Optional[Dict[str, Any]]) -> str:
+    """The state of a Job as a user reads it. The phase alone does not say it:
+    a paused Job keeps the phase Running and a failed run ends in the phase
+    Completed (Failed is a Job that never ran); status.worker.status tells."""
+    status = (job or {}).get("status") or {}
+    worker = (status.get("worker") or {}).get("status")
+    told = {("Running", "paused"): "Paused", ("Completed", "failed"): "Failed"}
+    phase = status.get("phase") or ""
+    return told.get((phase, worker), phase)
+
+
+def wait_worker_worktree(cluster: Any, name: str, namespace: str,
+                         timeout_s: float = 120.0) -> Dict[str, Any]:
+    """Re-read a Job CR until the worker has mirrored its worktree.
+
+    The controller copies the worker's worktree path into
+    status.worker.worktree on a syncWorkerJob reconcile that returns the
+    reachable worker's job, so it can still be empty on the first poll that
+    reaches the terminal phase. Callers that go on to read the worktree with
+    pod_fs must wait for it rather than trust the terminal-moment snapshot.
+    Returns the freshest Job CR (with a non-empty status.worker.worktree).
+    """
+    last: Dict[str, Any] = {}
+    def _ready() -> bool:
+        nonlocal last
+        last = (cluster.get("job", name, namespace) or {}) or {}
+        return bool(((last.get("status") or {}).get("worker") or {}).get("worktree"))
+    poll_until(_ready, timeout=timeout_s,
+               interval=2.0,
+               desc="worker worktree for job %s/%s" % (namespace, name))
+    return last
 
 
 def job_continued(job: Dict[str, Any]) -> bool:

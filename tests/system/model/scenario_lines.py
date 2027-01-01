@@ -117,6 +117,7 @@ GROUPS: list[tuple[str, tuple, tuple[str, ...]]] = [
         "signs out and its runs report it",
         "gets a new project and a removed project without losing other runs",
         "runs with node selector, tolerations, limits, extra volumes and sidecars",
+        "hosts the kinds its spec names and refuses the kind it does not",
     )),
     ("isolation", (ENGINE, RUNTIME), (
         "a job cannot read files of another job",
@@ -207,6 +208,20 @@ GROUPS: list[tuple[str, tuple, tuple[str, ...]]] = [
         "requests over the limit are refused and the next minute works again",
         "all of it again while faults of the parts happen in between",
     )),
+    # One day, not minutes: what only shows when an installation is used for long.
+    ("long run", (ENGINE,), (
+        "an agent works a day without a restart and its memory returns to the first level after every quiet time",
+        "a thousand jobs one after another on one agent leave no process, folder, database row or open file behind",
+        "a job that runs all day keeps its conversation, log and files",
+        "a session with a message every quarter of an hour answers as fast at the end of the day as at its start",
+        "a conversation that was compacted 20 times still knows its first task",
+        "tokens, certificates and sign-ins are renewed again and again without a failed request",
+        "a schedule of every five minutes misses no run in a day and starts none twice",
+        "a viewer that stays connected all day gets every line once",
+        "a repository that changes every five minutes stays in sync and its store stays small",
+        "logs, history and database stay within their limits and the oldest entries go first",
+        "pods that are replaced every hour lose no run",
+    )),
     ("upgrade", (("from", ("2026.12.1", "2026.12.2", "2026.12.3", "2026.12.4")),), (
         "with running jobs loses none",
         "with running sessions keeps their conversations",
@@ -217,6 +232,15 @@ GROUPS: list[tuple[str, tuple, tuple[str, ...]]] = [
         "back to the version before works or is refused with a text",
         "with the old command line against the new server works or names the version",
         "with agents of the old image under the new controller works",
+    )),
+    ("user story", (ENGINE,), (
+        "install, sign in, connect a repository, run a job, review it and push its branch, all in the console",
+        "two teams work at the same time on one installation and neither sees or slows the other",
+        "a new version of the engine continues the conversations of the old one",
+    )),
+    ("platform", (("kubernetes", ("oldest supported", "newest")),), (
+        "the product installs, runs a job and a session, and is removed",
+        "a backup of the objects and volumes restores on an empty cluster and the conversations continue",
     )),
     ("installation", (("way", ("helm", "argo cd", "manifests")),), (
         "with the default values gives a console that opens and a job that ends",

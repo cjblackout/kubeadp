@@ -599,7 +599,8 @@ def _reconcile_agent(cluster: Any, obj: Dict[str, Any], prev: Optional[Dict[str,
     if is_suspended:
         st["suspended"] = True
         st["ready"] = False
-        _set_cond(obj, "Suspended", "True", "UserSuspended", "Agent suspended by user")
+        _set_cond(obj, "Suspended", "True", "UserRequested",
+                  "Agent suspended by user")
         _set_cond(obj, "ServerReady", "False", "Suspended", "Agent is suspended")
         if not was_suspended:
             cluster._emit("Agent", name, "UserSuspended")

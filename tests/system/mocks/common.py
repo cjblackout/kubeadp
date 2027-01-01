@@ -86,6 +86,24 @@ def invocation_log(binary, argv, mode, scenario, exit_code, extra=None):
         pass
 
 
+def record_prompt(workdir, prompt):
+    """The mock learns the full prompt the product delivered to this run: append
+    it, one JSON line per launch, to <workdir>/.engine.messages.jsonl. A test
+    reads this file back (pod fs) and compares order, number and content byte
+    by byte -- full content, never its length. Messages reach the job engine
+    folded into the (resume) prompt on stdin/argv, so that prompt is the
+    faithful record of what arrived."""
+    if not workdir:
+        return
+    try:
+        os.makedirs(workdir, exist_ok=True)
+        with open(os.path.join(workdir, ".engine.messages.jsonl"),
+                  "a", encoding="utf-8") as f:
+            f.write(json.dumps({"prompt": prompt}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 def emit(obj):
     sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
     sys.stdout.flush()
@@ -185,6 +203,45 @@ def scenario_from(text):
         return m.group(1)
     m = RUN_RE.search(text)
     return "run:" + m.group(1).strip() if m else None
+
+
+# A review prompt (built by core/commands/review.rs build_review_prompt) embeds
+# the producing job's original prompt (so "scenario:<name>" appears in it) plus
+# the diff, and orders the model explicitly not to modify files. The mocks must
+# NOT run the embedded scenario's writes when this is a review: the sandbox of
+# a review is read-only, so a write would fail and the review would end failed.
+REVIEW_MARK_SELF = "You are reviewing changes produced by kubeadp-agent"
+REVIEW_MARK_READONLY = "Do not modify any files"
+
+
+def is_review_prompt(text):
+    return bool(text) and REVIEW_MARK_SELF in text and REVIEW_MARK_READONLY in text
+
+
+def review_result_text(sc, workdir):
+    """A read-only mock review: quote the files the reviewed scenario wrote as
+    they stand on disk (read only, never write), so the review answer contains
+    what is in the file and the sandbox being read-only is no reason to fail."""
+    if (sc or {}).get("review_try_write"):
+        # A scenario marked review_try_write makes the reviewer deliberately
+        # attempt a write: the product mounts a review's sandbox read-only, so
+        # write_file raises PermissionError and the run ends failed. The case
+        # then proves the read-only protection by its effect (the reviewed
+        # files stay unchanged and the write never lands).
+        write_file(workdir, "notes/review-write.txt", "this write is refused in a review")
+    lines = ["Review of job changes (read-only mock review):"]
+    for entry in (sc or {}).get("files", []):
+        rel = entry[0]
+        try:
+            with open(os.path.join(workdir, rel), encoding="utf-8") as f:
+                content = f.read()
+        except OSError:
+            content = None
+        if content is None:
+            lines.append("%s: (could not read, read-only worktree)" % rel)
+        else:
+            lines.append("%s:\n%s" % (rel, content.strip()))
+    return "\n".join(lines)
 
 
 def usage_obj(kind, u):

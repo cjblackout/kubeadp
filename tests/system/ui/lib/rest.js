@@ -70,7 +70,52 @@ async function rawStatus(method, path, body) {
   return { status: res.status, body: text };
 }
 
+// Generic kind CRUD (supervisor round-14 point 2). Every kind has a list and a
+// single-read route (internal/server/authz.go); the walk drives filter, sort,
+// object, delete and action rules through these instead of one function per
+// kind. `role` can name a cluster-scoped Role (kind 'role', name 'cluster').
+// `config` is cluster-scoped with no name (GET /api/v1/config).
+const KIND_PLURAL = {
+  agent: 'agents',
+  agenttemplate: 'agenttemplates',
+  a2apolicy: 'a2apolicies',
+  agentsession: 'agentsessions',
+  config: 'config',
+  cronjob: 'cronjobs',
+  job: 'jobs',
+  project: 'projects',
+  role: 'roles',
+  team: 'teams',
+};
+
+function kindListPath(kind, ns) {
+  if (kind === 'config') return `/config`;
+  return `/namespaces/${ns}/${KIND_PLURAL[kind]}`;
+}
+function kindItemPath(kind, ns, name) {
+  if (kind === 'config') return `/config`;
+  return `/namespaces/${ns}/${KIND_PLURAL[kind]}/${name}`;
+}
+
 const rest = {
+  // -- generic kind CRUD (one rule over all kinds) ---------------------------
+  // List with optional query (name, sortBy, sortOrder, labelSelector, ...).
+  list: (kind, ns, query) => request('GET', `${kindListPath(kind, ns)}${qs(query)}`),
+  // Read a single object; 404 must be asserted by the caller via expectStatus.
+  read: (kind, ns, name) => request('GET', kindItemPath(kind, ns, name)),
+  create: (kind, ns, body) => request('POST', kindListPath(kind, ns), { body }),
+  update: (kind, ns, name, body) =>
+    request('PUT', kindItemPath(kind, ns, name), { body }),
+  patch: (kind, ns, name, body) =>
+    request('PATCH', kindItemPath(kind, ns, name), { body }),
+  remove: (kind, ns, name) => request('DELETE', kindItemPath(kind, ns, name)),
+  // Raw delete for asserting a 404 after delete (object gone -> read gives 404).
+  removeRaw: (kind, ns, name) =>
+    request('DELETE', kindItemPath(kind, ns, name), { raw: true }),
+  // Fire any request and return {status, body} without throwing (used to prove
+  // a viewer-token mutation is answered 403 and left the object unchanged).
+  status: (method, path, body) => rawStatus(method, path, body),
+
   // -- read surfaces ---------------------------------------------------------
   info: () => request('GET', '/info'),
   namespaces: () => request('GET', '/namespaces'),

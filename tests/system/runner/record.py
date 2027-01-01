@@ -346,9 +346,11 @@ class SurfaceRecorder:
         without a run context (Agent, Project, CronJob) record their own
         dimensions.
 
-        They go to 'covered', not 'applied': the case configured the run
-        and asserted its result, and record files are written for passing
-        cases only, so a pair counts only when the run it rode passed."""
+        They go to 'applied', not 'covered': accepting the object shows the
+        product STORED the values, it does not show a run carrying them. A
+        pair/triple counts 'covered' only when the run that carried the
+        settings shows the effect, which ctx.prove_run records once the
+        case read the settings back from the product."""
         kind = obj.get("kind")
         name = str(((obj.get("metadata") or {}).get("name")) or "")
         self._objects[(kind, name)] = obj
@@ -407,9 +409,9 @@ class SurfaceRecorder:
                 if da == db:
                     continue
                 a, b = sorted(("%s=%s" % (da, va), "%s=%s" % (db, vb)))
-                self._covered.setdefault("pair", set()).add("%s+%s" % (a, b))
+                self._applied.setdefault("pair", set()).add("%s+%s" % (a, b))
         for t in _dimensions_triples_of(dims):
-            self._covered.setdefault("triple", set()).add(t)
+            self._applied.setdefault("triple", set()).add(t)
 
     def observe(self, resource: str, action: str, from_state: str,
                 to_state: str, key: str = "", observed: str = "") -> None:
@@ -447,6 +449,12 @@ class SurfaceRecorder:
         self.prove("condition", "%s:%s=%s/%s"
                    % (_crd_kind(kind), ctype, status, reason))
 
+    def covered_points(self) -> Dict[str, set]:
+        return {k: set(v) for k, v in self._covered.items()}
+
+    def restore_covered(self, points: Dict[str, set]) -> None:
+        self._covered = points
+
     def prove(self, kind: str, surface: str) -> None:
         """An assertion checked this surface's result: cover it now.
 
@@ -460,6 +468,8 @@ class SurfaceRecorder:
         the mapped path (WORKER_MAP), so the answer the assertion checked
         came from the daemon's route.
         """
+        if " " in kind:
+            raise ValueError("%r is the label of a kind, not the kind: coverage.py KINDS would count nothing" % kind)
         if kind in ("rest", "worker"):
             method, _, path = surface.partition(" ")
             path = path.split("?", 1)[0]

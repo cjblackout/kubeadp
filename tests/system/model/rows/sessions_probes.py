@@ -711,7 +711,8 @@ def access_effect(world, row, value):
     """The access bindings of the session ServiceAccount: the grantable
     ClusterRole "view" is granted, a non-grantable role is refused with the
     availability reason (access.go)."""
-    roles = value.get("roles") or []
+    whole = value if isinstance(value, dict) else {"roles": value}
+    roles = whole.get("roles") or []
     want_role = roles[0]
     granted = want_role.get("name") == "view" and want_role.get("kind") == "ClusterRole"
     leaf = row.path.split(".")[-1]
@@ -732,7 +733,7 @@ def access_effect(world, row, value):
     except TimeoutError:
         pass
     b = role_binding()
-    if leaf == "access" and value.get("rules"):
+    if leaf == "access" and whole.get("rules"):
         rule_b = _access_binding(world, reason_has="own access rule (get configmaps")
         return ((b.get("state"), bool(rule_b)), (want_state, True))
     return ((b.get("state"), b.get("reason") or ""),

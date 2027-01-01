@@ -9,6 +9,7 @@ failure (enforced by the runner, see rule R1-7).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pathlib
@@ -92,6 +93,43 @@ class Context:
         self.surfaces = SurfaceRecorder()
         self.plan = list(getattr(env, "plan", None) or [])
         self._failed = False
+        # Points proven in the parts of a sweep that passed, per kind.
+        self.parts: Dict[str, set] = {}
+        # One sentence the case fills while it walks: what was set, what was
+        # done, what was expected, what was seen. The report carries it for
+        # every case, so a world case says in one line what its walk did.
+        self.summary = ""
+        # A failed wait stashes a snapshot of what it saw last (rows/support.py
+        # _within/_stays); the next failing assertion names it, so a failure
+        # says more than the sentence of the check.
+        self.wait_diag = ""
+
+    def _with_diag(self, detail: str) -> str:
+        """Append the last wait snapshot to a failure detail, once."""
+        diag = self.wait_diag
+        self.wait_diag = ""
+        if not diag:
+            return detail
+        return ("%s | last seen: %s" % (detail, diag)) if detail else ("last seen: %s" % diag)
+
+    @contextlib.contextmanager
+    def part(self, label: str):
+        """One independent step of a sweep. A failure inside is recorded, the
+        case fails, and the sweep goes on with its next step. What a passed
+        part proved counts, also when another part of the case fails."""
+        before = self.surfaces.covered_points()
+        try:
+            yield
+        except CaseError:
+            self.surfaces.restore_covered(before)
+        except Exception as e:  # noqa: BLE001 - recorded as the failure of this part
+            self.surfaces.restore_covered(before)
+            self.recorder.record(label, False, "unexpected exception: %s: %s" % (type(e).__name__, e))
+        else:
+            for kind, points in self.surfaces.covered_points().items():
+                new = points - before.get(kind, set())
+                if new:
+                    self.parts.setdefault(kind, set()).update(new)
 
     def prove(self, kind: str, surface: str, actual: Any, expected: Any,
               label: str = "") -> None:
@@ -158,7 +196,7 @@ class Context:
         """The case walked a scenario of use and asserted its effect:
         cover the scenario point for the combination it ran under.
 
-        `line` is the exact "<area>: <line>" of model/scenarios.py and
+        `line` is the exact "<area>: <line>" of model/scenario_lines.py and
         the keyword arguments are ALL of the group's dimensions with the
         values the run carried -- the model repeats every line for the
         product of its group's dimensions, so the point the case proves
@@ -245,31 +283,41 @@ class Context:
         extra = " (%s)" % detail if detail else ""
         msg = "actual=%r expected=%r%s" % (actual, expected, extra)
         if not ok:
-            self._fail(label, msg)
+            self._fail(label, self._with_diag(msg))
         self.recorder.record(label, ok, "" if ok else msg)
 
-    def assert_in(self, label: str, needle: Any, haystack: Any) -> None:
+    def assert_in(self, label: str, needle: Any, haystack: Any,
+                  detail: str = "") -> None:
         ok = needle in haystack
+        extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r not in %r" % (needle, _short(haystack)))
-        self.recorder.record(label, ok, "" if ok else "%r not in %r" % (needle, _short(haystack)))
+            self._fail(label, self._with_diag("%r not in %r%s" % (needle, _short(haystack), extra)))
+        self.recorder.record(label, ok,
+                             "" if ok else
+                             "%r not in %r%s" % (needle, _short(haystack), extra))
 
-    def assert_not_in(self, label: str, needle: Any, haystack: Any) -> None:
+    def assert_not_in(self, label: str, needle: Any, haystack: Any,
+                      detail: str = "") -> None:
         ok = needle not in haystack
+        extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r unexpectedly in %r" % (needle, _short(haystack)))
-        self.recorder.record(label, ok, "" if ok else "%r unexpectedly in %r" % (needle, _short(haystack)))
+            self._fail(label, self._with_diag("%r unexpectedly in %r%s"
+                       % (needle, _short(haystack), extra)))
+        self.recorder.record(label, ok,
+                             "" if ok else
+                             "%r unexpectedly in %r%s"
+                             % (needle, _short(haystack), extra))
 
     def assert_true(self, label: str, cond: Any, detail: str = "") -> None:
         ok = bool(cond)
         if not ok:
-            self._fail(label, detail or "condition is false")
+            self._fail(label, self._with_diag(detail or "condition is false"))
         self.recorder.record(label, ok, detail if not ok else "")
 
     def assert_regex(self, label: str, pattern: str, actual: Any) -> None:
         ok = re.search(pattern, str(actual)) is not None
         if not ok:
-            self._fail(label, "regex %r not found in %r" % (pattern, _short(actual)))
+            self._fail(label, self._with_diag("regex %r not found in %r" % (pattern, _short(actual))))
         self.recorder.record(label, ok, "" if ok else "regex %r not found in %r" % (pattern, _short(actual)))
 
     def fail(self, label: str, detail: str = "") -> None:
@@ -305,6 +353,10 @@ class CaseResult:
     # started_a_pod); a case that starts no pod is not re-run on the
     # second runtime, there is nothing to observe there.
     pods_started: bool = False
+    # One sentence from the case: what was set, done, expected, seen.
+    summary: str = ""
+    # Points proven in the passed parts of a sweep (Context.part), per kind.
+    parts: Dict[str, List[str]] = field(default_factory=dict)
 
     @property
     def case_name(self) -> str:
@@ -329,6 +381,7 @@ class CaseResult:
             # expected) in the same order the case compared them.
             "first_failure": self.failures[0] if self.failures else "",
             "error": self.error,
+            "summary": self.summary,
             # The surfaces this run recorded, pass or fail: the gate reads
             # the failing ones for the 'not passed' state and --by-case
             # reads the passing ones as the case's evidence.
@@ -385,7 +438,7 @@ _SCENARIO_INFO = None
 
 def _scenario_info():
     """The model's scenarios of use as data (one place:
-    model/scenarios.py): (area, line) -> the group's dimensions, and the
+    model/scenario_lines.py): (area, line) -> the group's dimensions, and the
     set of the ids scenarios() yields.
 
     The runner has its own scenarios.py (the mock catalog) and it may
@@ -396,7 +449,7 @@ def _scenario_info():
         import importlib.util
 
         path = (pathlib.Path(__file__).resolve().parents[1]
-                / "model" / "scenarios.py")
+                / "model" / "scenario_lines.py")
         spec = importlib.util.spec_from_file_location(
             "_model_scenarios", str(path))
         mod = importlib.util.module_from_spec(spec)
@@ -431,6 +484,10 @@ def _current_role(rest, env) -> str:
     if getattr(rest, "token", ""):
         return "admin"
     return "nobody"
+
+
+def _parts(ctx: "Context") -> Dict[str, List[str]]:
+    return {kind: sorted(points) for kind, points in ctx.parts.items()}
 
 
 def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
@@ -474,6 +531,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
                 surfaces=ctx.surfaces.dump(),
                 runtime=runtime,
                 pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
             )
         failures = ctx.recorder.failures
         return CaseResult(
@@ -484,9 +542,11 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             duration=time.time() - t0,
             checks=ctx.recorder.count,
             failures=failures,
+            parts=_parts(ctx),
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
     except CaseError as e:
         return CaseResult(
@@ -497,9 +557,11 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             duration=time.time() - t0,
             checks=ctx.recorder.count,
             failures=ctx.recorder.failures or [str(e)],
+            parts=_parts(ctx),
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
     except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a skip
         return CaseResult(
@@ -514,6 +576,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
 
 

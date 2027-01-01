@@ -188,10 +188,22 @@ def _case_worker_job_not_cleaned(ctx, engine):
         # Make the worker's worktree unremovable: the finalizer's clean step
         # can kill the run but cannot delete the directory.
         pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+        tree = "%s/%s/jobs/%s" % (workspace, project, worker_id)
         ctx.env.cluster.exec_in_pod(
+            pod, ns, ["bash", "-c", "chmod 000 " + tree], container)
+        # Confirm the injection took: the worker is non-root (uid 1000), so it
+        # must not be able to remove the chmod 000 directory. If it can (the
+        # clean runs as root or the volume ignores the mode), the case would
+        # wait in vain for WorkerJobNotCleaned: fail fast instead.
+        ref = ctx.env.cluster.exec_in_pod(
             pod, ns,
-            ["bash", "-c", "chmod 555 %s/%s/jobs/%s" % (workspace, project, worker_id)],
+            ["bash", "-c",
+             "rm -rf %s 2>/dev/null; if [ -d %s ]; then echo REFUSED; else echo REMOVED; fi"
+             % (tree, tree)],
             container)
+        ctx.prove("job", "J591-02 the unremovable worktree is refused by the worker user",
+                  (ref or "").strip(), "REFUSED",
+                  "a non-root worker cannot remove a chmod 000 run directory")
         code, _headers, body = ctx.env.rest.delete(
             "/api/v1/namespaces/%s/jobs/%s" % (ns, name))
         ctx.assert_eq("j591-02 job delete", code, 204,

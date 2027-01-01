@@ -636,7 +636,7 @@ keeps their conversations`, `load: 30 viewers follow one session`,
 owned by their areas (j34, upgrade suite, load suite, resilience); the
 session-side hooks they need are the sessions journeys above.
 
-## Scenario rows and probes (`model/scenarios.py`, my groups)
+## Scenario rows and probes (`model/scenario_lines.py`, my groups)
 
 One row per scenario line of the groups this area owns, each with the probe
 that proves it — the case and assertion when proven, or the probe function

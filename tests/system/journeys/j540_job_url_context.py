@@ -28,6 +28,7 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec  # noqa: E402
 from gitea import ensure_gitea, ensure_git_secret  # noqa: E402
+from truth import wait_worker_worktree  # noqa: E402
 
 
 def _repo_source(ctx, repo: str) -> str:
@@ -97,7 +98,8 @@ def run_url_context(ctx, engine) -> None:
         jo = c.env.cluster.create_job(job, ns, spec,
                                       "noop", engine, "probe the job url context",
                                       max_runtime=30, wait_terminal=True)
-        pfs = c.env.pod_fs(jo)
+        worktree_job = wait_worker_worktree(c.env.cluster, jo["metadata"]["name"], ns)
+        pfs = c.env.pod_fs(worktree_job)
         fetched = pfs.read(".u1").strip()
         # The URL context fetched the document into the worktree: the effect of
         # the type, the source and the timeout-bearing fetch.

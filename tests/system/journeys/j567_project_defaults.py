@@ -52,8 +52,10 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def _obj(kind, name):
-    return json.loads(_GC._build_manifest(kind, name, []))
+def _obj(ctx, kind, name):
+    # The manifests of the generator carry a shell placeholder as namespace.
+    return json.loads(_GC._build_manifest(kind, name, [])
+                      .replace("${STRESS_NS}", _ns(ctx)))
 
 
 def _git_ctx(name):
@@ -120,7 +122,7 @@ def _case_project(ctx, engine) -> None:
         #    plugin target, skill depth
         n1 = "%s-git-%s" % (BASE, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("project", n1, ns), "project " + n1)
-        man = _obj(KIND, n1)
+        man = _obj(ctx, KIND, n1)
         man["spec"]["displayName"] = n1
         man["spec"]["contexts"] = [_git_ctx("%s-git" % BASE)]
         man["spec"]["repos"] = [
@@ -151,7 +153,7 @@ def _case_project(ctx, engine) -> None:
         # 2. one Skill context: depth/ref omitted
         n2 = "%s-skill-%s" % (BASE, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("project", n2, ns), "project " + n2)
-        man = _obj(KIND, n2)
+        man = _obj(ctx, KIND, n2)
         man["spec"]["displayName"] = n2
         man["spec"]["contexts"] = [_skill_ctx("%s-skill" % BASE)]
         ctx.env.cluster.apply(man)
@@ -164,7 +166,7 @@ def _case_project(ctx, engine) -> None:
         # 3. one URL context: timeout omitted
         n3 = "%s-url-%s" % (BASE, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("project", n3, ns), "project " + n3)
-        man = _obj(KIND, n3)
+        man = _obj(ctx, KIND, n3)
         man["spec"]["displayName"] = n3
         man["spec"]["contexts"] = [_url_ctx("%s-url" % BASE)]
         ctx.env.cluster.apply(man)

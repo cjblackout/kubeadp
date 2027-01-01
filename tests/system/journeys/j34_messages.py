@@ -116,6 +116,39 @@ def _policy_rules(ctx, team: str) -> list:
     return [r.get("name") for r in rules]
 
 
+def _worker_status(ctx, name) -> str:
+    job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
+    worker = (job.get("status") or {}).get("worker") or {}
+    return worker.get("status") or ""
+
+
+def _wait_worker_live(ctx, name, timeout_s=120.0) -> str:
+    last = [""]
+
+    def _check():
+        ws = _worker_status(ctx, name)
+        last[0] = ws
+        return ws if ws else None
+
+    try:
+        poll_until(_check, timeout=timeout_s, interval=1.0,
+                   desc="job worker live")
+    except TimeoutError:
+        return last[0]
+    return last[0]
+
+
+def _mesh_token(ctx, agent) -> str:
+    pods = ctx.env.cluster.list_labeled("pod", ctx.env.namespace,
+                                        "kubeadp.io/agent", agent)
+    if not pods:
+        return ""
+    pod = (pods[0].get("metadata") or {}).get("name") or ""
+    return (ctx.env.cluster.exec_in_pod(
+        pod, ctx.env.namespace,
+        ["sh", "-c", 'cat "$KUBEADP_A2A_SA_TOKEN_FILE"']) or "").strip()
+
+
 def run_policy_and_directory(ctx, engine) -> None:
     """J34-01 (offline provable): policy grants then refuses, the directory
     lists the members, a member moves between teams while the day runs."""
@@ -198,80 +231,162 @@ def run_messages(ctx, engine) -> None:
     audit/directory/decision agreement. The in-memory suite has no message
     route, so this is written and marked real only."""
     if ctx.env.mode == "real":
-        ns = ctx.env.namespace
         import time
-        from lib.wait import poll_until as _pu
+        ns = _ns(ctx)
+        sender, receiver = "j34-sender-%s" % engine, "j34-receiver-%s" % engine
+        other = "j34-other-team-%s" % engine
+        team, other_team = "j34-mesh-%s" % engine, "j34-mesh-other-%s" % engine
+        proj = "j34-mesh-%s-proj" % engine
+        sjob, rjob, ojob = ("j34-%s-%s" % (engine, s)
+                            for s in ("sjob", "rjob", "ojob"))
+        # J34-01 creates and deletes j34-sender/j34-receiver each run, so this
+        # case creates its own sender and receiver (plus a cross-team agent for
+        # the policy-denied message) inside itself, as j504_a2a_rest does.
+        with CleanupStack() as cleanup:
+            # LIFO: teams go last, after their member agents are gone, and
+            # jobs before the agents that run them.
+            cleanup.add(lambda: ctx.env.cluster.delete_kind("team", team, ns),
+                        "delete team " + team)
+            cleanup.add(lambda: ctx.env.cluster.delete_kind("team", other_team, ns),
+                        "delete other team " + other_team)
+            for nm in (sender, receiver, other):
+                cleanup.add(lambda nm=nm: ctx.env.cluster.delete_agent(nm, ns),
+                            "delete agent " + nm)
+            for jm in (sjob, rjob, ojob):
+                cleanup.add(lambda jm=jm: ctx.env.cluster.delete_kind("job", jm, ns),
+                            "delete job " + jm)
+            cleanup.add(lambda: ctx.env.cluster.delete_project(proj, ns),
+                        "delete project " + proj)
 
-        # An allowed message is delivered (200 Delivered + a non-empty
-        # delivery), and an outsider (non-agent) token is refused (403).
-        receiver = "j34-receiver-%s" % engine
-        code, resp = ctx.env.rest.post_json(
-            "/api/v1/a2a/v1/messages",
-            {"from": {"kind": "agent", "name": "j34-sender-%s" % engine},
-             "to": {"kind": "agent", "name": receiver},
-             "id": "j34-1", "text": "hello", "sender": "j34-sender"})
-        ctx.assert_eq("message.allowed.code", code, 200)
-        ctx.assert_true("message.allowed.delivered",
-                        (resp or {}).get("Delivered") is True, "resp=%r" % resp)
+            _create_team(ctx, team, a2a_enabled=True)       # sender+receiver, team-mesh allows
+            _create_team(ctx, other_team, a2a_enabled=False)  # cross-team: no rule
+            ctx.env.cluster.create_project(proj, ns, {"displayName": "j34 mesh"})
+            for nm in (sender, receiver):
+                ctx.env.cluster.create_agent(
+                    nm, ns, {"hosts": ["jobs", "sessions"], "engine": engine,
+                             "workspaceDir": "/workspace",
+                             "projects": [{"name": proj}],
+                             "teamRef": {"name": team}})
+            ctx.env.cluster.create_agent(
+                other, ns, {"hosts": ["jobs", "sessions"], "engine": engine,
+                            "workspaceDir": "/workspace",
+                            "projects": [{"name": proj}],
+                            "teamRef": {"name": other_team}})
 
-        # The server's own decision (canmessage), the operator directory, and
-        # the audit log all agree about who may message whom: the receiver
-        # agent appears in all three.
-        code, dec = ctx.env.rest.get_json(
-            "/api/v1/a2a/v1/canmessage?fromKind=agent&toKind=agent"
-            "&from=j34-sender-%s&to=%s" % (engine, receiver))
-        ctx.assert_eq("canmessage.code", code, 200)
-        code, body = ctx.env.rest.get_json(
-            "/api/v1/a2a/v1/directory?namespace=%s" % ns)
-        ctx.assert_eq("directory.code", code, 200)
-        entry_names = [e.get("name") for e in ((body or {}).get("entries") or [])]
-        ctx.prove_in("rest", "GET /api/v1/a2a/v1/directory", receiver, entry_names,
-                     "directory.agrees")
-        code, audit = ctx.env.rest.get_json("/api/v1/a2a/v1/audit")
-        ctx.assert_eq("audit.code", code, 200)
-        audit_rows = (audit or {}).get("Rows") or []
-        ctx.prove_in("rest", "GET /api/v1/a2a/v1/audit", receiver,
-                     str(audit_rows), "audit.agrees")
+            # A live (Running, held) run of each agent gives the mesh store a
+            # running run: the sender's pod publishes its kubeadp-mesh token,
+            # and the sender/receiver/other runs resolve for delivery.
+            for jm, aname in ((sjob, sender), (rjob, receiver), (ojob, other)):
+                ctx.env.cluster.create_job(
+                    jm, ns, {"agentRef": {"name": aname}, "project": proj,
+                             "model": "mock-model-a",
+                             "description": "RUN: sleep 60"},
+                    "noop", engine, "j34 message run",
+                    max_runtime=240, wait_terminal=False)
+                _wait_worker_live(ctx, jm, 120.0)
 
-        # A duplicate id is refused (409) - nothing is delivered twice.
-        code, resp = ctx.env.rest.post_json(
-            "/api/v1/a2a/v1/messages",
-            {"from": {"kind": "agent", "name": "j34-sender-%s" % engine},
-             "to": {"kind": "agent", "name": "j34-receiver-%s" % engine},
-             "id": "j34-1", "text": "duplicate", "sender": "j34-sender"})
-        ctx.assert_eq("message.duplicate.code", code, 409)
+            # Wait for the sender's own pod-bound kubeadp-mesh token (the agent
+            # must be servicing a live run). The A2A /messages route is outside
+            # the /api/v1 auth chain and authenticates an Agent by this token,
+            # never the operator REST token (j504_a2a_rest.py).
+            token = ""
 
-        # A policy-denied message is refused (changed policy on another team).
-        code, resp = ctx.env.rest.post_json(
-            "/api/v1/a2a/v1/messages",
-            {"from": {"kind": "agent", "name": "j34-sender-%s" % engine},
-             "to": {"kind": "agent", "name": "j34-other-team-%s" % engine},
-             "id": "j34-2", "text": "denied", "sender": "j34-sender"})
-        ctx.assert_eq("message.denied.code", code, 403)
+            def _published():
+                try:
+                    t = _mesh_token(ctx, sender)
+                except Exception:
+                    return ""
+                nonlocal token
+                token = t
+                return bool(t)
 
-        # An unknown receiver (a session nobody runs) is unknown_target.
-        code, resp = ctx.env.rest.post_json(
-            "/api/v1/a2a/v1/messages",
-            {"from": {"kind": "agent", "name": "j34-sender-%s" % engine},
-             "to": {"kind": "session", "name": "j34-no-such-session%s" % engine},
-             "id": "j34-3", "text": "gone", "sender": "j34-sender"})
-        ctx.assert_eq("message.unknown.code", code, 404)
+            try:
+                poll_until(_published, timeout=240.0, interval=5.0,
+                           desc="mesh token of %s" % sender)
+            except TimeoutError:
+                ctx.fail("message.sender.token",
+                         "the sender agent published no mesh token within 240s")
+                return
+            hdrs = {"Authorization": "Bearer " + token}
 
-        # No loss and nothing twice over a pod restart: the agent pod is
-        # deleted and the receiver still reads exactly the delivered rows.
-        apods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent",
-                                             "j34-receiver-%s" % engine)
-        if apods:
-            ctx.env.cluster.delete_pod(
-                (apods[0].get("metadata") or {}).get("name", ""), ns)
-        time.sleep(5)
-        code, audit2 = ctx.env.rest.get_json("/api/v1/a2a/v1/audit")
-        ctx.assert_eq("audit.after.restart.code", code, 200)
-        rows2 = (audit2 or {}).get("Rows") or []
-        ctx.assert_true("pod.restart.no.loss",
-                        len(rows2) >= len(audit_rows),
-                        "audit shrank over pod restart: %d -> %d"
-                        % (len(audit_rows), len(rows2)))
+            # An allowed message is delivered (200 + a delivery verdict), and
+            # an outsider (non-agent) token is refused (403) - the /messages
+            # route requires an Agent's own mesh token.
+            code, resp = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"from": {"kind": "agent", "name": sender},
+                 "to": {"kind": "agent", "name": receiver},
+                 "id": "j34-1", "text": "hello", "sender": "j34-sender"},
+                headers=hdrs)
+            ctx.assert_eq("message.allowed.code", code, 200)
+            ctx.assert_true("message.allowed.delivered",
+                            (resp or {}).get("delivered") is True,
+                            "resp=%r" % resp)
+
+            # The server's own decision (canmessage), the operator directory, and
+            # the audit log all agree about who may message whom: the receiver
+            # agent appears in all three. `can-message` lives under the
+            # namespaced /api/v1 a2a group (server.go:682
+            # /namespaces/{ns}/a2a/can-message), not /api/v1/a2a/v1/canmessage.
+            code, dec = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/a2a/can-message?fromKind=agent&toKind=agent"
+                "&from=%s&to=%s" % (ns, sender, receiver))
+            ctx.assert_eq("canmessage.code", code, 200)
+            code, body = ctx.env.rest.get_json(
+                "/api/v1/a2a/v1/directory?namespace=%s" % ns)
+            ctx.assert_eq("directory.code", code, 200)
+            entry_names = [e.get("name") for e in ((body or {}).get("entries") or [])]
+            ctx.prove_in("rest", "GET /api/v1/a2a/v1/directory", receiver,
+                         entry_names, "directory.agrees")
+            code, audit = ctx.env.rest.get_json("/api/v1/a2a/v1/audit")
+            ctx.assert_eq("audit.code", code, 200)
+            # The audit ring's rows key is lowercase (types.go A2AAuditQueryResponse).
+            audit_rows = (audit or {}).get("rows") or []
+            ctx.prove_in("rest", "GET /api/v1/a2a/v1/audit", receiver,
+                         str(audit_rows), "audit.agrees")
+
+            # A duplicate id is refused (409) - nothing is delivered twice.
+            code, resp = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"from": {"kind": "agent", "name": sender},
+                 "to": {"kind": "agent", "name": receiver},
+                 "id": "j34-1", "text": "duplicate", "sender": "j34-sender"},
+                headers=hdrs)
+            ctx.assert_eq("message.duplicate.code", code, 409)
+
+            # A policy-denied message is refused (a different team has no rule).
+            code, resp = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"from": {"kind": "agent", "name": sender},
+                 "to": {"kind": "agent", "name": other},
+                 "id": "j34-2", "text": "denied", "sender": "j34-sender"},
+                headers=hdrs)
+            ctx.assert_eq("message.denied.code", code, 403)
+
+            # An unknown receiver (a session nobody runs) is unknown_target.
+            code, resp = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"from": {"kind": "agent", "name": sender},
+                 "to": {"kind": "session", "name": "j34-no-such-session%s" % engine},
+                 "id": "j34-3", "text": "gone", "sender": "j34-sender"},
+                headers=hdrs)
+            ctx.assert_eq("message.unknown.code", code, 404)
+
+            # No loss and nothing twice over a pod restart: the agent pod is
+            # deleted and the receiver still reads exactly the delivered rows.
+            apods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent",
+                                                 receiver)
+            if apods:
+                ctx.env.cluster.delete_pod(
+                    (apods[0].get("metadata") or {}).get("name", ""), ns)
+            time.sleep(5)
+            code, audit2 = ctx.env.rest.get_json("/api/v1/a2a/v1/audit")
+            ctx.assert_eq("audit.after.restart.code", code, 200)
+            rows2 = (audit2 or {}).get("rows") or []
+            ctx.assert_true("pod.restart.no.loss",
+                            len(rows2) >= len(audit_rows),
+                            "audit shrank over pod restart: %d -> %d"
+                            % (len(audit_rows), len(rows2)))
     else:
         # Offline (and self-proof): the message plane is not on the in-memory
         # suite; the check is that the workflow is only provable on the real
@@ -284,18 +399,43 @@ def run_same_agent(ctx, engine) -> None:
     agent is allowed and delivered (case_hosts_04_same_agent_a2a_roundtrip).
     The in-memory suite has no message route, so this is real only."""
     if ctx.env.mode == "real":
-        ns = ctx.env.namespace
+        ns = _ns(ctx)
         agent = "j34-same-agent-%s" % engine
-        ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs", "sessions"],
-                                                 "engine": engine})
-        code, resp = ctx.env.rest.post_json(
-            "/api/v1/a2a/v1/messages",
-            {"from": {"kind": "agent", "name": agent},
-             "to": {"kind": "agent", "name": agent},
-             "id": "j34-same-1", "text": "self", "sender": "self"})
-        ctx.assert_eq("sameagent.self.code", code, 200)
-        ctx.assert_true("sameagent.self.delivered",
-                        (resp or {}).get("Delivered") is True, "resp=%r" % resp)
+        proj = "j34-same-%s-proj" % engine
+        job = "j34-same-%s-job" % engine
+        with CleanupStack() as cleanup:
+            # LIFO: the job (which references the agent) is deleted first.
+            cleanup.add(lambda: ctx.env.cluster.delete_project(proj, ns),
+                        "delete project " + proj)
+            cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns),
+                        "delete agent " + agent)
+            cleanup.add(lambda: ctx.env.cluster.delete_kind("job", job, ns),
+                        "delete job " + job)
+
+            ctx.env.cluster.create_project(proj, ns, {"displayName": "j34 same agent"})
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs", "sessions"],
+                                                     "engine": engine,
+                                                     "workspaceDir": "/workspace",
+                                                     "projects": [{"name": proj}]})
+            # A live run publishes the agent's mesh token (j504).
+            ctx.env.cluster.create_job(
+                job, ns, {"agentRef": {"name": agent}, "project": proj,
+                          "model": "mock-model-a", "description": "RUN: sleep 60"},
+                "noop", engine, "j34 same-agent run",
+                max_runtime=240, wait_terminal=False)
+            _wait_worker_live(ctx, job, 120.0)
+            token = _mesh_token(ctx, agent)
+            hdrs = {"Authorization": "Bearer " + token}
+            code, resp = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"from": {"kind": "agent", "name": agent},
+                 "to": {"kind": "agent", "name": agent},
+                 "id": "j34-same-1", "text": "self", "sender": "self"},
+                headers=hdrs)
+            ctx.assert_eq("sameagent.self.code", code, 200)
+            ctx.assert_true("sameagent.self.delivered",
+                            (resp or {}).get("delivered") is True,
+                            "resp=%r" % resp)
     else:
         ctx.assert_eq("sameagent.offline", ctx.env.mode, "fake")
 

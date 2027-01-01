@@ -25,6 +25,7 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec  # noqa: E402
 from lib.wait import poll_until  # noqa: E402
+from truth import wait_worker_worktree  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -92,8 +93,9 @@ def run_patch_grants(ctx, engine) -> None:
                                         "start from a text patch",
                                         max_runtime=30, wait_terminal=True)
         _wait_phase(ctx, job + "-txt", "Completed", 180.0)
+        w1 = wait_worker_worktree(ctx.env.cluster, j1["metadata"]["name"], ns)
         ctx.prove("podfs", "fromPatch.text applied to the worktree",
-                  ctx.env.pod_fs(j1).read(".p1").strip(), "from-text",
+                  ctx.env.pod_fs(w1).read(".p1").strip(), "from-text",
                   "the text patch's change is in the job worktree")
         # fromPatch.configMapKeyRef: same effect, from the ConfigMap.
         spec_cm = {
@@ -107,8 +109,9 @@ def run_patch_grants(ctx, engine) -> None:
                                         "start from a ConfigMap patch",
                                         max_runtime=30, wait_terminal=True)
         _wait_phase(ctx, job + "-cm", "Completed", 180.0)
+        w2 = wait_worker_worktree(ctx.env.cluster, j2["metadata"]["name"], ns)
         ctx.prove("podfs", "fromPatch.configMapKeyRef applied to the worktree",
-                  ctx.env.pod_fs(j2).read(".p2").strip(), "#standi\nfrom-config",
+                  ctx.env.pod_fs(w2).read(".p2").strip(), "#standi\nfrom-config",
                   "the ConfigMap patch's change is in the job worktree")
         # grants: a granted rwPath is writable from inside the sandbox.
         grants = {"roPaths": ["/opt/j542-ro"],
@@ -127,8 +130,9 @@ def run_patch_grants(ctx, engine) -> None:
                                         "run with sandbox grants",
                                         max_runtime=30, wait_terminal=True)
         _wait_phase(ctx, job + "-grants", "Completed", 180.0)
+        w3 = wait_worker_worktree(ctx.env.cluster, j3["metadata"]["name"], ns)
         ctx.prove("podfs", "grants.rwPaths writable",
-                  ctx.env.pod_fs(j3).read(".g1").strip(), "wro",
+                  ctx.env.pod_fs(w3).read(".g1").strip(), "wro",
                   "a grant rwPath is writable from inside the sandbox")
         # The grant lists reaching the run (j36-style attestation).
         jr = ctx.env.cluster.get("job", job + "-grants", ns) or {}

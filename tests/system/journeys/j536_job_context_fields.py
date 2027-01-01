@@ -23,6 +23,7 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec
 from lib.wait import poll_until
+from truth import wait_worker_worktree  # noqa: E402
 
 AGENT = "j536-orch"
 EDIT = "j1_edit"
@@ -44,16 +45,10 @@ def _repo_source(ctx):
 
 
 def _file_mode(ctx, name, rel):
-    job = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
+    job = wait_worker_worktree(ctx.env.cluster, name, ctx.env.namespace)
     agent = ((job.get("spec") or {}).get("agentRef") or {}).get("name") or ""
     pod, container = ctx.env.cluster.agent_server_pod(agent, ctx.env.namespace)
     ws = ((job.get("status") or {}).get("worker") or {}).get("worktree") or ""
-    if not ws:
-        acr = ctx.env.cluster.get("agent", agent, ctx.env.namespace) or {}
-        wtri = (acr.get("spec") or {}).get("workspaceDir") or "/workspace"
-        project = (job.get("spec") or {}).get("project") or "workspace"
-        ws = "%s/%s/jobs/%s" % (wtri, project,
-                                ((job.get("status") or {}).get("jobId") or ""))
     path = ws.rstrip("/") + "/" + rel
     out = ctx.env.cluster.exec_in_pod(
         pod, ctx.env.namespace, ["sh", "-c", "stat -c %a %s" % (path,)],
@@ -123,7 +118,8 @@ def run_job_context_fields(ctx, engine) -> None:
     NAME_JO = (job.get("metadata") or {}).get("name") or ""
 
     _wait_job_completed(ctx, NAME_JO, 180.0)
-    pfs = ctx.env.pod_fs(_job(ctx, NAME_JO))
+    wjob = wait_worker_worktree(ctx.env.cluster, NAME_JO, ns)
+    pfs = ctx.env.pod_fs(wjob)
 
     text_present = pfs.exists("notes/STANDING.md")
     text_content = pfs.read("notes/STANDING.md").strip() if text_present else ""

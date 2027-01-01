@@ -3,7 +3,7 @@ and Team workflows (real-cluster ready).
 
 Every case creates its own Project (and Team where needed), creates separate
 Job/AgentSession objects instead of mutating immutable agentRef/project, polls
-with lib.wait.poll_until (60s), and cleans up after itself.
+with lib.wait.poll_until (240s), and cleans up after itself.
 """
 
 from __future__ import annotations
@@ -13,7 +13,13 @@ from lib.wait import poll_until
 from observe import prove_outcome
 
 ENGINES = ["opencode"]
-WAIT_TIMEOUT = 60.0
+# Real cluster worker operations (agent pod rollout + worker /api/v1/info, and
+# Job/AgentSession phase transitions) take longer than a local setup. Sibling
+# journeys that watch these phases (j461, j465, j467) wait 120-240s; a single
+# 60s timeout here misses them and surfaces as a spurious CONDITION-TIMING
+# failure. A generous timeout is harmless for the spec-derived conditions,
+# which poll_until still returns the moment they first appear.
+WAIT_TIMEOUT = 240.0
 
 
 def _ns(ctx) -> str:
@@ -286,7 +292,10 @@ def _case_agent_lifecycle_workflow(ctx, engine):
     cluster.delete_kind("project", proj, ns)
 
 
-# J79-04: AgentSession without spec.access -> AccessGranted=True/NoAccess.
+# J79-04: AgentSession without spec.access gets NO AccessGranted condition
+# (reconcileSessionAccess early-returns when access is disabled and there is
+# no access finalizer or prior access status: agentsession_apply.go:110-114),
+# while remaining a valid, ConfigValid session.
 def _case_session_no_access_workflow(ctx, engine):
     ns = _ns(ctx)
     proj = "j79-proj-ses-%s" % engine
@@ -319,10 +328,16 @@ def _case_session_no_access_workflow(ctx, engine):
             "acceptTerms": True,
         },
     })
-    _wait_cond(cluster, "agentsession", sess, ns, "AccessGranted", "True", "NoAccess")
+    # Wait for the session to converge to a valid configuration, then prove it
+    # stays valid and carries no AccessGranted condition (no access requested).
+    _wait_cond(cluster, "agentsession", sess, ns, "ConfigValid", "True", "Valid")
+    fresh = cluster.get("agentsession", sess, ns) or {}
+    types = {c.get("type") for c in ((fresh.get("status") or {}).get("conditions") or [])}
+    ctx.assert_not_in("j79.session.no_access.accessgranted", "AccessGranted", types,
+                      "a session without spec.access must not carry an AccessGranted condition")
     prove_outcome(
         ctx, "AgentSession", sess,
-        conditions=(("AccessGranted", "True", "NoAccess"),),
+        conditions=(("ConfigValid", "True", "Valid"),),
         label="j79.session.no_access",
     )
 
@@ -569,11 +584,14 @@ def _case_job_placement_workflow(ctx, engine):
             "model": "mock-model",
         },
     })
-    _wait_cond(cluster, "job", j_miss, ns, "AgentAvailable", "False", "AgentNotFound")
+    # A job referencing a non-existent Agent fails at admission with Ready
+    # False/AgentNotFound (job_controller.go:543-547 -> updateJobFailed:826).
+    # The AgentAvailable condition is emitted only by syncWorkerJob for a
+    # running job that lost its agent (job_sync.go:97-103, JobID != ""), so it
+    # is NOT present on this admission-failure path.
     _wait_cond(cluster, "job", j_miss, ns, "Ready", "False", "AgentNotFound")
     prove_outcome(ctx, "Job", j_miss,
                   conditions=(
-                      ("AgentAvailable", "False", "AgentNotFound"),
                       ("Ready", "False", "AgentNotFound"),
                   ),
                   label="j79.job.jp.agent_missing")
@@ -600,11 +618,11 @@ def _case_job_placement_workflow(ctx, engine):
             "model": "mock-model",
         },
     })
-    _wait_cond(cluster, "job", j_sess, ns, "AgentAvailable", "True", "AgentAvailable")
     _wait_cond(cluster, "job", j_sess, ns, "Ready", "False", "AgentDoesNotHostJobs")
+    # No AgentAvailable condition is emitted on this admission-failure path
+    # either (see the comment above); the Agent fails the job up-front.
     prove_outcome(ctx, "Job", j_sess,
                   conditions=(
-                      ("AgentAvailable", "True", "AgentAvailable"),
                       ("Ready", "False", "AgentDoesNotHostJobs"),
                   ),
                   label="j79.job.jp.no_jobs")
@@ -1215,9 +1233,9 @@ def _case_session_transitions_workflow(ctx, engine):
     ctx.observe("session", "start", "Stopped", "Running", key=sess,
                 observed=(obj.get("status") or {}).get("phase") or "")
 
-    # Restart -> Running
+    # Restart -> Running (the worker may answer 202 'restarting' in progress)
     code, body = ctx.env.rest.post_json(base + "/restart", {})
-    ctx.assert_eq("j79.session.restart.code", code, 200)
+    ctx.assert_in("j79.session.restart.code", code, (200, 202))
     ctx.assert_in("j79.session.restart.body", sess, str(body))
     try:
         obj = poll_until(_phase("Running"), timeout=WAIT_TIMEOUT, interval=2.0,
@@ -1960,9 +1978,9 @@ CASES = [
     ),
     CaseSpec(
         case_id="J79-04",
-        title="AgentSession without spec.access reports AccessGranted=True/NoAccess",
+        title="AgentSession without spec.access stays valid with no AccessGranted condition",
         journey="J79",
-        description="Creates a Project, Team, Agent, and AgentSession without spec.access and proves AccessGranted=True/NoAccess.",
+        description="Creates a Project, Team, Agent, and AgentSession without spec.access and proves it stays ConfigValid=True/Valid with no AccessGranted condition (reconcileSessionAccess early-returns: agentsession_apply.go:110-114).",
         run=_case_session_no_access_workflow,
         engines=ENGINES,
     ),
@@ -1986,7 +2004,7 @@ CASES = [
         case_id="J79-07",
         title="Job placement workflow: missing, session-only, and suspended Agents",
         journey="J79",
-        description="Proves Job AgentAvailable, Ready=False/AgentNotFound, AgentDoesNotHostJobs, and Queued=True/AgentSuspended on separate Jobs.",
+        description="Proves Job Ready=False/AgentNotFound (missing Agent), Ready=False/AgentDoesNotHostJobs (session-only Agent), and Queued=True/AgentSuspended (suspended Agent) on separate Jobs. No AgentAvailable condition is emitted on the admission-failure path (job_sync.go:97-103 only runs for a Job with a JobID).",
         run=_case_job_placement_workflow,
         engines=ENGINES,
     ),

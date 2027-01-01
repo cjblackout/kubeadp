@@ -54,7 +54,7 @@ gc = importlib.util.module_from_spec(_gc_spec)  # type: ignore[arg-type]
 _gc_spec.loader.exec_module(gc)
 
 CRDS: List[Dict[str, Any]] = surfaces.load_crds()
-_CRD: Dict[str, Kind] = {c["kind"]: c for c in CRDS}  # type: ignore[name-defined]  # noqa: F821
+_CRD: Dict[str, Dict[str, Any]] = {c["kind"]: c for c in CRDS}
 _KIND_SLUGS: Dict[str, str] = {
     "A2APolicy": "a2apolicy", "Agent": "agent", "AgentSession": "agentsession",
     "AgentTemplate": "agenttemplate", "CronJob": "cronjob", "Job": "job",

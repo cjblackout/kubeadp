@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 import json
 import os
+import random
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
 
@@ -58,13 +63,44 @@ def _kubectl(args: list, input_text: Optional[str] = None, check: bool = True) -
     return proc
 
 
+_FORWARDED: Dict[str, str] = {}
+
+
+def _reachable(base_url: str) -> str:
+    """The address under which this process reaches *base_url*. The name of a
+    Service exists only inside the cluster: outside, one port-forward serves
+    the whole run and ends with it."""
+    host = urllib.parse.urlsplit(base_url).hostname or ""
+    if not host.endswith(".svc.cluster.local"):
+        return base_url
+    if base_url not in _FORWARDED:
+        try:
+            socket.getaddrinfo(host, None)
+            _FORWARDED[base_url] = base_url
+        except socket.gaierror:
+            name, ns = host.split(".")[:2]
+            port = _free_port()
+            pf = subprocess.Popen(
+                ["kubectl", "port-forward", "-n", ns, "svc/" + name,
+                 "%d:%d" % (port, urllib.parse.urlsplit(base_url).port or 80)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            atexit.register(pf.terminate)
+            _FORWARDED[base_url] = "http://127.0.0.1:%d" % port
+
+            def _up() -> bool:
+                with urllib.request.urlopen(_FORWARDED[base_url] + "/api/healthz", timeout=2) as resp:
+                    return resp.status == 200
+            poll_until(_up, timeout=30.0, interval=0.5, desc="port-forward to " + host)
+    return _FORWARDED[base_url]
+
+
 def _api_request(base_url: str, path: str, auth_header: str, method: str = "GET",
                  body: Optional[Dict[str, Any]] = None) -> Tuple[int, Any]:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Authorization": auth_header, "Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+    req = urllib.request.Request(_reachable(base_url) + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8")
@@ -242,6 +278,59 @@ def push_readme(base_url: str, creds, org_repo: str, content: str,
         raise RuntimeError("failed to push README.md on %s@%s: status=%d" % (org_repo, branch, code))
 
 
+def _auth(creds) -> str:
+    user, pw = creds
+    return "Basic " + base64.b64encode(("%s:%s" % (user, pw)).encode("utf-8")).decode("ascii")
+
+
+def create_repo(base_url: str, creds, org: str, name: str, private: bool = False) -> None:
+    """Create <org>/<name> with an auto-initialized default branch, so a
+    probe that mutates a repository owns one instead of renaming a shared
+    seeded one."""
+    code, _ = _api_request(base_url, "/api/v1/orgs/%s/repos" % org, _auth(creds),
+                           method="POST",
+                           body={"name": name, "private": private, "auto_init": True})
+    if code not in (200, 201):
+        raise RuntimeError("failed to create repo %s/%s: status=%d" % (org, name, code))
+
+
+def delete_repo(base_url: str, creds, org_repo: str) -> None:
+    """Delete <org_repo> (a probe's own repository, never a seeded one)."""
+    code, _ = _api_request(base_url, "/api/v1/repos/%s" % org_repo, _auth(creds),
+                           method="DELETE")
+    if code not in (200, 204):
+        raise RuntimeError("failed to delete repo %s: status=%d" % (org_repo, code))
+
+
+def rename_repo(base_url: str, creds, org_repo: str, new_name: str) -> None:
+    """Rename <org_repo> to <org>/<new_name>; the old URL stops resolving."""
+    code, _ = _api_request(base_url, "/api/v1/repos/%s" % org_repo, _auth(creds),
+                           method="PATCH", body={"name": new_name})
+    if code not in (200, 201):
+        raise RuntimeError("failed to rename %s: status=%d" % (org_repo, code))
+
+
+def create_branch(base_url: str, creds, org_repo: str, branch: str,
+                  from_branch: str = "main") -> None:
+    """Create <branch> on <org_repo> from <from_branch>."""
+    code, _ = _api_request(base_url, "/api/v1/repos/%s/branches" % org_repo, _auth(creds),
+                           method="POST",
+                           body={"new_branch_name": branch, "old_branch_name": from_branch})
+    if code not in (200, 201):
+        raise RuntimeError("failed to create branch %s on %s: status=%d"
+                           % (branch, org_repo, code))
+
+
+def delete_branch(base_url: str, creds, org_repo: str, branch: str) -> None:
+    """Delete a branch of <org_repo>; a repository pinned to it keeps its
+    last worktree while the fetch of the missing ref fails."""
+    code, _ = _api_request(base_url, "/api/v1/repos/%s/branches/%s" % (org_repo, branch),
+                           _auth(creds), method="DELETE")
+    if code not in (200, 204):
+        raise RuntimeError("failed to delete branch %s on %s: status=%d"
+                           % (branch, org_repo, code))
+
+
 def ensure_gitea() -> Tuple[str, Optional[Tuple[str, str]]]:
     """Ensure the throwaway Gitea server is running and seeded.
 
@@ -306,3 +395,91 @@ def ensure_git_secret(run_namespace: str, secret_name: str, creds: Optional[Tupl
         "stringData": {"username": user, "password": pw},
     }
     _kubectl(["apply", "-f", "-"], input_text=json.dumps(secret_obj))
+
+
+_REPO_LEGACY = "repo-heavy"
+_REPO_LEGACY_TAG = "v1.0"
+# A repository that is large and long by the measure of the seeded ones: a
+# payload of 64 MiB and hundreds of commits (the seeded repos have ~two).
+_REPO_LEGACY_PAYLOAD_MIB = 64  # size of the payload file
+_REPO_LEGACY_COMMITS = 300     # count.txt ticks this many times
+
+
+def _git(dirname: str, config: str, *args: str) -> None:
+    env = dict(os.environ)
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=config)
+    proc = subprocess.run(["git", "-C", dirname] + list(args), env=env, text=True, capture_output=True)
+    if proc.returncode != 0:
+        raise RuntimeError("git %s failed (%d): %s" % (args[0], proc.returncode, proc.stderr.strip()))
+
+
+def _git_available() -> bool:
+    try:
+        return subprocess.run(["git", "--version"], capture_output=True).returncode == 0
+    except Exception:
+        return False
+
+
+def ensure_repo_legacy(base_url: str, creds) -> str:
+    """Seed (or reuse) org mock/repo-heavy: a repository with a submodule (-> the
+    seeded mock/repo-s), a large deterministic payload file and a long history,
+    tagged _REPO_LEGACY_TAG. Built with a local git client and pushed over the
+    in-cluster Git server URL *base_url* that the world/environment provided
+    (the REST contents API cannot make a gitlink, a big blob or a long
+    history). Returns the clone URL of the Service.
+    """
+    user, pw = creds
+    token = base64.b64encode(("%s:%s" % (user, pw)).encode("utf-8")).decode("ascii")
+    auth = "Basic " + token
+    if not _git_available():
+        raise RuntimeError("ensure_repo_legacy needs a local git client, none found")
+
+    # Reuse an already-seeded repository: a few checks before the local
+    # rebuild (which is slow), so repeated case runs do not rebuild it.
+    code, _ = _api_request(base_url, "/api/v1/repos/%s/%s/tags/%s"
+                           % (_ORG, _REPO_LEGACY, _REPO_LEGACY_TAG), auth)
+    if code == 200:
+        return "%s/%s/%s.git" % (base_url, _ORG, _REPO_LEGACY)
+    code, _ = _api_request(base_url, "/api/v1/orgs/%s/repos" % _ORG, auth, method="POST",
+                           body={"name": _REPO_LEGACY, "private": False,
+                                 "auto_init": False, "default_branch": "main"})
+    if code not in (200, 201, 409):
+        raise RuntimeError("failed to create repo %s/%s: status=%d"
+                           % (_ORG, _REPO_LEGACY, code))
+
+    work = tempfile.mkdtemp(prefix="repleg-")
+    try:
+        repo = os.path.join(work, "repo")
+        os.makedirs(repo)
+        # One configuration file for git and the git of its submodules. The
+        # repository keeps the address of the Service; the transfer uses the
+        # address that this process reaches.
+        config = os.path.join(work, "gitconfig")
+        with open(config, "w", encoding="utf-8") as f:
+            f.write('[user]\n\tname = gitea-admin\n\temail = admin@test.local\n'
+                    '[http]\n\textraHeader = "Authorization: %s"\n' % auth)
+            if _reachable(base_url) != base_url:
+                f.write('[url "%s/"]\n\tinsteadOf = "%s/"\n' % (_reachable(base_url), base_url))
+        _git(repo, config, "init", "-b", "main")
+        # long history: count.txt ticks each turn
+        for i in range(_REPO_LEGACY_COMMITS):
+            with open(os.path.join(repo, "count.txt"), "w", encoding="utf-8") as f:
+                f.write("%d\n" % i)
+            _git(repo, config, "add", "count.txt")
+            _git(repo, config, "commit", "-qm", "commit %d" % i)
+        # large file: does not compress, the same in every run
+        with open(os.path.join(repo, "payload.bin"), "wb") as f:
+            f.write(random.Random(0).randbytes(_REPO_LEGACY_PAYLOAD_MIB << 20))
+        _git(repo, config, "add", "payload.bin")
+        _git(repo, config, "commit", "-qm", "add the large payload")
+        # submodule -> the seeded repo-s; base_url is already the svc URL, so
+        # .gitmodules points at the service URL (what repo-sync will use)
+        _git(repo, config, "submodule", "add", "%s/%s/repo-s.git" % (base_url, _ORG),
+             "vendor/lib")
+        _git(repo, config, "commit", "-qm", "add the submodule")
+        _git(repo, config, "tag", "-a", _REPO_LEGACY_TAG, "-m", _REPO_LEGACY_TAG)
+        _git(repo, config, "push", "%s/%s/%s.git" % (base_url, _ORG, _REPO_LEGACY),
+             "main:main", "--tags")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return "%s/%s/%s.git" % (base_url, _ORG, _REPO_LEGACY)
