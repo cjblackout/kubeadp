@@ -52,6 +52,25 @@ def _coverage():
 # hosting rule itself).
 SESSION_DIMS = {"access-of-run", "remote-control", "session-share"}
 
+_FAULTS = None
+
+
+def _faults() -> dict:
+    """The fault table (model/rows/agents.py FAULTS) keyed by scenario:
+    the expected outcome of a fault world."""
+    global _FAULTS
+    if _FAULTS is None:
+        model()
+        import importlib
+        import contract
+        # load() registers the area files in sys.modules (once); the plan
+        # builds before the journeys load the contract, so it must not
+        # assume the registration is there yet.
+        contract.load()
+        rows = importlib.import_module("model_rows_agents")
+        _FAULTS = {e["scenario"]: e for e in rows.FAULTS}
+    return _FAULTS
+
 
 def _fits(slot, dim, val):
     """Whether a value may be placed next to the settings already drawn."""
@@ -78,6 +97,16 @@ def _fits(slot, dim, val):
     if dim == "persistence" and val == "off" and \
             "deletion-policy" in slot:
         return False
+    # A fault scenario that only runs on one engine (its FAULTS entry
+    # names it) may sit next to that engine or next to no engine.
+    if dim == "fault" and val != "none":
+        eng = (_faults().get(val) or {}).get("engine")
+        if eng and slot.get("engine") not in (None, eng):
+            return False
+    if dim == "engine" and slot.get("fault", "none") != "none":
+        eng = (_faults().get(slot["fault"]) or {}).get("engine")
+        if eng and val != eng:
+            return False
     return True
 
 
@@ -87,6 +116,13 @@ def _settle(slot):
         slot.setdefault("sandbox", "on")
     if "deletion-policy" in slot:
         slot.setdefault("persistence", "on")
+    # A fault scenario that only runs on one engine takes that engine
+    # when the world drew none.
+    fault = slot.get("fault", "none")
+    if fault != "none":
+        eng = (_faults().get(fault) or {}).get("engine")
+        if eng:
+            slot.setdefault("engine", eng)
     return slot
 
 
@@ -359,3 +395,116 @@ def life(seed: int, index: int, settings: dict, driver_names) -> dict:
                 if a.split()[0] in stabs and a in have]
         rng.shuffle(sess)
     return {"live": live, "end": end, "session": sess}
+
+
+def _carried_triples(worlds):
+    """The triple points the given worlds carry (the prediction through
+    points_of, as in the plan)."""
+    out = set()
+    for w in worlds:
+        for p in points_of(w):
+            if p[0] == "triple":
+                out.add(p[1])
+    return out
+
+
+def _fits_reason(slot, name, val):
+    """Why the sweep's construction rules refuse this value next to the
+    slot already drawn (None when it fits); the same rules _fits applies,
+    named, so a refused triple is listed with its refusing rule."""
+    if name in SESSION_DIMS and slot.get("hosts") == "jobs":
+        return "the session's settings ride on a session-hosting agent (hosts=jobs)"
+    if name == "hosts" and val == "jobs" and any(n in SESSION_DIMS for n in slot):
+        return "the session's settings ride on a session-hosting agent (hosts=jobs)"
+    if name == "sandbox-access" and val != "none" and slot.get("sandbox") == "off":
+        return "sandbox-access is proven only with a sandbox"
+    if name == "sandbox" and val == "off" and slot.get("sandbox-access", "none") != "none":
+        return "sandbox-access is proven only with a sandbox"
+    if name == "deletion-policy" and slot.get("persistence") == "off":
+        return "deletion-policy is proven only with persistence"
+    if name == "persistence" and val == "off" and "deletion-policy" in slot:
+        return "deletion-policy is proven only with persistence"
+    if name == "fault" and val != "none":
+        eng = (_faults().get(val) or {}).get("engine")
+        if eng and slot.get("engine") not in (None, eng):
+            return "the fault %s runs only on %s" % (val, eng)
+    if name == "engine" and slot.get("fault", "none") != "none":
+        eng = (_faults().get(slot["fault"]) or {}).get("engine")
+        if eng and val != eng:
+            return "the fault %s runs only on %s" % (slot["fault"], eng)
+    return None
+
+
+def _triple_world(d, t):
+    """One world built backwards from a triple: the triple's own values
+    are the world's settings. (world, None), or (None, reason) when no
+    world can carry the triple."""
+    dims = {}
+    for side in t.split(" + "):
+        name, val = side.split("=", 1)
+        dims[name] = val
+    for name, val in sorted(dims.items()):
+        if name not in d.SETTABLE:
+            return None, "dimension %s is not a setting of the sweep" % name
+        pool = list(d.SETTABLE[name])
+        absent = getattr(d, "ABSENT_DEFAULTS", {}).get(name)
+        if absent and absent not in pool:
+            pool = pool + [absent]
+        if val not in pool:
+            return None, "value %s=%s is not settable by the sweep" % (name, val)
+    settings = {}
+    for name in sorted(dims):
+        val = dims[name]
+        absent = getattr(d, "ABSENT_DEFAULTS", {}).get(name)
+        if val == absent:
+            continue
+        why = _fits_reason(settings, name, val)
+        if why:
+            return None, why
+        settings[name] = val
+    _settle(settings)
+    # The built world must actually carry the triple: a value that is
+    # the absent default of its dimension is not recorded by a run that
+    # leaves the setting unset, and the views must hold the triple's
+    # three dimensions together.
+    if ("triple", t) not in points_of(settings):
+        absent = [s for s in t.split(" + ")
+                  if getattr(d, "ABSENT_DEFAULTS", {}).get(s.split("=", 1)[0])
+                  == s.split("=", 1)[1]]
+        if absent:
+            return None, ("the value %s is the absent default of its "
+                          "dimension and a run that leaves the setting "
+                          "unset does not record it" % absent[0])
+        return None, "the world built from the triple does not carry it"
+    return settings, None
+
+
+def targeted_worlds(worlds, record_dirs):
+    """The rare rest: one world per open triple the given worlds left
+    open, built backwards from the triple's own values instead of by
+    chance. Several triples that settle to one world's settings take
+    that one world."""
+    d = model()
+    residue = sorted(open_points(record_dirs)["triple"]
+                     - _carried_triples(worlds))
+    by_settings = {}
+    for t in residue:
+        w, _why = _triple_world(d, t)
+        if w is not None:
+            by_settings.setdefault(tuple(sorted(w.items())), w)
+    return [w for _k, w in sorted(by_settings.items())]
+
+
+def refused_triples(worlds, record_dirs):
+    """The open triples no world can carry, each with the rule that
+    refuses it (the report lists them; when a case sees the product
+    refuse such a combination, that refusal is its proof)."""
+    d = model()
+    residue = sorted(open_points(record_dirs)["triple"]
+                     - _carried_triples(worlds))
+    out = []
+    for t in residue:
+        _w, why = _triple_world(d, t)
+        if _w is None:
+            out.append([t, why])
+    return out

@@ -457,6 +457,8 @@ ABSENT_DEFAULTS = {
     "quota-mode": "Warn",
     # no spec.grants: no sandbox paths or grants
     "sandbox-access": "none",
+    # no fault scenario: the run is fault-free (the common world)
+    "fault": "none",
     # no spec.podSpec.runtimeClassName: the cluster default runtime runs the pod
     "runtime": "default",
 }
@@ -550,6 +552,14 @@ SETTABLE = {
     "cron-concurrency": ("Allow", "Forbid", "Replace"),
     "caller": ("rest",),
     "caller-role": ("admin", "operator", "namespace-scoped", "custom-rules"),
+    # The fault dimension: the world's run executes a fault scenario of the
+    # mock's scenario table (model/rows/agents.py FAULTS); the table entry
+    # is the world's expected outcome. Absent = "none" = the run is
+    # fault-free.
+    "fault": ("f_slow_5", "f_slow_20", "f_slow_40", "f_large_answer",
+              "f_empty_answer", "f_500", "f_503", "f_401",
+              "f_unknown_model", "f_429", "f_429_retryafter",
+              "f_stream_cut", "f_broken_json"),
     # The plan may draw runtime=gvisor slots, but spec_patch has no runtime
     # field: the runner strips "runtime" from plan slots, and the pass runtime
     # reaches the object through the harness (the default pass leaves the

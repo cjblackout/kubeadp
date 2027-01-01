@@ -28,6 +28,7 @@ import functools
 import inspect
 import keyword
 import importlib.util
+import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -84,9 +85,18 @@ class Row:
         return self.point.split(".", 1)[1]
 
     def patch(self, value: Any) -> Dict[str, Any]:
-        """The merge patch that sets the value."""
+        """The merge patch that sets the value. A `x[]` path part names
+        the list the value holds: the patch sets the list at its key and
+        stops (a merge patch cannot address list items, and a row whose
+        path runs into a list carries the full list as its value)."""
+        parts = []
+        for part in self.path.split("."):
+            if part.endswith("[]"):
+                parts.append(part[:-2])
+                break
+            parts.append(part)
         out: Any = value
-        for part in reversed(self.path.split(".")):
+        for part in reversed(parts):
             out = {part: out}
         return out
 
@@ -301,7 +311,12 @@ def load() -> None:
         return
     for f in sorted((Path(__file__).parent / "rows").glob("*.py")):
         spec = importlib.util.spec_from_file_location("model_rows_" + f.stem, f)
-        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+        module = importlib.util.module_from_spec(spec)
+        # One instance per area file: import_module under this name returns
+        # the module the tables registered in, never a re-executed copy
+        # (a second execution re-registers the rows and invariants).
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
     rows(*(r for r in _GENERATED if r.point not in ROWS))
 
 

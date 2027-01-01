@@ -1244,15 +1244,35 @@ class FakeCluster:
         # keeps its jobs Queued (ReasonAgentServerNotReady) - nothing is
         # admitted while the agent is scaled down.
         agent_obj0 = self.get("agent", agent, namespace)
-        if agent_obj0 and (agent_obj0.get("spec") or {}).get("suspend"):
-            obj["status"]["phase"] = "Queued"
+        # job_controller.go:824: an agent that does not host jobs fails
+        # the job in its documented form, before any other admission.
+        hosts0 = (agent_obj0.get("spec") or {}).get("hosts") or []
+        if hosts0 and "jobs" not in hosts0:
+            obj["status"]["phase"] = "Failed"
+            obj["status"]["completionTime"] = _now()
             obj["status"]["conditions"] = [self._cond(
-                "Queued", "True", "AgentServerNotReady",
-                "Waiting for the agent server (suspended)")]
+                "Ready", "False", "AgentDoesNotHostJobs",
+                "Agent %s does not host jobs" % agent)]
             obj["metadata"]["creationTimestamp"] = _now()
             self._bump("kubeadp_job_state_decisions_total")
             self.objects[("job", namespace, name)] = obj
             return obj
+        if agent_obj0 and (agent_obj0.get("spec") or {}).get("suspend"):
+            # agent_controller.go reconcileStandby: a standby agent wakes
+            # for its queued jobs: the resume happens at admission and the
+            # run goes on (the offline product does it synchronously; the
+            # next agent read re-reconciles it ready).
+            if (agent_obj0.get("spec") or {}).get("standby"):
+                agent_obj0["spec"]["suspend"] = False
+            else:
+                obj["status"]["phase"] = "Queued"
+                obj["status"]["conditions"] = [self._cond(
+                    "Queued", "True", "AgentServerNotReady",
+                    "Waiting for the agent server (suspended)")]
+                obj["metadata"]["creationTimestamp"] = _now()
+                self._bump("kubeadp_job_state_decisions_total")
+                self.objects[("job", namespace, name)] = obj
+                return obj
         maxc = self._agent_max(namespace, spec)
         if maxc and self.running_count(namespace, agent, name) >= maxc:
             obj["status"]["phase"] = "Queued"
@@ -1843,6 +1863,11 @@ class FakeCluster:
             self._set_cond(job, "Ready", "False", "PodPending", "waiting for work")
             return
         worker["status"] = status
+        # The controller mirrors the worker-reported termination reason
+        # into status.worker.reason (job_sync.go: "empty clears it"); the
+        # first error line of the engine log is that reason.
+        if status in ("failed", "quota-exhausted"):
+            worker["reason"] = m["error"]
         self._set_terminal(job, status, max_runtime)
 
     def _set_terminal(self, job: Dict[str, Any], status: str,
@@ -1887,7 +1912,10 @@ class FakeREST(RESTMixin):
     """Implements the J1-J4 controller routes against a FakeCluster."""
     base = "http://127.0.0.1:9"  # nothing listens here: a CLI way offline
     # fails on the connection, not on the interface, like against the stub
-    token = "fake"  # the CLI way carries it like the real client
+    # The token-leak invariant scans every stored object for the token
+    # string; the fake's must not be a substring of fixture data (a real
+    # cluster token is a long random string, never one).
+    token = "fake-rest-credential"  # the CLI way carries it like the real client
 
     def __init__(self, cluster: FakeCluster, namespace: str) -> None:
         self.cluster = cluster
@@ -2703,6 +2731,49 @@ class FakeREST(RESTMixin):
         ]))
 
     # -- J15: Projects ------------------------------------------------------
+    def _project_to_response(self, proj: Dict[str, Any]) -> Dict[str, Any]:
+        """Mirror internal/server/handlers/projects.go projectToResponse:
+        the REST surface of a Project is a flat view (top-level scalars)
+        that still carries the full spec. The offline consumers that keep
+        reading metadata get it alongside the documented fields."""
+        meta = proj.get("metadata") or {}
+        spec = proj.get("spec") or {}
+        status = proj.get("status") or {}
+        conditions = status.get("conditions") or []
+        repos: List[Dict[str, Any]] = []
+        for r in spec.get("repos") or []:
+            git = r.get("git") or {}
+            repos.append({"name": r.get("name", ""),
+                          "url": git.get("repository", ""),
+                          "defaultBranch": git.get("ref", "")})
+        resp: Dict[str, Any] = {
+            "name": meta.get("name", ""),
+            "namespace": meta.get("namespace", self.namespace),
+            "generation": meta.get("generation", 0),
+            "displayName": spec.get("displayName", ""),
+            "description": spec.get("description", ""),
+            "repos": repos,
+            "agents": status.get("agents") or [],
+            # The real view carries the spec's contexts as items (with
+            # stable ids); offline the spec items are the view.
+            "contexts": spec.get("contexts") or [],
+            "valid": any(c.get("type") == "Valid" and c.get("status") == "True"
+                         for c in conditions),
+            "spec": spec,
+            "secrets": status.get("secrets") or [],
+            "metadata": meta,
+        }
+        if status.get("hindsightBank"):
+            resp["hindsightBank"] = status["hindsightBank"]
+        if conditions:
+            resp["conditions"] = [
+                {"type": c.get("type", ""), "status": str(c.get("status", "")),
+                 "reason": c.get("reason", ""), "message": c.get("message", "")}
+                for c in conditions]
+        if meta.get("creationTimestamp"):
+            resp["createdAt"] = meta["creationTimestamp"]
+        return resp
+
     def _r_projects(self, method: str, path: str, body: Optional[Any]) -> Tuple[int, Dict[str, str], bytes]:
         """J15 Projects (projects.go): POST creates the Project CR (inline
         spec fields), PUT/DELETE manage it; DELETE is refused while an Agent
@@ -2712,7 +2783,9 @@ class FakeREST(RESTMixin):
         if m:
             if method == "GET":
                 projects = self.cluster.list("project", ns)
-                return self._ok({"projects": projects, "total": len(projects)})
+                return self._ok({"projects": [self._project_to_response(p)
+                                               for p in projects],
+                                 "total": len(projects)})
             if method == "POST":
                 body = body or {}
                 name = body.get("name", "")
@@ -2733,7 +2806,7 @@ class FakeREST(RESTMixin):
             if method == "GET":
                 if proj is None:
                     return self._err("Project not found", 404)
-                return self._ok(proj)
+                return self._ok(self._project_to_response(proj))
             if method == "PUT":
                 if proj is None:
                     return self._err("Project not found", 404)
