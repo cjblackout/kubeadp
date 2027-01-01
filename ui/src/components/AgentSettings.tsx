@@ -8,6 +8,7 @@ import { errorClass, inputClass, invalidClass, monoInputClass } from '../lib/for
 import CredentialsEditor, { credentialRows, credentialSpecs, type CredentialRow } from './CredentialsEditor';
 import FormField from './FormField';
 import { countSet, type FormSectionConfig } from './FormShell';
+import type { OpenAPISchemaNode } from './pod/schemaValidator';
 import ItemEditorTable from './ItemEditorTable';
 import ListEditor from './ListEditor';
 import PluginsEditor, { pluginRows, pluginSpecs, type PluginRow } from './PluginsEditor';
@@ -354,6 +355,8 @@ interface AgentSettingSectionsOptions {
   hosts: { jobs: boolean; sessions: boolean };
   engine: string;
   errors: Record<string, string>;
+  /** The spec schema of the kind, for schema-derived field details. */
+  schema?: OpenAPISchemaNode;
   /** Name of an existing agent, to offer its models. */
   agentName?: string;
   /** The volumes exist: size and class are fixed. */
@@ -370,6 +373,7 @@ export function agentSettingSections({
   hosts,
   engine,
   errors,
+  schema,
   agentName,
   volumesExist = false,
 }: AgentSettingSectionsOptions): Record<
@@ -378,7 +382,7 @@ export function agentSettingSections({
 > & { fields: SpecFields } {
   const set = (part: Partial<AgentSettings>) => onChange((now) => ({ ...now, ...part }));
   const { spec } = settings;
-  const f = specFields({ spec, onChange: (next) => set({ spec: next }), inherited: template, namespace });
+  const f = specFields({ spec, onChange: (next) => set({ spec: next }), inherited: template, namespace, schema });
   const what = schemaKind === 'Agent' ? 'this agent' : 'agents of this template';
   const jobFields = workerJobFields(f, 'worker');
   const memory = workerMemoryFields(f, 'worker');
