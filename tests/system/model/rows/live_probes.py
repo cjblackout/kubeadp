@@ -37,6 +37,30 @@ import live_arrivals as la  # noqa: E402
 # The orchestrator's config file, mounted read-only into the agent pod.
 _ORCH_CONFIG = "/etc/agent-orchestrate/config.json"
 
+# A real self-signed CA certificate: the value the reference objects carry and
+# the caBundle probe expects in the pod.  It is a fixed constant (not read from
+# the ConfigMap), so a stub that delivers nothing cannot make it match.
+CA_CERT = """-----BEGIN CERTIFICATE-----
+MIIDRTCCAi2gAwIBAgIUA4+XzpidaNuX6+YtX5OU6MMjkp8wDQYJKoZIhvcNAQEL
+BQAwMjEYMBYGA1UEAwwPa3ViZWFkcC10ZXN0LWNhMRYwFAYDVQQKDA1rdWJlYWRw
+LXRlc3RzMB4XDTI3MDEwMTEyNDUxMVoXDTM2MTIyOTEyNDUxMVowMjEYMBYGA1UE
+AwwPa3ViZWFkcC10ZXN0LWNhMRYwFAYDVQQKDA1rdWJlYWRwLXRlc3RzMIIBIjAN
+BgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwF4Xl7/j1ApvuWHbZOiI3njjr7TH
+7frSxtCaV+8G2qAW/UfYSwWZLuTWMdq7Z5QKDGQUqV1EEM13nPU10GERZuBIU22C
+lSjj8LNhvkf9zMuV69nqePpCo3P0a0HzXyLa+xkNK/A2vJ8r8q68rQ3Z901tKLth
+GjYyvT7UDM3S+/dfNR4rK0bNkBTlAUuDj2mP9xtF+VDSGiSc4BAuZLg0fr2+op99
+DGNPHFMPLeYXZKmcIvndRbJDkZyn/sfZdNTZ/VxNMsxBCy6qIWEKlfTfvCFcO2hX
+YE9DTiR6enjwMJiNCfUQCN+Nx/aDkhBj/jHh5/tn8m1gHMs8A1ZiFAogFQIDAQAB
+o1MwUTAdBgNVHQ4EFgQUQQA181ickSrSblECWnq5BENXdAgwHwYDVR0jBBgwFoAU
+QQA181ickSrSblECWnq5BENXdAgwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
+AQsFAAOCAQEAfo22yUnaBeKUfc9Ff9199h2PH7I76yGfm5DzgQL5AxEjLRdRK1cn
+whbk0zryQ0sT/VyeeGsAMYLB1tbGnBdMvpOiayrC9na5zw8/OIXoioVZ2i8/q1zH
+xXgHwlb3NmJIPVIkbG2j+0fbX+1AObo2e2d8DW24liwx2AhwK5KbrB/6SWinFpd2
+yihesXr8XIBLXUmpLDKNqed9shrdl4rzqmMj0nae/fLaYUCb2RwhVMzZvghRvgoy
+xqRJFFkJ38E5rXDd4wOiuqp/w9pveEnW+ibXfmRmEpYe7iCedT27Fw2SFvpZUUpo
+DYU5W/cJyP7Y0TKO6os7VyJsYtog7xdUWA==
+-----END CERTIFICATE-----"""
+
 
 def _clu(world):
     return world.ctx.env.cluster
@@ -196,3 +220,55 @@ def live_daemon_answer(world, row, value):
     seen = _exec(world, "command -v curl >/dev/null 2>&1 && "
                         "curl -s http://127.0.0.1:4096/healthz 2>/dev/null; true")
     return seen, value
+
+
+def _container_env(dep: dict, container_name: str, env_name: str) -> str:
+    """The value of an environment variable of a named init container of a
+    Deployment; the empty answer when either is absent."""
+    spec = ((dep.get("spec") or {}).get("template", {}).get("spec")) or {}
+    for c in spec.get("initContainers", []) or []:
+        if c.get("name") == container_name:
+            for e in c.get("env", []) or []:
+                if e.get("name") == env_name:
+                    return e.get("value", "")
+    return ""
+
+
+@c.probe("live_ca_bundle")
+def live_ca_bundle(world, row, value):
+    """The caBundle: the operator projects the referenced certificate into the
+    pod and points CUSTOM_CA_CERT_PATH at it. The file is read from inside the
+    pod and compared to the known certificate the reference object carries --
+    never to the ConfigMap (empty on a product that delivers nothing)."""
+    seen = _exec(world, "cat \"$(printenv CUSTOM_CA_CERT_PATH)\" 2>/dev/null; true")
+    return seen, CA_CERT
+
+
+@c.probe("live_add_dir")
+def live_add_dir(world, row, value):
+    """The addDirs of a run: each is granted to the sandbox and passed to the
+    engine as --add-dir. The engine's command line is in /proc of the agent pod."""
+    dirs = list(value) if isinstance(value, (list, tuple)) else [str(value)]
+    present = [d for d in dirs
+               if _exec(world, "ps -o args= 2>/dev/null "
+                               "| grep -oF -- '--add-dir %s' | head -1; true" % d)]
+    return (",".join(present) if present else ""), (",".join(str(d) for d in dirs))
+
+
+@c.probe("live_mcp")
+def live_mcp(world, row, value):
+    """The mcpServers of a project: their packages reach the agent as the
+    PLUGIN_PACKAGES variable of the plugin-init container the controller made."""
+    items = list(value) if isinstance(value, (list, tuple)) else [value]
+    pkgs = [str(it.get("package")) for it in items
+            if isinstance(it, dict) and it.get("package")]
+    name = _agent(world)
+    dep = _get(world, "Deployment", "kubeadp-agent-%s" % name) \
+        or _get(world, "Deployment", name)
+    raw = _container_env(dep, "plugin-init", "PLUGIN_PACKAGES")
+    try:
+        seen_pkgs = json.loads(raw) if raw else []
+    except (ValueError, TypeError):
+        seen_pkgs = []
+    seen = [p for p in pkgs if p in seen_pkgs]
+    return (",".join(seen) if seen else ""), (",".join(pkgs))
