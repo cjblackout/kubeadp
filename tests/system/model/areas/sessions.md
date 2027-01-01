@@ -334,10 +334,16 @@ Rows carried so far (batch 1 + 2), by probe:
 - `context_delivered` — `contexts[].name`, `.description` (the name shows
   in `status.effective.contexts`, the mounted content stays; a description
   change documents, it does not alter the delivery).
-- `context_git` — `contexts[].git`, `.git.repository`, `.git.ref`,
-  `.git.sync.enabled` (the clone lands at `mountPath`; the ref selects the
-  branch — gitea's `repo-e` release README differs; sync is accepted and
-  ignored for run contexts, `context_types.go` GitSync).
+- `context_git` — `contexts[].git`, `.git.repository`, `.git.ref` (the
+  clone lands at `mountPath`; the ref selects the branch — gitea's
+  `repo-e` release README differs).
+- `context_git_sync` — `contexts[].git.sync.enabled` on its own repo
+  (`repo-s`, interval `45s`): True means a commit pushed after the session
+  runs arrives at the mount; False means the pushed commit does not arrive
+  (the doc promises at most the once-a-day idle refresh,
+  `agentsession.md:161`). The False leg is a deliberate expected fail
+  today: the sidecar reads its config at start only (`reposync.rs:365-368`)
+  and keeps the enabled period of the first apply — product defect.
 - `context_git_shallow` — `contexts[].git.depth` (depth 1 leaves
   `.git/shallow`, depth 0 does not).
 - `mcp_effect` — `mcpServers[].name`, `.package`, `.args`, `.args[]`,
@@ -406,10 +412,11 @@ Deferred rows, with the reason:
   agent-level Git context fixture (scenario territory).
 - `contexts[].git.path` / `.git.recurseSubmodules` — no subdirectory /
   submodule fixture in the gitea seeding.
-- `contexts[].git.sync.interval` / `.sync.policy` — deprecated semantics
-  (`GitSync` doc: only interval is used, policy like HotReload via the
-  repo-sync sidecar); sync cycles are long-wait observations and the
-  repo-sync sidecar belongs to the Agent area.
+- `contexts[].git.sync.interval` / `.sync.policy` — the interval is
+  measured inside the `context_git_sync` True leg (45s, min 30s
+  `repo_sync.go:43`); the policy field is deprecated semantics (`GitSync`
+  doc: policy like HotReload via the repo-sync sidecar) and the repo-sync
+  sidecar belongs to the Agent area.
 - `contexts[].url.*` (6 points) — the URL fetch happens at execution with
   an HTTP fixture the daemon pod can reach; separate batch.
 - `contexts[].skill.*` (10 points) — needs a SKILL.md repository fixture

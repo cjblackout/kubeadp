@@ -462,14 +462,14 @@ c.rows(
           probe="context_git_shallow", effect=c.NOW),
     c.Row("AgentSession.spec.contexts[].git.sync.enabled",
           good=([{"name": "ctx-git-s", "type": "Git",
-                  "git": {"repository": "org/repo-a",
-                          "sync": {"enabled": True}},
+                  "git": {"repository": "org/repo-s",
+                          "sync": {"enabled": True, "interval": "45s"}},
                   "mountPath": "ctx/git-s"}],
                 [{"name": "ctx-git-s", "type": "Git",
-                  "git": {"repository": "org/repo-b",
-                          "sync": {"enabled": True}},
+                  "git": {"repository": "org/repo-s",
+                          "sync": {"enabled": False, "interval": "45s"}},
                   "mountPath": "ctx/git-s"}]),
-          probe="context_git", effect=c.NOW),
+          probe="context_git_sync", effect=c.NOW),
 )
 
 # The MCP servers: the daemon resolves each package from the plugin volume
@@ -1326,6 +1326,44 @@ def context_git(world, row, value):
         pass
     return (_pod_read(world, "cat %s/README.md 2>/dev/null; true" % target),
             want)
+
+
+@c.probe("context_git_sync")
+def context_git_sync(world, row, value):
+    """sync.enabled True: a commit pushed after the session runs arrives at
+    the mount within the interval; sync.enabled False: the pushed commit does
+    not arrive (the doc promises at most the once-a-day idle refresh,
+    agentsession.md:161)."""
+    item = value[0]
+    git = item["git"]
+    enabled = bool((git.get("sync") or {}).get("enabled"))
+    org_repo = "org/%s" % git["repository"].split("/org/")[-1]
+    target = "%s/%s/README.md" % (_workdir(world), item["mountPath"].rstrip("/"))
+    world.notes["sync-push"] = n = world.notes.get("sync-push", 0) + 1
+    marker = "sync %s @ %d\n" % (org_repo.split("/")[-1], n)
+    from gitea import push_readme
+
+    push_readme(world.notes["gitea.base"], world.notes["gitea.creds"],
+                org_repo, marker)
+
+    def read():
+        return _pod_read(world, "cat %s 2>/dev/null; true" % target)
+
+    if enabled:
+        try:
+            poll_until(lambda: read() == marker, timeout=300, interval=3,
+                       desc="the pushed commit at the mount")
+        except TimeoutError:
+            pass
+        return (read(), marker)
+    arrived = False
+    try:
+        poll_until(lambda: read() == marker, timeout=90, interval=3,
+                   desc="the commit that must not arrive")
+        arrived = True
+    except TimeoutError:
+        pass
+    return (arrived, False)
 
 
 @c.probe("context_git_shallow")
