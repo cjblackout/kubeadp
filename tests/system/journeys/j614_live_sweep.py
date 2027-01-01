@@ -185,10 +185,36 @@ def _all_match(w, rows, values):
     return True
 
 
-def _probe_all(w, rows, values):
-    """Ask every probe of the group: each field is named by its point."""
+def _ask_all(w, rows, values):
+    """Ask every probe of the group once. Return (proven, wrong): proven are
+    the rows whose place carries the value, wrong are (point, expected, found)
+    for each that does not - one wrong field does not hide the other 106, they
+    are all reported."""
+    proven, wrong = [], []
     for r in rows:
+        try:
+            seen, wanted = c.PROBES[r.probe](w, r, values[r.point])
+        except Exception as e:
+            wrong.append((r.point, "the probe raised %r" % (e,), ""))
+            continue
+        if seen == wanted:
+            proven.append(r)
+        else:
+            wrong.append((r.point, wanted, seen))
+    return proven, wrong
+
+
+def _report(ctx, w, rows, values, tag):
+    """Prove every field of the group at once and, if any is wrong, fail at the
+    end with the complete list of them (point, expected, found)."""
+    proven, wrong = _ask_all(w, rows, values)
+    for r in proven:
         c.prove_row(w, r, values[r.point], live=True)
+    if wrong:
+        detail = "; ".join("%s: expected %r found %r" % (p, e, f)
+                           for (p, e, f) in wrong)
+        ctx.fail("%s: %d of %d fields wrong" % (tag, len(wrong), len(rows)),
+                 detail)
 
 
 def _values(rows, index):
@@ -294,7 +320,8 @@ def _walk(ctx, engine, kind, effect, rows):
             while time.monotonic() < deadline and not \
                     _all_match(w, rows, _values(rows, index)):
                 time.sleep(0.5 if fake else 2.0)
-            _probe_all(w, rows, _values(rows, index))
+            _report(ctx, w, rows, _values(rows, index),
+                    "%s value %d" % (kind, index))
         _way_back(ctx, w, kind, rows, timeout, engine, names, ns, fake)
         ctx.summary = ("%s fields, two values and the way back, effect=%s"
                        % (kind, effect))
