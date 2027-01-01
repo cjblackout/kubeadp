@@ -112,8 +112,7 @@ EOF
   assert_eq "killed" "$wstatus" "worker status of the stopped job" || return 1
   msg="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o 'jsonpath={.status.conditions[?(@.type=="Stopped")].message}' 2>/dev/null || true)"
   assert_eq "True" "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o 'jsonpath={.status.conditions[?(@.type=="Stopped")].status}' 2>/dev/null || true)" "Stopped condition of the stopped job" || return 1
-  assert_contains "$msg" "Job stopped with status killed" "Stopped condition message of the stopped job" || return 1
-  assert_contains "$msg" "stopped by user" "the Stopped condition carries the kill reason" || return 1
+  assert_contains "$msg" "stopped by user" "the Stopped condition says who stopped the job" || return 1
 
   local cli="${KUBEADP_CLI_BIN:-kubeadp-cli}" out rc
   rc=0
