@@ -1600,9 +1600,9 @@ def run_config_reasons(ctx, engine) -> None:
                              {"generation": (gen or 0) + 5,
                               "access": {"rules": []}})
         ctx.assert_eq("j601-08.access.conflict", status, 409)
+        msg = (resp or {}).get("message") or ""
         ctx.assert_in("j601-08.access.conflict.msg",
-                      (resp or {}).get("message") or "",
-                      "modified by another user")
+                      msg, "modified by another user")
         status, resp = _send(ctx, "PUT",
                              "%s/%s/access" % (_base(ctx), s_i),
                              {"generation": gen, "access": {"rules": []}})
