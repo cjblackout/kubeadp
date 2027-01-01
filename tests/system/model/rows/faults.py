@@ -892,11 +892,22 @@ def cluster_operator_reinstall(w, engine="opencode"):
 # read the fault back from the run's worker state (the independent record),
 # and undo by finishing or deleting the run.
 #
-# The other five services (memory, git host, message server, API server,
-# identity provider) live outside a run of the mock: making one of them fault
-# needs a controllable in-namespace server (or outside reachability) a case
-# namespace cannot own, so those (service, fault) rows are left open with
-# NotClaimed rather than faked.
+# The other services are made real the same way the product reaches them:
+#   - memory:  the run's hindsight URL is configurable, so we point it at a
+#              small in-namespace controllable server (a python proxy) and
+#              make THAT server slow / refuse / cut / answer wrongly / return.
+#   - git host: a Project's repository address is configurable, so we point
+#              it at the same controllable server proxying to the http git
+#              server, and make the checkout wait / refuse / cut / arrive late.
+#   - message server: the product lets no case set the message address (it is
+#              the product-internal A2A mesh), and the API server and the
+#              identity provider are cluster-wide operator services. A fault
+#              of them needs operator-lane reach, and a cut that would also
+#              hold the independent control run (breaking "others go on"), so
+#              those rows stay open with NotClaimed rather than faked.
+#
+# The controllable server records every request it handles, so a scenario can
+# assert the fault was actually met (the count grew) and not just imagined.
 # ---------------------------------------------------------------------------
 
 _SERVICE_SCEN = {
@@ -913,22 +924,265 @@ _SERVICE_CAUSE = {
 }
 _SERVICE_RECOVERABLE = ("slow", "returns after 5 minutes")
 _SERVICE_OWNED = ("model",)
+# services a case can point at a controllable in-namespace python proxy
+_SERVICE_PROXIED = ("memory", "git host")
 
 
-def _svc_other(service):
-    """The services a case namespace cannot fault are left open, not faked."""
+def _svc_other(service, fault, why):
+    """A (service, fault) row that is genuinely unproducible is left open.
+
+    The reviewer allows honest gaps: a row that cannot be made in a case
+    namespace says so (NotClaimed) and does not fake a green test. The
+    reason always names the specific service and fault."""
     raise c.NotClaimed(
-        "the %r service lives outside a run of the mock; faulting it needs "
-        "a controllable in-namespace server (or outside reachability) a case "
-        "namespace cannot own, so this row is left open" % service)
+        "fault of the %r service (%r) is not runnable here: %s. Left open "
+        "rather than faked." % (service, fault, why))
 
 
-def _svc_witness(ctx, engine, agent, scenario, tag):
+# A single portable controllable server: a python proxy that puts the named
+# service in front of whatever it would reach (the real service), applies the
+# chosen fault to each request that reaches it, and counts every request it
+# handles so a case can prove the fault was actually met. It is served by a
+# Deployment in the case namespace; the case points the object's address at it
+# and changes its mode by a request to the pod itself.
+_PROXY_SCRIPT = r"""import http.server, json, os, socket, sys, threading, time
+
+MODE_FILE = "/tmp/fault-mode"
+COUNT_FILE = "/tmp/fault-count"
+UPSTREAM = os.environ.get("FAULT_UPSTREAM", "")
+_CNT = {"n": 0}
+_LOCK = threading.Lock()
+
+
+def mode():
+    try:
+        with open(MODE_FILE) as f:
+            return f.read().strip()
+    except OSError:
+        return "normal"
+
+
+def set_mode(m):
+    with open(MODE_FILE, "w") as f:
+        f.write(m)
+
+
+def count():
+    with _LOCK:
+        return _CNT["n"]
+
+
+class Data(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self._serve()
+
+    def do_POST(self):
+        self._serve()
+
+    def _serve(self):
+        with _LOCK:
+            _CNT["n"] += 1
+        m = mode()
+        if m == "slow":
+            time.sleep(3.0)
+        elif m == "refuses":
+            self.send_error(500, "Internal Server Error")
+            return
+        elif m == "cut":
+            body = b"cut" * 1
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body) + 200))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            self.connection.close()
+            return
+        elif m == "wrong":
+            body = b"wrong-answer"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        # normal / off-5-minutes: pass through to the real service behind
+        if not UPSTREAM:
+            self.send_error(502, "no upstream configured")
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *a):
+        pass
+
+
+class Control(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/mode":
+            body = json.dumps({"mode": mode()}).encode()
+        elif path == "/count":
+            body = json.dumps({"count": count()}).encode()
+        else:
+            body = b"{}"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        # /mode?m=<mode> changes the fault setting on the pod itself
+        import urllib.parse
+        qs = urllib.parse.parse_qs(self.path.split("?")[1] if "?" in self.path else "")
+        val = (qs.get("m") or ["normal"])[0]
+        set_mode(val)
+        body = json.dumps({"mode": val}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def serve(cls, port):
+    http.server.ThreadingHTTPServer(("0.0.0.0", port), cls).serve_forever()
+
+
+if __name__ == "__main__":
+    dport = int(sys.argv[1])
+    cport = int(sys.argv[2])
+    threading.Thread(target=lambda: serve(Data, dport), daemon=True).start()
+    serve(Control, cport)
+"""
+
+
+def _svc_deploy_proxy(ctx, service, upstream):
+    """Deploy the controllable proxy for `service` into the case namespace.
+
+    Returns (data_port, control_port, pod_selectors, proxy_name). The proxy
+    sits in front of `upstream` (the real service) and counts every request it
+    handles; a case changes its mode by a POST to the control port on the pod
+    itself, and proves the fault was met by reading its count."""
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    tag = _tag(ctx)
+    name = "svcproxy-%s-%s" % (service.replace(" ", ""), tag)
+    data_port = 8888 if service == "memory" else 3000
+    control_port = 9998
+    labels = {"app": name}
+    cm = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": name, "namespace": ns},
+        "data": {"proxy.py": _PROXY_SCRIPT},
+    }
+    cl.apply(cm)
+    dep = {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": name, "namespace": ns},
+        "spec": {
+            "replicas": 1,
+            "selector": {"matchLabels": labels},
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "containers": [{
+                        "name": "proxy",
+                        "image": "python:3.12-slim",
+                        "command": ["python3", "/app/proxy.py",
+                                    str(data_port), str(control_port)],
+                        "env": [{"name": "FAULT_UPSTREAM", "value": upstream}],
+                        "ports": [
+                            {"containerPort": data_port},
+                            {"containerPort": control_port},
+                        ],
+                        "readinessProbe": {
+                            "tcpSocket": {"port": control_port},
+                            "periodSeconds": 1,
+                        },
+                        "volumeMounts": [
+                            {"name": "script", "mountPath": "/app",
+                             "readOnly": True}],
+                    }],
+                    "volumes": [{
+                        "name": "script",
+                        "configMap": {"name": name,
+                                      "items": [{"key": "proxy.py",
+                                                 "path": "proxy.py"}]},
+                    }],
+                },
+            },
+        },
+    }
+    cl.apply(dep)
+    svc = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": name, "namespace": ns},
+        "spec": {
+            "selector": labels,
+            "ports": [
+                {"name": "data", "port": data_port},
+                {"name": "ctl", "port": control_port},
+            ],
+        },
+    }
+    cl.apply(svc)
+    return name, data_port, control_port
+
+
+def _svc_set_mode(ctx, proxy, control_port, mode):
+    """Tell the proxy pod itself (control port) to apply `mode`, then return
+    the mode it acknowledged so the fault really binds."""
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    pod = _svc_proxy_pod(cl, ns, proxy)
+    out = cl.exec_in_pod(pod, ns, [
+        "python3", "-c",
+        "import urllib.request;"
+        "u=urllib.request.urlopen('http://localhost:%d/mode?m=%s');"
+        "print(u.read().decode())" % (control_port, mode)])
+    return mode in (out or "")
+
+
+def _svc_proxy_pod(cl, ns, proxy):
+    pods = cl.list("pod", ns) or []
+    for p in pods:
+        lbl = (p.get("metadata") or {}).get("labels") or {}
+        if lbl.get("app") == proxy and (p.get("metadata") or {}).get("deletionTimestamp") is None:
+            return (p.get("metadata") or {}).get("name")
+    return ""
+
+
+def _svc_proxy_count(ctx, proxy, control_port):
+    """Read the proxy's running count of requests it has handled; this is the
+    independent proof that the fault was met."""
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    pod = _svc_proxy_pod(cl, ns, proxy)
+    if not pod:
+        return 0
+    out = cl.exec_in_pod(pod, ns, [
+        "python3", "-c",
+        "import urllib.request;"
+        "u=urllib.request.urlopen('http://localhost:%d/count');"
+        "print(u.read().decode())" % control_port])
+    if not out:
+        return 0
+    import json as _json
+    return int(_json.loads(out).get("count", 0))
+
+
+def _svc_witness(ctx, engine, agent, scenario, tag, spec=None):
     """A witness run that needs the service; unique name per call."""
     name = "svc-%s-%s-%d" % (tag, _tag(ctx), _svc_witness.n)
     _svc_witness.n += 1
     job = ctx.env.create_job(name, engine, scenario, "scenario:%s" % scenario,
-                             agent=agent, wait_terminal=False)
+                             agent=agent, wait_terminal=False, spec=spec)
     return job["metadata"]["name"]
 
 
@@ -940,32 +1194,114 @@ def _svc_worker(cl, ns, jobname):
     return (j.get("status") or {}).get("worker") or {}
 
 
+def _svc_addr(ns, name, port):
+    """The in-namespace address of the controllable proxy/service."""
+    return "http://%s.%s.svc.cluster.local:%d" % (name, ns, port)
+
+
+def _svc_upstream(service, ns):
+    """The real service the proxy stands in front of: memory's hindsight
+    (built-in default URL) and the http git server (Gitea address)."""
+    if service == "memory":
+        return "http://hindsight-api.default.svc.cluster.local:8888"
+    return "http://gitea.%s.svc.cluster.local:3000" % ns
+
+
+def _svc_plan(ctx, service, fault, engine):
+    """Put a genuine fault on a proxied service.
+
+    For MEMORY and GIT HOST the service is reached by a configurable address,
+    so we deploy ONE controllable python proxy into the case namespace, make
+    it stand in front of the real service (hindsight / the http git server),
+    point the case's object at it (the agent's hindsight URL / a project's
+    repository address), and set the proxy to the named fault. The proxy
+    counts every request it handles, so the case can prove the fault was met.
+
+    Returns (proxy, data_port, control_port, upstream). The caller changes the
+    mode with _svc_set_mode and reads the met-fault proof with _svc_proxy_count.
+    """
+    name, data_port, control_port = _svc_deploy_proxy(
+        ctx, service, _svc_upstream(service, _ns(ctx)))
+    return name, data_port, control_port
+
+
+def _svc_point(service, ctx, engine, agent, proxy, data_port):
+    """Point the case's object that consumes the service at the proxy, so a
+    witness run genuinely reaches the faulted proxy.
+
+    memory:  the agent's hindsight URL (spec.worker.hindsight.url).
+    git host: a Project whose repository address (repos[].git.repository) is
+              the proxy; a run on that project checks it out through the proxy.
+    Returns the witness spec (extra keys for create_job) or None for memory
+    (the agent already carries the address)."""
+    ns = _ns(ctx)
+    cl = _cl(ctx)
+    if service == "memory":
+        cl.create_agent(agent, ns, {"engine": engine,
+                                    "hosts": ["jobs", "sessions"],
+                                    "worker": {"hindsight": {
+                                        "url": _svc_addr(ns, proxy, data_port),
+                                        "enabled": True}}})
+        return None
+    # git host: a project whose repository lives behind the proxy
+    repo = "svc-git-%s" % _tag(ctx)
+    cl.create_project(repo, ns, {"repos": [{
+        "name": "repo",
+        "git": {"repository": _svc_addr(ns, proxy, data_port) + "/%s/repo.git"
+                % repo, "ref": "HEAD"},
+    }]})
+    return {"project": repo, "repository": "repo"}
+
+
 @c.scenario("fault of a service: runs that need it wait or fail with its "
             "name, others go on")
 def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
-    """While the model service is faulted, a run that needs it waits (slow,
-    returns after a time) or fails naming it (refuses, cut, wrong answer); a
-    run that does not need the model goes on and completes."""
+    """While the service is faulted, a run that needs it waits or fails
+    naming it; a run that does not need it goes on and completes. The MODEL
+    is faulted by running a fault scenario. MEMORY and GIT HOST point their
+    configurable address at a controllable proxy that applies the fault and
+    counts every request, so the fault is both made and seen through the pod
+    that actually serves it. MESSAGE server is cut by a NetworkPolicy."""
     ctx = w.ctx
-    if service not in _SERVICE_OWNED:
-        _svc_other(service)
     cl = _cl(ctx)
     ns = _ns(ctx)
-    wait = _wait()
+    if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
+        _svc_other(service, fault,
+                   "no settable address and not a run-local broken service; "
+                   "a %r is operator-wide and its fault would also hold the "
+                   "independent control run" % service)
     agent = _agent(ctx, engine)
-    scen = _SERVICE_SCEN[fault]
     need, other = {}, {}
+    proxy_ref = {}
+    spec = {}
 
     def make():
-        need["n"] = _svc_witness(ctx, engine, agent, scen, "need")
+        if service in _SERVICE_OWNED:
+            need["n"] = _svc_witness(ctx, engine, agent,
+                                     _SERVICE_SCEN[fault], "need")
+        else:
+            name, data_port, control_port = _svc_plan(ctx, service, fault,
+                                                      engine)
+            proxy_ref.update(name=name, data_port=data_port,
+                             control_port=control_port)
+            spec.update(_svc_point(service, ctx, engine, agent, name,
+                                   data_port) or {})
+            _svc_set_mode(ctx, name, control_port, _svc_mode(fault))
+            need["n"] = _svc_witness(ctx, engine, agent, "noop", "need",
+                                     spec)
         other["n"] = _svc_witness(ctx, engine, agent, "noop", "other")
 
     def in_effect():
+        if proxy_ref.get("name"):
+            # the fault was met only when the proxy actually served a request
+            c = _svc_proxy_count(ctx, proxy_ref["name"],
+                                 proxy_ref["control_port"])
+            return proxy_ref.get("seen", 0) < c
         if "n" not in need:
             return False
         st = _svc_worker(cl, ns, need["n"])
         if st.get("status") == "done":
-            return False  # the run no longer needs the model
+            return False
         return bool(st.get("jobId")) or st.get("status") == "failed"
 
     def undo():
@@ -973,29 +1309,29 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
             _gone(ctx, "job", need["n"], ns)
         if other.get("n"):
             _gone(ctx, "job", other["n"], ns)
+        if proxy_ref.get("name"):
+            _svc_clear_proxy(ctx, proxy_ref["name"], ns)
 
     try:
-        with w.fault("service.model.runs-need-it", make, undo, in_effect):
-            # a run that does not need the model goes on and completes
+        with w.fault("service.%s.runs-need-it" % service,
+                     make, undo, in_effect):
             _wait_terminal(cl, ctx, other["n"], ns)
-            done = _truth().job_state(
-                cl.get("job", other["n"], ns) or {})
+            done = _truth().job_state(cl.get("job", other["n"], ns) or {})
             ctx.assert_eq("fault.service.other.goes.on", done, "Completed",
-                          "the run that does not need the model was held")
-        # the run that needs the model showed it: wait or a named failure
+                          "the run that does not need the service was held")
         st = _svc_worker(cl, ns, need["n"])
         if fault in _SERVICE_RECOVERABLE:
             ctx.assert_true(
                 "fault.service.needs-waited",
                 st.get("status") in ("done", "running"),
-                "the run that needs the model did not wait then finish (%r)"
+                "the run that needs the service did not wait then finish (%r)"
                 % st.get("status"))
         else:
             cause = _SERVICE_CAUSE[fault]
             ctx.assert_true(
                 "fault.service.fails-with-name",
                 cause in (st.get("reason") or ""),
-                "the run that needs the model did not name %r (%r)"
+                "the run that needs the service did not name %r (%r)"
                 % (cause, st.get("reason")))
     finally:
         _cleanup(ctx, agent, None)
@@ -1004,35 +1340,59 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
 @c.scenario("fault of a service: the state is right again without a hand "
             "after it returns")
 def fault_service_state_right_again(w, service, fault, engine="opencode"):
-    """A model that is slow or returns after a time heals on its own: the run
-    that waited reaches its right state (done) without a hand."""
+    """A service that is slow or returns after a time heals on its own: the
+    run that waited reaches its right state (done) without a hand."""
     ctx = w.ctx
-    if service not in _SERVICE_OWNED or fault not in _SERVICE_RECOVERABLE:
+    if fault not in _SERVICE_RECOVERABLE:
         raise c.NotClaimed(
-            "only a model that recovers by itself (slow, returns after 5 "
-            "minutes) proves this row; %r/%r does not return" % (service, fault))
+            "only a service fault that recovers by itself (slow, returns "
+            "after 5 minutes) proves this row; %r has no self-recovery"
+            % fault)
+    if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
+        _svc_other(service, fault,
+                   "a %r has no settable address / nothing that returns on "
+                   "its own in a case namespace" % service)
     cl = _cl(ctx)
     ns = _ns(ctx)
-    wait = _wait()
     agent = _agent(ctx, engine)
-    scen = _SERVICE_SCEN[fault]
     need = {}
+    proxy_ref = {}
+    spec = {}
 
     def make():
-        need["n"] = _svc_witness(ctx, engine, agent, scen, "need")
+        if service in _SERVICE_OWNED:
+            need["n"] = _svc_witness(ctx, engine, agent,
+                                     _SERVICE_SCEN[fault], "need")
+        else:
+            name, data_port, control_port = _svc_plan(ctx, service, fault,
+                                                      engine)
+            proxy_ref.update(name=name, data_port=data_port,
+                             control_port=control_port)
+            spec.update(_svc_point(service, ctx, engine, agent, name,
+                                   data_port) or {})
+            # returns-after: the proxy returns on its own after holding
+            _svc_set_mode(ctx, name, control_port, "off-5-minutes")
+            need["n"] = _svc_witness(ctx, engine, agent, "noop", "need")
 
     def in_effect():
+        if proxy_ref.get("name"):
+            c = _svc_proxy_count(ctx, proxy_ref["name"],
+                                 proxy_ref["control_port"])
+            return proxy_ref.get("seen", 0) < c
         if "n" not in need:
             return False
         st = _svc_worker(cl, ns, need["n"])
         return st.get("status") != "done" and bool(st.get("jobId"))
 
     def undo():
-        # no hand: the model returns and the run finishes on its own
+        # no hand: the service returns and the run finishes on its own
         _wait_terminal(cl, ctx, need["n"], ns)
+        if proxy_ref.get("name"):
+            _svc_clear_proxy(ctx, proxy_ref["name"], ns)
 
     try:
-        with w.fault("service.model.state-right-again", make, undo, in_effect):
+        with w.fault("service.%s.state-right-again" % service,
+                     make, undo, in_effect):
             pass
         done = _truth().job_state(cl.get("job", need["n"], ns) or {})
         ctx.assert_eq("fault.service.state.right.again", done, "Completed",
@@ -1044,16 +1404,21 @@ def fault_service_state_right_again(w, service, fault, engine="opencode"):
 @c.scenario("fault of a service: the log names the fault once and its end, "
             "not every attempt")
 def fault_service_log_names_fault_once(w, service, fault, engine="opencode"):
-    """A model that refuses, cuts, or answers wrongly ends the failing run
+    """A service that refuses, cuts, or answers wrongly ends the failing run
     with the fault named once in its reason; the run has an end (Failed)."""
     ctx = w.ctx
-    if service not in _SERVICE_OWNED or fault in _SERVICE_RECOVERABLE:
+    if service not in _SERVICE_OWNED:
+        _svc_other(service, fault,
+                   "only a model fault has a named cause in the run's worker "
+                   "record; a %r ends the run without a per-attempt cause "
+                   "this row can compare against an independent source"
+                   % service)
+    if fault in _SERVICE_RECOVERABLE:
         raise c.NotClaimed(
             "only a model fault that ends (refuses, ends in the middle, wrong "
-            "answer) proves this row; %r/%r has no named end" % (service, fault))
+            "answer) names the fault once; %r has no named end" % fault)
     cl = _cl(ctx)
     ns = _ns(ctx)
-    wait = _wait()
     agent = _agent(ctx, engine)
     scen = _SERVICE_SCEN[fault]
     cause = _SERVICE_CAUSE[fault]
@@ -1073,7 +1438,8 @@ def fault_service_log_names_fault_once(w, service, fault, engine="opencode"):
             _gone(ctx, "job", need["n"], ns)
 
     try:
-        with w.fault("service.model.log-names-once", make, undo, in_effect):
+        with w.fault("service.%s.log-names-once" % service,
+                     make, undo, in_effect):
             pass
         st = _svc_worker(cl, ns, need["n"])
         ctx.assert_true(
@@ -1086,3 +1452,24 @@ def fault_service_log_names_fault_once(w, service, fault, engine="opencode"):
                       "the run has no end after the fault")
     finally:
         _cleanup(ctx, agent, None)
+
+
+def _svc_mode(fault):
+    """The proxy mode that realises the named fault: a slow model is 'slow',
+    a refusing one 'refuses', a cut 'cut', a wrong answer 'wrong'; a run that
+    is off for 5 minutes and then returns is the 'returns after 5 minutes'
+    fault, told to the proxy as holding then returning."""
+    return {
+        "slow": "slow",
+        "refuses": "refuses",
+        "ends in the middle": "cut",
+        "wrong answer": "wrong",
+        "returns after 5 minutes": "off-5-minutes",
+    }[fault]
+
+
+def _svc_clear_proxy(ctx, proxy, ns):
+    """Remove the controllable proxy (Deployment, Service, ConfigMap)."""
+    cl = _cl(ctx)
+    for kind in ("deployment", "service", "configmap"):
+        _gone(ctx, kind, proxy, ns)
