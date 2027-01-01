@@ -2748,9 +2748,12 @@ def _repo_world(world, repos):
         if _pod() else ""
 
     def cloned(r):
-        out = p.exec("ls %s/.worktrees 2>/dev/null | head -1; test -e %s && echo link"
+        # Layout-agnostic: the object store is a git working tree and the
+        # context is its clean copy; the job worktrees now live at
+        # <ws>/<proj>/jobs/<id>, so the old .worktrees dir is not the mark.
+        out = p.exec("test -d %s/.git && test -e %s && echo ok"
                      % (p.root(r), p.link(r)))
-        return len([l for l in out.splitlines() if l.strip()]) >= 2
+        return "ok" in out
     p.cloned = cloned
     p.cleanup = lambda: _cleanup(ctx, p.extra)
     return p
@@ -3068,28 +3071,44 @@ def _job_id(cluster, ns, name, world):
     return _id() if _within(world, _id, timeout=60.0) else None
 
 
-def _job_pod(cluster, ns, name):
-    """The pod owned by the Job CR (owner references, not names)."""
-    out = cluster._run("kubectl", "get", "pods", "-n", ns, "-o", "json")
-    for it in (json.loads(out) if out else {}).get("items") or []:
-        for ref in (it["metadata"].get("ownerReferences") or []):
-            if ref.get("kind") == "Job" and ref.get("name") == name:
-                return it["metadata"]["name"]
-    return None
+# The worker state of a run lives in the agent's SERVER pod, on the session
+# volume: the persisted HOME is /data/sessions/home, so the state root is
+# /data/sessions/home/.agent-run (state.sqlite and logs/<job_id>.log). A job
+# has no pod of its own — it runs in the server pod.
+_CLEAN_STATE = "/data/sessions/home/.agent-run"
 
 
-def _state_artifacts(p, jobid):
-    """(log file, sqlite row) of the run's worker state in the agent pod:
-    the log always, the row when the pod's python3 has the sqlite3 module
-    (else None — the aspect is unobservable, not absent)."""
-    log = "yes" in p.exec('test -f "$HOME/.agent-run/logs/%s.log" && echo yes'
-                          % jobid)
-    py = ("import sqlite3,os;d=os.path.expanduser('~/.agent-run/state.sqlite');"
-          "print(sqlite3.connect(d).execute('select count(1) from jobs where "
-          "job_id=?',(jid,)).fetchone()[0])")
-    out = p.exec('python3 -c "%s" 2>/dev/null' % py.replace("jid", jobid))
+def _run_state(p, jobid):
+    """(log file, sqlite row) of the run's worker state in the agent's
+    server pod: the log always, the row when the pod's python3 has the
+    sqlite3 module (else None — the aspect is unobservable, not absent)."""
+    log = "yes" in p.exec('test -f %s/logs/%s.log && echo yes'
+                          % (_CLEAN_STATE, jobid))
+    py = ("import sqlite3;print(sqlite3.connect('%s/state.sqlite')."
+          "execute('select count(1) from jobs where job_id=?',("
+          "'%s',)).fetchone()[0])") % (_CLEAN_STATE, jobid)
+    out = p.exec('python3 -c "%s" 2>/dev/null' % py)
     out = (out or "").strip()
     return log, (int(out) if out.isdigit() else None)
+
+
+def _run_worktree(p, jobid, root):
+    """(worktree dir, branch job/<id>) of the run: the worktree sits at
+    <workspace>/<project>/jobs/<id> and the repo carries the job branch."""
+    wt = "yes" in p.exec("test -d %s/%s/jobs/%s && echo yes"
+                         % (p.ws, p.proj, jobid))
+    out = p.exec("git -C %s branch --format='%%(refname:short)'" % root)
+    return wt, ("job/%s" % jobid) in (out or "").splitlines()
+
+
+def _run_account(cluster, ns, jobname):
+    """(ServiceAccount, Secret) of the run's A2A account, both named
+    kubeadp-job-<jobName>, both owned by the Job."""
+    sa = (cluster.get("serviceaccount", "kubeadp-job-%s" % jobname, ns)
+          or {}).get("kind")
+    sec = (cluster.get("secret", "kubeadp-job-%s" % jobname, ns)
+           or {}).get("kind")
+    return bool(sa), bool(sec)
 
 
 def _clean_session(world, run):
@@ -3105,12 +3124,16 @@ def _clean_offline(world, label):
 
 
 def _clean_job(world, agent, proj, name, hold=False):
-    """One fast mock job on the world's agent (hold: stays Running)."""
+    """One mock job on the world's agent: hold keeps it Running (a stalling
+    scenario and a long runtime) so it stays active through the sweep;
+    otherwise a fast noop completes."""
+    scen = "j5_stall" if hold else "noop"
+    runtime = 300 if hold else 30
     return world.ctx.env.cluster.create_job(
         name, world.ctx.env.namespace,
         {"agentRef": {"name": agent}, "project": proj,
-         "model": "mock-model-a", "description": "clean-up run"},
-        "noop", world.ctx.engine, "clean-up run", max_runtime=30,
+         "model": "mock-model-a", "description": "scenario:%s (clean-up)" % scen},
+        scen, world.ctx.engine, "clean-up run", max_runtime=runtime,
         wait_terminal=not hold)
 
 
@@ -3154,9 +3177,11 @@ def clean_ttl(world, run=None, **_):
 
 @c.scenario("clean-up: never touches a run that is active, kept or adopted")
 def clean_untouched(world, run=None, **_):
-    """An active run survives the window; a finished run with the retain
-    annotation or the adopted label loses its Job but keeps its worker state
-    (the log and, when observable, the sqlite row)."""
+    """The product's promise (checkTTLCleanup / checkRetentionCleanup): the
+    sweep knows no markers - a finished Job older than the rule is deleted
+    whether kept, adopted or plain; the finalizer honors the markers, so the
+    worker state of a kept or adopted run stays while the plain run's goes.
+    An active run (no CompletionTime) survives the sweep entirely."""
     _clean_session(world, run)
     ctx = world.ctx
     ns, cluster = ctx.env.namespace, ctx.env.cluster
@@ -3165,7 +3190,8 @@ def clean_untouched(world, run=None, **_):
     p = _repo_world(world, [entry])
     _gitea_live(world)
     tag = _tag()
-    c_, d, e = ("org-clean-%s-%s" % (k, tag) for k in ("active", "kept", "adopt"))
+    c_, d, e, f = ("org-clean-%s-%s" % (k, tag) for k in
+                   ("active", "kept", "adopt", "plain"))
     saved = None
     try:
         ctx.assert_eq("clean.untouched the repo is cloned",
@@ -3178,26 +3204,40 @@ def clean_untouched(world, run=None, **_):
         _clean_job(world, p.agent, p.proj, c_, hold=True)
         _clean_job(world, p.agent, p.proj, d)
         _clean_job(world, p.agent, p.proj, e)
+        _clean_job(world, p.agent, p.proj, f)
         cluster._run("kubectl", "annotate", "jobs.kubeadp.io", d, "-n", ns,
                      "kubeadp.io/retain-worker-job=true", "--overwrite")
         cluster._run("kubectl", "label", "jobs.kubeadp.io", e, "-n", ns,
                      "kubeadp.io/adopted=true", "--overwrite")
-        kept, adopt = _job_id(cluster, ns, d, world), _job_id(cluster, ns, e, world)
-        for jobid, what in ((kept, "kept"), (adopt, "adopted")):
-            ctx.assert_eq("clean.untouched the %s run bound a worker job" % what,
-                          jobid is not None, True)
-            log, row = _state_artifacts(p, jobid)
+        kept = _job_id(cluster, ns, d, world)
+        adopt = _job_id(cluster, ns, e, world)
+        plain = _job_id(cluster, ns, f, world)
+        for jobid, what in ((kept, "kept"), (adopt, "adopted"),
+                            (plain, "plain")):
+            ctx.assert_eq(
+                "clean.untouched the %s run bound a worker job" % what,
+                jobid is not None, True)
+            log, row = _run_state(p, jobid)
             ctx.assert_eq("clean.untouched the %s state is there" % what,
-                          log or row is not None, True)
-        for name, jobid, what in ((d, kept, "kept"), (e, adopt, "adopted")):
-            cluster.delete_kind("job", name, ns)
-            ctx.assert_eq("clean.untouched the %s job is gone" % what,
+                          log or (row or 0) > 0, True)
+        # The sweep does all the deleting: the controller knows no markers,
+        # so all three finished CRs older than the rule go.
+        for name in (d, e, f):
+            ctx.assert_eq("clean.untouched the %s job is swept" % name,
                           _within(world, lambda n=name: _job_gone(cluster, ns, n),
                                   timeout=120.0), True)
-            log, row = _state_artifacts(p, jobid)
-            ctx.assert_eq("clean.untouched the %s state stays" % what,
-                          log or (row or 0) > 0, True)
-        time.sleep(30.0)
+        logs = _controller_logs(world)
+        for name in (d, e, f):
+            ctx.assert_in("clean.untouched the sweep names %s" % name, name, logs)
+        log, row = _run_state(p, kept)
+        ctx.assert_eq("clean.untouched the kept state stays",
+                      log or (row or 0) > 0, True)
+        log, row = _run_state(p, adopt)
+        ctx.assert_eq("clean.untouched the adopted state stays",
+                      log or (row or 0) > 0, True)
+        log, row = _run_state(p, plain)
+        ctx.assert_eq("clean.untouched the plain state is gone",
+                      not log and (row or 0) == 0, True)
         ctx.assert_eq("clean.untouched the active run is untouched",
                       (cluster.get("job", c_, ns) or {}).get("status", {})
                       .get("phase") in ("Running", "Queued"), True)
@@ -3212,8 +3252,10 @@ def clean_untouched(world, run=None, **_):
 @c.scenario("clean-up: removes worktree, branch, log, database rows and "
             "account together")
 def clean_together(world, run=None, **_):
-    """A running job with a repo worktree is deleted: pod, worktree, the run's
-    log (and, when observable, its sqlite row) go with it, no new branch."""
+    """A running job with a repo worktree is deleted: the worktree at
+    <ws>/<proj>/jobs/<id>, the job/<id> branch, the run's log and (when
+    observable) its sqlite row, and its A2A account (ServiceAccount and
+    Secret, both owned by the Job) go with it; no new branch."""
     _clean_session(world, run)
     ctx = world.ctx
     ns, cluster = ctx.env.namespace, ctx.env.cluster
@@ -3221,43 +3263,54 @@ def clean_together(world, run=None, **_):
     entry = _repo_entry("cov-org-clean", base + "/mock/repo-a.git", "main")
     p = _repo_world(world, [entry])
     _gitea_live(world)
+    root = p.root("cov-org-clean")
     name = "org-clean-together-%s" % _tag()
     try:
         ctx.assert_eq("clean.together the repo is cloned",
                       _within(world, lambda: p.cloned("cov-org-clean"),
                               timeout=300.0), True)
-        worktree = p.exec("ls %s/.worktrees 2>/dev/null | head -1"
-                          % p.root("cov-org-clean")).strip()
-        ctx.assert_eq("clean.together the worktree exists", worktree != "", True)
-        branches = p.exec("git -C %s branch --format='%%(refname:short)' | sort"
-                          % p.root("cov-org-clean")).splitlines()
         _clean_job(world, p.agent, p.proj, name, hold=True)
-        ctx.assert_eq("clean.together the job pod exists",
-                      _within(world, lambda: _job_pod(cluster, ns, name),
-                              timeout=120.0) is not None, True)
         jobid = _job_id(cluster, ns, name, world)
         ctx.assert_eq("clean.together the run bound a worker job",
                       jobid is not None, True)
-        log, row = _state_artifacts(p, jobid)
-        ctx.assert_eq("clean.together the run state is there",
-                      log or row is not None, True)
+        branches = (p.exec("git -C %s branch --format='%%(refname:short)'"
+                           % root) or "").splitlines()
+        wt, br = _run_worktree(p, jobid, root)
+        ctx.assert_eq("clean.together the worktree is there", wt, True)
+        ctx.assert_eq("clean.together the job branch is there", br, True)
+        log, row = _run_state(p, jobid)
+        ctx.assert_eq("clean.together the run log is there",
+                      log or (row or 0) > 0, True)
+        sa, sec = _run_account(cluster, ns, name)
+        ctx.assert_eq("clean.together the account is there", sa and sec, True)
         cluster.delete_kind("job", name, ns)
         ctx.assert_eq("clean.together the job is gone",
                       _within(world, lambda: _job_gone(cluster, ns, name),
                               timeout=120.0), True)
+        # The worker drains its own state once the Job is gone; poll each
+        # artifact until it is: that is the 'together'.
         ctx.assert_eq("clean.together the worktree is gone",
-                      p.exec("ls %s/.worktrees 2>/dev/null | head -1"
-                             % p.root("cov-org-clean")).strip(), "")
-        ctx.assert_eq("clean.together the job pod is gone",
-                      _within(world, lambda: not _job_pod(cluster, ns, name),
-                              timeout=60.0), True)
-        log, row = _state_artifacts(p, jobid)
-        ctx.assert_eq("clean.together the run log is gone", log, False)
-        if row is not None:
-            ctx.assert_eq("clean.together the run row is gone", row, 0)
-        ctx.assert_eq("clean.together no new branch",
-                      p.exec("git -C %s branch --format='%%(refname:short)' | sort"
-                             % p.root("cov-org-clean")).splitlines(), branches)
+                      _within(world, lambda: not _run_worktree(p, jobid, root)[0],
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.together the job branch is gone",
+                      _within(world, lambda: not _run_worktree(p, jobid, root)[1],
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.together the run log is gone",
+                      _within(world, lambda: not _run_state(p, jobid)[0],
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.together the run rows are gone",
+                      _within(world, lambda: (_run_state(p, jobid)[1] or 0) == 0,
+                              timeout=120.0), True)
+
+        def account_gone():
+            sa, sec = _run_account(cluster, ns, name)
+            return not sa and not sec
+        ctx.assert_eq("clean.together the account is gone",
+                      _within(world, account_gone, timeout=120.0), True)
+        after = (p.exec("git -C %s branch --format='%%(refname:short)'"
+                        % root) or "").splitlines()
+        ctx.assert_eq("clean.together no new branch", sorted(after),
+                      sorted(b for b in branches if b != "job/%s" % jobid))
     finally:
         p.cleanup()
 
@@ -3266,10 +3319,11 @@ def clean_together(world, run=None, **_):
 def clean_report(world, run=None, **_):
     """With the worker unreachable the Job still goes: the worker job id is
     queued on the Agent (with a WorkerJobNotCleaned event), and once the
-    worker is back the queued cleanup runs (WorkerJobCleaned, worktree gone).
-    The 'could not remove' of the automatic deletions (a failing Delete) needs
-    the controller's RBAC broken — untriggerable on the shared cluster, a gap
-    reported to the supervisor."""
+    worker is back the queued cleanup runs (WorkerJobCleaned) and removes
+    what it removed - worktree, branch, log and (when observable) the sqlite
+    row. The 'could not remove' of the automatic deletions (a failing Delete)
+    needs the controller's RBAC broken - untriggerable on the shared cluster,
+    a gap reported to the supervisor."""
     _clean_session(world, run)
     ctx = world.ctx
     ns, cluster = ctx.env.namespace, ctx.env.cluster
@@ -3277,6 +3331,7 @@ def clean_report(world, run=None, **_):
     entry = _repo_entry("cov-org-clean", base + "/mock/repo-a.git", "main")
     p = _repo_world(world, [entry])
     _gitea_live(world)
+    root = p.root("cov-org-clean")
     name = "org-clean-report-%s" % _tag()
     try:
         ctx.assert_eq("clean.report the repo is cloned",
@@ -3286,6 +3341,12 @@ def clean_report(world, run=None, **_):
         jobid = _job_id(cluster, ns, name, world)
         ctx.assert_eq("clean.report the run bound a worker job",
                       jobid is not None, True)
+        wt, br = _run_worktree(p, jobid, root)
+        ctx.assert_eq("clean.report the worktree is there", wt, True)
+        ctx.assert_eq("clean.report the job branch is there", br, True)
+        log, row = _run_state(p, jobid)
+        ctx.assert_eq("clean.report the run log is there",
+                      log or (row or 0) > 0, True)
 
         def queued():
             obj = cluster.get("agent", p.agent, ns) or {}
@@ -3308,14 +3369,23 @@ def clean_report(world, run=None, **_):
             obj = cluster.get("agent", p.agent, ns) or {}
             ann = (obj.get("metadata") or {}).get("annotations") or {}
             return jobid not in (json.loads(ann.get("kubeadp.io/pending-job-cleanups")
-                                            or "[]"))
+                                             or "[]"))
         ctx.assert_eq("clean.report the queued cleanup runs once the worker is back",
                       _within(world, drained, timeout=240.0), True)
         ctx.assert_in("clean.report the cleaned event", "WorkerJobCleaned",
                       cluster.events_for("agent", p.agent, ns))
         ctx.assert_eq("clean.report the worktree is gone",
-                      p.exec("ls %s/.worktrees 2>/dev/null | head -1"
-                             % p.root("cov-org-clean")).strip(), "")
+                      _within(world, lambda: not _run_worktree(p, jobid, root)[0],
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.report the job branch is gone",
+                      _within(world, lambda: not _run_worktree(p, jobid, root)[1],
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.report the run log is gone",
+                      _within(world, lambda: not _run_state(p, jobid)[0],
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.report the run rows are gone",
+                      _within(world, lambda: (_run_state(p, jobid)[1] or 0) == 0,
+                              timeout=120.0), True)
     finally:
         p.cleanup()
 
