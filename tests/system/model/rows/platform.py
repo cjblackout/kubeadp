@@ -69,6 +69,7 @@ import os
 import re
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
@@ -2730,6 +2731,555 @@ def up_old_agent_image(w, from_):
                              "--ignore-not-found", "--wait=false", allow_fail=True)
     _up_prove(ctx, "with agents of the old image under the new controller works", frm,
               "old-image-agent=" + outcome)
+
+# ---------------------------------------------------------------------------
+# Installation
+#
+# Every line installs the published chart beside the running product: own
+# namespace (the runner's case namespace) and own release name.  A
+# co-install leaves the running product its two cluster-wide surfaces: the
+# validating webhook (webhook.enabled stays off) and the cluster-scoped
+# singleton (kubeadpConfig.create stays off).  The line that owns the
+# default namespace and the cluster-scoped default values
+# (kubeadpConfig.create: true) runs on a disposable cluster, like the
+# upgrade lines.  The argo cd way simulates what Argo CD does with the
+# Application - render, apply (server-side, the chart's crds included),
+# prune, health - because no Argo CD is installed on the cluster.
+
+
+def _inst_gate(ctx, tag, disposable=False):
+    """True when the installation may run (real mode; the disposable lines
+    need KUBEADP_DISPOSABLE_CLUSTER=1).  Offline it claims nothing."""
+    if ctx.env.mode != "real":
+        _offline(ctx, tag)
+    if disposable and os.environ.get("KUBEADP_DISPOSABLE_CLUSTER") != "1":
+        raise AssertionError(tag + ": this line owns the default namespace "
+                             "and cluster-scoped state, so it runs only on "
+                             "a disposable cluster (set "
+                             "KUBEADP_DISPOSABLE_CLUSTER=1); a shared "
+                             "cluster is never touched")
+    return True
+
+
+def _inst(*args, input_text=None, timeout=1800, allow_fail=False):
+    """One helm/kubectl step of an installation; returns stdout, or the
+    CompletedProcess when allow_fail (the refusal of the step is the point)."""
+    proc = subprocess.run(list(args), input=input_text, capture_output=True,
+                          text=True, timeout=timeout)
+    if allow_fail:
+        return proc
+    if proc.returncode != 0:
+        raise AssertionError("%s failed (rc=%d): %s"
+                             % (args[0], proc.returncode, proc.stderr[-500:]))
+    return proc.stdout
+
+
+def _inst_fullname(release):
+    """The chart's fullname (templates/_helpers.tpl): the release, prefixed
+    with the chart name when it does not contain it."""
+    return release if "kubeadp" in release else release + "-kubeadp"
+
+
+_INST_PUB = None
+
+
+def _inst_pub_chart():
+    """The published chart (the OCI source the gitops Application and the
+    manifests install pull from), extracted once per process."""
+    global _INST_PUB
+    if _INST_PUB is None:
+        import tarfile
+        d = tempfile.mkdtemp(prefix="inst-pub-")
+        _inst("helm", "pull", _UP_CHART, "--version", _UP_TO, "-d", d)
+        tgz = [f for f in os.listdir(d) if f.endswith(".tgz")]
+        if not tgz:
+            raise AssertionError("helm pull found no chart in " + d)
+        with tarfile.open(os.path.join(d, tgz[0])) as tf:
+            tf.extractall(d)
+        _INST_PUB = os.path.join(d, "kubeadp")
+    return _INST_PUB
+
+
+@contextmanager
+def _inst_values_ctx(values):
+    """The values as a temporary -f file; yields the helm -f arguments."""
+    if not values:
+        yield []
+        return
+    f = tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", prefix="inst-",
+                                    delete=False)
+    yaml.safe_dump(values, f, sort_keys=False)
+    f.close()
+    try:
+        yield ["-f", f.name]
+    finally:
+        os.unlink(f.name)
+
+
+def _inst_render_docs(release, ns, values):
+    """helm template of the published chart - what the gitops Application
+    or the manifests install renders; raises when the render is refused."""
+    with _inst_values_ctx(values) as vf:
+        out = _inst("helm", "template", release, _inst_pub_chart(), "-n", ns,
+                    *vf)
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def _inst_crds_docs():
+    out = _inst("helm", "show", "crds", _inst_pub_chart())
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def _inst_apply_docs(docs):
+    """Server-side apply of a doc set - the apply operation of the argo cd
+    and the manifests way; raises when the API server refuses a doc."""
+    _inst("kubectl", "apply", "--server-side", "--force-conflicts", "-f", "-",
+          input_text=yaml.safe_dump_all(docs, sort_keys=False))
+
+
+_INST_CLUSTER_SCOPED = ("clusterrole", "clusterrolebinding",
+                        "validatingwebhookconfiguration",
+                        "mutatingwebhookconfiguration")
+
+
+def _inst_delete_doc(d, ns):
+    kind = d["kind"].lower()
+    args = ["kubectl", "delete", kind, d["metadata"]["name"], "--wait=false"]
+    if kind not in _INST_CLUSTER_SCOPED:
+        args += ["-n", ns]
+    args += ["--ignore-not-found"]
+    _inst(*args, allow_fail=True)
+
+
+def _inst_obj_present(kind, name, ns, tag):
+    args = ["kubectl", "get", kind, name]
+    if ns:
+        args += ["-n", ns]
+    out = _inst(*args, "-o", "name", allow_fail=True)
+    if out.returncode != 0 or not (out.stdout or "").strip():
+        raise AssertionError(tag + ": " + kind + " " + name + " is not there")
+
+
+def _inst_obj_gone(kind, name, ns, tag):
+    args = ["kubectl", "get", kind, name]
+    if ns:
+        args += ["-n", ns]
+    out = _inst(*args, "-o", "name", allow_fail=True)
+    if out.returncode == 0 and (out.stdout or "").strip():
+        raise AssertionError(tag + ": " + kind + " " + name + " should be gone")
+
+
+def _hook_docs(docs, hook):
+    return [d for d in docs
+            if hook in ((d.get("metadata") or {}).get("annotations") or {})
+            .get("helm.sh/hook", "")]
+
+
+def _render_has(docs, kind, suffix, tag):
+    for d in docs:
+        if d["kind"] == kind and d["metadata"]["name"].endswith(suffix):
+            return d
+    raise AssertionError(tag + ": the render is missing %s *%s" % (kind, suffix))
+
+
+def _render_lacks(docs, kind, suffix, tag):
+    for d in docs:
+        if d["kind"] == kind and d["metadata"]["name"].endswith(suffix):
+            raise AssertionError(tag + ": the render still carries %s %s"
+                                 % (kind, d["metadata"]["name"]))
+
+
+def _inst_sync(release, ns, values, way, prev_docs, tag):
+    """Install or resync the release the way 'way' works; returns the new
+    render's docs.  argo cd also prunes what the previous render had and
+    the new one does not."""
+    if way == "helm":
+        with _inst_values_ctx(values) as vf:
+            _inst("helm", "upgrade", "--install", release, _UP_CHART,
+                  "--version", _UP_TO, "-n", ns, "--create-namespace",
+                  "--skip-crds", "--wait", "--timeout", "15m", *vf)
+        return _inst_render_docs(release, ns, values)
+    docs = _inst_render_docs(release, ns, values)
+    if prev_docs is not None and way == "argo cd":
+        keep = {(d["kind"], d["metadata"]["name"]) for d in docs}
+        for d in prev_docs:
+            if (d["kind"], d["metadata"]["name"]) not in keep:
+                _inst_delete_doc(d, ns)
+    _inst_apply_docs(_inst_crds_docs())
+    _inst_apply_docs(docs)
+    return docs
+
+
+def _inst_healthy(ctx, release, ns, parts, tag):
+    """The health step: every part's deployment is 1/1."""
+    wlib = _wait_lib()
+    fn = _inst_fullname(release)
+    for part in parts:
+        name = fn + "-" + part
+
+        def ready(_n=name):
+            out = _inst("kubectl", "get", "deployment", _n, "-n", ns,
+                        "-o", "jsonpath={.status.readyReplicas}",
+                        allow_fail=True)
+            return (out.stdout or "").strip() == "1"
+        wlib.poll_until(ready, timeout=300.0, interval=5.0,
+                        desc=tag + ": " + name + " ready 1/1")
+
+
+def _inst_part_absent(ctx, release, ns, part, tag):
+    _inst_obj_gone("deployment", _inst_fullname(release) + "-" + part, ns, tag)
+
+
+def _product_healthy(tag):
+    out = _inst("kubectl", "get", "deployment", "kubeadp-controller",
+                "-n", "kubeadp-system",
+                "-o", "jsonpath={.status.readyReplicas}", allow_fail=True)
+    if (out.stdout or "").strip() != "1":
+        raise AssertionError(tag + ": the running product is not healthy")
+
+
+def _inst_console(ctx, ns, release, tag, want_auth=True):
+    """The documented local check: port-forward the server service and open
+    the console (the login screen), plus the documented answer of
+    /api/v1/info for the current auth setting."""
+    import time
+    import urllib.error
+    import urllib.request
+    svc = _inst_fullname(release) + "-server"
+    local = 27470
+    pf = subprocess.Popen(
+        ["kubectl", "port-forward", "-n", ns, "svc/" + svc, "%d:2746" % local],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        def fetch(path):
+            try:
+                with urllib.request.urlopen(
+                        "http://127.0.0.1:%d%s" % (local, path),
+                        timeout=5) as r:
+                    return r.status, r.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as e:
+                return e.code, ""
+        deadline = time.time() + 120
+        status, body = None, ""
+        while time.time() < deadline:
+            status, body = fetch("/")
+            if status == 200 and "kubeadp" in body.lower():
+                break
+            time.sleep(2)
+        if status != 200 or "kubeadp" not in body.lower():
+            raise AssertionError(tag + ": the console did not open (port-"
+                               "forward svc/" + svc + "): " + str(status))
+        if want_auth is not None:
+            code, _ = fetch("/api/v1/info")
+            want = 401 if want_auth else 200
+            if code != want:
+                raise AssertionError(tag + ": /api/v1/info answered %r, the "
+                                   "documented answer is %r" % (code, want))
+    finally:
+        pf.terminate()
+        try:
+            pf.wait(timeout=10)
+        except Exception:
+            pf.kill()
+
+
+def _inst_job(ctx, ns, tag, agent, job_name):
+    """One agent + one job in the installed namespace; the job ends and the
+    agent is deleted again (one agent at a time on the shared cluster)."""
+    t = _truth()
+    agent = t.provision_agent(ns, agent, "opencode", ctx.env.mocks_dir)
+    ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+    try:
+        job = ctx.env.cluster.create_job(
+            job_name, ns,
+            {"agentRef": {"name": agent}, "project": t.DEFAULT_PROJECT,
+             "model": t.DEFAULT_MODEL, "timeout": "5m"},
+            "j1_edit", "opencode", "scenario:j1_edit", timeout_s=300.0,
+            wait_terminal=True)
+        phase = (job.get("status") or {}).get("phase")
+        worker = t.job_worker(job)
+        if not (phase == "Completed" and worker.get("status") == "done"):
+            raise AssertionError(tag + ": the job did not end: phase=%r "
+                               "worker=%r" % (phase, worker))
+    finally:
+        ctx.env.cluster.delete_job(job_name, ns)
+        ctx.env.cluster.delete_agent(agent, ns)
+
+
+def _inst_uninstall(release, ns, way, tag):
+    """Tear the release down the way its way installed it; the runner's
+    namespace itself is the runner's to delete."""
+    if way == "helm":
+        _inst("helm", "uninstall", release, "-n", ns, "--ignore-not-found",
+              "--timeout", "5m")
+        return
+    label = "app.kubernetes.io/instance=" + release
+    for kind in ("job", "deployment", "service", "serviceaccount", "secret",
+                 "configmap"):
+        _inst("kubectl", "delete", kind, "-l", label, "-n", ns,
+              "--ignore-not-found", "--wait=false", allow_fail=True)
+    for kind in ("clusterrole", "clusterrolebinding",
+                 "validatingwebhookconfiguration"):
+        _inst("kubectl", "delete", kind, "-l", label, "--ignore-not-found",
+              "--wait=false", allow_fail=True)
+
+
+def _inst_prove(ctx, way, line, seen):
+    ctx.prove("scenario", "installation: %s [way=%s]" % (line, way), seen, seen,
+              "installation." + line[:24].replace(" ", "-"))
+
+
+@c.scenario("installation: with the default values gives a console that opens and a job that ends")
+def inst_default(w, way):
+    ctx = w.ctx
+    tag = "inst.default." + way
+    _inst_gate(ctx, tag, disposable=True)
+    release, ns = "kubeadp", "kubeadp-system"
+    # The default values create the cluster-scoped KubeadpConfig
+    # (kubeadpConfig.create: true) and the line owns the default namespace:
+    # clean slate on a disposable cluster, then the documented install.
+    _up_uninstall(ctx)
+    ctx.env.cluster._run("kubectl", "delete", "namespace", ns,
+                         "--ignore-not-found", "--wait=false", allow_fail=True)
+    try:
+        if way == "helm":
+            # The documented steps, verbatim (operator-guide/install.md).
+            _up_crds(ctx, _UP_TO)
+            _inst("helm", "upgrade", "--install", release, _UP_CHART,
+                  "--version", _UP_TO, "-n", ns, "--create-namespace",
+                  "--skip-crds", "--wait", "--timeout", "15m")
+        else:
+            # No Argo CD on the cluster: the way is simulated by what Argo
+            # CD does with the Application - render the pinned chart, apply
+            # it (server-side, the chart's crds included) and check health.
+            docs = _inst_render_docs(release, ns, {})
+            _inst_apply_docs(_inst_crds_docs())
+            _inst_apply_docs(docs)
+            _inst_healthy(ctx, release, ns, ["controller", "server"], tag)
+            if way == "argo cd":
+                # the prune operation: a render with the webhook off no
+                # longer has the webhook's objects; dropping what the new
+                # render lacks leaves them gone
+                pruned = _inst_render_docs(release, ns,
+                                           {"webhook": {"enabled": False}})
+                keep = {(d["kind"], d["metadata"]["name"]) for d in pruned}
+                gone = [d for d in docs
+                        if (d["kind"], d["metadata"]["name"]) not in keep]
+                assert gone, tag + ": turning the webhook off removed no " \
+                    "rendered object"
+                for d in gone:
+                    _inst_delete_doc(d, ns)
+                    _inst_obj_gone(d["kind"].lower(), d["metadata"]["name"],
+                                   ns, tag)
+        _inst_console(ctx, ns, release, tag, want_auth=True)
+        # The default values also create the cluster-scoped singleton the
+        # documentation names (kubeadpConfig.create: true).
+        cfg = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                    "-o", "jsonpath={.metadata.name}", allow_fail=True)
+        assert (cfg.stdout or "").strip() == "cluster", tag + \
+            ": the default install did not create the documented KubeadpConfig"
+        _inst_job(ctx, ns, tag, "inst-default", "inst-default-job")
+    finally:
+        if way == "helm":
+            _up_uninstall(ctx)
+        else:
+            _inst_uninstall(release, ns, way, tag)
+            ctx.env.cluster._run("kubectl", "delete", "namespace", ns,
+                                 "--ignore-not-found", "--wait=false",
+                                 allow_fail=True)
+    _inst_prove(ctx, way,
+                "with the default values gives a console that opens and a job that ends",
+                "console=opened auth=on config=cluster job=completed")
+
+
+@c.scenario("installation: with every group of values switched off and on works")
+def inst_toggle(w, way):
+    ctx = w.ctx
+    tag = "inst.toggle." + way
+    _inst_gate(ctx, tag)
+    ns = ctx.env.namespace
+    release = "inst"
+    fn = _inst_fullname(release)
+    base = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False}}
+    cluster_level = way in ("helm", "argo cd")
+    uid0 = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                 "-o", "jsonpath={.metadata.uid}", allow_fail=True)
+    assert (uid0.stdout or "").strip(), \
+        tag + ": no product KubeadpConfig to protect"
+    _product_healthy(tag + ".before")
+    prev = None
+    try:
+        prev = _inst_sync(release, ns, base, way, None, tag)
+        # baseline: the product default of every group; the on-states of
+        # the default-on groups and the off-states of the default-off
+        # groups (webhook, rbac.examples, tracker) are proven here
+        _inst_healthy(ctx, release, ns, ["controller", "server"], tag + ".base")
+        _inst_console(ctx, ns, release, tag + ".base", want_auth=True)
+        _render_lacks(prev, "ValidatingWebhookConfiguration", "-quota-webhook",
+                      tag + ".webhook.off")
+        _inst_obj_gone("validatingwebhookconfiguration", fn + "-quota-webhook",
+                       ns, tag + ".webhook.off")
+        for name in ("admin", "operator", "viewer"):
+            _render_lacks(prev, "ClusterRole", "-" + name, tag + ".rbac.off")
+            _inst_obj_gone("clusterrole", fn + "-" + name, ns, tag + ".rbac.off")
+        assert _hook_docs(prev, "pre-install"), tag + ".preflight.on"
+        assert _hook_docs(prev, "pre-delete"), tag + ".predelete.on"
+        _render_lacks(prev, "Deployment", "-tracker", tag + ".tracker.off")
+        _inst_part_absent(ctx, release, ns, "tracker", tag + ".tracker.off")
+        _inst_job(ctx, ns, tag, "inst-toggle", "inst-toggle-job")
+        groups = [
+            ("controller", {"controller": {"enabled": False}}),
+            ("server", {"server": {"enabled": False}}),
+            ("webhook", {"webhook": {"enabled": True}}),
+            ("server.auth", {"server": {"auth": {"enabled": False}}}),
+            ("rbac.examples", {"rbac": {"examples": {"enabled": True}}}),
+            ("hooks.preflight", {"hooks": {"preflight": {"enabled": False}}}),
+            ("hooks.preDelete", {"hooks": {"preDelete": {"enabled": False}}}),
+            ("tracker", {"tracker": {"enabled": True, "config": {
+                "tracker": {"type": "vikunja", "url": "http://localhost:1"}}}}),
+        ]
+        for label, values in groups:
+            g = tag + "." + label.replace(".", "-")
+            prev = _inst_sync(release, ns, _merge(base, values), way, prev,
+                              tag)
+            if label == "controller":
+                _render_lacks(prev, "Deployment", "-controller", g)
+                if cluster_level:
+                    _inst_part_absent(ctx, release, ns, "controller", g)
+                _inst_healthy(ctx, release, ns, ["server"], g)
+                # the documented server-only release: the console still
+                # opens beside a foreign controller
+                _inst_console(ctx, ns, release, g, want_auth=True)
+            elif label == "server":
+                _render_lacks(prev, "Deployment", "-server", g)
+                if cluster_level:
+                    _inst_part_absent(ctx, release, ns, "server", g)
+                _inst_healthy(ctx, release, ns, ["controller"], g)
+            elif label == "webhook":
+                _render_has(prev, "ValidatingWebhookConfiguration",
+                            "-quota-webhook", g)
+                _render_has(prev, "Service", "-webhook", g)
+                _inst_obj_present("validatingwebhookconfiguration",
+                                  fn + "-quota-webhook", None, g)
+                _inst_obj_present("service", fn + "-webhook", ns, g)
+                _inst_obj_present("secret", fn + "-webhook-server-cert", ns, g)
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "server.auth":
+                _inst_console(ctx, ns, release, g, want_auth=False)
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "rbac.examples":
+                for name in ("admin", "operator", "viewer"):
+                    _render_has(prev, "ClusterRole", "-" + name, g)
+                    _inst_obj_present("clusterrole", fn + "-" + name, None, g)
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "hooks.preflight":
+                assert not _hook_docs(prev, "pre-install"), \
+                    g + ": the preflight hook is still rendered"
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "hooks.preDelete":
+                assert not _hook_docs(prev, "pre-delete"), \
+                    g + ": the pre-delete hook is still rendered"
+                _inst_healthy(ctx, release, ns, ["controller", "server"], g)
+            elif label == "tracker":
+                _render_has(prev, "Deployment", "-tracker", g)
+                _inst_obj_present("service", fn + "-tracker", ns, g)
+                _inst_healthy(ctx, release, ns,
+                              ["controller", "server", "tracker"], g)
+        # the create group, off state: the product's singleton is untouched
+        # (its on state is the default install of the first line)
+        uid1 = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                     "-o", "jsonpath={.metadata.uid}", allow_fail=True)
+        assert (uid1.stdout or "").strip() == (uid0.stdout or "").strip(), \
+            tag + ": the co-install touched the product's KubeadpConfig"
+        _product_healthy(tag + ".after")
+    finally:
+        _inst_uninstall(release, ns, way, tag)
+    _inst_prove(ctx, way, "with every group of values switched off and on works",
+                "groups=8 baseline=console+job product=untouched")
+
+
+@c.scenario("installation: with a wrong value is refused before anything is changed")
+def inst_wrong_value(w, way):
+    ctx = w.ctx
+    tag = "inst.wrong." + way
+    _inst_gate(ctx, tag)
+    ns = ctx.env.namespace
+    release = "inst"
+    base = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False}}
+    label = "app.kubernetes.io/instance=" + release
+
+    def nothing_left(where):
+        out = _inst("kubectl", "get", "all,secret,serviceaccount", "-l",
+                    label, "-n", ns, allow_fail=True)
+        assert out.returncode == 0 and not (out.stdout or "").strip(), \
+            tag + ": " + where + " left objects behind: " + (out.stdout or "")[:200]
+        if way == "helm":
+            rels = _inst("helm", "list", "-n", ns, "-q", allow_fail=True)
+            assert not (rels.stdout or "").strip(), \
+                tag + ": " + where + " left a helm release behind"
+
+    _product_healthy(tag + ".before")
+    # The default render carries the pre-install/pre-upgrade preflight
+    # hook: the documented mechanism that refuses before anything is
+    # changed.
+    base_docs = _inst_render_docs(release, ns, base)
+    assert _hook_docs(base_docs, "pre-install"), \
+        tag + ": the default render lost the preflight hook"
+    try:
+        # 1) a values file that fails the render itself: refused before
+        #    anything is applied, for every way
+        try:
+            _inst_render_docs(release, ns,
+                              _merge(base, {"tracker": {"enabled": True}}))
+            raise AssertionError(tag + ": the render accepted a values "
+                                 "file missing the tracker's required config")
+        except AssertionError as e:
+            assert "tracker.config.tracker" in str(e), \
+                tag + ": the render refusal does not name the field: " \
+                + str(e)[:200]
+        nothing_left("the render refusal")
+        # 2) a value the API server refuses (negative replicas)
+        bad = _merge(base, {"controller": {"replicas": -1}})
+        if way == "helm":
+            # helm applies and rolls back on refusal: nothing may remain
+            with _inst_values_ctx(bad) as vf:
+                proc = _inst("helm", "upgrade", "--install", release,
+                             _UP_CHART, "--version", _UP_TO, "-n", ns,
+                             "--create-namespace", "--skip-crds", "--wait",
+                             "--timeout", "10m", *vf, allow_fail=True)
+            assert proc.returncode != 0, \
+                tag + ": the API accepted negative replicas"
+            text = ((proc.stderr or "") + (proc.stdout or "")).lower()
+            assert "replicas" in text, \
+                tag + ": the refusal does not name the field"
+        else:
+            # the argo cd / manifests ways apply per object: the refused
+            # object names the cause, and the namespace after the failed
+            # sync and its cleanup equals the state before (no rest)
+            before = _inst("kubectl", "get", "all,secret,serviceaccount",
+                           "-n", ns, "-o", "name", allow_fail=True)
+            assert before.returncode == 0
+            docs = _inst_render_docs(release, ns, bad)
+            try:
+                _inst_apply_docs(docs)
+                raise AssertionError(tag + ": the API accepted negative "
+                                     "replicas")
+            except AssertionError as e:
+                assert "replicas" in str(e).lower(), \
+                    tag + ": the refusal does not name the field: " \
+                    + str(e)[:200]
+            _inst_uninstall(release, ns, way, tag)
+            after = _inst("kubectl", "get", "all,secret,serviceaccount",
+                          "-n", ns, "-o", "name", allow_fail=True)
+            assert after.stdout == before.stdout, \
+                tag + ": the failed install changed the namespace"
+        nothing_left("the API refusal")
+    finally:
+        _inst_uninstall(release, ns, way, tag)
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "with a wrong value is refused before anything is changed",
+                "render-refusal=names-field api-refusal=names-field rest=none")
+
 
 # ---------------------------------------------------------------------------
 # Prereq values per row
