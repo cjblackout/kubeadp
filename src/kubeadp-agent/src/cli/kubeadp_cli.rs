@@ -2558,6 +2558,8 @@ fn print_file(
     Ok(())
 }
 
+const START_ARGUMENTS_ANNOTATION: &str = "kubeadp.io/start-arguments";
+
 /// Derive a deterministic DNS-1123 Job object name from an idempotency key.
 fn idempotency_job_name(key: &str) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
@@ -2569,65 +2571,75 @@ fn idempotency_job_name(key: &str) -> String {
     format!("job-idem-{hex}")
 }
 
-fn job_field_str<'a>(val: &'a Value, key: &str) -> Option<&'a str> {
-    val.get(key)
-        .or_else(|| val.get("spec").and_then(|s| s.get(key)))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
-
-fn job_agent_name(val: &Value) -> Option<&str> {
-    val.get("agentRef")
-        .or_else(|| val.get("spec").and_then(|s| s.get("agentRef")))
-        .and_then(|a| a.get("name"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
-
-/// Compare the request body of `job start` against an existing Job response
-/// returned by the server for the same derived idempotency object name.
-fn start_job_matches_existing(req: &Value, existing: &Value) -> bool {
-    if job_agent_name(req) != job_agent_name(existing) {
-        return false;
-    }
-    if job_field_str(req, "project") != job_field_str(existing, "project") {
-        return false;
-    }
-    if job_field_str(req, "description") != job_field_str(existing, "description") {
-        return false;
-    }
-    if job_field_str(req, "model") != job_field_str(existing, "model") {
-        return false;
-    }
-    // Repository may be omitted in the request when the Project has a single
-    // repository (the server fills it in on the object). Only mismatch when
-    // the caller specified one explicitly.
-    if let Some(req_repo) = job_field_str(req, "repository") {
-        if job_field_str(existing, "repository") != Some(req_repo) {
-            return false;
-        }
-    }
-    // Compare optional fields whenever the server response exposes them.
-    for key in ["gitRef", "effort"] {
-        if (existing.get(key).is_some() || existing.get("spec").and_then(|s| s.get(key)).is_some())
-            && job_field_str(req, key) != job_field_str(existing, key)
-        {
-            return false;
-        }
-    }
-    for key in ["sandbox", "plan"] {
-        let existing_bool = existing
-            .get(key)
-            .or_else(|| existing.get("spec").and_then(|s| s.get(key)))
-            .and_then(Value::as_bool);
-        if let Some(eb) = existing_bool {
-            let rb = req.get(key).and_then(Value::as_bool).unwrap_or(false);
-            if rb != eb {
-                return false;
+fn write_canonical_json(out: &mut String, value: &Value) {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by_key(|(k, _)| *k);
+            out.push('{');
+            for (i, (k, v)) in entries.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(k).expect("serialize JSON key"));
+                out.push(':');
+                write_canonical_json(out, v);
             }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(out, v);
+            }
+            out.push(']');
+        }
+        other => {
+            out.push_str(&serde_json::to_string(other).expect("serialize JSON scalar"));
         }
     }
-    true
+}
+
+/// Compute the SHA-256 hex digest of the canonical `CreateJobRequest` JSON
+/// body without `name` and without the `kubeadp.io/start-arguments` annotation.
+fn start_arguments_hash(body: &Value) -> String {
+    let mut normalized = body.clone();
+    if let Some(obj) = normalized.as_object_mut() {
+        obj.remove("name");
+        let remove_annotations =
+            if let Some(ann) = obj.get_mut("annotations").and_then(Value::as_object_mut) {
+                ann.remove(START_ARGUMENTS_ANNOTATION);
+                ann.is_empty()
+            } else {
+                false
+            };
+        if remove_annotations {
+            obj.remove("annotations");
+        }
+    }
+    let mut canonical = String::new();
+    write_canonical_json(&mut canonical, &normalized);
+    let digest = ring::digest::digest(&ring::digest::SHA256, canonical.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn set_start_arguments_annotation(body: &mut Value, hash: &str) {
+    if let Some(obj) = body.as_object_mut() {
+        let ann = obj
+            .entry("annotations".to_string())
+            .or_insert_with(|| json!({}));
+        if let Some(map) = ann.as_object_mut() {
+            map.insert(START_ARGUMENTS_ANNOTATION.to_string(), json!(hash));
+        }
+    }
 }
 
 fn start_job_with_idempotency(
@@ -2636,26 +2648,47 @@ fn start_job_with_idempotency(
     body: &Value,
     idempotency_key: Option<&str>,
 ) -> anyhow::Result<Value> {
+    let key = idempotency_key.map(str::trim).filter(|k| !k.is_empty());
+    let mut req_body = body.clone();
+    let expected_hash = key.map(|k| {
+        if let Some(obj) = req_body.as_object_mut() {
+            let has_name = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if !has_name {
+                obj.insert("name".to_string(), json!(idempotency_job_name(k)));
+            }
+        }
+        let hash = start_arguments_hash(&req_body);
+        set_start_arguments_annotation(&mut req_body, &hash);
+        hash
+    });
+
     let post_path = format!("/api/v1/namespaces/{}/jobs", ns);
-    match client.post_json(&post_path, Some(body)) {
+    match client.post_json(&post_path, Some(&req_body)) {
         Ok(v) => Ok(v),
         Err(err) => {
-            let key = idempotency_key.map(str::trim).filter(|k| !k.is_empty());
             let is_conflict = err
                 .downcast_ref::<crate::cli::cluster::HttpStatusError>()
                 .is_some_and(|e| e.status == 409);
-            if let (Some(key), true) = (key, is_conflict) {
-                let name = body
+            if let (Some(key), Some(expected_hash), true) = (key, expected_hash, is_conflict) {
+                let name = req_body
                     .get("name")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow::anyhow!("missing derived Job name for idempotency"))?;
-                let existing = client.get_json(&format!(
-                    "/api/v1/namespaces/{}/jobs/{}",
-                    ns,
-                    urlencode(name)
-                ))?;
-                if start_job_matches_existing(body, &existing) {
-                    return Ok(existing);
+                    .ok_or_else(|| anyhow::anyhow!("missing Job name for idempotency"))?;
+                let job_path = format!("/api/v1/namespaces/{}/jobs/{}", ns, urlencode(name));
+                let raw_yaml = client.get_text(&format!("{job_path}?output=yaml"))?;
+                let existing_obj: Value = serde_yaml_ng::from_str(&raw_yaml).map_err(|e| {
+                    anyhow::anyhow!("failed to parse existing job {name:?} YAML: {e}")
+                })?;
+                let existing_hash = existing_obj
+                    .get("metadata")
+                    .and_then(|m| m.get("annotations"))
+                    .and_then(|a| a.get(START_ARGUMENTS_ANNOTATION))
+                    .and_then(Value::as_str);
+                if existing_hash == Some(expected_hash.as_str()) {
+                    return client.get_json(&job_path);
                 }
                 anyhow::bail!(
                     "HTTP 409 Conflict: idempotency key {:?} is already used by job {:?} with different arguments",
@@ -2684,14 +2717,6 @@ fn operator_start_job_body(
         "description": prompt,
     });
     let dst = out.as_object_mut().expect("object literal");
-    if let Some(key) = args
-        .idempotency_key
-        .as_deref()
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-    {
-        dst.insert("name".to_string(), json!(idempotency_job_name(key)));
-    }
     if args.sandbox {
         dst.insert("sandbox".to_string(), json!(true));
     }
@@ -2763,6 +2788,24 @@ fn operator_start_job_body(
     }
     if !hs.is_empty() {
         dst.insert("hindsight".to_string(), Value::Object(hs));
+    }
+    if let Some(key) = args
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        if !out
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            out.as_object_mut()
+                .expect("object literal")
+                .insert("name".to_string(), json!(idempotency_job_name(key)));
+        }
+        let hash = start_arguments_hash(&out);
+        set_start_arguments_annotation(&mut out, &hash);
     }
     Ok(out)
 }
@@ -4255,27 +4298,59 @@ mod tests {
     }
 
     #[test]
+    fn start_arguments_hash_ignores_name_annotation_and_key_order() {
+        let a: Value = serde_json::from_str(
+            r#"{"name":"job-a","project":"p","agentRef":{"name":"w"},"addDirs":["/x"],"annotations":{"kubeadp.io/start-arguments":"old"}}"#,
+        )
+        .unwrap();
+        let b: Value = serde_json::from_str(
+            r#"{"addDirs":["/x"],"agentRef":{"name":"w"},"name":"job-b","project":"p"}"#,
+        )
+        .unwrap();
+        assert_eq!(start_arguments_hash(&a), start_arguments_hash(&b));
+
+        let mut c = b.clone();
+        c["fromWorktree"] = json!("/tmp/wt");
+        assert_ne!(start_arguments_hash(&b), start_arguments_hash(&c));
+
+        let mut d = b.clone();
+        d["addDirs"] = json!(["/y"]);
+        assert_ne!(start_arguments_hash(&b), start_arguments_hash(&d));
+    }
+
+    #[test]
     fn start_job_with_idempotency_returns_existing_or_409_on_mismatch() {
         use std::io::Read;
         use std::net::TcpListener;
 
-        fn spawn_conflict_server(existing_body: &str) -> (String, std::thread::JoinHandle<()>) {
+        fn spawn_conflict_server(
+            existing_yaml: &str,
+            existing_json: &str,
+            expected_reqs: usize,
+        ) -> (String, std::thread::JoinHandle<()>) {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
             let addr = listener.local_addr().expect("addr");
-            let existing = existing_body.to_string();
+            let existing_yaml = existing_yaml.to_string();
+            let existing_json = existing_json.to_string();
             let handle = std::thread::spawn(move || {
-                for stream in listener.incoming().take(2).flatten() {
+                for stream in listener.incoming().take(expected_reqs).flatten() {
                     let mut stream = stream;
-                    let mut buf = [0u8; 2048];
+                    let mut buf = [0u8; 4096];
                     let _ = stream.read(&mut buf);
                     let req = String::from_utf8_lossy(&buf);
-                    let (status, body) = if req.starts_with("POST ") {
-                        ("409 Conflict", r#"{"error":"already exists"}"#.to_string())
+                    let (status, ctype, body) = if req.starts_with("POST ") {
+                        (
+                            "409 Conflict",
+                            "application/json",
+                            r#"{"error":"already exists"}"#.to_string(),
+                        )
+                    } else if req.contains("output=yaml") {
+                        ("200 OK", "application/x-yaml", existing_yaml.clone())
                     } else {
-                        ("200 OK", existing.clone())
+                        ("200 OK", "application/json", existing_json.clone())
                     };
                     let resp = format!(
-                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = stream.write_all(resp.as_bytes());
@@ -4285,6 +4360,20 @@ mod tests {
         }
 
         let name = idempotency_job_name("k-1");
+        let base_body = json!({
+            "name": name,
+            "agentRef": { "name": "worker-a" },
+            "project": "my-proj",
+            "description": "do the task",
+            "model": "m1",
+            "repository": "web",
+            "addDirs": ["/dir-a"],
+            "fromWorktree": "/wt-a",
+        });
+        let hash = start_arguments_hash(&base_body);
+        let existing_yaml = format!(
+            "apiVersion: kubeadp.io/v1alpha1\nkind: Job\nmetadata:\n  name: {name}\n  annotations:\n    {START_ARGUMENTS_ANNOTATION}: \"{hash}\"\n"
+        );
         let existing_json = serde_json::to_string(&json!({
             "name": name,
             "namespace": "default",
@@ -4296,35 +4385,47 @@ mod tests {
         }))
         .unwrap();
 
-        let same_body = json!({
-            "name": name,
-            "agentRef": { "name": "worker-a" },
-            "project": "my-proj",
-            "description": "do the task",
-            "model": "m1",
-            "repository": "web",
-        });
-        let (url, h) = spawn_conflict_server(&existing_json);
+        // Identical body (with different JSON key order) returns the existing job.
+        let same_reordered: Value = serde_json::from_str(&format!(
+            r#"{{"repository":"web","model":"m1","fromWorktree":"/wt-a","description":"do the task","project":"my-proj","addDirs":["/dir-a"],"agentRef":{{"name":"worker-a"}},"name":"{name}"}}"#
+        ))
+        .unwrap();
+        let (url, h) = spawn_conflict_server(&existing_yaml, &existing_json, 3);
         let client = ClusterClient::new(url, None, None).unwrap();
-        let got = start_job_with_idempotency(&client, "default", &same_body, Some("k-1"))
+        let got = start_job_with_idempotency(&client, "default", &same_reordered, Some("k-1"))
             .expect("same args must return existing job");
         h.join().unwrap();
         assert_eq!(got["name"], name);
 
-        let diff_body = json!({
-            "name": name,
-            "agentRef": { "name": "worker-a" },
-            "project": "my-proj",
-            "description": "DIFFERENT task",
-            "model": "m1",
-            "repository": "web",
-        });
-        let (url2, h2) = spawn_conflict_server(&existing_json);
+        // Differing only in fromWorktree must be refused.
+        let mut diff_wt = base_body.clone();
+        diff_wt["fromWorktree"] = json!("/wt-b");
+        let (url2, h2) = spawn_conflict_server(&existing_yaml, &existing_json, 2);
         let client2 = ClusterClient::new(url2, None, None).unwrap();
-        let err = start_job_with_idempotency(&client2, "default", &diff_body, Some("k-1"))
-            .expect_err("different args must fail with 409");
+        let err_wt = start_job_with_idempotency(&client2, "default", &diff_wt, Some("k-1"))
+            .expect_err("different fromWorktree must fail with 409");
         h2.join().unwrap();
-        assert!(err.to_string().contains("409"));
+        assert!(err_wt.to_string().contains("409"));
+
+        // Differing only in addDirs must be refused.
+        let mut diff_dirs = base_body.clone();
+        diff_dirs["addDirs"] = json!(["/dir-b"]);
+        let (url3, h3) = spawn_conflict_server(&existing_yaml, &existing_json, 2);
+        let client3 = ClusterClient::new(url3, None, None).unwrap();
+        let err_dirs = start_job_with_idempotency(&client3, "default", &diff_dirs, Some("k-1"))
+            .expect_err("different addDirs must fail with 409");
+        h3.join().unwrap();
+        assert!(err_dirs.to_string().contains("409"));
+
+        // Existing object without the annotation counts as different.
+        let no_ann_yaml =
+            format!("apiVersion: kubeadp.io/v1alpha1\nkind: Job\nmetadata:\n  name: {name}\n");
+        let (url4, h4) = spawn_conflict_server(&no_ann_yaml, &existing_json, 2);
+        let client4 = ClusterClient::new(url4, None, None).unwrap();
+        let err_no_ann = start_job_with_idempotency(&client4, "default", &base_body, Some("k-1"))
+            .expect_err("missing start-arguments annotation must fail with 409");
+        h4.join().unwrap();
+        assert!(err_no_ann.to_string().contains("409"));
     }
 
     #[test]

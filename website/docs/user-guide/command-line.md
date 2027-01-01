@@ -29,7 +29,7 @@ kubeadp-cli config context use prod
 kubeadp-cli auth logout
 ```
 
-When login succeeds, `auth whoami` prints your identity and the server authentication mode. Bearer tokens are never accepted as positional arguments and never saved inside `config.toml`. Interactive OIDC login is available in the web console; `kubeadp-cli` does not support `--auth-method oidc`.
+When login succeeds, `auth whoami` prints your identity and the server authentication mode. Bearer tokens are never accepted as positional arguments and never saved inside `config.toml`; `kubeadp-cli config context add --token` is refused instead of silently dropping the value — use `auth login <server> --token-file <PATH>`, `KUBEADP_TOKEN`, or `KUBEADP_TOKEN_FILE`. Interactive OIDC login is available in the web console; `kubeadp-cli` does not support `--auth-method oidc`.
 
 ### Credential resolution order
 
@@ -65,6 +65,11 @@ kubeadp-cli a2a policies list -n demo
 ```
 
 For every command and flag, see the generated [command-line reference](../reference/command-line.md).
+
+### JSON output and idempotent job starts
+
+- Pass `--json` on any structured command to emit JSON instead of plain text or tables.
+- Pass `--idempotency-key <KEY>` to `kubeadp-cli job start` to deduplicate repeated requests against the server. The CLI derives a deterministic DNS-1123 Job name from the key and records the SHA-256 digest of the canonical request body (without `name` and without the annotation itself, keys sorted) in `kubeadp.io/start-arguments`. On HTTP `409`, it fetches the existing Job's YAML metadata (`?output=yaml`) and returns the Job if the digest matches; otherwise (or if the annotation is missing) it fails with `HTTP 409 Conflict`.
 
 ## Exit codes
 
