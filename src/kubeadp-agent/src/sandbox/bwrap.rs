@@ -79,6 +79,15 @@ pub struct BwrapOpts {
     pub secret_dest: Option<String>,
     /// Bind user-owned copies of the ssh client config over the originals.
     pub ssh: Option<Vec<(PathBuf, PathBuf)>>,
+    /// Write the contents of this fd into the sandbox at `dest` (bwrap's
+    /// `--file`, mode 0400): the transformed policy file handed to the in-sandbox
+    /// second stage. Emitted in the secret phase, after the private tmp `--dir`,
+    /// so a `dest` under the private tmp persists after the final `--ro-bind / /`.
+    pub policy_file: Option<(i32, PathBuf)>,
+    /// Bind the host-side relay socket (or any host path) to `dest` inside the
+    /// sandbox (bwrap's `--bind`), after the private tmp `--dir` has created the
+    /// target and before the final `--ro-bind / /`.
+    pub relay_socket: Option<(PathBuf, PathBuf)>,
 }
 
 impl Default for BwrapOpts {
@@ -93,6 +102,8 @@ impl Default for BwrapOpts {
             secret_fd: None,
             secret_dest: None,
             ssh: None,
+            policy_file: None,
+            relay_socket: None,
         }
     }
 }
@@ -250,6 +261,10 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
     }
     if opts.unshare_pid {
         a.push("--unshare-pid".into());
+        // With --unshare-pid the exec'd program becomes PID 1 in the new PID
+        // namespace directly (bwrap does not fork its own init), while a
+        // separate monitor process reaps it and propagates its exit status.
+        a.push("--as-pid-1".into());
     }
     if opts.unshare_ipc {
         a.push("--unshare-ipc".into());
@@ -367,6 +382,28 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push("--file".into());
         a.push(fd.to_string());
         a.push(target);
+    }
+
+    // --- the transformed policy file (fd -> private tmp dest) ------------
+    // Emitted in the same phase as the secret: after the private tmp `--dir`
+    // (so the target under the private tmp exists) and before the fresh
+    // --proc/--dev and the final `--ro-bind / /`. The private tmp dir is its
+    // own mount point, so the file written here persists.
+    if let Some((fd, dest)) = opts.policy_file {
+        a.push("--perms".into());
+        a.push("0400".into());
+        a.push("--file".into());
+        a.push(fd.to_string());
+        a.push(dest.to_string_lossy().into_owned());
+    }
+
+    // --- relay socket bind (host socket -> private tmp target) -----------
+    // Placed after the `--dir <private_tmp>` so the target under the private
+    // tmp exists, and before the final `--ro-bind / /`.
+    if let Some((src, dest)) = opts.relay_socket.as_ref() {
+        a.push("--bind".into());
+        a.push(src.to_string_lossy().into_owned());
+        a.push(dest.to_string_lossy().into_owned());
     }
 
     // --- fresh /proc and /dev --------------------------------------------
@@ -600,5 +637,87 @@ mod tests {
         assert!(targets.contains(&Path::new("/s")));
         assert!(targets.contains(&Path::new("/j")));
         assert!(targets.contains(&Path::new("/r")));
+    }
+
+    /// Index of the final `--ro-bind / /` (the whole-tree read-only lock).
+    fn final_ro_bind_index(args: &[String]) -> usize {
+        args.windows(3)
+            .position(|w| w[0] == "--ro-bind" && w[1] == "/" && w[2] == "/")
+            .expect("a final --ro-bind / / must be present")
+    }
+
+    #[test]
+    fn policy_file_is_emitted_between_private_tmp_dir_and_final_ro_bind() {
+        let policy = base_policy();
+        let plan = bwrap_plan(
+            &policy,
+            &Path::new("/s"),
+            &Path::new("/j"),
+            &Path::new("/r"),
+        );
+        let mut opts = BwrapOpts::default();
+        opts.policy_file = Some((7, PathBuf::from("/tmp/agent-sandbox-agent/policy.json")));
+        let args = bwrap_argv(&plan, &opts);
+
+        // The policy file is written with --perms 0400 --file <fd> <dest>.
+        let fi = args.iter().position(|x| x == "--file").unwrap();
+        assert_eq!(args[fi - 2], "--perms");
+        assert_eq!(args[fi - 1], "0400");
+        assert_eq!(args[fi + 1], "7");
+        assert_eq!(args[fi + 2], "/tmp/agent-sandbox-agent/policy.json");
+
+        // ... after the private tmp --dir ...
+        let dir = args
+            .windows(2)
+            .position(|w| w[0] == "--dir" && w[1] == "/tmp/agent-sandbox-agent")
+            .expect("private tmp --dir");
+        assert!(
+            dir < fi,
+            "policy file must come after the private tmp --dir"
+        );
+        // ... and before the final --ro-bind / /.
+        let fin = final_ro_bind_index(&args);
+        assert!(
+            fi < fin,
+            "policy file must come before the final ro-bind / /"
+        );
+    }
+
+    #[test]
+    fn relay_socket_is_emitted_between_private_tmp_dir_and_final_ro_bind() {
+        let policy = base_policy();
+        let plan = bwrap_plan(
+            &policy,
+            &Path::new("/s"),
+            &Path::new("/j"),
+            &Path::new("/r"),
+        );
+        let mut opts = BwrapOpts::default();
+        opts.relay_socket = Some((
+            PathBuf::from("/tmp/kubeadp-relay-agent/proxy.sock"),
+            PathBuf::from("/tmp/agent-sandbox-agent/.relay.sock"),
+        ));
+        let args = bwrap_argv(&plan, &opts);
+
+        // The socket is bound with --bind <src> <dest>.
+        let bi = args
+            .iter()
+            .position(|x| x == "/tmp/kubeadp-relay-agent/proxy.sock")
+            .unwrap();
+        assert_eq!(args[bi - 1], "--bind");
+        assert_eq!(args[bi + 1], "/tmp/agent-sandbox-agent/.relay.sock");
+
+        // ... after the private tmp --dir ...
+        let dir = args
+            .windows(2)
+            .position(|w| w[0] == "--dir" && w[1] == "/tmp/agent-sandbox-agent")
+            .expect("private tmp --dir");
+        assert!(dir < bi, "relay bind must come after the private tmp --dir");
+        // ... and before the final --ro-bind / /.
+        let fin = final_ro_bind_index(&args);
+        assert!(
+            bi < fin,
+            "relay bind must come before the final ro-bind / /"
+        );
     }
 }
