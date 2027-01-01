@@ -1606,63 +1606,170 @@ def _cleanup(ctx, extra):
         _gone(ctx, k, n, ctx.env.namespace)
 
 
-@c.scenario("messages between agents: the limit of messages and hops stops a loop")
-def loop_limits(world, **_):
+def _loop_world(world, engine, src_kind, dst_kind):
+    """The relay world of the loop line: a team, a project, two agents, and
+    one LIVE run of the line's from-kind on the sender and of its to-kind on
+    the receiver (a holding job, a started session). Finished or not yet
+    started runs are dead targets for the resolver, so both runs must be
+    live before the loop runs."""
     ctx = world.ctx
-    ns = ctx.env.namespace
-    cluster, rest = ctx.env.cluster, ctx.env.rest
-    uid = _tag()
-    proj, agent = "org-loop-proj-%s" % uid, "org-loop-agent-%s" % uid
-    try:
-        cluster.create_project(proj, ns, {})
-        cluster.create_agent(agent, ns, {"engine": ctx.engine,
+    ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
+    base = rest.base + "/api/v1/namespaces/%s" % ns
+    tag = _tag()
+    team, proj = "org-loop-team-%s" % tag, "org-loop-proj-%s" % tag
+    a, b = "org-loop-a-%s" % tag, "org-loop-b-%s" % tag
+    runa, runb = "org-loop-ra-%s" % tag, "org-loop-rb-%s" % tag
+
+    class P:
+        pass
+    p = P()
+    p.ns, p.team, p.proj, p.a, p.b = ns, team, proj, a, b
+    p.runa, p.runb, p.src_kind, p.dst_kind = runa, runb, src_kind, dst_kind
+    p.extra = [("team", team), ("project", proj), ("agent", a), ("agent", b)]
+    p.cleanup = lambda: _loop_cleanup(ctx, p)
+    cluster.apply(_cr("Team", team, ns, {}))
+    cluster.create_project(proj, ns, {})
+    for agent in (a, b):
+        cluster.create_agent(agent, ns, {"engine": engine,
                                          "workspaceDir": "/workspace",
-                                         "projects": [{"name": proj}]})
+                                         "projects": [{"name": proj}],
+                                         "teamRef": {"name": team}})
+    if not _in_cluster(world):
+        ctx.assert_eq("org.loop-limit.offline", True, False)
+        return p
+    if not _within(world, lambda: mesh_token(world, a) and mesh_token(world, b),
+                   timeout=300.0):
+        ctx.assert_eq("org.loop-limit.mesh-token", True, False)
+        return p
+    for name, agent, kind in ((runa, a, src_kind), (runb, b, dst_kind)):
+        if kind == "job":
+            cluster.create_job(name, ns, {"agentRef": {"name": agent},
+                                          "project": proj,
+                                          "model": "mock-model-a"},
+                               "j5_stall", engine, "org loop hold",
+                               wait_terminal=False)
+        else:
+            code, _b = rest.post_json(base + "/agentsessions",
+                                      {"name": name, "agentName": agent,
+                                       "project": proj, "model": "mock-model-a",
+                                       "spec": {"acceptTerms": True}})
+            ctx.assert_eq("org.loop-limit.session.create.%s" % agent, code,
+                          201)
+            if not _within(world, lambda n=name: ((cluster.get(
+                    "agentsession", n, ns) or {}).get("status") or {}).get(
+                    "sessionId"), timeout=180.0):
+                ctx.assert_eq("org.loop-limit.session.bound.%s" % agent,
+                              True, False)
+                return p
+            code, _b = rest.post_json(base + "/agentsessions/%s/start" % name,
+                                      {})
+            ctx.assert_eq("org.loop-limit.session.start.%s" % agent, code,
+                          200)
+    p.token = lambda agent: mesh_token(world, agent)
+    return p
 
-        if not _within(world, lambda: mesh_token(world, agent), timeout=300.0):
-            ctx.assert_eq("org.loop-limit.mesh-token", True, False)
+
+def _loop_cleanup(ctx, p):
+    """The runs go (a held job is stopped and deleted, a session is stopped
+    and deleted), then the team, the project and the agents."""
+    ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
+    base = rest.base + "/api/v1/namespaces/%s" % ns
+    for name, kind in ((p.runa, p.src_kind), (p.runb, p.dst_kind)):
+        if kind == "job":
+            if not _job_gone(cluster, ns, name):
+                cluster.free_job(name, ns)
+            _gone(ctx, "job", name, ns)
+        else:
+            rest.post_json(base + "/agentsessions/%s/stop" % name, {})
+            _gone(ctx, "agentsession", name, ns)
+    _cleanup(ctx, p.extra)
+
+
+@c.scenario("messages between agents: the limit of messages and hops "
+            "stops a loop")
+def loop_limits(world, engine=None, **settings):
+    """Two agents relaying each other's messages form the loop, with a live
+    run of the line's from-kind on the sender and of its to-kind on the
+    receiver. The product stops it three ways, in the handler's check order
+    (a2a_messages_handler.go): the hop counter refuses the message that has
+    hopped MaxA2AHop=4 times (the relay dies mid-loop), the message id is
+    refused once handled (the same message cannot loop a second time), and
+    the per-run then the per-agent message limit (30 then 300 a minute)
+    refuse the flood."""
+    ctx = world.ctx
+    p = _loop_world(world, engine or ctx.engine, settings.get("from", "job"),
+                    settings.get("to", "job"))
+    try:
+        if not _in_cluster(world):
             return
-        headers = {"Authorization": "Bearer " + mesh_token(world, agent)}
         url = "/api/v1/a2a/v1/messages"
+        rest = ctx.env.rest
+        tag = _tag()
 
-        def body(mid, hop):
-            return {"messageId": mid, "text": "x", "hop": hop,
-                    "from": {"kind": "job", "name": "org-fake-run"},
-                    "to": {"namespace": ns, "agent": agent,
-                           "kind": "job", "name": "org-fake-run-2"}}
+        def m(mid, hop, src, dst):
+            return {"messageId": mid, "text": "loop", "hop": hop,
+                    "from": {"kind": p.src_kind, "name": src},
+                    "to": {"namespace": p.ns,
+                           "agent": p.b if src == p.runa else p.a,
+                           "kind": p.dst_kind, "name": dst}}
 
-        # The hop limit: a message that already hopped MaxA2AHop times is
-        # refused before it is resolved or delivered (a2a_messages_handler.go).
-        code, b = rest.post_json(url, body("org-hop-%s" % uid, 4), headers=headers)
-        ctx.assert_eq("org.loop-limit.hop-refused", code, 403)
-        ctx.assert_eq("org.loop-limit.hop-code", (b or {}).get("code"), "hop_limit")
-        # The same body one hop earlier passes the hop gate and is refused
-        # because the sending run does not exist: the hop gate is the
-        # difference between the two refusals.
-        code, b = rest.post_json(url, body("org-hop-ctl-%s" % uid, 1), headers=headers)
-        ctx.assert_eq("org.loop-limit.hop-control", code, 404)
-        ctx.assert_eq("org.loop-limit.hop-control-code", (b or {}).get("code"),
-                      "unknown_target")
-
-        # The per-agent rate limit stops the loop: one agent may send
-        # a2aAgentRateLimit messages per window (the two requests above
-        # already count); the next one is the documented refusal.
-        first, b = None, {}
+        # The relay: four hops are delivered (the loop runs), the fifth
+        # message of the loop has hopped MaxA2AHop times and is refused.
+        steps = (("loop-1-%s" % tag, 0, p.runa, p.runb, p.a),
+                 ("loop-2-%s" % tag, 1, p.runb, p.runa, p.b),
+                 ("loop-3-%s" % tag, 2, p.runa, p.runb, p.a),
+                 ("loop-4-%s" % tag, 3, p.runb, p.runa, p.b))
+        for mid, hop, src, dst, sender in steps:
+            code, b = rest.post_json(
+                url, m(mid, hop, src, dst),
+                headers={"Authorization": "Bearer " + p.token(sender)})
+            ctx.assert_eq("org.loop-limit.hop-%d.delivered" % hop, code, 200)
+            ctx.assert_eq("org.loop-limit.hop-%d.delivery" % hop,
+                          (b or {}).get("delivered"), True)
+        code, b = rest.post_json(url, m("loop-5-%s" % tag, 4, p.runa, p.runb),
+                                 headers={"Authorization":
+                                          "Bearer " + p.token(p.a)})
+        ctx.assert_eq("org.loop-limit.hop-limit", code, 403)
+        ctx.assert_eq("org.loop-limit.hop-limit-code", (b or {}).get("error"),
+                      "hop_limit")
+        # The looped message with its id is not a second message: the
+        # duplicate is refused (the id is held for 10 minutes).
+        code, b = rest.post_json(url, m("loop-1-%s" % tag, 0, p.runa, p.runb),
+                                 headers={"Authorization":
+                                          "Bearer " + p.token(p.a)})
+        ctx.assert_eq("org.loop-limit.duplicate", code, 409)
+        ctx.assert_eq("org.loop-limit.duplicate-code", (b or {}).get("error"),
+                      "duplicate")
+        # The flood: the per-run limit (30 a minute) refuses first, the
+        # per-agent limit (300 a minute) refuses the rest of the burst.
+        # Three run hits (two relayed hops and the duplicate) and four agent
+        # hits (plus the hop-refused one) already count.
+        run_at, agent_at = None, None
         for i in range(320):
-            code, b = rest.post_json(url, body("org-rate-%s-%d" % (uid, i), 0),
-                                     headers=headers)
-            if code == 429:
-                first = i
-                break
-        ctx.assert_eq("org.loop-limit.rate-refused", first is not None, True)
-        if first is not None:
-            ctx.assert_eq("org.loop-limit.rate-code", (b or {}).get("code"),
-                          "rate_limited")
-            ctx.assert_eq("org.loop-limit.rate-window", 250 <= first <= 315, True)
+            code, b = rest.post_json(
+                url, m("loop-flood-%s-%d" % (tag, i), 0, p.runa, p.runb),
+                headers={"Authorization": "Bearer " + p.token(p.a)})
+            if code != 429:
+                continue
+            if (b or {}).get("error") != "rate_limited":
+                continue
+            text = (b or {}).get("message") or ""
+            if "this run sends" in text and run_at is None:
+                run_at = i
+            if "this agent sends" in text and agent_at is None:
+                agent_at = i
+        ctx.assert_eq("org.loop-limit.run-limit", run_at is not None, True)
+        ctx.assert_eq("org.loop-limit.agent-limit", agent_at is not None,
+                      True)
+        ctx.assert_eq("org.loop-limit.run-limit-first",
+                      run_at is not None and agent_at is not None
+                      and run_at < agent_at, True)
+        ctx.assert_eq("org.loop-limit.run-limit-window",
+                      run_at is not None and 25 <= run_at <= 40, True)
+        ctx.assert_eq("org.loop-limit.agent-limit-window",
+                      agent_at is not None and 285 <= agent_at <= 315, True)
     finally:
-        _cleanup(ctx, [("agent", agent), ("project", proj)])
-
-
+        p.cleanup()
 def _object_way(kind, way):
     """The object lines claim only the kubectl and rest ways of the kinds of
     this area; every other dimension is claimed elsewhere (cov-console for
