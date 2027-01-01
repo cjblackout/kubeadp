@@ -252,17 +252,27 @@ class Context:
             self._fail(label, msg)
         self.recorder.record(label, ok, "" if ok else msg)
 
-    def assert_in(self, label: str, needle: Any, haystack: Any) -> None:
+    def assert_in(self, label: str, needle: Any, haystack: Any,
+                  detail: str = "") -> None:
         ok = needle in haystack
+        extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r not in %r" % (needle, _short(haystack)))
-        self.recorder.record(label, ok, "" if ok else "%r not in %r" % (needle, _short(haystack)))
+            self._fail(label, "%r not in %r%s" % (needle, _short(haystack), extra))
+        self.recorder.record(label, ok,
+                             "" if ok else
+                             "%r not in %r%s" % (needle, _short(haystack), extra))
 
-    def assert_not_in(self, label: str, needle: Any, haystack: Any) -> None:
+    def assert_not_in(self, label: str, needle: Any, haystack: Any,
+                      detail: str = "") -> None:
         ok = needle not in haystack
+        extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r unexpectedly in %r" % (needle, _short(haystack)))
-        self.recorder.record(label, ok, "" if ok else "%r unexpectedly in %r" % (needle, _short(haystack)))
+            self._fail(label, "%r unexpectedly in %r%s"
+                       % (needle, _short(haystack), extra))
+        self.recorder.record(label, ok,
+                             "" if ok else
+                             "%r unexpectedly in %r%s"
+                             % (needle, _short(haystack), extra))
 
     def assert_true(self, label: str, cond: Any, detail: str = "") -> None:
         ok = bool(cond)

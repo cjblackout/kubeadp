@@ -13,6 +13,7 @@ from __future__ import annotations
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
+from truth import job_state
 
 ENGINES = ["opencode", "claude-code", "antigravity"]
 AGENT = "mock-agent"
@@ -24,7 +25,7 @@ def _job(ctx, name):
 
 
 def _phase(ctx, name):
-    return (_job(ctx, name).get("status") or {}).get("phase") or ""
+    return job_state(_job(ctx, name))
 
 
 def _poll_phase(ctx, name, want, timeout=240.0):
@@ -65,7 +66,7 @@ def run_job_sequences(ctx, engine):
         ctx.assert_eq("j457.retry.post", code, 200,
                       detail="the retry was refused: %s" % str(body)[-200:])
         ctx.prove("rest", "POST " + base + "/" + fname + "/retry",
-                  (body or {}).get("status"), "re-queued", "j457.retry.status")
+                  (body or {}).get("status"), "retried", "j457.retry.status")
         phase = _poll_phase(ctx, fname, "Queued", timeout=120.0)
         ctx.assert_eq("j457.retry.queued", phase, "Queued",
                       detail="the retried run went to %r" % phase)

@@ -226,10 +226,16 @@ def _case_custom_rules(ctx, engine):
     name = "j603-custom"
     ag = "j603-cag-" + engine
     proj = "j603-cproj-" + engine
-    # A grant that is none of the chart's roles: the user may CREATE jobs and
-    # nothing else on the kubeadp resources of the namespace.
-    rules = [{"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
-              "verbs": ["create"]}]
+    # A grant that is none of the chart's roles. Creating a job also READS
+    # the agent and the project under the user's own identity (the server
+    # impersonates the caller, internal/server/server.go:912; the handler
+    # reads at job_handler.go:248 and common.go:162), so a grant that may
+    # create jobs carries those reads; every other verb stays outside it.
+    rules = [
+        {"apiGroups": ["kubeadp.io"], "resources": ["jobs"], "verbs": ["create"]},
+        {"apiGroups": ["kubeadp.io"], "resources": ["agents"], "verbs": ["get"]},
+        {"apiGroups": ["kubeadp.io"], "resources": ["projects"], "verbs": ["get"]},
+    ]
     c.create_project(proj, ns, {"displayName": "J603 custom"})
     c.create_agent(ag, ns, {"engine": engine, "projects": [{"name": proj}]})
     try:
@@ -241,7 +247,9 @@ def _case_custom_rules(ctx, engine):
             "/api/v1/namespaces/%s/jobs" % ns,
             {"agentRef": {"name": ag}, "project": proj, "model": "mock-model-a",
              "description": "RUN: echo ok > .done"})
-        ctx.assert_eq("custom create job status", code, 201)
+        # The text of the answer goes into the message: a refusal here names
+        # the missing grant.
+        ctx.assert_eq("custom create job status", code, 201, _body_text(body))
         ctx.assert_eq("custom create job adds one job", _job_count(ctx), before + 1)
         jname = (body or {}).get("name") or ""
         assert jname, "the create answer carries the name of the job it made"
@@ -282,14 +290,15 @@ def _case_binding_removed(ctx, engine):
     ns = _ns(ctx)
     name = "j603-revoke"
     ag = "j603-rag-" + engine
-    surface = "GET /api/v1/namespaces/%s/agents" % ns
+    path = "/api/v1/namespaces/%s/agents" % ns
+    surface = "GET " + path
     c.create_agent(ag, ns, {"engine": engine})
     try:
         token = _granted_role_binding(ctx, name, _scoped_viewer_rules())
         _set_token(ctx, token)
 
         def _get():
-            return rest.request("GET", surface)
+            return rest.request("GET", path)
 
         code, _h, body = _get()
         _listed(ctx, surface, code, body, ag,
@@ -327,8 +336,15 @@ def _case_token_renewed(ctx, engine):
     name = "j603-renew"
     ag = "j603-nag-" + engine
     proj = "j603-nproj-" + engine
-    rules = [{"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
-              "verbs": ["create", "get", "list"]}]
+    # Creating a job also reads the agent and the project under the user's
+    # own identity (impersonation, internal/server/server.go:912), so the
+    # grant carries those reads.
+    rules = [
+        {"apiGroups": ["kubeadp.io"], "resources": ["jobs"],
+         "verbs": ["create", "get", "list"]},
+        {"apiGroups": ["kubeadp.io"], "resources": ["agents"], "verbs": ["get"]},
+        {"apiGroups": ["kubeadp.io"], "resources": ["projects"], "verbs": ["get"]},
+    ]
     c.create_project(proj, ns, {"displayName": "J603 renew"})
     c.create_agent(ag, ns, {"engine": engine, "projects": [{"name": proj}]})
     try:
@@ -338,7 +354,9 @@ def _case_token_renewed(ctx, engine):
             "/api/v1/namespaces/%s/jobs" % ns,
             {"agentRef": {"name": ag}, "project": proj, "model": "mock-model-a",
              "description": "RUN: echo ok > .done"})
-        ctx.assert_eq("renewal job create status", code, 201)
+        # The text of the answer goes into the message: a refusal here names
+        # the missing grant.
+        ctx.assert_eq("renewal job create status", code, 201, _body_text(body))
         jname = (body or {}).get("name") or ""
         assert jname, "the create answer carries the name of the job it made"
         get = "/api/v1/namespaces/%s/jobs/%s" % (ns, jname)

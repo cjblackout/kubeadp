@@ -207,8 +207,8 @@ the probe still to write.
 |-------|-------|--------|---------|---------------------|-------|
 | `repository` | a project repository URL | another URL | - | documented immutable, code accepts silently (Q5) — `ClassifySessionChange` compares only `Spec.Repo` | J601-04 (keeps the doc expectation, expected fail), J32-01 (checkout) |
 | `baseBranch` | `main` | `develop` | - | status only at placement (`session_place.go:81`) | J32-01 |
-| `repo.url` | `https://git.local/org/repo.git` | another URL | pattern-violating value — CRD url/ssh/file pattern (:838) | pod-roll | J32-01, J601-04 |
-| `repo.ref` | a pinned ref | another ref | - | pod-roll | J163-01 |
+| `repo.url` | `https://git.local/org/repo.git` | another URL | pattern-violating value — CRD url/ssh/file pattern (:838) | pod-roll; docs promise the clone of the new address (`agentsession.md:272`) — today it is not re-cloned (`orchestrator.go:582`, defect) | J32-01, J601-04 |
+| `repo.ref` | a pinned ref | another ref | - | pod-roll; docs promise the clone at the new ref — today it is not re-cloned (`orchestrator.go:582`, defect) | J163-01 |
 | `repo.secretRef.name` | an existing Secret | another Secret | missing Secret → clone fails with its name | pod-roll | J32-01 (asserted) |
 
 ### instructions, engine args, tuning
@@ -319,8 +319,12 @@ Rows carried so far (batch 1 + 2), by probe:
 - `repo_effect` — `repo`, `repo.url`, `repo.ref`, `repo.secretRef`,
   `repo.secretRef.name` (batch 3; the session-clone init container of the
   agent pod carries `REPO_URL`/`REPO_REF` and the credential-helper envs; a
-  change rolls the pod, the clone happens once — a later change updates the
-  env but does not re-clone, so the workdir content stays as cloned).
+  change rolls the pod, and every leg expects the clone of the CURRENT
+  address — the docs promise it, `agentsession.md:272`). The second-value
+  legs of `repo`, `repo.url` and `repo.ref` are deliberate expected fails
+  today: the clone script exits when a `.git` already exists
+  (`orchestrator.go:582`), so the workdir keeps the old clone — product
+  defect.
 - `context_mount` — `contexts[].type`, `.configMap`, `.configMap.name`,
   `.configMap.key`, `.mountPath`, `.text` (batch 3; the daemon writes a
   mounted context into the session workdir without a commit,
@@ -334,10 +338,16 @@ Rows carried so far (batch 1 + 2), by probe:
 - `context_delivered` — `contexts[].name`, `.description` (the name shows
   in `status.effective.contexts`, the mounted content stays; a description
   change documents, it does not alter the delivery).
-- `context_git` — `contexts[].git`, `.git.repository`, `.git.ref`,
-  `.git.sync.enabled` (the clone lands at `mountPath`; the ref selects the
-  branch — gitea's `repo-e` release README differs; sync is accepted and
-  ignored for run contexts, `context_types.go` GitSync).
+- `context_git` — `contexts[].git`, `.git.repository`, `.git.ref` (the
+  clone lands at `mountPath`; the ref selects the branch — gitea's
+  `repo-e` release README differs).
+- `context_git_sync` — `contexts[].git.sync.enabled` on its own repo
+  (`repo-s`, interval `45s`): True means a commit pushed after the session
+  runs arrives at the mount; False means the pushed commit does not arrive
+  (the doc promises at most the once-a-day idle refresh,
+  `agentsession.md:161`). The False leg is a deliberate expected fail
+  today: the sidecar reads its config at start only (`reposync.rs:365-368`)
+  and keeps the enabled period of the first apply — product defect.
 - `context_git_shallow` — `contexts[].git.depth` (depth 1 leaves
   `.git/shallow`, depth 0 does not).
 - `mcp_effect` — `mcpServers[].name`, `.package`, `.args`, `.args[]`,
@@ -387,10 +397,13 @@ the leaf value.
 
 Deferred rows, with the reason:
 
-- `repo` clone-content legs beyond the first value — the clone happens
-  once (`[ -e "$SESSION_DIR/.git" ] && exit 0`, orchestrator.go
-  `buildSessionCloneInit`); the rows assert the env-moves/content-stays
-  semantics instead. No doc promises a re-clone.
+- `repo` clone-content legs beyond the first value — no longer deferred:
+  the docs DO promise the clone of the new address
+  (`agentsession.md:272` "a clone of this address at
+  /workspace/sessions/<name>"), so the rows keep the documentation
+  expectation and the no-re-clone behavior (`orchestrator.go:582`
+  `[ -e "$SESSION_DIR/.git" ] && exit 0`) is reported as a product defect
+  (deliberate expected fails on `repo`, `repo.url`, `repo.ref`).
 - `credentials` refresh-when-the-Secret-changes (doc:
   `skills-mcp-credentials.md` "refreshes it when the Secret changes without
   restarting the pod") — provable only via the file mtime or by reading the
@@ -406,10 +419,11 @@ Deferred rows, with the reason:
   agent-level Git context fixture (scenario territory).
 - `contexts[].git.path` / `.git.recurseSubmodules` — no subdirectory /
   submodule fixture in the gitea seeding.
-- `contexts[].git.sync.interval` / `.sync.policy` — deprecated semantics
-  (`GitSync` doc: only interval is used, policy like HotReload via the
-  repo-sync sidecar); sync cycles are long-wait observations and the
-  repo-sync sidecar belongs to the Agent area.
+- `contexts[].git.sync.interval` / `.sync.policy` — the interval is
+  measured inside the `context_git_sync` True leg (45s, min 30s
+  `repo_sync.go:43`); the policy field is deprecated semantics (`GitSync`
+  doc: policy like HotReload via the repo-sync sidecar) and the repo-sync
+  sidecar belongs to the Agent area.
 - `contexts[].url.*` (6 points) — the URL fetch happens at execution with
   an HTTP fixture the daemon pod can reach; separate batch.
 - `contexts[].skill.*` (10 points) — needs a SKILL.md repository fixture

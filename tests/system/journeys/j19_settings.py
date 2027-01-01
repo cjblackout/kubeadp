@@ -163,20 +163,30 @@ def _set_row(ctx, w, tag, r, value):
     return True
 
 
+def _fx(c, w, r, fixed):
+    """The row's fixture, once per walk: it creates what the row's values
+    need in this world and returns this world's values (None keeps the
+    row's own), kept for c.values_of."""
+    fx = c.fixture_for(r)
+    if fx and r.point not in fixed:
+        fixed.add(r.point)
+        got = fx(w, r)
+        if got is not None:
+            w.notes.setdefault("fixture_values", {})[r.point] = tuple(got)
+
+
 def _first_values(ctx, w, tag, c, rows, pending, done, fixed):
     """Set each row to its first value; the proof is due when the effect
     is due (now, with the run, or with a restart)."""
     for r in rows:
         if r.effect == c.REFUSED:
             continue  # the refusal is due in the next-value step
-        fx = c.FIXTURES.get(r.point)
-        if fx and r.point not in fixed:
-            fixed.add(r.point)
-            fx(w, r)
-        if not _set_row(ctx, w, tag, r, r.good[0]):
+        _fx(c, w, r, fixed)
+        vals = c.values_of(w, r)
+        if not _set_row(ctx, w, tag, r, vals[0]):
             continue
         if r.effect == c.NOW:
-            c.prove_row(w, r, r.good[0])
+            c.prove_row(w, r, vals[0])
         else:
             pending.append(r)
         _integrity(ctx, w, tag, "set")
@@ -421,7 +431,7 @@ def _walk(ctx, engine, world, tag, seed):
                                                                "both"),
                                job_overrides=job_overrides)
         for r in [x for x in pending if x.effect == c.NEXT_RUN and ran]:
-            c.prove_row(w, r, r.good[0])
+            c.prove_row(w, r, c.values_of(w, r)[0])
         if ran:
             _read_back(ctx, w, tag, "Job", names["Job"], "rest", "admin",
                        fake)
@@ -438,37 +448,35 @@ def _walk(ctx, engine, world, tag, seed):
 
         # next: every row to its next value, the effect proven when due.
         for r in _rows_for(c, created, settings):
+            _fx(c, w, r, fixed)
+            vals = c.values_of(w, r)
             if r.effect == c.REFUSED:
                 # The refusal is the point of the row: attempting the
                 # change is the proof, and the row's probe proves the
                 # refusal by its rule and the stored value's staying.
-                _set_row(ctx, w, tag, r, r.good[1])
-                c.prove_row(w, r, r.good[1])
+                _set_row(ctx, w, tag, r, vals[1])
+                c.prove_row(w, r, vals[1])
                 _integrity(ctx, w, tag, "refused")
                 continue
-            fx = c.FIXTURES.get(r.point)
-            if fx and r.point not in fixed:
-                fixed.add(r.point)
-                fx(w, r)
-            if not _set_row(ctx, w, tag, r, r.good[1]):
+            if not _set_row(ctx, w, tag, r, vals[1]):
                 continue
             if r.kind == "Job":
                 # The next run's job carries the live change.
                 _deep_merge(job_overrides,
-                            (r.patch(r.good[1]) or {}).get("spec") or {})
+                            (r.patch(vals[1]) or {}).get("spec") or {})
             if r.effect == c.NOW:
                 # A live change: the stored value is not its proof, the
                 # row's probe seeing the effect with the new value is.
-                c.prove_row(w, r, r.good[1], live=True)
+                c.prove_row(w, r, vals[1], live=True)
             elif r.effect == c.NEXT_RUN:
                 if next_run():
-                    c.prove_row(w, r, r.good[1], live=True)
+                    c.prove_row(w, r, vals[1], live=True)
             elif r.effect == c.RESTART:
                 # The operator rolls the agent pod by itself for a
                 # restart-classified change: the row's probe waits for the
                 # roll (the new pod) and proves it. No deletion, no new
                 # run: the roll is the product's doing.
-                c.prove_row(w, r, r.good[1], live=True)
+                c.prove_row(w, r, vals[1], live=True)
             _integrity(ctx, w, tag, "next")
 
         _run_cron(ctx, w, tag, model, settings, fake, created)

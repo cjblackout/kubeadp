@@ -32,6 +32,7 @@ _REPOS = [
     ("repo-c", False),
     ("repo-d", True),
     ("repo-e", False),
+    ("repo-s", False),
 ]
 
 
@@ -214,6 +215,31 @@ def _seed_repos(base_url: str, user: str, pw: str) -> None:
         )
         if code not in (200, 201):
             raise RuntimeError("failed to seed README.md on %s/j1-proj/main: status=%d" % (user, code))
+
+
+def push_readme(base_url: str, creds, org_repo: str, content: str,
+                branch: str = "main") -> None:
+    """Overwrite README.md on <org_repo>@<branch> with content: the sync and
+    re-clone probes push a fresh commit this way before they read the mount."""
+    user, pw = creds
+    token = base64.b64encode(("%s:%s" % (user, pw)).encode("utf-8")).decode("ascii")
+    auth = "Basic " + token
+    data = {
+        "content": base64.b64encode(content.encode("utf-8")).decode("ascii"),
+        "message": "probe push",
+        "branch": branch,
+    }
+    code, body = _api_request(
+        base_url, "/api/v1/repos/%s/contents/README.md?ref=%s" % (org_repo, branch), auth)
+    if code == 200 and isinstance(body, dict):
+        data["sha"] = body.get("sha", "")
+        method = "PUT"
+    else:
+        method = "POST"
+    code, _ = _api_request(base_url, "/api/v1/repos/%s/contents/README.md" % org_repo,
+                           auth, method=method, body=data)
+    if code not in (200, 201):
+        raise RuntimeError("failed to push README.md on %s@%s: status=%d" % (org_repo, branch, code))
 
 
 def ensure_gitea() -> Tuple[str, Optional[Tuple[str, str]]]:

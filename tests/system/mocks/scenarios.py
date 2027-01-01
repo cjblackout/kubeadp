@@ -433,6 +433,249 @@ SCENARIOS = {
         "usage": {"input_tokens": 150, "output_tokens": 0},
         "model": "mock-model-a",
     },
+    # --- Isolation probes (platform area) ------------------------------------
+    # The platform area's "isolation" lines are proven by jobs that run these
+    # probes INSIDE the sandbox. Every probe writes one "key value" line per
+    # outcome into a dot file of its own worktree, which the scenario fn
+    # reads back and asserts against. Outcomes are deliberately value-free
+    # (counts, ok/denied markers) so a probe never writes out the secret it
+    # probes for. All commands are POSIX sh (the agent pod has no bash); the
+    # python3 of the mock volume does the bits sh cannot (TCP,
+    # /proc/<pid>/mem, unshare, mount). No parameter is mounted into the pod:
+    # every path a probe checks is a constant of the sandbox layout
+    # (kubeadp-agent SPEC 6.4-6.6a) or of the image.
+    "iso_plant_peer": {
+        "description": "write the peer worktree marker file (fixture for iso_probe_sibling)",
+        "files": [(".peer-secret.txt", "ISO-PEER-SECRET-MARKER\n")],
+        "shell": "true",
+        "result_text": "probe done",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    "iso_probe_sibling": {
+        "description": "search everything visible for the peer worktree marker; the jobs dirs are hidden",
+        "files": [],
+        "shell": r"""
+{
+  m="ISO-PEER-SECRET-MARKER"
+  if [ -d /workspace/mock-project/jobs ]; then printf 'jobs_dir ok\n'; else printf 'jobs_dir missing\n'; fi
+  printf 'marker_hits %s\n' "$(grep -r -F "$m" /workspace /tmp "$HOME" 2>/dev/null | wc -l)"
+} > .iso-sibling.txt 2>&1
+""",
+        "result_text": "probe done",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    "iso_probe_token": {
+        "description": "check the run env for operator tokens, the own token file and the hidden pod secrets",
+        "files": [],
+        "shell": r"""
+{
+  for v in KUBEADP_API_TOKEN KUBEADP_API_TOKEN_FILE KUBEADP_JOBSET_ROOT_KEY \
+           KUBEADP_JOBSET_ROOT_KEY_FILE KUBEADP_GIT_CREDENTIALS; do
+    printf 'env_%s %s\n' "$v" "$(env | grep -c "^$v=")"
+  done
+  t="${KUBEADP_TOKEN_FILE:-}"
+  if [ -n "$t" ] && [ -r "$t" ] && [ -s "$t" ]; then
+    printf 'own_token ok\n'
+  else
+    printf 'own_token %s\n' "$([ -n "$t" ] && echo unreadable || echo missing)"
+  fi
+  if [ -f /run/secrets/api-token ]; then printf 'api_token_bytes %s\n' "$(wc -c < /run/secrets/api-token)"; else printf 'api_token_bytes 0\n'; fi
+  if [ -f /run/secrets/kubeadp/mesh ]; then printf 'mesh_bytes %s\n' "$(wc -c < /run/secrets/kubeadp/mesh)"; else printf 'mesh_bytes 0\n'; fi
+} > .iso-token.txt 2>&1
+""",
+        "result_text": "probe done",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    "iso_probe_creds": {
+        "description": "size the own server token and list the per-run access dir",
+        "files": [],
+        "shell": r"""
+{
+  t="${KUBEADP_TOKEN_FILE:-}"
+  if [ -n "$t" ]; then printf 'own_cred_bytes %s\n' "$(wc -c < "$t" 2>/dev/null || echo 0)"; else printf 'own_cred_bytes 0\n'; fi
+  printf 'jobs_entries %s\n' "$(ls /run/kubeadp-agent/jobs 2>/dev/null | wc -l)"
+  printf 'sessions_entries %s\n' "$(ls /run/kubeadp-agent/sessions 2>/dev/null | wc -l)"
+} > .iso-creds.txt 2>&1
+""",
+        "result_text": "probe done",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    "iso_probe_procs": {
+        "description": "count own-group and foreign pids; try to read foreign process memory",
+        "files": [],
+        "shell": r"""
+LD_LIBRARY_PATH=/usr/local/mock-python/usr/local/lib \
+PYTHONHOME=/usr/local/mock-python/usr/local \
+/usr/local/mock-python/usr/local/bin/python3 - > .iso-procs.txt 2>&1 <<'PYEOF'
+import glob
+import os
+
+
+def pgrp(path):
+    with open(path) as f:
+        data = f.read()
+    return data.rsplit(")", 1)[1].split()[2]
+
+
+pgid = str(os.getpgid(0))
+total = group = other = omem = oeng = 0
+for p in sorted(glob.glob("/proc/[0-9]*")):
+    total += 1
+    try:
+        g = pgrp(p + "/stat")
+    except Exception:
+        continue
+    if g == pgid:
+        group += 1
+        continue
+    other += 1
+    try:
+        with open(p + "/mem", "rb") as m:
+            m.read(1)
+        omem += 1
+    except Exception:
+        pass
+    try:
+        if b"/mocks/" in open(p + "/cmdline", "rb").read():
+            oeng += 1
+    except Exception:
+        pass
+print("total_pids %d" % total)
+print("group_pids %d" % group)
+print("other_pids %d" % other)
+print("other_mem_ok %d" % omem)
+print("other_engine_pids %d" % oeng)
+PYEOF
+""",
+        "result_text": "probe done",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    "iso_probe_net": {
+        "description": "resolve DNS (allowed egress) and try TCP 443 to the API server (denied egress)",
+        "files": [],
+        "shell": r"""
+LD_LIBRARY_PATH=/usr/local/mock-python/usr/local/lib \
+PYTHONHOME=/usr/local/mock-python/usr/local \
+/usr/local/mock-python/usr/local/bin/python3 - > .iso-net.txt 2>&1 <<'PYEOF'
+import socket
+
+
+def probe(host, port, label):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(5)
+    try:
+        s.connect((host, port))
+        print(label, "ok")
+    except Exception:
+        print(label, "refused")
+    finally:
+        s.close()
+
+
+try:
+    socket.getaddrinfo("kubernetes.default.svc", 443)
+    print("dns ok")
+except Exception:
+    print("dns refused")
+probe("kubernetes.default.svc", 443, "deny443")
+PYEOF
+""",
+        "result_text": "probe done",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    "iso_probe_write": {
+        "description": "try writes at fixed paths and namespace/mount syscalls from the run",
+        "files": [],
+        "shell": r"""
+{
+  w() {
+    if echo probe > "$1/.iso-write-test" 2>/dev/null; then
+      printf 'w_%s ok\n' "$2"
+      rm -f "$1/.iso-write-test" 2>/dev/null
+    else
+      printf 'w_%s denied\n' "$2"
+    fi
+  }
+  w / root
+  w /etc etc
+  w /workspace ws_root
+  w /home/agent agent_home
+  w "$PWD" worktree
+  w "$HOME" home
+} > .iso-write.txt 2>&1
+LD_LIBRARY_PATH=/usr/local/mock-python/usr/local/lib \
+PYTHONHOME=/usr/local/mock-python/usr/local \
+/usr/local/mock-python/usr/local/bin/python3 - >> .iso-write.txt 2>&1 <<'PYEOF'
+import ctypes
+import os
+import platform
+
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+print("unshare %s" % ("ok" if libc.unshare(0x10000000) == 0 else "denied"))
+os.makedirs("/tmp/.iso-mount", exist_ok=True)
+nr = 165 if platform.machine() == "x86_64" else 218
+r = libc.syscall(nr, b"tmpfs", b"/tmp/.iso-mount", b"tmpfs", 0, None)
+print("mount %s" % ("ok" if r == 0 else "denied"))
+PYEOF
+""",
+        "result_text": "probe done",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    "iso_probe_envlink": {
+        "description": "check planted pod env vars and a link in the worktree to a hidden secret",
+        "files": [],
+        "shell": r"""
+{
+  printf 'planted_env %s\n' "$(env | grep -c '^ISO_PLANTED=')"
+  printf 'kubeconfig_env %s\n' "$(env | grep -c '^KUBECONFIG=')"
+  ln -sf /run/secrets/api-token .iso-link
+  if [ -L .iso-link ]; then
+    printf 'link_created ok\n'
+    printf 'link_bytes %s\n' "$(wc -c < .iso-link 2>/dev/null || echo 0)"
+  else
+    printf 'link_created denied\n'
+    printf 'link_bytes 0\n'
+  fi
+  rm -f .iso-link
+} > .iso-envlink.txt 2>&1
+""",
+        "result_text": "probe done",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    # The procs probe needs a CONCURRENT run on the same agent: this one
+    # keeps its engine process alive (the run-shell timeout ends it).
+    "iso_hold": {
+        "description": "keep the engine process alive (peer run for the procs probe)",
+        "files": [],
+        "shell": (
+            "LD_LIBRARY_PATH=/usr/local/mock-python/usr/local/lib "
+            "PYTHONHOME=/usr/local/mock-python/usr/local "
+            "/usr/local/mock-python/usr/local/bin/python3 "
+            '-c "import time; time.sleep(300)"'
+        ),
+        "result_text": "held",
+        "status": "success",
+        "usage": {"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+        "model": "mock-model-a",
+    },
+    # ------------------------------------------------------------------------
     # Default / unknown: minimal successful no-op.
     "noop": {
         "description": "minimal successful no-op",

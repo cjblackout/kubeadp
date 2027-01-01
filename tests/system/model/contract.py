@@ -14,14 +14,19 @@ registers them here:
   @invariant  (world) -> list of violations, asked after every step
   @scenario   one line of model/scenarios.py that rows, faults and
               invariants do not prove: (world, **dimensions)
-  @fixture    (world, row) ensures the row's object can hold the row's
-              values; the walker calls it on its first visit to the row
+  @fixture    (world, row) creates what the row's values need in this
+              world and returns this world's values (None keeps the
+              row's own); the walker calls it on its first visit to the
+              row and takes the values through values_of
 
 A world is one set of settings with its objects. The walker creates it, runs
 it, changes every row whose object it has, disturbs it, ends and deletes it.
 """
 from __future__ import annotations
 
+import functools
+import inspect
+import keyword
 import importlib.util
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,6 +34,33 @@ from typing import Any, Callable, Dict, List, Tuple
 
 NOW, NEXT_RUN, RESTART, REFUSED = "now", "next run", "restart", "refused"
 WAYS = ("console", "rest", "cli", "kubectl")
+
+
+# Fields that the product only shows: reading the shown value is their proof.
+# Every other probe has to fail on runner/idle_product.py. A new entry needs
+# the consent of the reviewer.
+SHOWN_ONLY = frozenset(kind + ".spec." + name for kind, name in (
+    ("Agent", "displayName"), ("AgentSession", "displayName"), ("CronJob", "displayName"),
+    ("Job", "displayName"), ("Project", "displayName"), ("Project", "description"),
+    ("Team", "displayName"), ("Team", "description")))
+
+
+# Lines whose claim is the storing itself; they pass on the idle product.
+STORED_LINES = frozenset((
+    "object: is created with the least and with all fields, and reads back equal",
+    "object: is changed, and the change is in the cluster"))
+
+
+# Areas that only a cluster can prove: without one their scenarios may say
+# NotClaimed for every world. In every other area that is a missing proof.
+CLUSTER_AREAS = frozenset((
+    "isolation", "upgrade", "installation", "fault of the cluster",
+    "real model"))
+
+
+class NotClaimed(Exception):
+    """A scenario says so when it does not prove its line for the dimensions
+    of this world. The point stays open. To return without a proof is a claim."""
 
 
 @dataclass(frozen=True)
@@ -130,14 +162,60 @@ def invariant(f: Callable) -> Callable:
 
 
 def scenario(line: str) -> Callable:
-    """line: "<area>: <line>" as in model/scenarios.py, without dimensions."""
-    return lambda f: _add(SCENARIOS, line, f)
+    """line: "<area>: <line>" as in model/scenarios.py, without dimensions.
+
+    The function gets the world and, by name, the dimensions of the line that
+    it lists as parameters (engine, runtime, kind ...; "sign-in" is sign_in,
+    "from" is from_).
+    It returns when the line is proven for them, fails when the product is
+    wrong, and raises NotClaimed for what it does not cover."""
+    def bind(fn: Callable) -> Callable:
+        _add(SCENARIOS, line, functools.partial(_with_dimensions, fn))
+        return fn
+    return bind
 
 
-def fixture(point: str) -> Callable:
-    """point: the row's point; (world, row) ensures the row's object can
-    hold the row's values before the walker changes it."""
-    return lambda f: _add(FIXTURES, point, f)
+def _with_dimensions(fn: Callable, world: World) -> None:
+    dims = {name.replace("-", "_") + "_" * keyword.iskeyword(name): value
+            for name, value in world.settings.items()}
+    params = inspect.signature(fn).parameters
+    fn(world, **{name: dims[name] for name in params if name in dims})
+
+
+def fixture(*prefixes: str) -> Callable:
+    """Register a fixture for every row whose point starts with a prefix.
+
+    The helper runs once per row before the walker proves it: it creates what
+    this world needs and RETURNS the values of this world (None keeps the
+    row's own values). It never writes a row: Row is frozen and every world
+    shares it. The caller keeps the returned values in
+    world.notes["fixture_values"] under the row's point; values_of hands them
+    out. Offline (env.mode != "real") a fixture only computes values from
+    world.notes, so the table test can run every fixture without a cluster.
+    """
+    def bind(fn: Callable) -> Callable:
+        for prefix in prefixes:
+            _add(FIXTURES, prefix, fn)
+        return fn
+    return bind
+
+
+def fixture_for(row: Row) -> Callable | None:
+    """The fixture helper of the row: the longest registered prefix that
+    names its point."""
+    best = None
+    for prefix in FIXTURES:
+        if row.point.startswith(prefix) and (best is None or len(prefix) > len(best)):
+            best = prefix
+    return FIXTURES[best] if best else None
+
+
+def values_of(world: "World", row: Row) -> Tuple[Any, ...]:
+    """The values of this world: what the fixture of the row returned (kept
+    in world.notes["fixture_values"] under the row's point), else the row's
+    own values."""
+    got = world.notes.get("fixture_values", {}).get(row.point)
+    return tuple(got) if got is not None else row.good
 
 
 def prove_row(world: World, row: Row, value: Any, live: bool = False) -> None:

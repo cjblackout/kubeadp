@@ -39,7 +39,11 @@ MOCK_MOUNT = "/mocks"
 # comes from an image volume, under /usr so that a job sees it too.
 PYTHON_IMAGE = "docker.io/library/python:3.13-slim-bookworm"
 PYTHON_MOUNT = "/usr/local/mock-python"
-MOCK_SHEBANG = ("#!/usr/bin/env -S LD_LIBRARY_PATH={0}/lib PYTHONHOME={0} PYTHONDONTWRITEBYTECODE=1 {0}/bin/python3"
+# The first line stays short: gVisor cuts it after 128 characters. The second one
+# starts the interpreter for sh and is a string without effect for Python.
+MOCK_SHEBANG = ("#!/bin/sh\n"
+                "'exec' 'env' 'LD_LIBRARY_PATH={0}/lib' 'PYTHONHOME={0}' 'PYTHONDONTWRITEBYTECODE=1' "
+                "'{0}/bin/python3' \"$0\" \"$@\""
                 .format(PYTHON_MOUNT + "/usr/local"))
 MOCK_VOLUME_MOUNTS = [{"name": "mocks", "mountPath": MOCK_MOUNT},
                       {"name": "python", "mountPath": PYTHON_MOUNT, "readOnly": True}]
@@ -1344,6 +1348,39 @@ def job_spec_agent(job: Dict[str, Any]) -> str:
 def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:
     status = job.get("status", {}) or {}
     return status.get("worker") or {}
+
+
+def job_state(job: Optional[Dict[str, Any]]) -> str:
+    """The state of a Job as a user reads it. The phase alone does not say it:
+    a paused Job keeps the phase Running and a failed run ends in the phase
+    Completed (Failed is a Job that never ran); status.worker.status tells."""
+    status = (job or {}).get("status") or {}
+    worker = (status.get("worker") or {}).get("status")
+    told = {("Running", "paused"): "Paused", ("Completed", "failed"): "Failed"}
+    phase = status.get("phase") or ""
+    return told.get((phase, worker), phase)
+
+
+def wait_worker_worktree(cluster: Any, name: str, namespace: str,
+                         timeout_s: float = 120.0) -> Dict[str, Any]:
+    """Re-read a Job CR until the worker has mirrored its worktree.
+
+    The controller copies the worker's worktree path into
+    status.worker.worktree on a syncWorkerJob reconcile that returns the
+    reachable worker's job, so it can still be empty on the first poll that
+    reaches the terminal phase. Callers that go on to read the worktree with
+    pod_fs must wait for it rather than trust the terminal-moment snapshot.
+    Returns the freshest Job CR (with a non-empty status.worker.worktree).
+    """
+    last: Dict[str, Any] = {}
+    def _ready() -> bool:
+        nonlocal last
+        last = (cluster.get("job", name, namespace) or {}) or {}
+        return bool(((last.get("status") or {}).get("worker") or {}).get("worktree"))
+    poll_until(_ready, timeout=timeout_s,
+               interval=2.0,
+               desc="worker worktree for job %s/%s" % (namespace, name))
+    return last
 
 
 def job_continued(job: Dict[str, Any]) -> bool:
