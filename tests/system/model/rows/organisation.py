@@ -727,6 +727,60 @@ def org_run_checkout(world, row, value):
         return (seen, wanted)
 
 
+_CM_CONTENT = {_PREFIX + "-cm-a": "cm-alpha", _PREFIX + "-cm-b": "cm-beta"}
+
+
+@c.probe("org_run_context")
+def org_run_context(world, row, value):
+    """The context reaches the run as .kubeadp/context.md: the Text content,
+    the item name in the tag, the ConfigMap key content, and a missing
+    optional ConfigMap that must not fail the run (context_processor.go:125-307)."""
+    item = _first(value)
+    leaf = row.path.split(".")[-1]
+    cm = item.get("configMap") or {}
+    prompt = ("RUN: if [ -f .kubeadp/context.md ]; then cp .kubeadp/context.md .ctxmd; "
+              "else echo none > .ctxmd; fi; echo ok > .done")
+    with _run_job(world, prompt) as (job_obj, fs):
+        if fs is None:
+            return (False, True)
+        content = fs.read(".ctxmd") if fs.exists(".ctxmd") else ""
+        tagged = ('name="%s"' % item.get("name", "")) in content
+        if leaf == "configMap.optional":
+            if cm.get("optional"):
+                done = ((job_obj or {}).get("status") or {}).get("phase") in (
+                    "Completed", "Succeeded")
+                return (bool(done) and tagged, True)
+            return (_CM_CONTENT.get(cm.get("name", ""), "cm-alpha") in content, True)
+        if leaf == "configMap.name":
+            return (_CM_CONTENT.get(cm.get("name", ""), "cm-alpha") in content, True)
+        if leaf == "name":
+            return (tagged, True)
+        return ("<context name=" in content, True)
+
+
+@c.probe("org_repo_root")
+def org_repo_root(world, row, value):
+    """The project repo lies in .roots/<project>.<repo> with a worktree and is
+    linked at <project>/contexts/<repo> (project_controller.go:247-263,
+    repo_sync.go:104-126)."""
+    item = _first(value)
+    agent = world.get("Agent") or {}
+    ws = ((agent.get("spec") or {}).get("workspaceDir")) or "/workspace"
+    project = world.names.get("Project", "")
+    root = "%s/.roots/%s.%s" % (ws, project, item.get("name", ""))
+    link = "%s/%s/contexts/%s" % (ws, project, item.get("name", ""))
+    pod, container = _agent_pod(world)
+    if not pod:
+        return (False, True)
+    def there():
+        out = world.ctx.env.cluster.exec_in_pod(
+            pod, world.ctx.env.namespace,
+            ["sh", "-c", "ls %s/.worktrees 2>/dev/null | head -1; "
+             "test -e %s && echo link" % (root, link)], container) or ""
+        return len([l for l in out.splitlines() if l.strip()]) >= 2
+    return (_within(world, there, timeout=120.0), True)
+
+
 def _toml_line(toml, key, value):
     want = str(value).lower()
     for line in toml.splitlines():
@@ -977,15 +1031,15 @@ c.rows(
     c.Row("Project.spec.contexts",
           good=([{"name": _CTX, "type": "Text", "text": "org context alpha"}],
                 [{"name": _CTX, "type": "Text", "text": "org context beta"}]),
-          probe="org_context_view", effect=c.NOW),
+          probe="org_run_context", effect=c.NEXT_RUN),
     c.Row("Project.spec.contexts[]",
           good=([{"name": _CTX, "type": "Text", "text": "org context alpha"}],
                 [{"name": _CTX, "type": "Text", "text": "org context beta"}]),
-          probe="org_context_view", effect=c.NOW),
+          probe="org_run_context", effect=c.NEXT_RUN),
     c.Row("Project.spec.contexts[].name",
           good=([{"name": _CTX, "type": "Text", "text": "org context alpha"}],
                 [{"name": _CTX + "-2", "type": "Text", "text": "org context alpha"}]),
-          probe="org_context_view", effect=c.NOW),
+          probe="org_run_context", effect=c.NEXT_RUN),
     c.Row("Project.spec.contexts[].type",
           good=([{"name": _CTX, "type": "Text", "text": "org context alpha"}],
                 [{"name": _CTX, "type": "ConfigMap",
@@ -1018,7 +1072,7 @@ c.rows(
                   "configMap": {"name": "cov-org-cm-a", "key": "k"}}],
                 [{"name": _CTX, "type": "ConfigMap",
                   "configMap": {"name": "cov-org-cm-b", "key": "k"}}]),
-          probe="org_context_view", effect=c.NOW,),
+          probe="org_run_context", effect=c.NEXT_RUN,),
     c.Row("Project.spec.contexts[].configMap.key",
           good=([{"name": _CTX, "type": "ConfigMap",
                   "configMap": {"name": "cov-org-cm-a", "key": "k"}}],
@@ -1032,7 +1086,7 @@ c.rows(
                 [{"name": _CTX, "type": "ConfigMap",
                   "configMap": {"name": "cov-org-cm-a", "key": "k",
                                  "optional": False}}]),
-          probe="org_context_view", effect=c.NOW,),
+          probe="org_run_context", effect=c.NEXT_RUN,),
 )
 
 # -- Project: contexts as git (the run clones it; the gitea fixture) -------
@@ -1068,13 +1122,13 @@ c.rows(
                                          "sync": {"enabled": True, "interval": "120s"}}}],
                 [{"name": _REPO, "git": {"repository": "org/repo-a", "ref": "main",
                                          "sync": {"enabled": True, "interval": "600s"}}}]),
-          probe="org_repo_sync_plan", effect=c.NOW,),
+          probe="org_repo_root", effect=c.NOW,),
     c.Row("Project.spec.repos[]",
           good=([{"name": _REPO, "git": {"repository": "org/repo-a", "ref": "main",
                                          "sync": {"enabled": True, "interval": "120s"}}}],
                 [{"name": _REPO, "git": {"repository": "org/repo-a", "ref": "main",
                                          "sync": {"enabled": True, "interval": "600s"}}}]),
-          probe="org_repo_sync_plan", effect=c.NOW,),
+          probe="org_repo_root", effect=c.NOW,),
     c.Row("Project.spec.repos[].name",
           good=([{"name": _REPO, "git": {"repository": "org/repo-a", "ref": "main",
                                          "sync": {"enabled": True, "interval": "120s"}}}],
@@ -1086,7 +1140,7 @@ c.rows(
                                          "sync": {"enabled": True, "interval": "120s"}}}],
                 [{"name": _REPO, "git": {"repository": "org/repo-a", "ref": "release",
                                          "sync": {"enabled": True, "interval": "120s"}}}]),
-          probe="org_repo_sync_plan", effect=c.NOW,),
+          probe="org_repo_root", effect=c.NOW,),
     c.Row("Project.spec.repos[].git.repository",
           good=([{"name": _REPO, "git": {"repository": "org/repo-a", "ref": "main",
                                          "sync": {"enabled": True, "interval": "120s"}}}],
