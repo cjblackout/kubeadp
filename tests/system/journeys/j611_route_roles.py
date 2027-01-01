@@ -407,7 +407,7 @@ def _structural(ctx, fx, route, text: str, label: str) -> None:
     if method == "GET" and sub in ("logs", "job-log", "log", "cat", "diff",
                                    "pods/log") or "system/logs" in pattern:
         ctx.prove_in(KIND, point, "j611" if "j611" in text else "kubeadp",
-                     text if "j611" in text else text, label + ": the text answer")
+                     text, label + ": the text answer")
         return
     parsed = json.loads(text) if text.strip() else None
     ctx.prove(KIND, point, isinstance(parsed, (dict, list)), True,
