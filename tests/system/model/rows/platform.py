@@ -62,7 +62,7 @@ Isolation and upgrade
 The scenario lines of the areas ``isolation`` (90 points) and ``upgrade``
 (36 points) are registered with ``@c.scenario`` in this same file (see the
 functions below); each runs a world through the line and proves the exact
-point string of ``model/scenarios.py``.
+point string of ``model/scenario_lines.py``.
 """
 
 import os

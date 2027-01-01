@@ -25,7 +25,7 @@ _MODEL_DIR = Path(__file__).resolve().parents[1] / "model"
 if str(_MODEL_DIR) not in sys.path:
     # Append, never insert at 0: the journeys import the mock scenario
     # catalog as plain `scenarios`, and tests/system/mocks/scenarios.py must
-    # keep winning over tests/system/model/scenarios.py (different module,
+    # keep winning over tests/system/model/scenario_lines.py (different module,
     # same name).
     sys.path.append(str(_MODEL_DIR))
 

@@ -158,7 +158,7 @@ class Context:
         """The case walked a scenario of use and asserted its effect:
         cover the scenario point for the combination it ran under.
 
-        `line` is the exact "<area>: <line>" of model/scenarios.py and
+        `line` is the exact "<area>: <line>" of model/scenario_lines.py and
         the keyword arguments are ALL of the group's dimensions with the
         values the run carried -- the model repeats every line for the
         product of its group's dimensions, so the point the case proves
@@ -385,7 +385,7 @@ _SCENARIO_INFO = None
 
 def _scenario_info():
     """The model's scenarios of use as data (one place:
-    model/scenarios.py): (area, line) -> the group's dimensions, and the
+    model/scenario_lines.py): (area, line) -> the group's dimensions, and the
     set of the ids scenarios() yields.
 
     The runner has its own scenarios.py (the mock catalog) and it may
@@ -396,7 +396,7 @@ def _scenario_info():
         import importlib.util
 
         path = (pathlib.Path(__file__).resolve().parents[1]
-                / "model" / "scenarios.py")
+                / "model" / "scenario_lines.py")
         spec = importlib.util.spec_from_file_location(
             "_model_scenarios", str(path))
         mod = importlib.util.module_from_spec(spec)

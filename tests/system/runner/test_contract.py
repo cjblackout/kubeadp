@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tests/system/model", "tests/system", "t
 import contract as c  # noqa: E402
 import coverage  # noqa: E402
 import idle_product as idle  # noqa: E402
-import scenarios  # noqa: E402
+import scenario_lines  # noqa: E402
 
 c.load()
 
@@ -25,7 +25,7 @@ unittest.TestCase.maxDiff = None
 class Tables(unittest.TestCase):
     def test_tables_are_complete(self):
         points = set(coverage.universe()["crd_field"])
-        lines = {"%s: %s" % (a, x) for a, _d, ls in scenarios.GROUPS for x in ls}
+        lines = {"%s: %s" % (a, x) for a, _d, ls in scenario_lines.GROUPS for x in ls}
         self.assertEqual(c.problems(points, lines), [])
 
     def test_a_wrong_product_is_seen(self):
@@ -124,7 +124,7 @@ class NothingPassesOnAnIdleProduct(unittest.TestCase):
         self.assertEqual(passed, [], "%d rows are broken or pass on a product that does nothing" % len(passed))
 
     def test_every_scenario_fails(self):
-        dims = {"%s: %s" % (area, line): dict(names) for area, names, lines in scenarios.GROUPS for line in lines}
+        dims = {"%s: %s" % (area, line): dict(names) for area, names, lines in scenario_lines.GROUPS for line in lines}
         passed = []
         for line, scenario in sorted(c.SCENARIOS.items()):
             if line in c.STORED_LINES:

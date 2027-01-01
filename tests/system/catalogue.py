@@ -6,7 +6,7 @@
 
 Two parts: points (what has to be proven; one universe, one place --
 coverage.py builds it from the product sources, the console source, the
-command line source and model/scenarios.py) and tests (every case that
+command line source and model/scenario_lines.py) and tests (every case that
 exists in any suite). The state of a point comes from the records of real
 runs, see coverage.py.
 """

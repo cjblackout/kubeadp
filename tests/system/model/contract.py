@@ -12,7 +12,7 @@ registers them here:
               are used in turn, nobody writes an action twice
   @observer   a context manager that watches while a world lives
   @invariant  (world) -> list of violations, asked after every step
-  @scenario   one line of model/scenarios.py that rows, faults and
+  @scenario   one line of model/scenario_lines.py that rows, faults and
               invariants do not prove: (world, **dimensions)
 
 A world is one set of settings with its objects. The walker creates it, runs
@@ -122,6 +122,7 @@ DRIVERS: Dict[str, Dict[str, Callable]] = {}
 OBSERVERS: Dict[str, Callable] = {}
 INVARIANTS: Dict[str, Callable] = {}
 SCENARIOS: Dict[str, Callable] = {}
+UNPROVEN: dict[str, str] = {}  # line -> the part its scenario leaves out
 FIXTURES: Dict[str, Callable] = {}
 
 
@@ -153,15 +154,20 @@ def invariant(f: Callable) -> Callable:
     return _add(INVARIANTS, f.__name__, f)
 
 
-def scenario(line: str) -> Callable:
-    """line: "<area>: <line>" as in model/scenarios.py, without dimensions.
+def scenario(line: str, unproven: str = "") -> Callable:
+    """line: "<area>: <line>" as in model/scenario_lines.py, without dimensions.
 
     The function gets the world and, by name, the dimensions of the line that
     it lists as parameters (engine, runtime, kind ...; "sign-in" is sign_in,
     "from" is from_).
     It returns when the line is proven for them, fails when the product is
-    wrong, and raises NotClaimed for what it does not cover."""
+    wrong, and raises NotClaimed for what it does not cover.
+
+    unproven names the part of the line the function does not prove yet: the
+    case runs and can fail, but the line stays open in the coverage."""
     def bind(fn: Callable) -> Callable:
+        if unproven:
+            UNPROVEN[line] = unproven
         _add(SCENARIOS, line, functools.partial(_with_dimensions, fn))
         return fn
     return bind
