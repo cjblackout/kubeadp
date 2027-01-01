@@ -54,7 +54,7 @@ class JobCreatePage {
     }
     if (agentLabel) await this.pickOption('agent', agentLabel);
     if (description) {
-      const d = p.locator('#description');
+      const d = p.locator('#job-description');
       await d.waitFor({ state: 'visible', timeout: 10000 });
       await d.fill(description);
     }

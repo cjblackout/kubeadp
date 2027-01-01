@@ -653,7 +653,7 @@ const SPA_HTML = `<!doctype html>
     agBtn.addEventListener('click', function () { openListbox(agBtn, [NS + '/j1-agent'], function (v) { state.agent = v; updateSubmit(); }); });
     form.appendChild(agBtn);
     form.appendChild(el('button', { id: 'attach-job-id', type: 'button', 'aria-haspopup': 'listbox', text: 'Select an agent first...' }));
-    var desc = el('textarea', { id: 'description' });
+    var desc = el('textarea', { id: 'job-description' });
     desc.addEventListener('input', function () { state.desc = desc.value; updateSubmit(); });
     form.appendChild(desc);
     form.appendChild(el('input', { id: 'timeout' }));
