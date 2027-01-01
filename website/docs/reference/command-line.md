@@ -517,7 +517,7 @@ Start a new Job on an agent (creates a Job object via the kubeadp server)
 | `--idempotency-key <IDEMPOTENCY-KEY>` | — | Optional idempotency key for deduplicating repeated start requests. |
 | `--ref <REF>` | — | Branch or ref to create worktree from (default: HEAD) |
 | `--model <MODEL>` | — | Model of the job (`agent models` lists the ones the agent knows) required |
-| `--effort <EFFORT>` | — | Reasoning effort (low\|medium\|high) one of: low, medium, high |
+| `--effort <EFFORT>` | — | Reasoning effort (low\|medium\|high\|max) one of: low, medium, high, max |
 | `--sandbox` | — | Run the job in sandbox mode with terminal restrictions |
 | `--add-dir <ADD-DIR>` | — | Additional directories to add to the workspace (repeatable; absolute paths on the server). |
 | `--print-timeout <PRINT-TIMEOUT>` | — | Optional time limit for print mode |

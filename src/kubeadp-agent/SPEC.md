@@ -496,8 +496,8 @@ processes run at nice 10, so a busy job does not starve the worker.
   `--permission-mode plan` (plan-only turn); any other mode passes no
   `--permission-mode` flag. The antigravity `--mode` flag is never passed (the claude
   CLI rejects it), `--verbose` is mandatory for `-p --output-format
-  stream-json`, the model is passed as `--model <name>` exactly like antigravity, and
-  a retry resumes the harness conversation via `--resume <conversation_id>`.
+  stream-json`, the model and the effort are passed as `--model <name>` and
+  `--effort <effort>` exactly like antigravity, and a retry resumes the harness conversation via `--resume <conversation_id>`.
 - **Session mode** has two transports, fixed per session at creation and never
   changed by a resume: `pty_remote_control` (the supervisor PTY with
   `--remote-control`, §4.6; required for sessions that must be reachable from
@@ -508,7 +508,7 @@ processes run at nice 10, so a busy job does not starve the worker.
 - **Every start uses `--standalone`**: without it the program starts a background
   server that is never stopped and keeps several hundred megabytes of memory.
 - **Job mode** invokes headless `opencode run --standalone --format json [--model
-  provider/model] [--session <id>] --auto` with the process cwd set to the job
+  provider/model[#effort]] [--session <id>] --auto` with the process cwd set to the job
   worktree. The prompt is
   delivered over piped stdin (closed after writing; `opencode run` reads
   `Bun.stdin.text()` when stdin is not a TTY and accepts an empty positional
