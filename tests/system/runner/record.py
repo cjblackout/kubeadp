@@ -449,6 +449,12 @@ class SurfaceRecorder:
         self.prove("condition", "%s:%s=%s/%s"
                    % (_crd_kind(kind), ctype, status, reason))
 
+    def covered_points(self) -> Dict[str, set]:
+        return {k: set(v) for k, v in self._covered.items()}
+
+    def restore_covered(self, points: Dict[str, set]) -> None:
+        self._covered = points
+
     def prove(self, kind: str, surface: str) -> None:
         """An assertion checked this surface's result: cover it now.
 
