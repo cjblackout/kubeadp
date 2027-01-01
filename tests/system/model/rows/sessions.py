@@ -330,9 +330,11 @@ c.rows(
 # The repository rows come first: the clone replaces the session workdir
 # (the init container moves a non-git workdir aside, orchestrator.go
 # buildSessionCloneInit), so rows that write into the workdir must run after
-# it. The clone happens once; a later URL or ref change rolls the pod and
-# updates the init container's env, but does not re-clone over the existing
-# clone (script: "[ -e \"$SESSION_DIR/.git\" ] && exit 0").
+# it. The docs promise the clone of the current address after every url or
+# ref change (agentsession.md:272) -- today the clone happens once
+# (script: "[ -e \"$SESSION_DIR/.git\" ] && exit 0"), so the second-value
+# legs of repo, repo.url and repo.ref are deliberate expected fails
+# (product defect, reported with file:line).
 c.rows(
     c.Row("AgentSession.spec.repo",
           good=({"url": "org/repo-a"},
@@ -1118,9 +1120,12 @@ def _entry_for(status_entries, name):
 def repo_effect(world, row, value):
     """The session repository: the agent pod carries the session-clone init
     container with the repo env (REPO_URL/REPO_REF, the credential helper
-    envs for a secretRef), a repo change rolls the pod, and the clone itself
-    happens once -- a later change updates the env but does not re-clone
-    over the existing clone, so the workdir content stays as cloned."""
+    envs for a secretRef), a repo change rolls the pod, and the workdir
+    holds the clone of the CURRENT address ("a clone of this address at
+    /workspace/sessions/<name>", agentsession.md:272) -- today the clone
+    script exits when a .git already exists (orchestrator.go:582), so a
+    changed url or ref keeps the OLD clone: that leg is a deliberate
+    expected fail (product defect)."""
     leaf = row.path.split(".")[-1]
     session = world.names["AgentSession"]
     url_want = (value or {}).get("url") if isinstance(value, dict) else value
@@ -1149,61 +1154,49 @@ def repo_effect(world, row, value):
         _pod, env = init_env()
         return env
 
-    if leaf == "repo":
-        if value is row.good[0]:
-            world.notes["repo.readme0"] = None
-            try:
-                poll_until(lambda: pod_env().get("REPO_URL") == url_want,
-                           timeout=300, interval=3, desc="the clone init env")
-            except TimeoutError:
-                pass
-            try:
-                poll_until(lambda: "repo repo-a @ HEAD" in _pod_read(
-                               world, "cat %s/README.md 2>/dev/null; true"
-                               % _workdir(world)),
-                           timeout=240, interval=3, desc="the cloned workdir")
-            except TimeoutError:
-                pass
-            readme = _pod_read(world, "cat %s/README.md 2>/dev/null; true"
-                               % _workdir(world))
-            world.notes["repo.readme0"] = readme
-            return (("repo repo-a @ HEAD" in readme,
-                     pod_env().get("REPO_URL") == url_want), (True, True))
-        # A later change: the env moves with the pod roll, the content stays.
-        base = world.notes.get("pod0:repo") or set()
+    def readme_want():
+        url = url_want or pod_env().get("REPO_URL") or ""
+        repo = str(url).split("/org/")[-1]
+        return "repo %s @ %s" % (repo, ref_want or "HEAD")
 
-        def rolled():
-            pods = world.ctx.env.cluster.list_labeled(
-                "pod", world.ctx.env.namespace, "kubeadp.io/agent",
-                world.names["Agent"])
-            return bool({(p.get("metadata") or {}).get("uid") for p in pods} - base)
+    def readme_now():
+        return _pod_read(world, "cat %s/README.md 2>/dev/null; true"
+                         % _workdir(world))
+
+    if leaf in ("repo", "url", "ref"):
+        if value is not row.good[0]:
+            # A later change: the env moves with the pod roll; the clone of
+            # the new address is the documented effect (see the docstring).
+            base = world.notes.get("pod0:repo") or set()
+
+            def rolled():
+                pods = world.ctx.env.cluster.list_labeled(
+                    "pod", world.ctx.env.namespace, "kubeadp.io/agent",
+                    world.names["Agent"])
+                return bool({(p.get("metadata") or {}).get("uid") for p in pods} - base)
+            try:
+                poll_until(rolled, timeout=300, interval=3, desc="the pod to roll")
+            except TimeoutError:
+                pass
+            world.notes["pod0:repo"] = {
+                (p.get("metadata") or {}).get("uid")
+                for p in world.ctx.env.cluster.list_labeled(
+                    "pod", world.ctx.env.namespace, "kubeadp.io/agent",
+                    world.names["Agent"])}
+        env_key = "REPO_URL" if leaf in ("repo", "url") else "REPO_REF"
+        env_want = url_want if leaf in ("repo", "url") else (ref_want or "")
         try:
-            poll_until(rolled, timeout=300, interval=3, desc="the pod to roll")
-        except TimeoutError:
-            pass
-        world.notes["pod0:repo"] = {
-            (p.get("metadata") or {}).get("uid")
-            for p in world.ctx.env.cluster.list_labeled(
-                "pod", world.ctx.env.namespace, "kubeadp.io/agent",
-                world.names["Agent"])}
-        readme = _pod_read(world, "cat %s/README.md 2>/dev/null; true"
-                           % _workdir(world))
-        return ((pod_env().get("REPO_URL") == url_want,
-                 readme == world.notes.get("repo.readme0")), (True, True))
-    if leaf == "url":
-        try:
-            poll_until(lambda: pod_env().get("REPO_URL") == url_want,
+            poll_until(lambda: pod_env().get(env_key) == env_want,
                        timeout=300, interval=3, desc="the clone init env")
         except TimeoutError:
             pass
-        return (pod_env().get("REPO_URL"), url_want)
-    if leaf == "ref":
         try:
-            poll_until(lambda: pod_env().get("REPO_REF") == (ref_want or ""),
-                       timeout=300, interval=3, desc="the clone init env")
+            poll_until(lambda: readme_want() in readme_now(),
+                       timeout=240, interval=3, desc="the cloned workdir")
         except TimeoutError:
             pass
-        return (pod_env().get("REPO_REF"), ref_want or "")
+        return ((pod_env().get(env_key) == env_want,
+                 readme_want() in readme_now()), (True, True))
     # secretRef rows: the credential helper envs carry the Secret name.
     try:
         poll_until(lambda: pod_env().get("secret") == secret_want,
