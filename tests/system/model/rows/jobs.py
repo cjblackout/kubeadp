@@ -143,3 +143,95 @@ def job_fork_running(world, engine=None, **_):
         _clu(world).delete_kind("job", pname, ns)
         if child:
             _clu(world).delete_kind("job", child, ns)
+
+
+@c.scenario("job: starts from the worktree of another job")
+def job_start_from_worktree(world, engine=None, **_):
+    """A job whose spec.fromWorktree names another job's jobId starts from
+    that job's worktree: the second job's pod filesystem shows the file the
+    first one wrote."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    engine = _engine(world, engine)
+    base = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit", "seed the plan")
+    bname = base["metadata"]["name"]
+    second = None
+    try:
+        ctx.assert_true("job-worktree.first.done",
+                        _wait(world, lambda: _worker(world, bname).get("status") == "done", 240.0),
+                        "the seeded job finished done")
+        base_id = (base.get("status") or {}).get("jobId")
+        second = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit", "continue in the worktree",
+                                    spec={"fromWorktree": base_id})
+        sname = second["metadata"]["name"]
+        ctx.assert_true("job-worktree.second.done",
+                        _wait(world, lambda: _worker(world, sname).get("status") == "done", 240.0),
+                        "the second job finished done")
+        so = _clu(world).get("job", sname, ns) or {}
+        ctx.assert_eq("job-worktree.fromWorktree", (so.get("spec") or {}).get("fromWorktree"),
+                      base_id, "the second job names the first one's worktree")
+        ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(second).read("notes/plan.md") or "",
+                     "the second job still has the first one's file")
+    finally:
+        _clu(world).delete_kind("job", bname, ns)
+        if second:
+            _clu(world).delete_kind("job", second["metadata"]["name"], ns)
+
+
+@c.scenario("job: starts from a patch, from a branch, from a tag and from a commit")
+def job_start_refs(world, engine=None, **_):
+    """A job that carries a fromPatch applies it before the engine runs: the
+    file the patch adds is in the worktree when the job is done. The
+    branch/tag/commit legs need a seeded multi-ref repository, which the mock
+    test environment does not provide yet, so the line stays open for them."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    patch = ("diff --git a/patched.txt b/patched.txt\n"
+             "new file mode 100644\n"
+             "--- /dev/null\n"
+             "+++ b/patched.txt\n"
+             "@@ -0,0 +1 @@\n"
+             "patched by the job patch\n")
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                             "apply the patch", spec={"fromPatch": {"text": patch}})
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-start-patch.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the patched job finished done")
+        ctx.prove_in("job", "files", "patched by the job patch",
+                     ctx.env.pod_fs(job).read("patched.txt") or "",
+                     "the file the fromPatch added is in the worktree")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+    raise c.NotClaimed("branch/tag/commit need a seeded multi-ref repository "
+                       "the mock test environment does not provide yet")
+
+
+@c.scenario("job: is retried with a prompt and remembers the first attempt")
+def job_retry_prompt(world, engine=None, **_):
+    """A done job is retried with a prompt; the new attempt runs and answers
+    the retry prompt, and the first attempt's file is still in the worktree."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                             "write the plan")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-retry.first.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the first attempt finished done")
+        code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry",
+                                            {"prompt": "continue the plan"})
+        ctx.assert_true("job-retry.request.accepted", 200 <= code < 300, "retry accepted")
+        ctx.assert_true("job-retry.second.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done" and
+                               _phase(world, name) == "Completed", 240.0),
+                        "the retried attempt finished done")
+        result = _worker(world, name).get("result") or ""
+        ctx.prove_in("job", "result", "step four", result,
+                     "the retry ran its own prompt and answered it")
+        ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(job).read("notes/plan.md") or "",
+                     "the first attempt is still in the files")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
