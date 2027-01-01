@@ -180,7 +180,15 @@ def run_stalled_user_ends(ctx, engine):
                       detail="the stopped run did not complete: %r" % phase)
         ctx.observe("job", "stop", "Running", "Completed",
                     key="job/" + stopped, observed=phase)
-        _retry_queued(ctx, stopped, "Completed", "stop")
+        # Retrying a stopped Job is intentionally refused with 409
+        # ("cancelled: the Job is stopped", internal/controller/job_actions.go:197).
+        rc, rbody = ctx.env.rest.post_json(
+            _BASE % (ctx.env.namespace, stopped) + "/retry",
+            {"prompt": "scenario:noop j466 retry of stopped %s" % stopped})
+        ctx.assert_eq("j466.stop.retry.post", rc, 409,
+                      detail="expected stopped-job retry refusal: %s" % str(rbody)[:200])
+        ctx.assert_in("j466.stop.retry.msg", "cancelled: the Job is stopped",
+                      str((rbody or {}).get("message") or ""))
 
 
 def run_stalled_pause_unreachable(ctx, engine):
