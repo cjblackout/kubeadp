@@ -232,6 +232,17 @@ def _with_dimensions(fn: Callable, world: World) -> None:
     fn(world, **{name: dims[name] for name in params if name in dims})
 
 
+def ignored_dimensions(line: str, dimensions: List[str]) -> List[str]:
+    """The dimensions of a line its function neither takes nor reads. The same
+    run under another name proves nothing about them (the engine is always used:
+    the case runs on it)."""
+    fn = SCENARIOS[line].args[0]
+    source = inspect.getsource(fn)
+    return [d for d in dimensions if d != "engine"
+            and not {d.replace("-", "_"), d + "_"} & set(inspect.signature(fn).parameters)
+            and 'settings["%s"]' % d not in source and 'settings.get("%s"' % d not in source]
+
+
 def fixture(*prefixes: str) -> Callable:
     """Register a fixture for every row whose point starts with a prefix.
 

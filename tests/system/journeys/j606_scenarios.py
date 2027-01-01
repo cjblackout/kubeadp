@@ -49,6 +49,8 @@ def _run(line, dims):
         if line in c.UNPROVEN:
             return
         names = [name for name, _ in _dimensions(line)]
+        if c.ignored_dimensions(line, names):
+            return  # the run was good, but the line stays open for its dimensions
         ctx.scenario(line, **{name: settings[name] for name in names})
     return run
 
