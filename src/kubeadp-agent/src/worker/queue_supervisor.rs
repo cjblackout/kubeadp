@@ -44,7 +44,7 @@ pub fn start(state_root: PathBuf) {
         // periodic tick.
         let _ = tx.send(run_id.to_string());
     }));
-    if std::thread::Builder::new()
+    match std::thread::Builder::new()
         .name("queue-supervisor".into())
         .spawn(move || {
             sweep_all(&state_root);
@@ -52,13 +52,16 @@ pub fn start(state_root: PathBuf) {
                 let _ = rx.recv_timeout(Duration::from_secs(TICK_SECS));
                 sweep_all(&state_root);
             }
-        })
-        .is_err()
-    {
-        tracing::warn!(
-            component = "worker",
-            "failed to start the queue supervisor thread"
-        );
+        }) {
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!(
+                component = "worker",
+                error = %e,
+                action = "queued messages will be stored at the next agent start",
+                "failed to start the queue supervisor thread"
+            );
+        }
     }
 }
 
@@ -129,7 +132,8 @@ fn sweep_run(state_root: &Path, run_id: &str) {
                     tracing::warn!(
                         component = "worker",
                         job = %run_id,
-                        result = ?other,
+                        error = ?other,
+                        action = "the stored message is injected on the next resume or retry",
                         "stored the queued message(s) but could not record the delivery"
                     );
                 }
