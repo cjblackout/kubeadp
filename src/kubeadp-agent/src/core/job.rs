@@ -897,6 +897,24 @@ pub fn is_exit_pending_in_waiter(meta: &JobMetadata) -> bool {
     })
 }
 
+/// The stored record of a job whose process ended after `meta` was read, or
+/// `None` when `meta` is still the latest state.
+fn record_saved_since(meta: &JobMetadata, state_root: &Path) -> Option<JobMetadata> {
+    if meta.pid.is_none()
+        || meta.exit_code.is_some()
+        || meta.status.is_some_and(|s| s.is_terminal())
+    {
+        return None;
+    }
+    JobMetadata::load(state_root, &meta.job_id)
+        .ok()
+        .filter(|stored| {
+            stored.exit_code.is_some()
+                || stored.status.is_some_and(|s| s.is_terminal())
+                || stored.retry_count != meta.retry_count
+        })
+}
+
 /// Computes the live job status.
 ///
 /// Precedence:
@@ -999,6 +1017,13 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
         return JobStatus::Running;
     }
 
+    // 2c'. The snapshot can be older than the end of the process: the runner
+    //      saves the exit code first and then stops tracking the pid, so the
+    //      stored record now has what this one lacks.
+    if let Some(ended) = record_saved_since(meta, state_root) {
+        return compute_status(&ended, state_root);
+    }
+
     // 2d. A job that is waiting for its per-run credentials after a restart has
     //     not ended: once the operator delivers them it resumes in the same
     //     conversation and worktree. Report it as `waiting` (non-terminal) so the
@@ -1052,7 +1077,14 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
 /// atomically persists the computed terminal status back to the metadata store.
 /// Never overwrites an already-terminal stored status.
 pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> JobStatus {
-    let status = compute_status(meta, state_root);
+    let mut status = compute_status(meta, state_root);
+    // An old snapshot has no exit code: saving it would erase the stored one.
+    if status.is_terminal() {
+        if let Some(ended) = record_saved_since(meta, state_root) {
+            *meta = ended;
+            status = compute_status(meta, state_root);
+        }
+    }
     let stored_is_terminal = meta.status.is_some_and(|s| s.is_terminal());
     if status.is_terminal() && !stored_is_terminal {
         if let Ok(true) = save_final_status_unless_killed(
@@ -6565,6 +6597,42 @@ plain line from attempt two
             determine_status_from_signals(Some(0), log),
             JobStatus::Incomplete
         );
+    }
+
+    /// A status request that read the record just before the process ended
+    /// neither reports nor stores an end without its exit code.
+    #[test]
+    fn a_snapshot_from_before_the_end_does_not_hide_the_exit_code() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state_root = tmp.path();
+        let log_path = JobMetadata::log_path(state_root, "job-late");
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(&log_path, "some work, no structured output\n").unwrap();
+        let mut before = make_test_metadata("job-late", "workspace", 0);
+        before.engine = Some("antigravity".into());
+        before.status = Some(JobStatus::Running);
+        before.pid = Some(999_998);
+        before.save(state_root).unwrap();
+
+        // The runner saves the end; the reader still holds the old record.
+        save_final_status_unless_killed(
+            state_root,
+            "job-late",
+            JobStatus::Incomplete,
+            Some(0),
+            None,
+            Some(0),
+        )
+        .unwrap();
+
+        assert_eq!(compute_status(&before, state_root), JobStatus::Incomplete);
+        assert_eq!(
+            compute_and_persist_status(&mut before, state_root),
+            JobStatus::Incomplete
+        );
+        let stored = JobMetadata::load(state_root, "job-late").unwrap();
+        assert_eq!(stored.status, Some(JobStatus::Incomplete));
+        assert_eq!(stored.exit_code, Some(0));
     }
 
     #[test]
