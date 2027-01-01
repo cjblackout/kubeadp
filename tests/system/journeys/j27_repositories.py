@@ -119,6 +119,16 @@ def run_repo_collision_private_public(ctx, engine):
                                   "ref": "HEAD"}},
         ]})
     proj = ctx.env.cluster.get("project", PROJ, ns) or {}
+    if ctx.env.mode == "real" and not ((proj.get("status") or {}).get("secrets")):
+        from lib.wait import poll_until
+        def _has_secrets():
+            p = ctx.env.cluster.get("project", PROJ, ns) or {}
+            return p if (p.get("status") or {}).get("secrets") else None
+        try:
+            proj = poll_until(_has_secrets, timeout=30.0, interval=1.0,
+                              desc="project %s status.secrets" % PROJ)
+        except TimeoutError:
+            proj = ctx.env.cluster.get("project", PROJ, ns) or {}
     priv_secrets = [s for s in (proj.get("status") or {}).get("secrets") or []
                     if (s or {}).get("name") == "git-%s" % PRIV]
     ctx.assert_true("j27.priv.secret.reported", len(priv_secrets) == 1,
