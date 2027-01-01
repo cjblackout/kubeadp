@@ -509,8 +509,8 @@ def job_pause_resume(world, engine=None, **_):
         rcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/resume", {"prompt": "scenario:j1_edit finish it"})
         ctx.assert_true("job-pr.resume.accepted", rcode in (200, 202), "resume accepted")
         ctx.assert_true("job-pr.resumed",
-                        _wait(world, lambda: _worker(world, name).get("status") == "running", 120.0),
-                        "the worker reports running again")
+                        _wait(world, lambda: _worker(world, name).get("status") in ("running", "done"), 120.0),
+                        "the worker is no longer paused (a short turn may have ended already)")
         ctx.assert_true("job-pr.done",
                         _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
                         "the resumed job finished")
@@ -590,22 +590,19 @@ def job_review_second(world, engine=None, **_):
                               120.0), "a review child job was created")
         found2 = _clu(world).list_labeled("job", ns, label, p2) or []
         child2 = (found2[0].get("metadata") or {}).get("name") or ""
-        # The reviewer tries to write; the read-only sandbox refuses, so the
-        # review run ends failed. A failed run does NOT change the phase to
-        # 'Failed': it stays Completed with worker status 'failed' and the
-        # Succeeded condition false -- that is what the product shows.
+        # The refused write ends the run of the reviewer: each engine reports
+        # its own status for that, the reason below names the file.
         ctx.assert_true("job-review-write.refused",
-                        _wait(world, lambda: _phase(world, child2) == "Completed"
-                               and _worker(world, child2).get("status") == "failed"
-                               and _cond_named(world, child2, "Succeeded").get("status") == "False",
-                              240.0),
-                        "a review that tries to write is refused by the read-only sandbox")
-        # The refusal is visible in the child's result or log, and the refused
+                        _wait(world, lambda: _phase(world, child2) == "Completed", 240.0),
+                        "the review that tries to write has ended")
+        ctx.assert_true("job-review-write.not.done",
+                        _worker(world, child2).get("status") != "done",
+                        "a review that tries to write does not end as done")
+        # The job names the refusal, and the refused
         # write landed in NEITHER worktree (the review child's nor the parent's).
-        refused_text = (_worker(world, child2).get("result") or "") + "\n" + \
-            _log(world, child2)
-        ctx.assert_in("job-review-write.refusal.shown", "Permission", refused_text,
-                      "the refused write is visible in the review result or log")
+        ctx.assert_in("job-review-write.refusal.shown", "notes/review-write.txt",
+                      _worker(world, child2).get("reason") or "",
+                      "the job names the refused write as the reason of its failure")
         ctx.assert_eq("job-review-write.not.written.child",
                       ctx.env.pod_fs(_clu(world).get("job", child2, ns) or {}).read("notes/review-write.txt") or "",
                       "", "the refused write never reached the review worktree")
@@ -1276,12 +1273,12 @@ def job_repo_leg(world, engine=None, **_):
     try:
         ctx.env.cluster.create_project(proj, ns, {
             "repos": [{"name": "repo-leg", "baseBranch": "main",
-                       "git": {"repository": repo_url, "recurseSubmodules": True,
+                       "git": {"repository": repo_url, "recurseSubmodules": True, "depth": 0,
                                "secretRef": {"name": secret}}}]})
         ctx.env.cluster.create_agent(ag, ns, {"engine": engine, "hosts": ["jobs"],
                                               "projects": [{"name": proj}]})
         pod, cont = ctx.env.cluster.agent_server_pod(ag, ns)
-        root = "/workspace/.roots/%s.repo-leg" % proj
+        root = "/workspace/%s/contexts/repo-leg" % proj
 
         def have(fname):
             out = ctx.env.cluster.exec_in_pod(
