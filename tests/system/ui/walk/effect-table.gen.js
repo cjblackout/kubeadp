@@ -28,7 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 const { loadControlMap } = require('./control-map');
-const { loadPages } = require('./pages');
+const { loadPages, patternOf } = require('./pages');
 const { validate } = require('./effect-table');
 
 const OUT = path.join(__dirname, 'effect-table.json');
@@ -199,8 +199,10 @@ function generate(map, pages) {
     for (const ctrl of byFile.get(rule.file) || []) {
       for (const route of ctrl.routes || []) {
         if (byId.has(ctrl.id)) continue;
-        const page = pages[route];
-        const e = rule.forEach(route, page, ctrl, map);
+        // control-map routes are concrete; the table is keyed by PATTERN.
+        const pattern = patternOf(route);
+        const page = pages[pattern];
+        const e = rule.forEach(pattern, page, ctrl, map);
         if (e) entries.push(e);
       }
     }

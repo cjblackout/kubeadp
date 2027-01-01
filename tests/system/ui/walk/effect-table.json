@@ -77,7 +77,7 @@
     {
       "id": "src/components/EditIconButton.tsx button#1",
       "routes": [
-        "/jobs/default/fix-auth-bug"
+        "/jobs/:ns/:name"
       ],
       "roles": [
         "viewer"
@@ -217,7 +217,7 @@
     {
       "id": "src/components/EditIconButton.tsx button#1",
       "routes": [
-        "/jobs/default/fix-auth-bug"
+        "/jobs/:ns/:name"
       ],
       "locator": {
         "css": "button[aria-label*=\"Edit Display Name\"]"
@@ -232,7 +232,7 @@
       },
       "changed": "displayName",
       "to": "Auth hotfix v2",
-      "note": "Inline display-name edit on /jobs/default/fix-auth-bug: PATCHes displayName; read the job from the API before/after and assert the stored field changed AND differed before.",
+      "note": "Inline display-name edit on /jobs/:ns/:name: PATCHes displayName; read the job from the API before/after and assert the stored field changed AND differed before.",
       "steps": [
         {
           "type": "click",
@@ -330,7 +330,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/agents/default/opencode-agent"
+        "/agents/:ns/:name"
       ],
       "locator": {
         "role": "button",
@@ -354,7 +354,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/agents/default/opencode-agent/edit"
+        "/agents/:ns/:name/edit"
       ],
       "locator": {
         "role": "button",
@@ -450,7 +450,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/cronjobs/default/daily-vuln-scan"
+        "/cronjobs/:ns/:name"
       ],
       "locator": {
         "role": "button",
@@ -474,7 +474,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/cronjobs/default/daily-vuln-scan/edit"
+        "/cronjobs/:ns/:name/edit"
       ],
       "locator": {
         "role": "button",
@@ -546,7 +546,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/jobs/default/fix-auth-bug"
+        "/jobs/:ns/:name"
       ],
       "locator": {
         "role": "button",
@@ -666,7 +666,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/projects/default/web"
+        "/projects/:ns/:name"
       ],
       "locator": {
         "role": "button",
@@ -690,7 +690,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/projects/default/web/edit"
+        "/projects/:ns/:name/edit"
       ],
       "locator": {
         "role": "button",
@@ -810,7 +810,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/roles/default/configmap-reader"
+        "/roles/:ns/:name"
       ],
       "locator": {
         "role": "button",
@@ -834,7 +834,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/roles/default/configmap-reader/edit"
+        "/roles/:ns/:name/edit"
       ],
       "locator": {
         "role": "button",
@@ -906,7 +906,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/sessions/test/s1"
+        "/sessions/:ns/:name"
       ],
       "locator": {
         "role": "button",
@@ -930,7 +930,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/sessions/test/s1/edit"
+        "/sessions/:ns/:name/edit"
       ],
       "locator": {
         "role": "button",
@@ -1002,7 +1002,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/teams/default/platform"
+        "/teams/:ns/:name"
       ],
       "locator": {
         "role": "button",
@@ -1026,7 +1026,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/teams/default/platform/edit"
+        "/teams/:ns/:name/edit"
       ],
       "locator": {
         "role": "button",
@@ -1098,7 +1098,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/templates/default/standard-base"
+        "/templates/:ns/:name"
       ],
       "locator": {
         "role": "button",
@@ -1122,7 +1122,7 @@
     {
       "id": "src/components/SearchDialog.tsx button#1",
       "routes": [
-        "/templates/default/standard-base/edit"
+        "/templates/:ns/:name/edit"
       ],
       "locator": {
         "role": "button",
@@ -1170,7 +1170,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/agents/default/opencode-agent"
+        "/agents/:ns/:name"
       ],
       "locator": {
         "testid": "raw-button"
@@ -1214,7 +1214,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/cronjobs/default/daily-vuln-scan"
+        "/cronjobs/:ns/:name"
       ],
       "locator": {
         "testid": "raw-button"
@@ -1236,7 +1236,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/jobs/default/fix-auth-bug"
+        "/jobs/:ns/:name"
       ],
       "locator": {
         "testid": "raw-button"
@@ -1258,7 +1258,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/projects/default/web"
+        "/projects/:ns/:name"
       ],
       "locator": {
         "testid": "raw-button"
@@ -1302,7 +1302,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/roles/default/configmap-reader"
+        "/roles/:ns/:name"
       ],
       "locator": {
         "testid": "raw-button"
@@ -1324,7 +1324,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/sessions/test/s1"
+        "/sessions/:ns/:name"
       ],
       "locator": {
         "testid": "raw-button"
@@ -1346,7 +1346,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/sessions/test/s1/edit"
+        "/sessions/:ns/:name/edit"
       ],
       "locator": {
         "testid": "raw-button"
@@ -1368,7 +1368,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/teams/default/platform"
+        "/teams/:ns/:name"
       ],
       "locator": {
         "testid": "raw-button"
@@ -1390,7 +1390,7 @@
     {
       "id": "src/components/RawButton.tsx button#1",
       "routes": [
-        "/templates/default/standard-base"
+        "/templates/:ns/:name"
       ],
       "locator": {
         "testid": "raw-button"

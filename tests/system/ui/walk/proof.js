@@ -214,7 +214,7 @@ async function run(faultKey, specFn, viewer) {
   const page = new FakePage(faultKey, specFn, viewer);
   const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {} });
   const out = [];
-  const SIM = ['/jobs', '/jobs/default/fix-auth-bug'];
+  const SIM = ['/jobs', '/jobs/:ns/:name'];
   for (const entry of table.entries) {
     const route = entry.routes && entry.routes[0];
     if (!SIM.includes(route)) continue; // not simulated by this fake page
@@ -288,8 +288,9 @@ async function main() {
   }
 
   console.log('== 5. refused (viewer) is gated on the operator having located the twin ==');
-  // The EditIconButton rename has a viewer-refused twin on /jobs/default/fix-auth-bug.
-  const REF = { id: 'src/components/EditIconButton.tsx button#1', route: '/jobs/default/fix-auth-bug' };
+  // The EditIconButton rename has a viewer-refused twin on the job detail
+  // pattern (the pattern key of /jobs/default/fix-auth-bug).
+  const REF = { id: 'src/components/EditIconButton.tsx button#1', route: '/jobs/:ns/:name' };
   const { located: opLocated } = await run(null);
   const refusedEntry = table.entries.find((e) => e.id === REF.id && e.kind === 'refused' && (e.routes || []).includes(REF.route));
   // (i) operator never located the twin (e.g. wrong locator): the refused proof

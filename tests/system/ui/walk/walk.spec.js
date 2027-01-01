@@ -22,6 +22,7 @@ const { loadControlMap, routeList, controlsForRoute, splitId } = require('./cont
 const { loadTable, crossCheck } = require('./effect-table');
 const { pack, routesForShard, SHARDS } = require('./shards');
 const { Walk } = require('./walk');
+const { fillRoute } = require('./pages');
 const { ensureFixtures, fixtureNames } = require('./fixtures');
 const { rest } = require('../lib/rest');
 const { env } = require('../lib/env');
@@ -99,7 +100,10 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
           console.log(`WALKPOINT ${JSON.stringify(r)}`);
         },
       });
-      await runner.goto(route, { theme });
+      // A (possibly PATTERN) route is filled with the concrete object address
+      // at navigation time (fillRoute): the pattern is static, only the name is
+      // filled in. Non-detail routes (list/create) pass through unchanged.
+      await runner.goto(fillRoute(route), { theme });
       const onRoute = controlsForRoute(map, route);
       // A control's effect may be route-specific (delete-job on /jobs, but
       // delete-agent on /agents share the same id). entry.routes scopes an
