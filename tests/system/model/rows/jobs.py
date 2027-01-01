@@ -604,11 +604,11 @@ def job_review_second(world, engine=None, **_):
                       _worker(world, child2).get("reason") or "",
                       "the job names the refused write as the reason of its failure")
         ctx.assert_eq("job-review-write.not.written.child",
-                      ctx.env.pod_fs(_clu(world).get("job", child2, ns) or {}).read("notes/review-write.txt") or "",
-                      "", "the refused write never reached the review worktree")
+                      ctx.env.pod_fs(_clu(world).get("job", child2, ns) or {}).exists("notes/review-write.txt"),
+                      False, "the refused write never reached the review worktree")
         ctx.assert_eq("job-review-write.not.written.parent",
-                      ctx.env.pod_fs(parent2).read("notes/review-write.txt") or "",
-                      "", "the refused write never reached the reviewed worktree")
+                      ctx.env.pod_fs(parent2).exists("notes/review-write.txt"),
+                      False, "the refused write never reached the reviewed worktree")
         ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(parent2).read("notes/plan.md") or "",
                      "the write-attempt review left the parent's file unchanged")
     finally:
