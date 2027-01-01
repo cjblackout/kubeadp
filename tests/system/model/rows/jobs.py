@@ -284,7 +284,7 @@ def _actions(world, name: str) -> list:
 
 
 def _log(world, name: str) -> str:
-    code, text = world.ctx.env.rest.get_text(_job_path(world, name) + "/log")
+    code, text = world.ctx.env.rest.get_text(_job_path(world, name) + "/job-log")
     return text or ""
 
 
@@ -488,20 +488,25 @@ def job_pause_resume(world, engine=None, **_):
     reports running again) and then finishes with the answer of its prompt."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
-    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
-                             "write the plan", wait_terminal=False)
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j4_timeout_file",
+                             "write a file and work on", wait_terminal=False)
     name = job["metadata"]["name"]
     try:
         # Pause is supported (emulated) for every engine, Claude Code included
         # (SPEC 3.6: "pause: for jobs across all three engines"); the capability
         # list reports pause=Emulated for all three. So there is no refusal to
         # special-case by engine name — the same flow runs for each.
+        # The run is at work when it is paused: it has written its first file.
+        ctx.assert_true("job-pr.working", _wait(
+            world, lambda: _worker(world, name).get("status") == "running"
+            and "before the limit" in (ctx.env.pod_fs(job).read("notes/before-limit.txt") or ""),
+            240.0), "the job runs and has written its first file")
         wcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/pause", {"paused": True})
         ctx.assert_true("job-pr.pause.accepted", wcode in (200, 202), "pause accepted")
         ctx.assert_true("job-pr.paused",
                         _wait(world, lambda: _worker(world, name).get("status") == "paused", 120.0),
                         "the worker reports paused")
-        rcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/resume", {"prompt": "finish it"})
+        rcode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/resume", {"prompt": "scenario:j1_edit finish it"})
         ctx.assert_true("job-pr.resume.accepted", rcode in (200, 202), "resume accepted")
         ctx.assert_true("job-pr.resumed",
                         _wait(world, lambda: _worker(world, name).get("status") == "running", 120.0),
@@ -512,7 +517,10 @@ def job_pause_resume(world, engine=None, **_):
         ctx.assert_true("job-pr.answered", bool((_worker(world, name).get("result") or "").strip()),
                         "the resumed job answered its prompt")
         ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(job).read("notes/plan.md") or "",
-                     "the job kept the plan it wrote")
+                     "the resumed turn wrote the plan")
+        ctx.assert_in("job-pr.file.kept", "before the limit",
+                      ctx.env.pod_fs(job).read("notes/before-limit.txt") or "",
+                      "the file from before the pause is still there")
     finally:
         _clu(world).delete_kind("job", name, ns)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 import json
 import os
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
 
@@ -60,13 +62,44 @@ def _kubectl(args: list, input_text: Optional[str] = None, check: bool = True) -
     return proc
 
 
+_FORWARDED: Dict[str, str] = {}
+
+
+def _reachable(base_url: str) -> str:
+    """The address under which this process reaches *base_url*. The name of a
+    Service exists only inside the cluster: outside, one port-forward serves
+    the whole run and ends with it."""
+    host = urllib.parse.urlsplit(base_url).hostname or ""
+    if not host.endswith(".svc.cluster.local"):
+        return base_url
+    if base_url not in _FORWARDED:
+        try:
+            socket.getaddrinfo(host, None)
+            _FORWARDED[base_url] = base_url
+        except socket.gaierror:
+            name, ns = host.split(".")[:2]
+            port = _free_port()
+            pf = subprocess.Popen(
+                ["kubectl", "port-forward", "-n", ns, "svc/" + name,
+                 "%d:%d" % (port, urllib.parse.urlsplit(base_url).port or 80)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            atexit.register(pf.terminate)
+            _FORWARDED[base_url] = "http://127.0.0.1:%d" % port
+
+            def _up() -> bool:
+                with urllib.request.urlopen(_FORWARDED[base_url] + "/api/healthz", timeout=2) as resp:
+                    return resp.status == 200
+            poll_until(_up, timeout=30.0, interval=0.5, desc="port-forward to " + host)
+    return _FORWARDED[base_url]
+
+
 def _api_request(base_url: str, path: str, auth_header: str, method: str = "GET",
                  body: Optional[Dict[str, Any]] = None) -> Tuple[int, Any]:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Authorization": auth_header, "Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+    req = urllib.request.Request(_reachable(base_url) + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8")
@@ -371,14 +404,12 @@ _REPO_LEGACY_MODULES = 1024   # MiB of the deterministic payload file
 _REPO_LEGACY_COMMITS = 300     # count.txt ticks this many times
 
 
-def _git(dirname: str, extra_header: str, *args: str) -> None:
+def _git(dirname: str, config: str, *args: str) -> None:
     env = dict(os.environ)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    subprocess.run(
-        ["git", "-C", dirname, "-c", "http.extraHeader=" + extra_header,
-         "-c", "user.name=gitea-admin", "-c", "user.email=admin@test.local"] + list(args),
-        env=env, check=True, capture_output=True,
-    )
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=config)
+    proc = subprocess.run(["git", "-C", dirname] + list(args), env=env, text=True, capture_output=True)
+    if proc.returncode != 0:
+        raise RuntimeError("git %s failed (%d): %s" % (args[0], proc.returncode, proc.stderr.strip()))
 
 
 def _git_available() -> bool:
@@ -394,9 +425,7 @@ def ensure_repo_legacy(base_url: str, creds) -> str:
     tagged _REPO_LEGACY_TAG. Built with a local git client and pushed over the
     in-cluster Git server URL *base_url* that the world/environment provided
     (the REST contents API cannot make a gitlink, a big blob or a long
-    history). All requests and the push go to base_url -- the address the world
-    hands out -- never to a freshly constructed port-forward, so there is no
-    transient, offline-only address to race. Returns the same svc clone URL.
+    history). Returns the clone URL of the Service.
     """
     user, pw = creds
     token = base64.b64encode(("%s:%s" % (user, pw)).encode("utf-8")).decode("ascii")
@@ -421,26 +450,35 @@ def ensure_repo_legacy(base_url: str, creds) -> str:
     try:
         repo = os.path.join(work, "repo")
         os.makedirs(repo)
-        _git(repo, auth, "init", "-b", "main")
+        # One configuration file for git and the git of its submodules. The
+        # repository keeps the address of the Service; the transfer uses the
+        # address that this process reaches.
+        config = os.path.join(work, "gitconfig")
+        with open(config, "w", encoding="utf-8") as f:
+            f.write('[user]\n\tname = gitea-admin\n\temail = admin@test.local\n'
+                    '[http]\n\textraHeader = "Authorization: %s"\n' % auth)
+            if _reachable(base_url) != base_url:
+                f.write('[url "%s/"]\n\tinsteadOf = "%s/"\n' % (_reachable(base_url), base_url))
+        _git(repo, config, "init", "-b", "main")
         # long history: count.txt ticks each turn
         for i in range(_REPO_LEGACY_COMMITS):
             with open(os.path.join(repo, "count.txt"), "w", encoding="utf-8") as f:
                 f.write("%d\n" % i)
-            _git(repo, auth, "add", "count.txt")
-            _git(repo, auth, "commit", "-qm", "commit %d" % i)
+            _git(repo, config, "add", "count.txt")
+            _git(repo, config, "commit", "-qm", "commit %d" % i)
         # large file: a deterministic payload, a few MiB
         with open(os.path.join(repo, "payload.bin"), "wb") as f:
             chunk = b"0123456789abcdef" * 64  # 1 KiB
             for _ in range(_REPO_LEGACY_MODULES):  # MiB
                 f.write(chunk * 1024)
-        _git(repo, auth, "add", "payload.bin")
-        _git(repo, auth, "commit", "-qm", "add the large payload")
+        _git(repo, config, "add", "payload.bin")
+        _git(repo, config, "commit", "-qm", "add the large payload")
         # submodule -> the seeded repo-s; base_url is already the svc URL, so
         # .gitmodules points at the service URL (what repo-sync will use)
-        _git(repo, auth, "submodule", "add", "%s/%s/repo-s.git" % (base_url, _ORG),
+        _git(repo, config, "submodule", "add", "%s/%s/repo-s.git" % (base_url, _ORG),
              "vendor/lib")
-        _git(repo, auth, "tag", "-a", _REPO_LEGACY_TAG, "-m", _REPO_LEGACY_TAG)
-        _git(repo, auth, "push", "%s/%s/%s.git" % (base_url, _ORG, _REPO_LEGACY),
+        _git(repo, config, "tag", "-a", _REPO_LEGACY_TAG, "-m", _REPO_LEGACY_TAG)
+        _git(repo, config, "push", "%s/%s/%s.git" % (base_url, _ORG, _REPO_LEGACY),
              "main:main", "--tags")
     finally:
         shutil.rmtree(work, ignore_errors=True)
