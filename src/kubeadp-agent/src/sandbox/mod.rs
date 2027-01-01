@@ -16,6 +16,7 @@
 pub mod backend_gvisor;
 pub mod backend_kata;
 pub mod backend_runc;
+pub mod bwrap;
 pub mod cli;
 pub mod detect;
 pub mod exec;
