@@ -68,9 +68,10 @@ def _agent_pod(world) -> tuple:
                                                   world.ctx.env.namespace)
 
 
-def _daemon_config_hash(world) -> str:
-    """The config_hash the daemon reports for the session over its own API:
-    the hash of the configuration it actually runs the session with."""
+def _daemon_session(world) -> dict:
+    """The session entry the daemon reports over its own API: the
+    configuration it actually runs the session with (config_hash) and the
+    live session fields beside it."""
     pod, container = _agent_pod(world)
     out = world.ctx.env.cluster.exec_in_pod(
         pod, world.ctx.env.namespace,
@@ -78,9 +79,13 @@ def _daemon_config_hash(world) -> str:
          _SESSION_GET_SRC.replace("@NAME@", world.names["AgentSession"])],
         container)
     try:
-        return (json.loads(out or "{}") or {}).get("config_hash") or ""
+        return json.loads(out or "{}") or {}
     except ValueError:
-        return ""
+        return {}
+
+
+def _daemon_config_hash(world) -> str:
+    return _daemon_session(world).get("config_hash") or ""
 
 
 def _engine_model_seen(world, want) -> bool:
@@ -107,12 +112,14 @@ def _engine_model_seen(world, want) -> bool:
     return False
 
 
-def _session_procs(world) -> list:
+def _session_procs(world):
     """The /proc entries in the agent's server container whose cwd sits in
-    the session workdir (an engine process of this session)."""
+    the session workdir (an engine process of this session); None when the
+    workdir is unknown -- an empty list must not read as 'no process left',
+    an unknown workdir fails the proof."""
     workdir = world.notes.get("workdir")
     if not workdir:
-        return []
+        return None
     pod, container = _agent_pod(world)
     out = world.ctx.env.cluster.exec_in_pod(
         pod, world.ctx.env.namespace,
@@ -294,7 +301,8 @@ def session_pause_state(world, row, value):
         status = _status(world)
         paused = (bool(status.get("paused"))
                   or status.get("phase") == "Stopped")
-        return ((paused, _session_procs(world) == []), (True, True))
+        procs = _session_procs(world)
+        return ((paused, procs is not None and procs == []), (True, True))
     try:
         poll_until(lambda: (_status(world).get("phase") == "Running"
                             and not _status(world).get("paused")),
@@ -385,8 +393,9 @@ def share_secret_lifecycle(world, row, value):
 @c.probe("config_reapplied")
 def config_reapplied(world, row, value):
     """A live field change reaches the daemon: the config_hash of the
-    session it runs moves (read over the daemon's session API), and the
-    Applied condition reads True/Applied."""
+    session it runs moves (read over the daemon's session API), the Applied
+    condition reads True/Applied, and where the product shows the single
+    value itself, the value matches too."""
     if value == row.good[0]:
         try:
             poll_until(lambda: (_cond(world, "Applied").get("status"),
@@ -404,9 +413,76 @@ def config_reapplied(world, row, value):
     except TimeoutError:
         pass
     hash_now = _daemon_config_hash(world)
+    cond = _cond(world, "Applied")
+    seen = _single_value_seen(world, row, value)
+    if seen is None:
+        return ((hash_now not in ("", base),
+                 (cond.get("status"), cond.get("reason")) == ("True", "Applied")),
+                (True, True))
     return ((hash_now not in ("", base),
-             (cond.get("status"), cond.get("reason")) == ("True", "Applied")),
-            (True, True))
+             (cond.get("status"), cond.get("reason")) == ("True", "Applied"),
+             seen),
+            (True, True, True))
+
+
+def _single_value_seen(world, row, value):
+    """The single value where the product shows it beside the moving hash;
+    None when this engine shows it nowhere (the hash is the whole proof):
+    - sessionId: the operator derives status.sessionId from the spec value,
+      lowercased (SessionID, orchestrator.go);
+    - remoteName: the daemon session answer carries remote_control.name,
+      which starts as the configured name (ClaudeRemoteControlObserver) --
+      Claude Code honours the configured name, Antigravity makes its own,
+      OpenCode has no remote control;
+    - sandbox: the antigravity launcher takes --sandbox in its argv
+      (runner.rs); the other engines wrap the process, their recorded argv
+      is the one behind the wrapper."""
+    leaf = row.path.split(".")[-1]
+    engine = (world.settings or {}).get("engine")
+    if leaf == "sessionId":
+        want = (value or "").lower()
+        try:
+            poll_until(lambda: _status(world).get("sessionId") == want,
+                       timeout=120, interval=2, desc="status.sessionId")
+        except TimeoutError:
+            pass
+        return _status(world).get("sessionId") == want
+    if leaf == "remoteName":
+        if engine != "claude-code":
+            return None
+        try:
+            poll_until(lambda: (_daemon_session(world)
+                                .get("remote_control") or {}).get("name") == value,
+                       timeout=120, interval=2, desc="the remote control name")
+        except TimeoutError:
+            pass
+        return ((_daemon_session(world).get("remote_control") or {})
+                .get("name")) == value
+    if leaf == "sandbox":
+        if engine != "antigravity":
+            return None
+        return _launch_flag_seen(world, "--sandbox") == bool(value)
+    return None
+
+
+def _launch_flag_seen(world, flag) -> bool:
+    """The latest session/serve launch in the mock engine's invocation log
+    carries the flag in its argv."""
+    pod, container = _agent_pod(world)
+    out = world.ctx.env.cluster.exec_in_pod(
+        pod, world.ctx.env.namespace,
+        ["sh", "-c",
+         'tail -n 40 "$HOME/.kubeadp-mock/invocations.jsonl" 2>/dev/null;'
+         " true"], container)
+    for line in reversed([l for l in (out or "").splitlines() if l.strip()]):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("mode") not in ("session", "serve"):
+            continue
+        return flag in (rec.get("argv") or [])
+    return False
 
 
 @c.probe("refused_stays")
