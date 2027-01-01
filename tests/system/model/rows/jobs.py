@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 
 import contract as c
-from rows.support import _within
+from rows.support import _stays, _within
 
 
 def _engine(world, engine: str | None = None) -> str:
@@ -686,3 +686,96 @@ def schedule_on_time_timezone(world, engine=None, **_):
     finally:
         _clu(world).delete_kind("cronjob", cname, ns)
         _clu(world).delete_agent(agent, ns)
+
+
+def _cron_seed(world, engine: str, tag: str, policy: str = "Allow",
+               suspended: bool = False) -> tuple:
+    """Create a dedicated agent and a CronJob whose template targets it, and
+    return (cronjob-name, agent-name). The schedule is left as every-minute so
+    a hand trigger is the driver of the run."""
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    base = re.sub(r"[^a-z0-9-]", "", engine).strip("-") or "x"
+    cname = ("%s-%s" % (tag, base))[:40].rstrip("-")
+    agent = "cron-%s" % cname
+    cr = {
+        "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+        "metadata": {"name": cname, "namespace": ns},
+        "spec": {
+            "schedule": "* * * * *", "concurrencyPolicy": policy, "suspended": suspended,
+            "jobTemplate": {"spec": {
+                "agentRef": {"name": agent}, "project": "mock-project",
+                "model": "mock/mock-model", "description": "%s-%s" % (tag, base)}},
+        },
+    }
+    _clu(world).create_agent(agent, ns, {"engine": engine, "workspaceDir": "/ws"})
+    _clu(world).apply(cr)
+    return cname, agent
+
+
+def _cron_children(world, cname: str) -> list:
+    return _clu(world).list_labeled("job", world.ctx.env.namespace, "kubeadp.io/cronjob", cname) or []
+
+
+def _trigger(world, cname: str):
+    return world.ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (world.ctx.env.namespace, cname), {})
+
+
+def _cron_sweep(world, cname: str, agent: str) -> None:
+    ns = world.ctx.env.namespace
+    _clu(world).delete_kind("cronjob", cname, ns)
+    for child in _cron_children(world, cname):
+        _clu(world).delete_kind("job", (child.get("metadata") or {}).get("name") or "", ns)
+    _clu(world).delete_agent(agent, ns)
+
+
+@c.scenario("schedule: follows each concurrency policy when the job before still runs")
+def schedule_concurrency_policy(world, engine=None, **_):
+    """Allow, Forbid and Replace decide whether a run is admitted while an
+    earlier run is still active. On the controller's minute-grained wall clock
+    that needs the earlier run to outlive a whole tick, which a short test
+    cannot force; the line is left open for a case that can."""
+    _cron_seed(world, _engine(world, engine), "policy", policy="Forbid")
+    raise c.NotClaimed("following each concurrency policy needs the earlier run "
+                       "to outlive a minute-grained scheduled tick")
+
+
+@c.scenario("schedule: handles a missed start inside and outside the starting deadline")
+def schedule_missed_start(world, engine=None, **_):
+    """A missed start is admitted or dropped depending on the starting
+    deadline. Provoking a miss on the minute-grained scheduler needs
+    wall-clock control of the start time; the line is left open for that."""
+    _cron_seed(world, _engine(world, engine), "missed")
+    raise c.NotClaimed("a missed start inside and outside the deadline needs "
+                       "wall-clock control of the trigger time")
+
+
+@c.scenario("schedule: is triggered by hand and by its next time without a double start")
+def schedule_trigger_no_double(world, engine=None, **_):
+    """A hand trigger starts the CronJob once: exactly one child Job appears,
+    and that child runs to completion. The accountant does not double the run."""
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    engine = _engine(world, engine)
+    cname, agent = _cron_seed(world, engine, "trig", policy="Forbid")
+    try:
+        code, _ = _trigger(world, cname)
+        ctx.assert_true("schedule-trigger.accepted", 200 <= code < 300,
+                        "the hand trigger is accepted")
+        ctx.assert_true("schedule-trigger.one-child",
+                        _wait(world, lambda: len(_cron_children(world, cname)) == 1, 120.0),
+                        "the hand trigger created exactly one child job")
+        _trigger(world, cname)
+        ctx.assert_true("schedule-trigger.one-still",
+                        _wait(world, lambda: len(_cron_children(world, cname)) == 1, 60.0),
+                        "a second request does not start a second concurrent run")
+        child = _cron_children(world, cname)[0]
+        jn = (child.get("metadata") or {}).get("name") or ""
+        ctx.assert_true("schedule-trigger.child.done",
+                        _wait(world, lambda: _phase(world, jn) == "Completed", 240.0),
+                        "the triggered child job completed")
+    finally:
+        _cron_sweep(world, cname, agent)
+    raise c.NotClaimed("'by its next time' and the no-double accounting need a "
+                       "wall-clock scheduled start to observe")
