@@ -40,11 +40,10 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
   const set = (part: Partial<ProjectSpec>) => setSpec((s) => ({ ...s, ...part }));
 
   const cleanProject = (s: ProjectSpec, p = plugins): ProjectSpec => {
-    const cleaned = cleanSpec(s);
-    const { access: _none, ...given } = cleaned;
+    const given = cleanSpec(s);
     return {
       ...s,
-      ...(given as Partial<ProjectSpec>),
+      ...given,
       displayName: text(s.displayName ?? ''),
       description: text(s.description ?? ''),
       repos: list(s.repos ?? []),
@@ -127,7 +126,7 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       render: () => (
         <ContextsEditor
           items={spec.contexts ?? []}
-          onChange={(contexts) => set({ contexts })}
+          onChange={(contexts) => set({ contexts: contexts as ProjectSpec['contexts'] })}
           repositories={{ items: spec.repos ?? [], onChange: (repos) => set({ repos }) }}
           namespace={namespace}
         />
