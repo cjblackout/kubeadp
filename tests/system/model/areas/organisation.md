@@ -1,10 +1,8 @@
 # Organisation area — ledger of open points and their proofs
 
-> **Placement tentative.** The `model/` tree is owned by cov-harness (the
-> engine). A ping about this file's placement was sent 2026-12-31 with no
-> reply; it is a new file in a new subdirectory and overwrites nothing. If
-> cov-harness prefers another location, `git mv` it — the content is
-> location-independent.
+`model/areas/` is the established location for area ledgers
+(`sessions.md` is here); the rows file is
+`model/rows/organisation.py`.
 
 **Area (KA-181, job `cov-organisation`):** Project, Team, roles, A2A
 policies and messages, rights, console/REST auth — plus the `object`
@@ -18,35 +16,97 @@ point (case id + what it asserts); **sweep** = recorded only by a
 cov-harness / cov-live / cov-console sweep (no single-purpose journeys are
 allowed); **OPEN** = no case or sweep records it yet.
 
-## CRD spec fields — 154 in the area
+## CRD spec fields — 155 in the area (90 rowed, 65 without a row)
 
-### Team.spec — 5
+Rows live in `model/rows/organisation.py` (the walker makes the cases; the
+probes read the effect in the product, never the written field). Console-way
+field points (field set in console 1,152 / field changed on live 1,152 /
+triples 1,144) are the cov-console sweeps.
 
-| field | proof |
+### Team.spec — 5 (4 rowed)
+
+| field | row (probe, effect) |
 |---|---|
-| `Team.spec`, `.displayName`, `.description` | J13-01: created with both, read back equal, changed with PUT and the change is in the cluster; J74-01: the team fields |
-| `Team.spec.a2a`, `.a2a.enabled` | J13-02: enabling/disabling flips the Team A2AReady condition and the trust surface |
+| `.displayName`, `.description` | `org_flat_view`, NOW (the REST view carries them) |
+| `.a2a`, `.a2a.enabled` | `org_team_a2a_ready`, NOW (team_controller.go:201-218) |
 
-Console-way field points: the cov-console sweeps (field set in console
-1,152 / field changed on live 1,152 / triples 1,144).
+No row: `Team.spec` (root: no surface beyond its children).
 
-### A2APolicy.spec — 23
+### A2APolicy.spec — 23 (all rowed)
 
-All 23: `spec`, `rules`, `rules[]`, `rules[].actions[2]`, `rules[].effect`,
-`rules[].from.{agent,labels,principalKind,role,spiffe,team}`,
-`rules[].name`, `rules[].to.{agent,labels,principalKind,role,spiffe,team}`,
+All 23: `spec`, `rules`, `rules[]`, `rules[].actions`, `rules[].actions[]`,
+`rules[].effect`, `rules[].from{,.agent,.labels,.principalKind,.role,.spiffe,.team}`,
+`rules[].name`, `rules[].to{,.agent,.labels,.principalKind,.role,.spiffe,.team}`,
 `rules[].ttl`, `rules[].when`.
 
-Proof: J274 (create/read/change, a wrong value → `Ready False/InvalidRule`),
-J278 (the `when` clause), J500 (bundle, audit ingest), J34-01 (policy,
-directory and teams while members move), J13-02 (the team's A2A trust
-surface). Sweep: the console field sweeps (cov-console).
+Probe `org_policy_answer` (NOW): the `can-message` decision of a single rule
+must be the one the policy code computes (a2a/policy.go `Decide`: Deny wins,
+a false `when` skips the rule, an unmatched selector denies by default).
+Selectors the world cannot match (`.role`, `.spiffe`) and the rule metadata
+without a decision effect (`.ttl`, struct points) use the accepted-probe
+`org_policy_accepted` (the policy is `Ready=True/Ready` and the decision
+answers). The mesh fixture creates the team and two labelled agents the
+selectors match. Journeys with the same surface: J274 (wrong value →
+`Ready False/InvalidRule`), J278 (`when`), J13-02, J34-01.
 
-### Project.spec — 127
+### Project.spec — 127 (63 rowed)
 
-Proof: the project journeys J3, J445, J263–273, J545–567 (owned by another
-area's job, but they record these points). Sweep: the console field sweeps
-(cov-console).
+| group | rowed (probe, effect) |
+|---|---|
+| `.displayName`, `.description` (2) | `org_flat_view`, NOW |
+| `.contexts` (14 of 42) | `contexts`, `[]`, `[].name`, `[].type`, `[].description`, `[].text`, `[].mountPath`, `[].configMap{,.name,.key,.optional}` → `org_context_view`, NOW (the REST project view); `[].git{,.repository,.ref}` → `org_run_checkout`, NEXT_RUN (a throwaway job's worktree carries the checkout) |
+| `.repos` (11 of 17) | `repos`, `[]`, `[].name`, `[].git{,.repository,.ref,.depth,.secretRef{,.name},.sync.enabled,.sync.interval}` → `org_repo_sync_plan`, NOW (the plan ConfigMap `<agent>-repo-sync` renders name/url/ref/root/period_secs/depth/token_env) |
+| `.credentials` (7 of 9) | `credentials`, `[]`, `[].name`, `[].env`, `[].secretRef{,.key,.name}` → `org_run_credentials`, NEXT_RUN (the run's env var + the `Job.status.credentials` entry with origin "project") |
+| `.grants` (3 of 7) | `grants`, `[].rwPaths`, `[].rwPaths[]` → `org_run_rw_path`, NEXT_RUN (a missing rw path is created as a directory at launch, kubeadp-agent DOCS.md:205, visible on the shared workspace PVC) |
+| `.externalSecrets` (10 of 16) | `externalSecrets`, `[]`, `[].name`, `[].data`, `[].data[]`, `[].data[].secretKey`, `[].storeRef{,.kind,.name}`, `[].refreshInterval` → `org_project_secret`, NOW (the `Project.status.secrets` entry; without ESO the documented no-ESO state, project_external.go:96-97, the same J552-A proves) |
+| `.skills` (5 of 13) | `skills`, `[]`, `[].git{,.repository,.ref}` → `org_run_checkout`, NEXT_RUN |
+| `.hindsight` (7 of 7) | `.hindsight`, `.bank` → `org_project_bank`, NOW (the `<agent>-project-banks` ConfigMap); `.enabled`, `.tag`, `.autoRecall`, `.autoRetain`, `.turnSync` → `org_worker_config`, RESTART (the worker config is hashed into the pod, kubeadp.io/worker-config-hash) |
+| `.plugins` (4 of 5) | `plugins`, `[]`, `[].name`, `[].options` → `org_plugin_config`, NOW (the engine config in `<agent>-server-context`, j271; rowed LAST: a real package would fail the agent's plugin-init) |
+
+No row, with reasons:
+
+- `Project.spec` (root): no surface beyond its children.
+- `contexts[]`: `fileMode`, `runtime` (no observable in the product beyond a
+  materialized file/mount, which the rowed context rows carry); `git.depth`,
+  `git.path`, `git.recurseSubmodules`, `git.sync{,.enabled,.interval,.policy}`
+  (repo-sync plans are rendered from `spec.repos` only — repo_sync.go
+  `renderConfig`; a context's git is fetched by the worker at run time,
+  job_contexts.go, where only the checkout is observable); `git.secretRef{,.name}`
+  (a job run uses the agent's git credentials, job_contexts.go:166-194 — a
+  mismatch is an error naming the project's repos, not a positive surface);
+  `skill` + 9 children (a skill context is the same skill entry delivered by
+  the channel rowed under `spec.skills`); `url` + 6 children (fetched by the
+  worker at run time; no URL-fetch fixture in the offline world and closed
+  egress on the test cluster — no row this round).
+- `repos[]`: `baseBranch`, `description`, `git.path`, `git.recurseSubmodules`,
+  `git.sync`, `git.sync.policy` — not rendered into the plan ConfigMap
+  (repo_sync.go `renderConfig`); `sync.policy` HotReload and Rollout both run
+  the sidecar (context_types.go:112-120), so the policy has no distinct
+  surface.
+- `credentials[]`: `fileMode`, `mountPath` (the file variant of a credential;
+  the rowed probe carries the env delivery).
+- `grants`: `env`, `env[]` (a glob list selecting worker env for the run —
+  nothing matching exists in the rowed world, so no observable), `roPaths`,
+  `roPaths[]` (a missing ro path has no surface, SPEC.md:1732; an existing
+  one is readable by the run anyway — nothing to distinguish).
+- `externalSecrets[]`: `data[].key`, `data[].property`, `data[].version`,
+  `dataFrom{,[]}`, `dataFrom[].key` — without ESO the entry's status surface
+  is identical for all of them (the rowed rows carry the channel).
+- `skills[]`: `name`, `git.depth`, `git.names{,[]}`, `git.path`,
+  `git.recurseSubmodules`, `git.secretRef{,.name}` — the run probe reads the
+  checkout, which depends only on repository and ref (the rowed rows).
+- `mcpServers` + 6 children: the plugin-init channel of `spec.plugins` (the
+  rows of which prove it), but a row would need the session pod-installer
+  machinery (fake npm packages into the agent pod), which this file does not
+  carry.
+- `plugins[].target`: renders into the tui config; the rowed rows carry the
+  engine-config surface.
+- `instructions`: the run-prompt channel (merged at job start,
+  job_contexts.go); the mock engine does not echo it back — no observable in
+  the rowed probes.
+
+Journeys with the same surfaces (they record these points too): J3, J445,
+J263–273, J545–567 (projects), J13-01/02 (teams), J274/J278/J500 (policies).
 
 ### Embedded access and credentials — 54 (Job.spec 27 + AgentSession.spec 27)
 
@@ -137,7 +197,7 @@ directory and the decision agree).
 | a question is answered | J72 (the agent message caller), J34-03 |
 | the answer reaches a run when it ends | J34-03 |
 | is refused when the policy forbids | J13-04, J34-01 |
-| the limit stops a loop | **OPEN** — no journey in the area drives it yet (candidate: the cov-harness walker or a future case) |
+| the limit stops a loop | scenario `loop_limits` (rows/organisation.py, real-only): the agent's mesh token posts to `a2a/v1/messages` — `hop=4` is refused `403 hop_limit` while the same body at `hop=1` is refused `404 unknown_target` (the hop gate is the difference), and the per-agent rate limit answers the documented `429 rate_limited` after about 300 messages from the fresh agent |
 | waits over a restart and expires | J34-02 (the expiry over a pod restart), J278 (the ttl) |
 | interrupting stops the turn | **OPEN** — no journey in the area drives it yet (candidate: the cov-harness faults) |
 
@@ -148,13 +208,16 @@ default to all three engines).
 
 | line | kubectl/rest proof | console way |
 |---|---|---|
-| created with the least and with all fields, reads back equal | Team J13-01; A2APolicy J274; Project J3/J445; Role J48 | sweep: cov-console |
-| changed, and the change is in the cluster | the same cases (the PUT assertions) | sweep: cov-console |
-| changed by two at once refuses the second with a clear text | **OPEN** — no case in the area asserts the conflict text for these kinds (J41-04 does it for a Job, another kind) | sweep: cov-console |
-| with a wrong value names the field | A2APolicy J274; Team J74; the rest covered by the CRD validation-rules sweep (1,004, cov-harness) | sweep: cov-console |
-| deleted, asks before in the console, names what depends on it | Team J586 (the deletion refused while in use) | sweep: cov-console |
-| a name at the longest length, and one longer | **OPEN** — no name-length case in the area | sweep: cov-console |
-| listed, sorted, filtered and paged with 500 objects | **OPEN** — no list-scale case in the area | sweep: cov-console |
+| created with the least and with all fields, reads back equal | scenario `obj_created_readback` (rows/organisation.py, real-only; kubectl and rest ways, all four kinds — the read-back through the same way equals the sent value under it); journeys with the same surface: Team J13-01, A2APolicy J274, Project J3/J445, Role J48 | sweep: cov-console |
+| changed, and the change is in the cluster | scenario `obj_changed` (the cluster object carries the changed value, read independently of the way) | sweep: cov-console |
+| changed by two at once refuses the second with a clear text | **OPEN** — no public way to force a conflict: the framework's write paths strip the `resourceVersion` (truth `put()`), and the Project/Team routes never check it (only the A2APolicy and Role routes do); needs framework support for an RV-carrying write | sweep: cov-console |
+| with a wrong value names the field | scenario `obj_wrong_value` (the API refusal names the field: `spec.contexts[0].type`, `spec.a2a.enabled`, `spec.rules[0].effect`, `rules[0].verbs[0]`); journeys: A2APolicy J274, Team J74; the remaining CRD rules: the validation-rules sweep (1,004, cov-harness) | sweep: cov-console |
+| deleted, asks before in the console, names what depends on it | scenario `obj_deleted` — REST: a referenced Project answers 409 `project_in_use` naming the agent, a membered Team 409 `team_has_members` naming it, both delete after the dependent goes; kubectl: the Team finalizer keeps the team with `Ready=False/MembersExist` and the exact message until the member is gone (J586 has the same surface); the console ask: cov-console | sweep: cov-console |
+| a name at the longest length, and one longer | scenario `obj_name_length` (253 chars is stored and reads back, 254 is refused naming the 253 limit, kubectl and rest ways) | sweep: cov-console |
+| listed, sorted, filtered and paged with 500 objects | **OPEN** — no bulk-create in the framework's public API | sweep: cov-console |
+
+The console way and the kinds outside the area (Agent, AgentTemplate, Job,
+CronJob, AgentSession, KubeadpConfig) belong to other jobs' areas.
 
 ## Dimension pairs (1,939 in total)
 
