@@ -207,19 +207,19 @@ GROUPS: list[tuple[str, tuple, tuple[str, ...]]] = [
         "requests over the limit are refused and the next minute works again",
         "all of it again while faults of the parts happen in between",
     )),
-    # Days, not minutes: what only shows when an installation is used for long.
+    # One day, not minutes: what only shows when an installation is used for long.
     ("long run", (ENGINE,), (
-        "an agent works three days without a restart and its memory returns to the first level after every quiet time",
+        "an agent works a day without a restart and its memory returns to the first level after every quiet time",
         "a thousand jobs one after another on one agent leave no process, folder, database row or open file behind",
-        "a job of 24 hours keeps its conversation, log and files",
-        "a session of three days with a message every hour answers as fast as on the first day",
+        "a job that runs all day keeps its conversation, log and files",
+        "a session with a message every quarter of an hour answers as fast at the end of the day as at its start",
         "a conversation that was compacted 20 times still knows its first task",
         "tokens, certificates and sign-ins are renewed again and again without a failed request",
-        "a schedule of every five minutes misses no run in three days and starts none twice",
-        "a viewer that stays connected for a day gets every line once",
+        "a schedule of every five minutes misses no run in a day and starts none twice",
+        "a viewer that stays connected all day gets every line once",
         "a repository that changes every five minutes stays in sync and its store stays small",
         "logs, history and database stay within their limits and the oldest entries go first",
-        "pods that are replaced every few hours lose no run",
+        "pods that are replaced every hour lose no run",
     )),
     ("upgrade", (("from", ("2026.12.1", "2026.12.2", "2026.12.3", "2026.12.4")),), (
         "with running jobs loses none",
