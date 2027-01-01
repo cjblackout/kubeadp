@@ -22,3 +22,6 @@ pub mod session_repo;
 pub mod sessions_api;
 pub mod state;
 pub mod workspaces;
+
+#[cfg(test)]
+mod behavior_tests;
