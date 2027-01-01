@@ -2,8 +2,8 @@
 # Area: session repository change -- a changed spec.repo.url of a session
 # restarts the agent, and the previous clone is not lost: the session-clone
 # init container moves the workdir aside (named with the time, never deleted)
-# and clones the new repository. The Supervised condition (reason
-# RepoMovedAside) and one event name the kept folder.
+# and clones the new repository. The RepositoryInSync condition (reason
+# MovedAside) and one event name the kept folder.
 
 # Changed repository address: the session keeps running, the new clone is in
 # the workdir, the old clone is kept next to it, and the conditions name it.
@@ -109,11 +109,11 @@ EOF
 
   local reason msg
   reason="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" \
-    -o 'jsonpath={.status.conditions[?(@.type=="Supervised")].reason}' 2>/dev/null || true)"
+    -o 'jsonpath={.status.conditions[?(@.type=="RepositoryInSync")].reason}' 2>/dev/null || true)"
   msg="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" \
-    -o 'jsonpath={.status.conditions[?(@.type=="Supervised")].message}' 2>/dev/null || true)"
-  assert_eq "RepoMovedAside" "$reason" "Supervised reason after the url change" || return 1
-  assert_contains "$msg" ".kept." "Supervised message names the kept folder" || return 1
+    -o 'jsonpath={.status.conditions[?(@.type=="RepositoryInSync")].message}' 2>/dev/null || true)"
+  assert_eq "MovedAside" "$reason" "RepositoryInSync reason after the url change" || return 1
+  assert_contains "$msg" ".kept." "RepositoryInSync message names the kept folder" || return 1
 
   local kept
   kept="$(kctl -n "$STRESS_NS" exec "deploy/${orch}-server" -c kubeadp-agent -- sh -c \
@@ -124,7 +124,7 @@ EOF
   fi
   kctl -n "$STRESS_NS" exec "deploy/${orch}-server" -c kubeadp-agent -- test -f "${kept}/f.txt" \
     || { fail_case "the kept clone still has its content" "f.txt missing in ${kept}" "exec agent pod"; return 1; }
-  assert_contains "$msg" "$kept" "Supervised message names the kept folder (path)" || return 1
+  assert_contains "$msg" "$kept" "RepositoryInSync message names the kept folder (path)" || return 1
   local newfile
   newfile="$(kctl -n "$STRESS_NS" exec "deploy/${orch}-server" -c kubeadp-agent -- cat "/workspace/sessions/${sess}/f.txt" 2>/dev/null || true)"
   assert_eq "b" "$newfile" "the new clone is in the workdir" || return 1

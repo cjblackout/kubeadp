@@ -42,10 +42,16 @@ const (
 	// SessionReasonDeleteWaitingForAgent indicates the deletion of the session
 	// waits for the agent to confirm the removal of its session state.
 	SessionReasonDeleteWaitingForAgent = "DeleteWaitingForAgent"
+
+	// SessionConditionRepositoryInSync reports whether the repository of the
+	// session (spec.repo) is in step with the spec.
+	SessionConditionRepositoryInSync = "RepositoryInSync"
+	// SessionReasonRepoInSync indicates the repository is in step with spec.repo.
+	SessionReasonRepoInSync = "InSync"
 	// SessionReasonRepoMovedAside indicates the session-clone init container
 	// moved the previous clone aside because spec.repo.url changed; the message
 	// names the kept folder.
-	SessionReasonRepoMovedAside = "RepoMovedAside"
+	SessionReasonRepoMovedAside = "MovedAside"
 	// SessionReasonRefChangeBlocked indicates a changed spec.repo.ref was not
 	// checked out because it would have lost work; the message names the reason
 	// and the way out.

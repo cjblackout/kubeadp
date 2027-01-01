@@ -547,57 +547,42 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.Ag
 	r.applySessionRepoNote(session, wSession)
 }
 
-// applySessionRepoNote mirrors the note the session-clone init container left
-// next to the session workdir (the daemon reports it as session.repo_note)
-// into the conditions of the session: a moved-aside record keeps naming the
-// kept folder of a changed repository address on the Supervised condition,
-// and a blocked ref change keeps the Applied condition false with the reason
-// and the way out. An applied ref change needs no condition of its own; it
-// only clears a stale blocked note. A blocked note only counts while it
-// refers to the ref the session still asks for.
+// applySessionRepoNote mirrors the note the session-clone init container
+// left next to the session workdir (the daemon reports it as
+// session.repo_note) into the session's own condition RepositoryInSync:
+// True/InSync while the repository is in step with spec.repo,
+// True/MovedAside (the message names the kept folder) after a changed
+// address, and False/RefChangeBlocked (the message names the reason and the
+// way out) while a ref change is blocked. The condition is set once from the
+// final value: while the note does not change it, nothing is written and no
+// event is raised. The Supervised and Applied conditions are left alone. A
+// blocked note only counts while it refers to the ref the session still
+// asks for; a session without a repository has no condition.
 func (r *AgentSessionReconciler) applySessionRepoNote(session *kubeadpv1alpha1.AgentSession, wSession *kubeadp.Session) {
-	if wSession.RepoNote == nil {
+	if session.Spec.Repo == nil {
+		meta.RemoveStatusCondition(&session.Status.Conditions, SessionConditionRepositoryInSync)
 		return
 	}
+	status := metav1.ConditionTrue
+	reason := SessionReasonRepoInSync
+	message := "The repository of the session is in step with its spec"
 	var movedAside, refBlocked string
-	for _, fact := range strings.Split(strings.TrimSpace(*wSession.RepoNote), "; ") {
-		switch {
-		case strings.HasPrefix(fact, "moved-aside "):
-			movedAside = fact
-		case strings.HasPrefix(fact, "ref-blocked "):
-			refBlocked = fact
-		case strings.HasPrefix(fact, "ref-applied "):
-			refBlocked = ""
+	if wSession.RepoNote != nil {
+		for _, fact := range strings.Split(strings.TrimSpace(*wSession.RepoNote), "; ") {
+			switch {
+			case strings.HasPrefix(fact, "moved-aside "):
+				movedAside = fact
+			case strings.HasPrefix(fact, "ref-blocked "):
+				refBlocked = fact
+			case strings.HasPrefix(fact, "ref-applied "):
+				refBlocked = ""
+			}
 		}
-	}
-	if movedAside != "" {
-		fields := strings.Fields(strings.TrimPrefix(movedAside, "moved-aside "))
-		kept := ""
-		if len(fields) > 0 {
-			kept = fields[0]
-		}
-		oldURL := strings.Join(fields[1:], " ")
-		msg := "The repository of the session changed; the previous clone is kept at " + kept
-		if oldURL != "" {
-			msg += " (was " + oldURL + ")"
-		}
-		changed := meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
-			Type:               SessionConditionSupervised,
-			Status:             metav1.ConditionTrue,
-			Reason:             SessionReasonRepoMovedAside,
-			Message:            msg,
-			ObservedGeneration: session.Generation,
-		})
-		if changed && r.Recorder != nil {
-			r.Recorder.Eventf(session, nil, corev1.EventTypeNormal, "RepoMovedAside", "SessionCloneInit", msg)
-		}
-	}
-	if refBlocked != "" {
-		rest := strings.TrimPrefix(refBlocked, "ref-blocked ")
-		// The note names the ref it blocked ("ref-blocked <ref>: ..."); a git
-		// ref cannot contain ':'. Ignore a note of a ref the session no longer
-		// asks for.
-		if session.Spec.Repo != nil {
+		if refBlocked != "" {
+			// The note names the ref it blocked ("ref-blocked <ref>: ..."); a git
+			// ref cannot contain ':'. Ignore a note of a ref the session no
+			// longer asks for.
+			rest := strings.TrimPrefix(refBlocked, "ref-blocked ")
 			ref := rest
 			if i := strings.Index(rest, ":"); i >= 0 {
 				ref = rest[:i]
@@ -605,21 +590,44 @@ func (r *AgentSessionReconciler) applySessionRepoNote(session *kubeadpv1alpha1.A
 			if ref != session.Spec.Repo.Ref {
 				refBlocked = ""
 			}
-		} else {
-			refBlocked = ""
 		}
 	}
-	if refBlocked != "" {
-		msg := strings.TrimPrefix(refBlocked, "ref-blocked ")
-		changed := meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
-			Type:               SessionConditionApplied,
-			Status:             metav1.ConditionFalse,
-			Reason:             SessionReasonRefChangeBlocked,
-			Message:            msg,
-			ObservedGeneration: session.Generation,
-		})
-		if changed && r.Recorder != nil {
-			r.Recorder.Eventf(session, nil, corev1.EventTypeWarning, "RefChangeBlocked", "SessionCloneInit", msg)
+	switch {
+	case refBlocked != "":
+		status = metav1.ConditionFalse
+		reason = SessionReasonRefChangeBlocked
+		message = strings.TrimPrefix(refBlocked, "ref-blocked ")
+	case movedAside != "":
+		reason = SessionReasonRepoMovedAside
+		fields := strings.Fields(strings.TrimPrefix(movedAside, "moved-aside "))
+		kept := ""
+		if len(fields) > 0 {
+			kept = fields[0]
+		}
+		oldURL := strings.Join(fields[1:], " ")
+		message = "The repository address of the session changed; the previous clone is kept at " + kept
+		if oldURL != "" {
+			message += " (was " + oldURL + ")"
+		}
+	}
+	condition := metav1.Condition{
+		Type:               SessionConditionRepositoryInSync,
+		Status:             status,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: session.Generation,
+	}
+	current := meta.FindStatusCondition(session.Status.Conditions, SessionConditionRepositoryInSync)
+	if current != nil && current.Status == condition.Status && current.Reason == condition.Reason && current.Message == condition.Message {
+		return
+	}
+	meta.SetStatusCondition(&session.Status.Conditions, condition)
+	if r.Recorder != nil {
+		switch reason {
+		case SessionReasonRepoMovedAside:
+			r.Recorder.Eventf(session, nil, corev1.EventTypeNormal, "RepoMovedAside", "SessionCloneInit", message)
+		case SessionReasonRefChangeBlocked:
+			r.Recorder.Eventf(session, nil, corev1.EventTypeWarning, "RefChangeBlocked", "SessionCloneInit", message)
 		}
 	}
 }
