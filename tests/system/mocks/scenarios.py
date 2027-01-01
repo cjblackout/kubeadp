@@ -504,6 +504,30 @@ export KUBEADP_CLI_CONFIG="$cfg"
         "usage": {"input_tokens": 900, "output_tokens": 100, "total_tokens": 1000},
         "model": "mock-model-a",
     },
+    # Load line "a log of 1 GB opens and scrolls in the console": the mock
+    # writes the log in a loop of 64 KiB text events until 1 GiB is out.
+    "j17_gb_log": {
+        "description": "emit a 1 GB engine log (64 KiB text events)",
+        "files": [],
+        "log_mb": 1024,
+        "result_text": "logged one gigabyte",
+        "status": "success",
+        "usage": {"input_tokens": 2000, "output_tokens": 10000, "total_tokens": 12000},
+        "model": "mock-model-a",
+    },
+    # Load line "a diff of 10,000 files is shown or refused with a text":
+    # a shell loop in the worktree writes the 10,000 files for real.
+    "j17_diff_10k": {
+        "description": "write 10,000 small worktree files (a 10,000-file diff)",
+        "files": [],
+        "shell": ("mkdir -p diff/files && for i in $(seq 1 10000); do "
+                  "echo x > diff/files/f$i.txt; done && "
+                  "echo diff-10k-ok > diff/ok.txt"),
+        "result_text": "wrote 10,000 files",
+        "status": "success",
+        "usage": {"input_tokens": 900, "output_tokens": 100, "total_tokens": 1000},
+        "model": "mock-model-a",
+    },
     # J17 F: the model answers slowly (real run: the job takes at least the
     # delay; fake mode completes instantly).
     "j461_slow_fail": {

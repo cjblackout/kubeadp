@@ -3557,9 +3557,10 @@ def clean_backlog(world, run=None, **_):
 # The "load" lines (no dimensions): one profile per line (how many, how
 # fast, which limit) over the shared actors of runner/load.py, and one
 # evaluation for all of them (no lost job, no double, the longest wait,
-# the memory of the operator). The cluster is shared: at most 3 agents
-# and 20 jobs at once, the mock engine only, sizes from the namespace
-# quota.
+# the memory of the operator). The cluster is shared: the day runs
+# at most 3 agents and 20 jobs at once, the artifact lines one
+# agent, and the 20-agent line writes small requests against the
+# namespace quota; the mock engine only.
 # ---------------------------------------------------------------------------
 
 _LOAD_SCENARIOS = ("noop", "j1_shell", "j3_subtask")
@@ -3567,6 +3568,16 @@ _LOAD_FAULTS = {"j5_model_error": "Failed", "j5_quota": "QuotaExhausted"}
 _LOAD_MEM_FACTOR = 1.5
 _LOAD_MEM_SLACK_MB = 200.0
 
+
+def _load_agent_mem(cluster, ns, agent):
+    """The cgroup memory in MB of the agent server pod, or None
+    while unreadable."""
+    pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent",
+                                agent) or []
+    if not pods:
+        return None
+    pod = ((pods[0] or {}).get("metadata") or {}).get("name")
+    return cluster.pod_memory_mb(pod, ns) if pod else None
 
 def _load_world(world, label, n_agents, maxc):
     """The load world: n_agents mock agents with maxc concurrent jobs each
@@ -3996,74 +4007,221 @@ def load_burst(world):
         _load_finish(world, agents, tag, [], [])
 
 
-@c.scenario("load: 20 agents start at once",
-            unproven="the line starts 20 agents at once; the shared "
-                     "cluster cap of this job is 3 agents at once")
+@c.scenario("load: 20 agents start at once")
 def load_agents20(world):
-    _load_open(world, "load.agents20",
-               "the line starts 20 agents at once; the shared cluster "
-               "cap of this job is 3 agents at once", n_agents=3)
+    """Twenty agents start at once, in ONE list write, with small
+    requests (512 MiB each, where the default is 1 GiB): all of them
+    reach Ready within a bounded window, each with its own server pod,
+    and the memory of the operator stays flat. The quota of the run
+    namespace (80 pods, 40 volumes, requests.cpu 6, requests.memory
+    16 Gi) holds them."""
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    tag = _tag()
+    names = ["org-load20-%s-%02d" % (tag, i) for i in range(20)]
+    spec = {"engine": ctx.engine, "maxConcurrentJobs": 1,
+            "podSpec": {"resources": {"requests": {"memory": "512Mi"},
+                                       "limits": {"memory": "2Gi"}}}}
+    items = [{"apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
+              "metadata": {"name": n, "namespace": ns,
+                           "labels": {"org-load": tag}},
+              "spec": spec} for n in names]
+    mem_before = _load_mem(cluster, [])
+    cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
+    if not _in_cluster(world):
+        ctx.assert_eq("load.agents20.offline", True, False)
+    try:
+        def ready(n):
+            a = cluster.get("agent", n, ns) or {}
+            for cond in (a.get("status") or {}).get("conditions") or []:
+                if cond.get("type") == "Ready":
+                    return cond.get("status") == "True"
+            return False
+
+        ctx.assert_eq("load.agents20 all twenty reach Ready",
+                      _within(world, lambda: all(ready(n) for n in names),
+                              timeout=900.0), True)
+        for n in names:
+            pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent",
+                                        n) or []
+            ctx.assert_eq("load.agents20.pod.%s" % n, len(pods) == 1, True)
+        mem_after = _load_mem(cluster, [])
+        for role in sorted(set(mem_before) | set(mem_after)):
+            before, after = mem_before.get(role), mem_after.get(role)
+            if before is None or after is None:
+                continue
+            ctx.assert_eq("load.agents20.memory.%s.flat" % role,
+                          after <= before * _LOAD_MEM_FACTOR
+                          + _LOAD_MEM_SLACK_MB, True)
+    finally:
+        for n in names:
+            _gone(ctx, "agent", n, ns)
 
 
 @c.scenario("load: a log of 1 GB opens and scrolls in the console",
-            unproven="the test world's largest engine log is 50 MB "
-                     "(j17_large_log); the console half is cov-console's")
+            unproven="the console half (opening and scrolling the UI) is "
+                     "cov-console's")
 def load_gb_log(world):
-    _load_open(world, "load.gb_log",
-               "the test world's largest engine log is 50 MB "
-               "(j17_large_log); the console half is cov-console's")
+    """A job emits a 1 GB engine log (the mock writes it in a loop of
+    64 KiB text events). The log route opens the first page and scrolls
+    through the next offsets until the end: every page answers fast,
+    the end sits at or beyond 1 GiB, and the memory of the agent
+    server pod and of the operator stays flat. The console reads this
+    same route; its half is cov-console's."""
+    agents, tag = _load_world(world, "load.gb_log", 1, 1)
+    ctx = world.ctx
+    ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
+    base = rest.base + "/api/v1/namespaces/%s" % ns
+    jn = ""
+    mem_before = dict(_load_mem(cluster, agents))
+    mem_before["agent"] = _load_agent_mem(cluster, ns, agents[0])
+    job = ctx.env.create_job("org-load-gblog-%s" % tag, ctx.engine,
+                             "j17_gb_log", "load gb log", agent=agents[0],
+                             wait_terminal=True)
+    jn = ((job or {}).get("metadata") or {}).get("name") or ""
+    if not _in_cluster(world):
+        ctx.assert_eq("load.gb_log.offline", True, False)
+    try:
+        page = 16 * 1024 * 1024
+        t0 = time.monotonic()
+        code, body = rest.get_json(base + "/jobs/%s/job-log" % jn,
+                                   {"limit": page})
+        dt = time.monotonic() - t0
+        ctx.assert_eq("load.gb_log.first.code", code, 200)
+        ctx.assert_eq("load.gb_log.first.not.empty",
+                      len((body or {}).get("log") or "") > 0, True)
+        ctx.assert_eq("load.gb_log.first.fast", dt < 10.0, True)
+        ctx.assert_eq("load.gb_log.first.more",
+                      (body or {}).get("has_more"), True)
+        offset = (body or {}).get("next_offset") or 0
+        ctx.assert_eq("load.gb_log.first.advanced", offset > 0, True)
+        steps = 0
+        while (body or {}).get("has_more"):
+            t0 = time.monotonic()
+            code, body = rest.get_json(base + "/jobs/%s/job-log" % jn,
+                                       {"offset": offset, "limit": page})
+            dt = time.monotonic() - t0
+            ctx.assert_eq("load.gb_log.scroll.code", code, 200)
+            ctx.assert_eq("load.gb_log.scroll.fast", dt < 10.0, True)
+            steps += 1
+            offset = (body or {}).get("next_offset") or 0
+        ctx.assert_eq("load.gb_log.the.end.beyond.one.gib",
+                      offset >= 1024 * 1024 * 1024, True)
+        ctx.assert_eq("load.gb_log.many.pages", steps >= 50, True)
+        mem_after = dict(_load_mem(cluster, agents))
+        mem_after["agent"] = _load_agent_mem(cluster, ns, agents[0])
+        for role in sorted(set(mem_before) | set(mem_after)):
+            before, after = mem_before.get(role), mem_after.get(role)
+            if before is None or after is None:
+                continue
+            ctx.assert_eq("load.gb_log.memory.%s.flat" % role,
+                          after <= before * _LOAD_MEM_FACTOR
+                          + _LOAD_MEM_SLACK_MB, True)
+    finally:
+        if jn:
+            _gone(ctx, "job", jn, ns)
+        for a in agents:
+            _gone(ctx, "agent", a, ns)
 
 
 @c.scenario("load: a diff of 10,000 files is shown or refused with a "
             "text",
-            unproven="the test world's largest diff artifact is one "
-                     "5 MB file (j17_large_diff); a 10,000-file diff "
-                     "is not seeded")
+            unproven="the console half (showing the diff in the UI) is "
+                     "cov-console's")
 def load_big_diff(world):
-    _load_open(world, "load.big_diff",
-               "the test world's largest diff artifact is one 5 MB "
-               "file (j17_large_diff); a 10,000-file diff is not seeded")
+    """A job writes 10,000 files in its worktree (a shell loop in the
+    worktree). The diff route either shows the diff with all 10,000
+    files named, or refuses it with the documented 16 MiB text; either
+    way it answers fast, and the memory of the agent server pod and of
+    the operator stays flat. The console half is cov-console's."""
+    agents, tag = _load_world(world, "load.big_diff", 1, 1)
+    ctx = world.ctx
+    ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
+    base = rest.base + "/api/v1/namespaces/%s" % ns
+    jn = ""
+    mem_before = dict(_load_mem(cluster, agents))
+    mem_before["agent"] = _load_agent_mem(cluster, ns, agents[0])
+    job = ctx.env.create_job("org-load-diff10k-%s" % tag, ctx.engine,
+                             "j17_diff_10k", "load diff 10k",
+                             agent=agents[0], wait_terminal=True)
+    jn = ((job or {}).get("metadata") or {}).get("name") or ""
+    if not _in_cluster(world):
+        ctx.assert_eq("load.big_diff.offline", True, False)
+    try:
+        t0 = time.monotonic()
+        code, text = rest.get_text(base + "/jobs/%s/diff" % jn)
+        dt = time.monotonic() - t0
+        ctx.assert_eq("load.big_diff.fast", dt < 10.0, True)
+        if code == 200:
+            missing = [i for i in range(10000)
+                       if ("f%d.txt" % i) not in text]
+            ctx.assert_eq("load.big_diff.all.files.named", missing, [])
+        else:
+            ctx.assert_eq("load.big_diff.refused.code", code, 413)
+            ctx.assert_in("load.big_diff.refusal.text",
+                          "larger than the 16 MiB limit", text)
+        mem_after = dict(_load_mem(cluster, agents))
+        mem_after["agent"] = _load_agent_mem(cluster, ns, agents[0])
+        for role in sorted(set(mem_before) | set(mem_after)):
+            before, after = mem_before.get(role), mem_after.get(role)
+            if before is None or after is None:
+                continue
+            ctx.assert_eq("load.big_diff.memory.%s.flat" % role,
+                          after <= before * _LOAD_MEM_FACTOR
+                          + _LOAD_MEM_SLACK_MB, True)
+    finally:
+        if jn:
+            _gone(ctx, "job", jn, ns)
+        for a in agents:
+            _gone(ctx, "agent", a, ns)
 
 
 @c.scenario("load: a list of 5,000 jobs answers in under a second")
 def load_list(world):
-    agents, tag = _load_world(world, "load.list", 1, 1)
+    """Five thousand jobs in ONE list write, each pointing at an agent
+    that does not exist: the controller leaves them unassigned (it
+    refuses them with AgentNotFound only after the five-minute grace),
+    so no agent works on them and no pod is ever made. The measured
+    list is the product REST route, the console own first page
+    (limit 100, ascending): it answers in under a second with the
+    total of 5,000. Afterwards the label delete removes all of them
+    and the list answers with zero."""
     ctx = world.ctx
     ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
     base = rest.base + "/api/v1/namespaces/%s" % ns
-    day = "org-load-%s" % tag
-    items = _load_job_items(day, ns, tag, lambda i: agents[0], 5000)
+    tag = _tag()
+    day = "org-load5k-%s" % tag
+    absent = "org-load-absent-%s" % tag
+    items = _load_job_items(day, ns, tag, lambda i: absent, 5000)
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
         ctx.assert_eq("load.list.offline", True, False)
     try:
+        pods = cluster.list_labeled("pod", ns, "org-load", tag) or []
+        ctx.assert_eq("load.list.no.pod", len(pods), 0)
         t0 = time.monotonic()
-        out = cluster._run("kubectl", "get", "jobs.kubeadp.io", "-n", ns,
-                           "-l", "org-load=%s" % tag, "-o", "name")
-        dt = time.monotonic() - t0
-        lines = [l for l in (out or "").splitlines() if l.strip()]
-        ctx.assert_eq("load.list.count", len(lines), 5000)
-        ctx.assert_eq("load.list.under.a.second", dt < 1.0, True)
         code, body = rest.get_json(base + "/jobs",
-                                   {"labelSelector": "org-load=%s" % tag})
-        ctx.assert_eq("load.list.rest.code", code, 200)
-        ctx.assert_eq("load.list.rest.total", (body or {}).get("total"),
-                      5000)
-        ctx.assert_eq("load.list.rest.page",
-                      len((body or {}).get("jobs") or []), 20)
-        t0 = time.monotonic()
-        code2, page = rest.get_json(base + "/jobs",
-                                    {"labelSelector": "org-load=%s" % tag,
-                                     "limit": 100})
-        dt2 = time.monotonic() - t0
-        ctx.assert_eq("load.list.rest.code100", code2, 200)
-        ctx.assert_eq("load.list.rest.page100",
-                      len((page or {}).get("jobs") or []), 100)
-        ctx.assert_eq("load.list.rest.page.under.a.second", dt2 < 1.0, True)
+                                   {"labelSelector": "org-load=%s" % tag,
+                                    "limit": 100, "sortOrder": "asc"})
+        dt = time.monotonic() - t0
+        ctx.assert_eq("load.list.code", code, 200)
+        ctx.assert_eq("load.list.total", (body or {}).get("total"), 5000)
+        ctx.assert_eq("load.list.first.page",
+                      len((body or {}).get("jobs") or []), 100)
+        ctx.assert_eq("load.list.under.a.second", dt < 1.0, True)
+        cluster._run("kubectl", "delete", "jobs.kubeadp.io", "-n", ns,
+                     "-l", "org-load=%s" % tag, "--wait=false")
+
+        def empty():
+            _code, page = rest.get_json(base + "/jobs",
+                                        {"labelSelector":
+                                         "org-load=%s" % tag})
+            return (page or {}).get("total") == 0
+        ctx.assert_eq("load.list.gone",
+                      _within(world, empty, timeout=120.0), True)
     finally:
-        _load_finish(world, agents, tag, [], [])
-
-
+        cluster._run("kubectl", "delete", "jobs.kubeadp.io", "-n", ns,
+                     "-l", "org-load=%s" % tag, "--wait=false")
 @c.scenario("load: 30 viewers follow one session")
 def load_viewers(world):
     agents, tag = _load_world(world, "load.viewers", 1, 3)
@@ -4135,24 +4293,26 @@ def load_viewers(world):
 
 @c.scenario("load: the memory of controller, server and agent is flat "
             "over 8 hours",
-            unproven="the line asks for 8 hours; the shared cluster's "
-                     "case budget is minutes")
+            unproven="the line asks for 8 hours; it belongs to the long "
+                     "run (cov-platform runner/longrun.py), which takes "
+                     "its samples when it is merged")
 def load_mem8h(world):
     _load_open(world, "load.mem8h",
-               "the line asks for 8 hours; the shared cluster's case "
-               "budget is minutes")
+               "the line asks for 8 hours; it belongs to the long run "
+               "(cov-platform runner/longrun.py), which takes its "
+               "samples when it is merged")
 
 
 @c.scenario("load: the number of threads, files and database rows is "
             "flat over 8 hours",
-            unproven="the line asks for 8 hours; the shared cluster's "
-                     "case budget is minutes")
+            unproven="the line asks for 8 hours; it belongs to the long "
+                     "run (cov-platform runner/longrun.py), which takes "
+                     "its samples when it is merged")
 def load_threads8h(world):
     _load_open(world, "load.threads8h",
-               "the line asks for 8 hours; the shared cluster's case "
-               "budget is minutes")
-
-
+               "the line asks for 8 hours; it belongs to the long run "
+               "(cov-platform runner/longrun.py), which takes its "
+               "samples when it is merged")
 @c.scenario("load: the disk is flat over 200 jobs with clean-up on")
 def load_disk(world):
     agents, tag = _load_world(world, "load.disk", 3, 3)
