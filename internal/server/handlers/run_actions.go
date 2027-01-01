@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	authzv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -24,6 +22,7 @@ import (
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/oidc"
+	"github.com/cjblackout/kubeadp/internal/server/rbauth"
 )
 
 var actionLog = ctrl.Log.WithName("job-actions")
@@ -67,35 +66,15 @@ func callerIdentity(r *http.Request) string {
 // with a commit message commits the job's uncommitted changes upstream, so
 // that path needs the same permission as an explicit commit.
 //
-// Like requireSessionTerminalAccess, the handlers package cannot import the
-// server package (import cycle), so this mirrors server.CheckSubjectAccessReview
-// for this single check.
+// The check itself lives in the rbauth package so the handlers package does
+// not need to import the server package (import cycle).
 func requireJobCommitAccess(w http.ResponseWriter, r *http.Request, clientset kubernetes.Interface, namespace string) bool {
-	userInfo := authmiddleware.GetUserInfo(r.Context())
-	if userInfo == nil {
-		// Auth disabled or anonymous allowed.
-		return true
-	}
-	sar := &authzv1.SubjectAccessReview{
-		Spec: authzv1.SubjectAccessReviewSpec{
-			User:   userInfo.Username,
-			UID:    userInfo.UID,
-			Groups: userInfo.Groups,
-			ResourceAttributes: &authzv1.ResourceAttributes{
-				Namespace:   namespace,
-				Verb:        "update",
-				Group:       "kubeadp.io",
-				Resource:    "jobs",
-				Subresource: "commit",
-			},
-		},
-	}
-	res, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(r.Context(), sar, metav1.CreateOptions{})
+	allowed, err := rbauth.CheckSubjectAccessReview(r.Context(), clientset, namespace, "jobs", "update", "commit")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Authorization check failed", err.Error())
 		return false
 	}
-	if !res.Status.Allowed {
+	if !allowed {
 		writeError(w, http.StatusForbidden, "Forbidden",
 			fmt.Sprintf("missing permission update on jobs/commit (kubeadp.io) in namespace %s", namespace))
 		return false

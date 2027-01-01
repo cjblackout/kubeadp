@@ -10,12 +10,11 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	authzv1 "k8s.io/api/authorization/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/cjblackout/kubeadp/internal/logging"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
+	"github.com/cjblackout/kubeadp/internal/server/rbauth"
 )
 
 // AuthzRule defines the Kubernetes RBAC permission required for a REST endpoint.
@@ -277,34 +276,9 @@ func LookupAuthzRule(method, pattern string) (AuthzRule, bool) {
 
 // CheckSubjectAccessReview performs a SubjectAccessReview check for the current user.
 // Returns true if allowed (or if auth is disabled / anonymous), or false with an error if the SAR call fails.
+// The check itself lives in the rbauth package so handlers can share it without an import cycle.
 func CheckSubjectAccessReview(ctx context.Context, clientset kubernetes.Interface, namespace, resource, verb, subresource string) (bool, error) {
-	userInfo := authmiddleware.GetUserInfo(ctx)
-	if userInfo == nil {
-		// If auth is disabled or anonymous allowed, allow
-		return true, nil
-	}
-
-	sar := &authzv1.SubjectAccessReview{
-		Spec: authzv1.SubjectAccessReviewSpec{
-			User:   userInfo.Username,
-			UID:    userInfo.UID,
-			Groups: userInfo.Groups,
-			ResourceAttributes: &authzv1.ResourceAttributes{
-				Namespace:   namespace,
-				Verb:        verb,
-				Group:       "kubeadp.io",
-				Resource:    resource,
-				Subresource: subresource,
-			},
-		},
-	}
-
-	res, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(ctx, sar, metav1.CreateOptions{})
-	if err != nil {
-		return false, fmt.Errorf("failed to evaluate SubjectAccessReview: %w", err)
-	}
-
-	return res.Status.Allowed, nil
+	return rbauth.CheckSubjectAccessReview(ctx, clientset, namespace, resource, verb, subresource)
 }
 
 // RequireSubjectAccess ensures the user has permission to perform verb on resource in namespace.

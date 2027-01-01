@@ -18,10 +18,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/gorilla/websocket"
-	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -35,6 +33,7 @@ import (
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 
 	"github.com/cjblackout/kubeadp/internal/logging"
+	"github.com/cjblackout/kubeadp/internal/server/rbauth"
 )
 
 // sessionTerminalFrameLimit bounds the size of a single WebSocket frame in
@@ -431,33 +430,15 @@ func resolveSessionWorker(ctx context.Context, k8sClient client.Client, secretCl
 // table (get on the terminal subresource); read-write additionally needs update on the
 // terminal subresource.
 //
-// The handlers package cannot import the server package (import cycle), so this mirrors
-// server.CheckSubjectAccessReview for this single check.
+// The check itself lives in the rbauth package so the handlers package does not
+// need to import the server package (import cycle).
 func requireSessionTerminalAccess(w http.ResponseWriter, r *http.Request, clientset kubernetes.Interface, namespace string) bool {
-	userInfo := authmiddleware.GetUserInfo(r.Context())
-	if userInfo == nil {
-		return true
-	}
-	sar := &authzv1.SubjectAccessReview{
-		Spec: authzv1.SubjectAccessReviewSpec{
-			User:   userInfo.Username,
-			UID:    userInfo.UID,
-			Groups: userInfo.Groups,
-			ResourceAttributes: &authzv1.ResourceAttributes{
-				Namespace:   namespace,
-				Verb:        "update",
-				Group:       "kubeadp.io",
-				Resource:    "agentsessions",
-				Subresource: "terminal",
-			},
-		},
-	}
-	res, err := clientset.AuthorizationV1().SubjectAccessReviews().Create(r.Context(), sar, metav1.CreateOptions{})
+	allowed, err := rbauth.CheckSubjectAccessReview(r.Context(), clientset, namespace, "agentsessions", "update", "terminal")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Authorization check failed", err.Error())
 		return false
 	}
-	if !res.Status.Allowed {
+	if !allowed {
 		writeError(w, http.StatusForbidden, "Forbidden",
 			fmt.Sprintf("missing permission update on agentsessions/terminal (kubeadp.io) in namespace %s", namespace))
 		return false
