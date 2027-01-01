@@ -879,10 +879,28 @@ impl Engine for OpenCodeEngine {
             }
         };
 
+        // An `opencode run --standalone` job spawns a private `opencode serve`
+        // child: A2A messages are stored in the job's conversation through that
+        // serve by the escalation ladder, not through the plugin's `a2a-hook
+        // transform` channel -- mark the run so the hook does not drain the
+        // job's inbox and race the synthetic store. Only meaningful when the
+        // A2A hook exists.
+        #[cfg(feature = "a2a")]
+        let env: Vec<(String, String)> = vec![
+            ("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()),
+            (
+                crate::core::a2a::inject::A2A_SYNTHETIC_ENV.to_string(),
+                "1".to_string(),
+            ),
+        ];
+        #[cfg(not(feature = "a2a"))]
+        let env: Vec<(String, String)> =
+            vec![("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string())];
+
         Ok(LaunchPlan {
             program: self.config.opencode_path.clone(),
             args,
-            env: vec![("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string())],
+            env,
             stdin,
             pty: false,
         })
@@ -956,9 +974,10 @@ impl Engine for OpenCodeEngine {
         // A serve-backed session delivers A2A messages as synthetic messages
         // over the `serve` API (the ladder), not through the plugin's
         // `a2a-hook transform` channel: mark it so the harness hook does not
-        // drain the session's inbox and race the synthetic delivery. `opencode
-        // run` jobs (single process, no serve endpoint) keep the hook channel
-        // for mid-run delivery. Only meaningful when the A2A hook exists.
+        // drain the session's inbox and race the synthetic delivery. (Opencode
+        // JOBS set the same marker: their `run --standalone` process spawns a
+        // private serve child that the ladder stores into, see `job_command`.)
+        // Only meaningful when the A2A hook exists.
         #[cfg(feature = "a2a")]
         env.push((
             crate::core::a2a::inject::A2A_SYNTHETIC_ENV.to_string(),

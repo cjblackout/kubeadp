@@ -34,7 +34,7 @@ use crate::core::a2a::delivery::{
     sender_task_state, ApplyOutcome, LadderConfig, LadderStep, SenderTaskState,
 };
 use crate::core::a2a::inbox::{Inbox, QueuedMessage};
-use crate::core::a2a::inject::join_framed;
+use crate::core::a2a::inject::{join_framed, sanitize_synthetic_id};
 #[cfg(test)]
 use crate::core::a2a::AuthVerifier;
 use crate::core::a2a::DeliveryMeta;
@@ -508,23 +508,6 @@ fn deliver_one_synthetic(
         ),
         sessions_api::DeliverOutcome::Accepted { .. }
     )
-}
-
-/// Derives a stable opencode synthetic-message id (`msg_` plus the A2A message
-/// id) from an arbitrary A2A message id: only ASCII alphanumerics, `_` and `-`
-/// are kept (opencode only requires the `msg_` prefix, but the id must be safe
-/// to store and compare), so a repeated delivery of the same message yields the
-/// same id.
-fn sanitize_synthetic_id(message_id: &str) -> String {
-    let cleaned: String = message_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-        .collect();
-    if cleaned.is_empty() {
-        "a2a".to_string()
-    } else {
-        cleaned
-    }
 }
 
 impl crate::core::a2a::MessageSink for SessionMessageSink {
