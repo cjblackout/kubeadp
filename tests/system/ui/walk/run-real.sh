@@ -46,13 +46,19 @@ export TEST_NAMESPACE="${TEST_NAMESPACE:-kubeadp-ui-walk}"
 export FIXTURE_FILE="${FIXTURE_FILE:-/tmp/walk-fixture-${TEST_NAMESPACE}.json}"
 export KUBADP_SERVER_URL="${KUBADP_SERVER_URL:-$KUBEADP_API_BASE}"
 REPORT_DIR="${REPORT_DIR:-$UI_DIR/test-results-walk-real}"
-ROLES="${WALK_ROLES:-viewer operator admin}"
+# Round-15: the viewer-refused proof is gated on the operator having located the
+# same (id, route) in this run, so the operator shard MUST run before the viewer
+# shard (it writes located-N.json that the viewer shard reads).
+ROLES="${WALK_ROLES:-operator viewer admin}"
 
 if [ ! -e "$UI_DIR/node_modules/@playwright/test" ]; then
   echo "error: @playwright/test not found under $UI_DIR/node_modules" >&2
   exit 1
 fi
 mkdir -p "$REPORT_DIR"
+# Round-15 point 0: clear stale operator-located sets from any previous run so a
+# viewer shard never seeds from a different run's operator walk.
+rm -f "$REPORT_DIR"/located-*.json
 
 cleanup() {
   set +e

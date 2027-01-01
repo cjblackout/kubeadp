@@ -46,7 +46,18 @@ class Walk {
     this.report = opts.report || (() => {});
     this.points = new Set();
     this.failures = [];
-    this.byId = new Map((opts.table?.entries || []).map((e) => [e.id, e]));
+    this.entries = opts.table ? opts.table.entries : [];
+    // (round-15 point 0) The (id, route) pairs whose locator an OPERATOR walk
+    // actually resolved to a visible element, in this same run. A viewer-refused
+    // twin's (b) proof is only sound when the operator found the same button: on
+    // a page without the button isVisible() is false and a wrong locator would
+    // otherwise still pass. The refuser is therefore gated on the twin being in
+    // this set (seeded from the operator run of the same run/shard).
+    this.located = opts.located || new Set();
+  }
+
+  _twinKey(id, route) {
+    return `${id}@@${route}`;
   }
 
   _fail({ route, control, state, expected, seen }) {
@@ -72,8 +83,18 @@ class Walk {
     }
   }
 
-  entryFor(id) {
-    return this.byId.get(id);
+  // Look up the effect entry for a control ON a specific route. The same
+  // control id may have a different effect per page (delete on /jobs, stop on
+  // /sessions/test/s1), so several entries can share an id with disjoint
+  // routes (see effect-table.js validate). Prefer the entry scoped to `route`;
+  // fall back to the single route-less ('*') entry for that id.
+  entryFor(id, route, role) {
+    const match = (e) => {
+      if (e.routes && e.routes.length && !e.routes.includes(route)) return false;
+      if (e.roles && e.roles.length && !e.roles.includes(role)) return false;
+      return true;
+    };
+    return (this.entries || []).find((e) => e.id === id && match(e));
   }
 
   // Resolve a locator descriptor to a Playwright Locator (no actionability wait).
@@ -106,16 +127,28 @@ class Walk {
     return this._el(entry.locator);
   }
 
-  async isVisible(id) {
-    const e = this.entryFor(id);
+  async isVisible(id, route) {
+    const e = this.entryFor(id, route);
     return e && (await this._locate(e).then((el) => el.isVisible()).catch(() => false));
   }
 
   async operate(entry, { route, state }) {
     const id = entry.id;
-    if (!this.byId.has(id)) {
+    if (!this.entryFor(id, route)) {
       this._fail({ route, state, control: id, expected: 'an effect-table entry', seen: 'control operated without an entry' });
     }
+    // Refused (viewer) entries: prove the control is withheld/disabled and that
+    // the mutation itself is refused by the server. A step that fails is an
+    // error, not a pass: a page that did not load, a wrong locator or a missing
+    // row must FAIL, never count as 'refused'.
+    if (entry.kind === 'refused') {
+      return this._operateRefused(entry, { route, state });
+    }
+    // Record that the operator genuinely located this control on this route (a
+    // visible element). The viewer-refused twin is gated on this set. A locate
+    // that throws is an error (the operator must fail), not swallowed.
+    const locatedEl = await this._locate(entry);
+    if (await locatedEl.isVisible().catch(() => false)) this.located.add(this._twinKey(id, route));
     const before = await this._captureBefore(entry);
     // Arm the request listener BEFORE operating: the request may fire during
     // the click itself (fetch), so it must be watching already.
@@ -130,6 +163,65 @@ class Walk {
     const ok = await this._assertEffect(entry, { before, route, state, reqPromise });
     if (ok) this._record(entry, { route, state });
     return ok;
+  }
+
+  // Refused proof (supervisor round-14 point 1). For a viewer-refused mutating
+  // control, assert all four:
+  //   (a) the page is there and shows the object the button belongs to — the
+  //       object is read from REST (present) BEFORE the refusal,
+  //   (b) the same locator resolves to the button (a wrong locator or a missing
+  //       row is an ERROR, never a pass),
+  //   (c) the viewer does not see it or sees it disabled,
+  //   (d) the request itself, sent with the viewer token, is answered 403 and
+  //       the object is unchanged.
+  async _operateRefused(entry, { route, state }) {
+    const id = entry.id;
+    // (b) proved against the SAME run's operator walk: the twin (id, route) must
+    // actually have been located on the operator page. If the operator never
+    // found this control (wrong locator, or the button is absent there too),
+    // the viewer's isVisible()==false proves nothing and this is a FAIL, not a
+    // pass (round-15 point 0).
+    if (!this.located.has(this._twinKey(id, route))) {
+      this._fail({ route, state, control: id, expected: `operator located twin ${id} on ${route}`, seen: 'refused twin not in the operator-located set (wrong locator, or button absent on the operator page)' });
+    }
+    // (a) the object the button belongs to is present (read via REST).
+    const before = await this._apiGet(entry.api);
+    if (before === null || before === undefined || typeof before !== 'object') {
+      this._fail({ route, state, control: id, expected: `object present (${entry.api?.fn}) for a refused control`, seen: 'object not read' });
+    }
+    // (b) the button locator resolves to a real element.
+    const el = await this._locate(entry);
+    // (c) viewer does not see it or sees it disabled.
+    const vis = await el.isVisible();
+    if (vis) {
+      const disabled = await el.isDisabled().catch(() => false);
+      if (!disabled) {
+        this._fail({ route, state, control: id, expected: 'control withheld or disabled under viewer', seen: 'visible and enabled' });
+      }
+    }
+    // (d) the mutation itself, with the viewer token, is answered 403 and the
+    // object is unchanged.
+    const st = await this.api.status(entry.method, this._concretePath(entry), entry.body);
+    if (st.status !== 403) {
+      this._fail({ route, state, control: id, expected: '403 from viewer-token mutation', seen: `status ${st.status}` });
+    }
+    const after = await this._apiGet(entry.api);
+    if (JSON.stringify(after) !== JSON.stringify(before)) {
+      this._fail({ route, state, control: id, expected: 'object unchanged under viewer', seen: 'object changed' });
+    }
+    this._record(entry, { route, state });
+    return true;
+  }
+
+  // Resolve a refused entry's mutation path: a concrete /api/v1 path built from
+  // the entry's own path (a 'regex:' request matcher must NOT be used for the
+  // direct viewer-token call — a refused twin must carry a concrete path).
+  _concretePath(entry) {
+    if (!entry.path) throw new Error(`${entry.id}: refused entry needs a concrete path`);
+    if (String(entry.path).startsWith('regex:')) {
+      throw new Error(`${entry.id}: refused entry path must be concrete, not 'regex:${entry.path}'`);
+    }
+    return entry.path;
   }
 
   // Multi-step operations (open a dialog, type into a field, press confirm, …)
@@ -167,6 +259,13 @@ class Walk {
 
   async _apiGet(api) {
     const { fn, arg } = api;
+    // Generic kind read (round-14 point 2): { kind, arg:{ns,name} } -> rest.read.
+    if (api.kind) {
+      const kind = api.kind;
+      const ns = arg?.ns || this.ns;
+      if (kind === 'config') return this.api.read('config', null, null);
+      return this.api.read(kind, ns, arg?.name);
+    }
     const f = this.api[fn];
     if (typeof f !== 'function') throw new Error('effect table api.fn not on rest client: ' + fn);
     // args: { ns?, name?, ...opts }
@@ -174,7 +273,7 @@ class Walk {
     if (fn.includes('Session') || fn === 'agentSessions' || fn === 'agentSession') {
       return f.call(this.api, ns, arg?.name);
     }
-    if (fn === 'job' || fn === 'agent') return f.call(this.api, ns, arg?.name);
+    if (fn === 'job' || fn === 'agent' || fn === 'cronJob') return f.call(this.api, ns, arg?.name);
     if (fn === 'nsJobs' || fn === 'agents' || fn === 'cronJobs') return f.call(this.api, ns);
     return f.call(this.api, arg?.name);
   }
@@ -185,7 +284,7 @@ class Walk {
     switch (entry.kind) {
       case 'opens': {
         for (const sub of entry.reveals) {
-          const vis = await this.isVisible(sub);
+          const vis = await this.isVisible(sub, route);
           if (!vis) this._fail({ route, state, control: id, expected: `reveals ${sub} visible`, seen: 'not visible' });
         }
         return true;
@@ -221,6 +320,16 @@ class Walk {
         const answer = await this._answerShown(entry.answer, 3000);
         if (!answer) {
           this._fail({ route, state, control: id, expected: `answer shown: ${entry.answer}`, seen: 'no visible answer' });
+        }
+        return true;
+      }
+      case 'refused': {
+        // Viewer/refused role: operating the control must NOT send the mutation
+        // the page is allowed to send under an authorized role. Assert no such
+        // request is observed in the window (the API would 403 under the role).
+        const req = await this._waitForRequest(entry, 1200);
+        if (req) {
+          this._fail({ route, state, control: id, expected: 'no mutation request under refused role', seen: `unexpected ${req.method()} ${req.url()}` });
         }
         return true;
       }

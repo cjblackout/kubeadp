@@ -18,6 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { patternOf } = require('./pages');
 
 const WALK_DIR = __dirname;
 const UI_TEST_DIR = path.resolve(WALK_DIR, '..', '..', '..', '..', 'ui', 'test');
@@ -43,12 +44,15 @@ function loadUnreached() {
   return loadJson('unreached-controls.json');
 }
 
-// The distinct routes present in the map (all routes that carry controls).
+// The distinct routes present in the map (all routes that carry controls),
+// normalized to PATTERNS: a concrete detail route collapses to its pattern
+// (/jobs/default/fix-auth-bug -> /jobs/:ns/:name) via pages.patternOf; list,
+// create, cluster-role and non-object routes stay as they are.
 function routeList(map) {
   if (!map) return [];
   const r = new Set();
   for (const c of Object.values(map.controls || {})) {
-    for (const rt of c.routes || []) r.add(rt);
+    for (const rt of c.routes || []) r.add(patternOf(rt));
   }
   return [...r].sort();
 }
@@ -56,12 +60,14 @@ function routeList(map) {
 // Control ids (and their recorded roles/routes) reachable on a route.
 // requireRoute=true keeps only ids that list the route; false returns all
 // controls (used to prove e.g. that operating a control is only authorized on
-// the routes it lists).
+// the routes it lists). The route may be a PATTERN: a control matches when any
+// of its recorded concrete routes collapses to that pattern.
 function controlsForRoute(map, route, { requireRoute = true } = {}) {
   if (!map) return [];
   const out = [];
   for (const [id, c] of Object.entries(map.controls || {})) {
-    if (!requireRoute || (c.routes || []).includes(route)) {
+    const matches = !requireRoute || (c.routes || []).some((r) => patternOf(r) === route);
+    if (matches) {
       out.push({ id, file: splitId(id)?.file || id, tag: splitId(id)?.tag, n: splitId(id)?.n, roles: c.roles || [], routes: c.routes || [] });
     }
   }
