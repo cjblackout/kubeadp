@@ -26,8 +26,8 @@ _HOLD_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 1,
 # Short threshold: the engine ends the run inside the stall window.
 _END_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 1,
                              "threshold": "5s", "backoff": "600s"}}
-# One retry, then the abort.
-_DBL_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 1,
+# Two retries so the second stall emits "stalled again", then abort.
+_DBL_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 2,
                              "threshold": "15s", "backoff": "10s"}}
 
 
