@@ -1683,12 +1683,18 @@ def _iso_probe(ctx, engine, runtime, probe, peer=None, peer_file=None,
                                           "scenario:%s" % peer, agent=agent,
                                           wait_terminal=False)
             jobs.append(peer_job["metadata"]["name"])
-            if peer_file is not None:
-                def _planted():
-                    got = ctx.env.pod_fs(peer_job).read(peer_file) or ""
-                    return "ISO-PEER-SECRET-MARKER" in got
-                w.poll_until(_planted, timeout=120.0, interval=2.0,
-                             desc="peer plants " + peer_file)
+            # The worktree is known only once the worker took the job.
+            def _ready():
+                nonlocal peer_job
+                peer_job = ctx.env.cluster.get("job", jobs[0], ns) or peer_job
+                status = peer_job.get("status") or {}
+                if not status.get("jobId"):
+                    return False
+                if peer_file is None:
+                    return status.get("phase") == "Running"
+                return "ISO-PEER-SECRET-MARKER" in (ctx.env.pod_fs(peer_job).read(peer_file) or "")
+            w.poll_until(_ready, timeout=120.0, interval=2.0,
+                         desc="peer run is there (%s)" % (peer_file or "Running"))
         job = ctx.env.create_job("iso-%s-%s" % (probe, runtime), engine, probe,
                                  "scenario:%s" % probe, agent=agent)
         jobs.append(job["metadata"]["name"])
@@ -1698,6 +1704,8 @@ def _iso_probe(ctx, engine, runtime, probe, peer=None, peer_file=None,
         raw = ctx.env.pod_fs(job).read(".iso-%s.txt" % probe[len("iso_probe_"):])
         ctx.assert_true("iso.%s.outcome" % probe, raw,
                         "the probe wrote no outcome file (the sandbox run failed?)")
+        if peer_job is not None:  # its state after the probe, not before it
+            peer_job = ctx.env.cluster.get("job", jobs[0], ns) or peer_job
         return _outcome(raw), peer_job, job, agent
     finally:
         for name in jobs:
