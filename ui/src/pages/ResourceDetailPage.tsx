@@ -126,7 +126,7 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
   const notFound = Boolean(error) || !item;
   if (notFound) {
     const status = (error as { status?: number } | null)?.status;
-    if (detail.renderNotFound && status === 404) {
+    if (detail.renderNotFound && (detail.renderNotFoundAlways || status === 404)) {
       return (
         <div className="animate-fade-in">
           <Breadcrumbs items={detail.breadcrumbs(name)} />

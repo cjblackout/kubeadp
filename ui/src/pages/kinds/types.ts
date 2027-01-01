@@ -122,6 +122,9 @@ export interface ResourceDetailSpec<T> {
   notFoundDetail: (name: string, ns: string | undefined, isCluster: boolean) => string;
   /** Show a custom panel instead of ErrorState when the object is not found (404). */
   renderNotFound?: (ctx: DetailContext<T>, error: unknown) => React.ReactNode;
+  /** Also render `renderNotFound` for non-404 load errors (e.g. the config page
+   *  shows its amber "Error Loading Configuration" panel on any failure). */
+  renderNotFoundAlways?: boolean;
   deleteOne?: (ns: string | undefined, name: string, isCluster: boolean) => Promise<unknown>;
   deleteTitle?: string;
   deleteMessage?: (ctx: DetailContext<T>) => React.ReactNode;

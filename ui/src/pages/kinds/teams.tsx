@@ -330,6 +330,7 @@ export const teamsKind: ResourceDetailKindSpec<NsRow<Team>> = {
     queryKey: (ns, group) => ['team', ns, group],
     load: async (ns, group) => ({ item: await api.getTeam(ns!, group), namespace: ns! }),
     enabled: (ns, group) => Boolean(ns) && Boolean(group),
+    refetchInterval: 5000,
     getName: (r) => r.item.group,
     getDisplayName: (r) => r.item.displayName,
     namespaceChip: (ctx) => ctx.namespace,

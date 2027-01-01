@@ -70,6 +70,7 @@ export const configKind: ResourceDetailKindSpec<ConfigResponse> = {
     backLabel: 'Configuration',
     notFoundResource: 'KubeadpConfig',
     notFoundDetail: () => 'No KubeadpConfig resource exists.',
+    renderNotFoundAlways: true,
     renderNotFound: (ctx, error) => {
       const isNotFound = isNotFoundError(error);
       const title = isNotFound ? 'No Configuration Found' : 'Error Loading Configuration';

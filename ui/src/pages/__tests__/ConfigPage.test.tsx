@@ -75,4 +75,20 @@ describe('ConfigPage', () => {
       expect(screen.getByText('No Configuration Found')).toBeInTheDocument();
     });
   });
+
+  it('shows the amber error panel for a non-404 config load failure', async () => {
+    server.use(
+      http.get('/api/v1/config', () => {
+        return HttpResponse.json({ error: 'boom' }, { status: 500 });
+      })
+    );
+
+    renderWithProviders(<ResourceDetailPage spec={configKind} />, { initialEntries: ['/config'] });
+
+    // A non-404 load failure renders the amber "Error Loading Configuration"
+    // panel rather than the generic ErrorState.
+    await waitFor(() => {
+      expect(screen.getByText('Error Loading Configuration')).toBeInTheDocument();
+    });
+  });
 });

@@ -513,6 +513,14 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     expect(window.location.search + window.location.hash).toBe('?session=sess-1#sessions');
   });
 
+  it('auto-opens the new session form for ?create=1', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent', '?create=1');
+
+    // ?create=1 activates the Sessions tab and opens the "new session" form
+    // without any further interaction.
+    expect(await screen.findByRole('heading', { name: 'New Session' })).toBeInTheDocument();
+  });
+
   it('does not show the sessions tab for non-orchestrator agents', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 

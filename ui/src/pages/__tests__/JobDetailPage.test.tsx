@@ -6,6 +6,7 @@ import api from '../../api/client';
 import { server } from '../../mocks/server';
 import { columnTexts } from '../../test/forms';
 import { renderWithProviders } from '../../test/utils';
+import api from '../../api/client';
 import ResourceDetailPage from '../ResourceDetailPage';
 import { jobsKind } from '../kinds/jobs';
 import { Route, Routes } from 'react-router-dom';
@@ -426,5 +427,109 @@ describe('JobDetailPage', () => {
     const container = await screen.findByTestId('job-tracker-task');
     expect(container).toHaveTextContent('99');
     expect(screen.queryByRole('link', { name: /Tracker Task/i })).not.toBeInTheDocument();
+  });
+
+  it('omits the Job ID summary row when the job has no jobId', async () => {
+    // fix-auth-bug carries no jobId in the mock data.
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
+    });
+
+    // A job without a jobId must not render the "Job ID" row at all.
+    expect(screen.queryByTestId('job-local-id')).not.toBeInTheDocument();
+    expect(screen.queryByText('Job ID')).not.toBeInTheDocument();
+  });
+
+  it('shows the Job ID summary row when the job has a jobId', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/jobid-job', () =>
+        HttpResponse.json({
+          name: 'jobid-job',
+          namespace: 'default',
+          phase: 'Running',
+          jobId: 'wjob-77',
+          createdAt: '2026-03-31T05:55:00Z',
+        }),
+      ),
+    );
+
+    renderJobDetailPage('default', 'jobid-job');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'jobid-job' })).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('job-local-id')).toHaveTextContent('wjob-77');
+  });
+
+  it('hides the repository sub-line when it equals the project name', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/default/jobs/repo-equal-job', () =>
+        HttpResponse.json({
+          name: 'repo-equal-job',
+          namespace: 'default',
+          phase: 'Running',
+          project: 'myrepo',
+          repository: 'myrepo',
+          createdAt: '2026-03-31T05:55:00Z',
+        }),
+      ),
+    );
+
+    renderJobDetailPage('default', 'repo-equal-job');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'repo-equal-job' })).toBeInTheDocument();
+    });
+
+    // The project link is rendered once; the repository is not duplicated as a
+    // sub-line when it equals the project name.
+    expect(screen.getAllByText('myrepo')).toHaveLength(1);
+  });
+
+  it('labels the display-name input in the Edit Display Name dialog', async () => {
+    const user = userEvent.setup();
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Edit Display Name' }));
+
+    const input = screen.getByLabelText('Display Name');
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveAttribute('id', 'job-display-name-input');
+  });
+
+  it('surfaces the mutation error text in the Edit Display Name dialog', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'patchJobDisplayName').mockRejectedValue(new Error('update failed'));
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Edit Display Name' }));
+    await user.type(screen.getByLabelText('Display Name'), 'new name');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('update failed')).toBeInTheDocument();
+    });
+  });
+
+  it('labels the todo tab "To-Do List"', async () => {
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole('button', { name: 'To-Do List' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Todo' })).not.toBeInTheDocument();
   });
 });

@@ -17,7 +17,7 @@ import { LIST_PAGE_SIZE, useListAll } from '../../hooks/useListAll';
 import { LABEL_AGENT_TEMPLATE } from '../../utils/labels';
 import { addLabel, ageCol, monoLink, nameLink, none, nsCol, useFilterOptions } from './columns';
 import type { ResourceDetailKindSpec } from './types';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -764,6 +764,21 @@ const agentsDetail: ResourceDetailSpec<Agent> = {
     const [updateOpen, setUpdateOpen] = useState(false);
     const { search } = useLocation();
     const initialSession = new URLSearchParams(search).get('session');
+
+    // ?create=1 auto-opens the "new session" form on the Sessions tab, mirroring
+    // the old AgentDetailPage mount effect (a reload keeps the tab but does not
+    // open the form again).
+    const didAutoOpenCreate = useRef(false);
+    useEffect(() => {
+      if (didAutoOpenCreate.current) return;
+      if (new URLSearchParams(search).get('create') === '1') {
+        didAutoOpenCreate.current = true;
+        setCreateSignal((n) => n + 1);
+      }
+      // Mount only: the address (search) does not change for a page reload.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     return { initialSession, createSignal, setCreateSignal, updateOpen, setUpdateOpen };
   },
   initialTab: (search) => (search.has('session') || search.get('create') === '1' ? 'sessions' : undefined),

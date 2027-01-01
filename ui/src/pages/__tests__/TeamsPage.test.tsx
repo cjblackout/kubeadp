@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { Routes, Route } from 'react-router-dom';
@@ -277,5 +277,38 @@ describe('TeamDetailPage', () => {
       expect(screen.getByText('Team Not Found')).toBeInTheDocument();
       expect(screen.getByText(/Team "nope" not found in namespace "test"\./)).toBeInTheDocument();
     });
+  });
+
+  it('polls the team detail query every 5 seconds', async () => {
+    vi.useFakeTimers();
+    const getTeam = vi.spyOn(api, 'getTeam').mockResolvedValue({
+      item: {
+        group: 'dev-team',
+        namespace: 'test',
+        members: [],
+        jobs: { running: 0, queued: 0 },
+        conditions: [],
+      },
+      namespace: 'test',
+    } as never);
+    try {
+      renderTeamDetail('test', 'dev-team');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
+      const callsBefore = getTeam.mock.calls.length;
+      expect(callsBefore).toBeGreaterThanOrEqual(1);
+
+      // Advancing the polling interval should fire a second GET for the team.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(getTeam.mock.calls.length).toBeGreaterThan(callsBefore);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 });
