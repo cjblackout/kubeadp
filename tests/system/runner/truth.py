@@ -39,7 +39,11 @@ MOCK_MOUNT = "/mocks"
 # comes from an image volume, under /usr so that a job sees it too.
 PYTHON_IMAGE = "docker.io/library/python:3.13-slim-bookworm"
 PYTHON_MOUNT = "/usr/local/mock-python"
-MOCK_SHEBANG = ("#!/usr/bin/env -S LD_LIBRARY_PATH={0}/lib PYTHONHOME={0} PYTHONDONTWRITEBYTECODE=1 {0}/bin/python3"
+# The first line stays short: gVisor cuts it after 128 characters. The second one
+# starts the interpreter for sh and is a string without effect for Python.
+MOCK_SHEBANG = ("#!/bin/sh\n"
+                "'exec' 'env' 'LD_LIBRARY_PATH={0}/lib' 'PYTHONHOME={0}' 'PYTHONDONTWRITEBYTECODE=1' "
+                "'{0}/bin/python3' \"$0\" \"$@\""
                 .format(PYTHON_MOUNT + "/usr/local"))
 MOCK_VOLUME_MOUNTS = [{"name": "mocks", "mountPath": MOCK_MOUNT},
                       {"name": "python", "mountPath": PYTHON_MOUNT, "readOnly": True}]
