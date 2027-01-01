@@ -55,6 +55,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use landlock::{
+    Access, AccessFs, BitFlags, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreated,
+    RulesetCreatedAttr, Scope, ABI,
+};
+use std::os::fd::{AsFd, AsRawFd};
+
 /// tmpfs mount options for the private per-session `/dev/shm`.
 pub const KATA_SHM_PRIVATE_OPTS: &str = "size=64m,nr_inodes=65536,mode=0700";
 
@@ -63,14 +69,6 @@ pub const KATA_SHM_PRIVATE_OPTS: &str = "size=64m,nr_inodes=65536,mode=0700";
 /// `/dev/shm`, so the shared guest `/dev/shm` is never opened up.
 static PRIVATE_SHM_MOUNTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-
-// Landlock syscall constants & access flags
-const SYS_LANDLOCK_CREATE_RULESET: libc::c_long = 444;
-const SYS_LANDLOCK_ADD_RULE: libc::c_long = 445;
-const SYS_LANDLOCK_RESTRICT_SELF: libc::c_long = 446;
-
-// Landlock rule type
-const LANDLOCK_RULE_PATH_BENEATH: u32 = 1;
 
 // Landlock access fs flags
 pub const LANDLOCK_ACCESS_FS_EXECUTE: u64 = 1 << 0;
@@ -89,10 +87,6 @@ pub const LANDLOCK_ACCESS_FS_MAKE_SYM: u64 = 1 << 12;
 pub const LANDLOCK_ACCESS_FS_REFER: u64 = 1 << 13;
 pub const LANDLOCK_ACCESS_FS_TRUNCATE: u64 = 1 << 14;
 pub const LANDLOCK_ACCESS_FS_IOCTL_DEV: u64 = 1 << 15;
-
-// Landlock scope flags (ABI >= 6)
-pub const LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET: u64 = 1 << 0;
-pub const LANDLOCK_SCOPE_SIGNAL: u64 = 1 << 1;
 
 /// Minimum Landlock ABI the Kata backend runs on.
 ///
@@ -166,21 +160,6 @@ fn restore_launcher_signals(
     }
 }
 
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct LandlockRulesetAttr {
-    pub handled_access_fs: u64,
-    pub handled_access_net: u64,
-    pub handled_access_scope: u64,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct LandlockPathBeneathAttr {
-    pub allowed_access: u64,
-    pub parent_fd: i32,
-}
-
 /// Calculates handled FS flags for given Landlock ABI version (ABI 1 through 7).
 pub fn landlock_handled_fs_flags(abi: u32) -> u64 {
     let mut flags = LANDLOCK_ACCESS_FS_EXECUTE
@@ -240,17 +219,6 @@ fn file_rw_flags() -> u64 {
         | LANDLOCK_ACCESS_FS_READ_FILE
         | LANDLOCK_ACCESS_FS_WRITE_FILE
         | LANDLOCK_ACCESS_FS_TRUNCATE
-}
-
-/// Access for a character/block device node such as `/dev/null`: read and (for
-/// a writable device) write it. `EXECUTE` and `TRUNCATE` are meaningless on a
-/// device node and are deliberately omitted.
-fn device_flags(writable: bool) -> u64 {
-    let mut flags = LANDLOCK_ACCESS_FS_READ_FILE;
-    if writable {
-        flags |= LANDLOCK_ACCESS_FS_WRITE_FILE;
-    }
-    flags
 }
 
 /// Chooses the Landlock access flags for `path` by inspecting the path type:
@@ -314,15 +282,6 @@ pub fn access_flags_for_fd(
     } else {
         file_allowed_mask(writable)
     })
-}
-
-/// How `add_rule` determines the Landlock access flags for an opened fd.
-#[derive(Debug, Clone, Copy)]
-enum RuleAccess {
-    /// Fixed flags (e.g. device nodes).
-    Fixed(u64),
-    /// Inspect the opened fd via `fstat` to pick directory vs file flags.
-    ByFd { writable: bool },
 }
 
 /// Calls `add_fn(allowed)`. If it fails with `EINVAL` and `fallback_file_mask`
@@ -1295,152 +1254,155 @@ pub fn apply_landlock_domain(
     abi: u32,
     private_tmp: Option<&Path>,
 ) -> Result<(), String> {
-    let handled_fs = landlock_handled_fs_flags(abi);
-    let mut handled_scope = 0u64;
-    if abi >= 6 {
-        handled_scope |= LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL;
-    }
-
-    let attr = LandlockRulesetAttr {
-        handled_access_fs: handled_fs,
-        handled_access_net: 0,
-        handled_access_scope: handled_scope,
-    };
-
-    let ruleset_fd = unsafe {
-        libc::syscall(
-            SYS_LANDLOCK_CREATE_RULESET,
-            &attr as *const _ as usize,
-            std::mem::size_of::<LandlockRulesetAttr>(),
-            0usize,
-        )
-    };
-
-    if ruleset_fd < 0 {
-        let err = std::io::Error::last_os_error();
-        return Err(format!("landlock_create_ruleset failed: {err}"));
-    }
-    let ruleset_fd = ruleset_fd as i32;
-
-    let allow_sa = false;
+    // Note: `abi` is retained in the signature for the caller, but the crate's
+    // `AccessFs::from_all(ABI::V6)` covers every access handled at Landlock
+    // ABI 6, and `kata_abi_ok` guarantees the kernel reports >= 6, so the full
+    // V6 set is always correct here.
+    let mut ruleset = Ruleset::default()
+        .handle_access(AccessFs::from_all(ABI::V6))
+        .map_err(|e| format!("kata backend: landlock handle_access failed: {e}"))?
+        .scope(Scope::AbstractUnixSocket | Scope::Signal)
+        .map_err(|e| format!("kata backend: landlock scope failed: {e}"))?
+        .create()
+        .map_err(|e| format!("kata backend: landlock_create_ruleset failed: {e}"))?;
 
     // Helper to add a path-beneath rule. Denied paths (the kubernetes
     // ServiceAccount token dir, or a `hide` entry that is a git repository)
     // are refused even if a policy lists them: the backend fails closed.
-    // Opens the path first with O_PATH|O_CLOEXEC and classifies THAT fd via
-    // fstat so concurrent creation/removal (e.g. SQLite -shm/-wal sidecars)
-    // cannot cause a TOCTOU mismatch between file and directory flags.
-    let add_rule = |path: &Path, access: RuleAccess| -> Result<(), String> {
-        if is_denied_path(path, &policy.hide, allow_sa) {
+    // Opens the path itself with O_PATH and classifies the SAME fd via fstat
+    // so concurrent creation/removal (e.g. SQLite -shm/-wal sidecars) cannot
+    // cause a TOCTOU mismatch between file and directory access.
+    fn add_path_rule(
+        ruleset: &mut RulesetCreated,
+        path: &Path,
+        writable: bool,
+        fail_if_missing: bool,
+        hide: &[PathBuf],
+    ) -> Result<(), String> {
+        if is_denied_path(path, hide, false) {
             return Err(format!(
                 "kata backend: refusing to grant access to denied path {path:?} (the \
                  kubernetes ServiceAccount token dir or a hidden git repository)"
             ));
         }
-        let c_path = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
-        let c_path = CString::new(c_path)
-            .map_err(|_| format!("kata backend: path {path:?} contains a NUL byte"))?;
-        let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
-        if fd < 0 {
-            return Ok(()); // Skip if missing (ENOENT) or cannot open
-        }
-        let (allowed, fallback_mask) = match access {
-            RuleAccess::Fixed(flags) => (flags, None),
-            RuleAccess::ByFd { writable } => match access_flags_for_fd(fd, writable) {
-                Ok(flags) => (flags, Some(file_allowed_mask(writable))),
-                Err(err) => {
-                    unsafe { libc::close(fd) };
-                    return Err(format!("fstat on {path:?} failed: {err}"));
+        let pathfd = match PathFd::new(path) {
+            Ok(fd) => fd,
+            Err(_) => {
+                if fail_if_missing {
+                    return Err(format!("kata backend: cannot open {path:?}"));
                 }
-            },
-        };
-        let res = apply_with_einval_fallback(allowed, fallback_mask, |flags| {
-            let path_beneath = LandlockPathBeneathAttr {
-                allowed_access: flags,
-                parent_fd: fd,
-            };
-            let rc = unsafe {
-                libc::syscall(
-                    SYS_LANDLOCK_ADD_RULE,
-                    ruleset_fd,
-                    LANDLOCK_RULE_PATH_BENEATH,
-                    &path_beneath as *const _ as usize,
-                    0usize,
-                )
-            };
-            if rc == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error())
+                // Skip a missing/unopenable base path (mirrors the legacy
+                // `open(...) < 0 => skip` behaviour). Core rw paths are created
+                // by `ensure_writable_dirs` beforehand, so they never reach this.
+                return Ok(());
             }
-        });
-        unsafe { libc::close(fd) };
-        if let Err(err) = res {
-            return Err(format!("landlock_add_rule on {path:?} failed: {err}"));
+        };
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let fd = pathfd.as_fd().as_raw_fd();
+        if unsafe { libc::fstat(fd, &mut st) } != 0 {
+            return Err(format!(
+                "kata backend: fstat on {path:?} failed: {}",
+                std::io::Error::last_os_error()
+            ));
         }
+        let is_dir = (st.st_mode & libc::S_IFMT) == libc::S_IFDIR;
+        let access: BitFlags<AccessFs> = if is_dir {
+            if writable {
+                AccessFs::from_all(ABI::V6)
+            } else {
+                (AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir).into()
+            }
+        } else if writable {
+            (AccessFs::Execute | AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::Truncate)
+                .into()
+        } else {
+            (AccessFs::Execute | AccessFs::ReadFile).into()
+        };
+        let pb = PathBeneath::new(pathfd, access);
+        ruleset
+            .add_rule(pb)
+            .map_err(|e| format!("kata backend: landlock_add_rule on {path:?} failed: {e}"))?;
         Ok(())
-    };
+    }
 
     // Add a read-only rule whose access flags are chosen from the opened fd.
     // A directory that contains a hidden file is granted entry by entry (see
     // `expand_grant_around_hidden`), so the hidden file is not readable through its parent.
-    let add_ro = |path: &Path| -> Result<(), String> {
-        for p in expand_grant_around_hidden(path, &policy.hide)? {
-            add_rule(&p, RuleAccess::ByFd { writable: false })?;
+    fn add_ro(ruleset: &mut RulesetCreated, path: &Path, hide: &[PathBuf]) -> Result<(), String> {
+        for p in expand_grant_around_hidden(path, hide)? {
+            add_path_rule(ruleset, &p, false, false, hide)?;
         }
         Ok(())
-    };
+    }
     // Add a read-write rule whose access flags are chosen from the opened fd.
     // The ServiceAccount token directory can NEVER be granted read-write under any circumstance.
-    let add_rw = |path: &Path| -> Result<(), String> {
+    fn add_rw(ruleset: &mut RulesetCreated, path: &Path, hide: &[PathBuf]) -> Result<(), String> {
         if is_k8s_serviceaccount_token_path(path) {
             return Err(format!(
                 "kata backend: refusing to grant write access to ServiceAccount path {path:?}"
             ));
         }
-        for p in expand_grant_around_hidden(path, &policy.hide)? {
-            add_rule(&p, RuleAccess::ByFd { writable: true })?;
+        for p in expand_grant_around_hidden(path, hide)? {
+            add_path_rule(ruleset, &p, true, true, hide)?;
         }
         Ok(())
-    };
-    // Add a read/write rule for a device node (no execute/truncate).
-    let add_device_rw = |path: &Path| -> Result<(), String> {
-        add_rule(path, RuleAccess::Fixed(device_flags(true)))
-    };
+    }
+    // Add a read-write device rule (no execute/truncate).
+    fn add_device_rw(
+        ruleset: &mut RulesetCreated,
+        path: &Path,
+        hide: &[PathBuf],
+    ) -> Result<(), String> {
+        if is_denied_path(path, hide, false) {
+            return Err(format!(
+                "kata backend: refusing to grant access to denied path {path:?} (the \
+                 kubernetes ServiceAccount token dir or a hidden git repository)"
+            ));
+        }
+        let pathfd = match PathFd::new(path) {
+            Ok(fd) => fd,
+            Err(_) => return Ok(()),
+        };
+        let pb = PathBeneath::new(pathfd, AccessFs::ReadFile | AccessFs::WriteFile);
+        ruleset
+            .add_rule(pb)
+            .map_err(|e| format!("kata backend: landlock_add_rule on {path:?} failed: {e}"))?;
+        Ok(())
+    }
 
     // 1. System read-only roots: the agent must always be able to read /proc
     //    (its own process info) and /dev (device nodes).
-    add_ro(Path::new("/proc"))?;
-    add_ro(Path::new("/dev"))?;
+    add_ro(&mut ruleset, Path::new("/proc"), &policy.hide)?;
+    add_ro(&mut ruleset, Path::new("/dev"), &policy.hide)?;
     // 2. The device nodes the agent needs, with read/write where required.
-    add_device_rw(Path::new("/dev/null"))?;
-    add_device_rw(Path::new("/dev/zero"))?;
-    add_device_rw(Path::new("/dev/urandom"))?;
-    add_device_rw(Path::new("/dev/tty"))?;
+    add_device_rw(&mut ruleset, Path::new("/dev/null"), &policy.hide)?;
+    add_device_rw(&mut ruleset, Path::new("/dev/zero"), &policy.hide)?;
+    add_device_rw(&mut ruleset, Path::new("/dev/urandom"), &policy.hide)?;
+    add_device_rw(&mut ruleset, Path::new("/dev/tty"), &policy.hide)?;
 
     // 3. RO allow-list (flags chosen by path type: files get file-only flags).
     for ro_path in &policy.ro {
-        add_ro(ro_path)?;
+        add_ro(&mut ruleset, ro_path, &policy.hide)?;
     }
     for bind in &policy.ro_binds {
-        add_ro(&bind.dest)?;
+        add_ro(&mut ruleset, &bind.dest, &policy.hide)?;
     }
 
     // 4. RW allow-list.
     for rw_path in &policy.rw {
-        add_rw(rw_path)?;
+        add_rw(&mut ruleset, rw_path, &policy.hide)?;
     }
     for shared_path in &policy.shared_rw {
-        add_rw(shared_path)?;
+        add_rw(&mut ruleset, shared_path, &policy.hide)?;
     }
     if let Some(tmp) = private_tmp {
-        add_rw(tmp)?;
+        add_rw(&mut ruleset, tmp, &policy.hide)?;
     }
     // Private /dev/shm tmpfs is mounted inside the sandbox; Landlock requires an
     // explicit RW rule for /dev/shm so the agent can create semaphores and shared memory.
     // Only when the private tmpfs is really there: the shared guest /dev/shm is never opened up.
     if PRIVATE_SHM_MOUNTED.load(std::sync::atomic::Ordering::SeqCst) {
-        add_rw(Path::new("/dev/shm"))?;
+        add_rw(&mut ruleset, Path::new("/dev/shm"), &policy.hide)?;
     }
 
     // 5. Grants allow-list (if session has grants). Grants are optional extras
@@ -1451,25 +1413,12 @@ pub fn apply_landlock_domain(
     //    starts with less access: isolation is unaffected, whereas aborting
     //    would crash-loop the whole session over one optional path. The base
     //    policy above stays fatal.
-    //
-    //    Path grants may be directories or single files: `access_flags_for_path`
-    //    picks the directory set (READ_DIR + file flags) for a directory and the
-    //    file-only set for a regular file. A single-file grant exposes exactly
-    //    that file: path lookup and `stat` are not Landlock-restricted, so the
-    //    session reads, stats and names the file through its parent, but listing
-    //    the parent needs READ_DIR on it and is NOT granted (Landlock has no
-    //    metadata-only directory access; a partial parent grant would expose
-    //    sibling names). Granting the directory is the supported way for tools
-    //    that list the parent; the supervisor warns when a file grant's parent
-    //    holds other entries.
     if let Some(ref g) = policy.grants {
         let grant = |what: &str, r: Result<(), String>| {
             if let Err(e) = r {
                 eprintln!("kubeadp-agent: sandbox grant dropped ({what}): {e}");
             }
         };
-        // `add_rule` silently skips a missing/unopenable path (base-policy
-        // behaviour), so each grant is pre-checked and reported as dropped.
         let applicable = |path: &Path| -> Result<(), String> {
             match grant_apply_blocker(path) {
                 Some(reason) => Err(reason),
@@ -1479,32 +1428,21 @@ pub fn apply_landlock_domain(
         for ro_path in &g.ro_paths {
             grant(
                 &format!("ro {}", ro_path.display()),
-                applicable(ro_path).and_then(|()| add_ro(ro_path)),
+                applicable(ro_path).and_then(|()| add_ro(&mut ruleset, ro_path, &policy.hide)),
             );
         }
         for rw_path in &g.rw_paths {
             grant(
                 &format!("rw {}", rw_path.display()),
-                applicable(rw_path).and_then(|()| add_rw(rw_path)),
+                applicable(rw_path).and_then(|()| add_rw(&mut ruleset, rw_path, &policy.hide)),
             );
         }
     }
 
-    // 5. Set PR_SET_NO_NEW_PRIVS before restrict_self
-    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
-        let err = std::io::Error::last_os_error();
-        unsafe { libc::close(ruleset_fd) };
-        return Err(format!("prctl(PR_SET_NO_NEW_PRIVS) failed: {err}"));
-    }
-
-    // 6. Enforce ruleset
-    let res = unsafe { libc::syscall(SYS_LANDLOCK_RESTRICT_SELF, ruleset_fd, 0usize) };
-    unsafe { libc::close(ruleset_fd) };
-
-    if res != 0 {
-        let err = std::io::Error::last_os_error();
-        return Err(format!("landlock_restrict_self failed: {err}"));
-    }
+    // 6. Enforce ruleset. The crate performs PR_SET_NO_NEW_PRIVS itself.
+    ruleset
+        .restrict_self()
+        .map_err(|e| format!("kata backend: landlock_restrict_self failed: {e}"))?;
 
     Ok(())
 }
