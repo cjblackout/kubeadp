@@ -3,15 +3,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { type Project, type ProjectSpec } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
+import { cleanSpec, INPUT_GROUP, SETTINGS_GROUP, runSections } from '../forms/runSections';
 import { list, specChanges, specPatch, text } from '../forms/spec';
 import { pruned, specFields } from '../forms/specFields';
 import ContextsEditor from './ContextsEditor';
-import CredentialsEditor from './CredentialsEditor';
+import CredentialsEditor, { credentialRows, credentialSpecs } from './CredentialsEditor';
 import FormShell, { openFields, type FormSectionConfig } from './FormShell';
 import IdentityFields from './IdentityFields';
 import { nameError } from './NameField';
 import PluginsEditor, { pluginRows, pluginSpecs } from './PluginsEditor';
-import { INPUT_GROUP, SETTINGS_GROUP, runInputSections, runInputsFromSpec, runInputsToSpec, type RunInputsSpec } from './RunInputs';
 
 export interface ProjectFormProps {
   mode: 'create' | 'edit';
@@ -33,27 +33,28 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
 
   const [namespace, setNamespace] = useState(initial?.namespace ?? fixedNamespace ?? formNamespace);
   const [name, setName] = useState(initial?.name ?? '');
-  const [spec, setSpec] = useState(stored);
-  const [inputs, setInputs] = useState(() => runInputsFromSpec(stored as RunInputsSpec));
+  const [spec, setSpec] = useState<ProjectSpec>(stored);
+  const [original] = useState<ProjectSpec>(stored);
   const [plugins, setPlugins] = useState(() => pluginRows(stored.plugins));
   const [showValidation, setShowValidation] = useState(false);
   const set = (part: Partial<ProjectSpec>) => setSpec((s) => ({ ...s, ...part }));
 
-  const buildSpec = (): ProjectSpec => {
-    const { access: _none, ...given } = runInputsToSpec(inputs);
+  const cleanProject = (s: ProjectSpec, p = plugins): ProjectSpec => {
+    const cleaned = cleanSpec(s);
+    const { access: _none, ...given } = cleaned;
     return {
-      ...spec,
+      ...s,
       ...(given as Partial<ProjectSpec>),
-      displayName: text(spec.displayName ?? ''),
-      description: text(spec.description ?? ''),
-      repos: list(spec.repos ?? []),
-      externalSecrets: list(spec.externalSecrets ?? []),
-      plugins: pluginSpecs(plugins) as ProjectSpec['plugins'],
-      hindsight: pruned(spec.hindsight),
+      displayName: text(s.displayName ?? ''),
+      description: text(s.description ?? ''),
+      repos: list(s.repos ?? []),
+      externalSecrets: list(s.externalSecrets ?? []),
+      plugins: pluginSpecs(p) as ProjectSpec['plugins'],
+      hindsight: pruned(s.hindsight),
     };
   };
-  const [original] = useState(buildSpec);
-  const changes = isEdit ? specChanges(original, buildSpec()) : [];
+  const [originalPlugins] = useState(plugins);
+  const changes = isEdit ? specChanges(cleanProject(original, originalPlugins), cleanProject(spec)) : [];
 
   const errors: Record<string, string> = {};
   if (!isEdit && !name.trim()) errors.name = 'Name is required.';
@@ -64,9 +65,9 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       initial
         ? api.patchProject(namespace, initial.name, {
             generation: initial.generation,
-            spec: specPatch(original, buildSpec()),
+            spec: specPatch(cleanProject(original, originalPlugins), cleanProject(spec)),
           })
-        : api.createProject(namespace, { name: name.trim(), ...buildSpec() }),
+        : api.createProject(namespace, { name: name.trim(), ...cleanProject(spec) }),
     onSuccess: (proj) => {
       const ns = proj.namespace || namespace;
       queryClient.invalidateQueries({ queryKey: ['projects'] });
@@ -84,13 +85,14 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
   };
 
   const f = specFields({ spec, onChange: setSpec, namespace });
-  const given = runInputSections({
-    value: inputs,
-    onChange: setInputs,
+  const given = runSections({
+    spec,
+    onChange: setSpec,
     namespace,
     noun: 'jobs and sessions',
     idPrefix: 'project',
   });
+  const credentials = credentialRows(spec.credentials);
 
   const sections: FormSectionConfig[] = [
     {
@@ -124,8 +126,8 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       description: 'Repositories, files, text and web pages for jobs and sessions. Default: an empty repository.',
       render: () => (
         <ContextsEditor
-          items={inputs.contexts}
-          onChange={(contexts) => setInputs((current) => ({ ...current, contexts }))}
+          items={spec.contexts ?? []}
+          onChange={(contexts) => set({ contexts })}
           repositories={{ items: spec.repos ?? [], onChange: (repos) => set({ repos }) }}
           namespace={namespace}
         />
@@ -137,11 +139,11 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
     {
       ...given.credentials,
       description: 'Secrets of the cluster and of external stores for jobs and sessions.',
-      setCount: inputs.credentials.length + (spec.externalSecrets?.length ?? 0),
+      setCount: credentials.length + (spec.externalSecrets?.length ?? 0),
       render: () => (
         <CredentialsEditor
-          items={inputs.credentials}
-          onChange={(credentials) => setInputs((current) => ({ ...current, credentials }))}
+          items={credentials}
+          onChange={(rows) => set({ credentials: credentialSpecs(rows) })}
           namespace={namespace}
           external={{ items: spec.externalSecrets ?? [], onChange: (externalSecrets) => set({ externalSecrets }), project: name }}
         />

@@ -3,18 +3,10 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../test/utils';
-import {
-  JobSourceFields,
-  emptyJobOptions,
-  JobOptions,
-  jobOptionsFromSpec,
-  jobOptionsToRequest,
-} from '../JobOptionsForm';
+import { JobSourceFields, cleanJobSpec, type JobSpecInput } from '../../forms/jobSections';
 import { specPatch } from '../../forms/spec';
-import api from '../../api/client';
 
-// A stored job spec with every worker option set, as the server returns it.
-const STORED_JOB_SPEC: Record<string, unknown> = {
+const STORED_JOB_SPEC: JobSpecInput = {
   description: 'nightly',
   agentRef: { name: 'worker-1' },
   contexts: [{ type: 'Text', name: 'note', text: 'hello' }],
@@ -33,28 +25,21 @@ const STORED_JOB_SPEC: Record<string, unknown> = {
   maxRuntime: '2h',
   stallPolicy: { enabled: true, threshold: '20m', maxRetries: 3, backoff: '1m', backoffMax: '10m' },
   timeout: '30m',
-  attach: { jobId: 'job-123' },
 };
 
 function Wrapper({ agent }: { agent?: { name: string; projects?: Array<{ name: string }> } }) {
-  const [opts, setOpts] = useState<JobOptions>(emptyJobOptions);
-  return <JobSourceFields value={opts} onChange={setOpts} namespace="default" agent={agent} />;
+  const [spec, setSpec] = useState<JobSpecInput>({});
+  return <JobSourceFields spec={spec} onChange={setSpec} namespace="default" agent={agent} />;
 }
 
 const agent = { name: 'claude-dev', projects: [{ name: 'backend' }] };
 
-// A stored job that names a project and a repository but no branch: opening
-// it must not add the repository default to the patch.
 function StoredWrapper() {
-  const [opts, setOpts] = useState<JobOptions>({
-    ...emptyJobOptions,
-    project: 'backend',
-    repository: 'worker',
-  });
-  return <JobSourceFields value={opts} onChange={setOpts} namespace="default" agent={agent} />;
+  const [spec, setSpec] = useState<JobSpecInput>({ project: 'backend', repository: 'worker' });
+  return <JobSourceFields spec={spec} onChange={setSpec} namespace="default" agent={agent} />;
 }
 
-describe('JobOptionsForm', () => {
+describe('JobSourceFields', () => {
   beforeEach(() => {
     localStorage.clear();
   });
@@ -74,7 +59,6 @@ describe('JobOptionsForm', () => {
     const projectBtn = document.getElementById('project')!;
     await waitFor(() => expect(projectBtn).not.toBeDisabled());
     await user.click(projectBtn);
-
     await user.click(screen.getByRole('option', { name: 'Backend Services' }));
 
     const repoBtn = await screen.findByRole('button', { name: 'Context' });
@@ -93,62 +77,30 @@ describe('JobOptionsForm', () => {
     const branchBtn = await screen.findByRole('button', { name: 'Branch' });
     await waitFor(() => expect(branchBtn).not.toBeDisabled());
     await user.click(branchBtn);
-    // The branch list loads with the default branch as an option...
     await screen.findByRole('option', { name: 'develop' });
-    // ...but opening a stored project must not preselect it.
     expect(branchBtn).not.toHaveTextContent('develop');
     await user.click(branchBtn);
-    // Picking the repository still fills the default branch in.
     await user.click(screen.getByRole('button', { name: 'Context' }));
     await user.click(screen.getByRole('option', { name: 'worker' }));
     await waitFor(() => expect(branchBtn).toHaveTextContent('develop'));
   });
 });
 
-describe('Job round-trip (stored spec -> form -> patch)', () => {
+describe('Job round-trip (stored spec -> cleanJobSpec -> patch)', () => {
   it('round-trips an unchanged job spec to an empty worker patch', () => {
-    const opts = jobOptionsFromSpec(STORED_JOB_SPEC);
-    const built = {
-      ...STORED_JOB_SPEC,
-      ...jobOptionsToRequest(opts),
-    };
-    expect(specPatch(STORED_JOB_SPEC, built)).toEqual({});
+    expect(specPatch(STORED_JOB_SPEC, cleanJobSpec(STORED_JOB_SPEC))).toEqual({});
   });
 
   it('patches only the changed field when one option changes', () => {
-    const opts = {
-      ...jobOptionsFromSpec(STORED_JOB_SPEC),
-      model: 'gemini-2.0-flash',
-    };
-    const built = { ...STORED_JOB_SPEC, ...jobOptionsToRequest(opts) };
-    expect(specPatch(STORED_JOB_SPEC, built)).toEqual({ model: 'gemini-2.0-flash' });
+    const next = cleanJobSpec({ ...STORED_JOB_SPEC, model: 'gemini-2.0-flash' });
+    expect(specPatch(STORED_JOB_SPEC, next)).toEqual({ model: 'gemini-2.0-flash' });
   });
 });
 
 describe('Job compaction (compact before retry)', () => {
-  it('round-trips an explicit On and Off to the request payload', () => {
-    let req = jobOptionsToRequest({ ...emptyJobOptions, compactBeforeRetry: 'true' });
-    expect((req as { compaction?: { beforeRetry?: boolean } }).compaction).toEqual({
-      beforeRetry: true,
-    });
-    req = jobOptionsToRequest({ ...emptyJobOptions, compactBeforeRetry: 'false' });
-    expect((req as { compaction?: { beforeRetry?: boolean } }).compaction).toEqual({
-      beforeRetry: false,
-    });
-  });
-
-  it('omits compaction when left inherited (Inherited)', () => {
-    const req = jobOptionsToRequest({ ...emptyJobOptions, compactBeforeRetry: '' });
-    expect((req as { compaction?: { beforeRetry?: boolean } }).compaction).toBeUndefined();
-  });
-
-  it('reads the stored beforeRetry value back into the tri-state', () => {
-    expect(jobOptionsFromSpec({ compaction: { beforeRetry: true } }).compactBeforeRetry).toBe(
-      'true',
-    );
-    expect(jobOptionsFromSpec({ compaction: { beforeRetry: false } }).compactBeforeRetry).toBe(
-      'false',
-    );
-    expect(jobOptionsFromSpec({}).compactBeforeRetry).toBe('');
+  it('keeps explicit On and Off and omits undefined', () => {
+    expect(cleanJobSpec({ compaction: { beforeRetry: true } }).compaction).toEqual({ beforeRetry: true });
+    expect(cleanJobSpec({ compaction: { beforeRetry: false } }).compaction).toEqual({ beforeRetry: false });
+    expect(cleanJobSpec({ compaction: {} }).compaction).toBeUndefined();
   });
 });

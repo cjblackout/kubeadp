@@ -162,6 +162,50 @@ export const jobMemoryFields = (f: SpecFields) => (
   </div>
 );
 
+export function JobSourceFields({
+  spec,
+  onChange,
+  namespace,
+  agent,
+  projectError,
+  modelError,
+}: {
+  spec: JobSpecInput;
+  onChange: (next: JobSpecInput) => void;
+  namespace: string;
+  agent?: { name: string; projects?: Array<{ name: string }> } | null;
+  projectError?: string;
+  modelError?: string;
+}) {
+  return (
+    <>
+      <div className={grid}>
+        <SourcePicker
+          branchId="job-gitRef"
+          namespace={namespace}
+          agent={agent}
+          value={{ project: spec.project ?? '', repository: spec.repository ?? '', branch: spec.gitRef ?? '' }}
+          onChange={({ project, repository, branch }) => onChange({ ...spec, project, repository, gitRef: branch })}
+          projectError={projectError}
+        />
+      </div>
+      <div className={grid}>
+        <ModelPicker
+          id="job-model"
+          namespace={namespace}
+          agent={agent?.name}
+          value={spec.model ?? ''}
+          onChange={(model) => onChange({ ...spec, model })}
+          error={modelError}
+        />
+        <FormField id="job-effort" label="Effort" hint="Reasoning effort of the model.">
+          <EffortSelect id="job-effort" value={spec.effort ?? ''} onChange={(effort) => onChange({ ...spec, effort: effort || undefined })} />
+        </FormField>
+      </div>
+    </>
+  );
+}
+
 interface JobSectionsOptions {
   spec: JobSpecInput;
   onChange: (next: JobSpecInput) => void;
@@ -240,29 +284,7 @@ export function jobSections({
             />
           </div>
           {agent && <QuotaCreateWarning quotaStatus={agent.quotaStatus} agentLabel={agent.name} />}
-          <div className={grid}>
-            <SourcePicker
-              branchId="job-gitRef"
-              namespace={namespace}
-              agent={agent}
-              value={{ project: spec.project ?? '', repository: spec.repository ?? '', branch: spec.gitRef ?? '' }}
-              onChange={({ project, repository, branch }) => onChange({ ...spec, project, repository, gitRef: branch })}
-              projectError={errors.project}
-            />
-          </div>
-          <div className={grid}>
-            <ModelPicker
-              id="job-model"
-              namespace={namespace}
-              agent={agent?.name}
-              value={spec.model ?? ''}
-              onChange={(model) => onChange({ ...spec, model })}
-              error={errors.model}
-            />
-            <FormField id="job-effort" label="Effort" hint="Reasoning effort of the model.">
-              <EffortSelect id="job-effort" value={spec.effort ?? ''} onChange={(effort) => onChange({ ...spec, effort: effort || undefined })} />
-            </FormField>
-          </div>
+          <JobSourceFields spec={spec} onChange={onChange} namespace={namespace} agent={agent} projectError={errors.project} modelError={errors.model} />
         </div>
       ),
     },
