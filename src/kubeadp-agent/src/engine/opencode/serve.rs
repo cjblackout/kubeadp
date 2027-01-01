@@ -2538,7 +2538,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             root.join(child_pid.to_string()).join("cmdline"),
-            format!("opencode\0serve\0--stdio\0--port\00\0"),
+            "opencode\0serve\0--stdio\0--port\00\0",
         )
         .unwrap();
         let environ = match password {
