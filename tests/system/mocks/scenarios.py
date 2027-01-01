@@ -282,6 +282,113 @@ export KUBEADP_CLI_CONFIG="$cfg"
         "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
         "model": "mock-model-a",
     },
+    # The CLI refusal probes: the three refusal flavors of the run's own
+    # credentials (server, right, object); the case reads .ref-probe.txt.
+    "cmd_ref_probe": {
+        "description": "probe the CLI refusal texts in the run",
+        "files": [],
+        "shell": r"""
+{
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    out=$(kubeadp-cli get jobs --server http://127.0.0.1:1 --token t \
+      -n "${KUBEADP_NAMESPACE:-default}" 2>&1); rc=$?
+    case "$out" in
+      *"127.0.0.1:1"*) printf 'noserver %s yes\n' "$rc" ;;
+      *) printf 'noserver %s no\n' "$rc" ;;
+    esac
+    out=$(kubeadp-cli get jobs -n "${KUBEADP_NAMESPACE:-default}" \
+      --token bogus-token-xyz 2>&1); rc=$?
+    case "$out" in
+      *"401"*|*"Invalid or expired token"*) printf 'noright %s yes\n' "$rc" ;;
+      *) printf 'noright %s no\n' "$rc" ;;
+    esac
+    out=$(kubeadp-cli job get nonexistent-xyz-999 \
+      -n "${KUBEADP_NAMESPACE:-default}" 2>&1); rc=$?
+    cls=other
+    [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 404 && cls=404
+    [ $rc -ne 0 ] && printf '%s' "$out" | grep -q Forbidden && cls=403
+    printf 'noobject %s %s\n' "$rc" "$cls"
+  else
+    printf 'bin no\n'
+  fi
+} > .ref-probe.txt 2>&1
+""",
+        "result_text": "refusal probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # The CLI file-concurrency probe: three parallel context adds on one
+    # config file, then the view; the case reads .conc-probe.txt.
+    "cmd_conc_probe": {
+        "description": "concurrent context adds on one config file in the run",
+        "files": [],
+        "shell": r"""
+{
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    cfg="$PWD/conc-cfg.toml"
+    export KUBEADP_CLI_CONFIG="$cfg"
+    kubeadp-cli config context add c1 --server http://c1.example --namespace n1 &
+    kubeadp-cli config context add c2 --server http://c2.example --namespace n2 &
+    kubeadp-cli config context add c3 --server http://c3.example --namespace n3 &
+    wait
+    kubeadp-cli config view > .conc-view.txt 2>&1; printf 'view_rc %s\n' "$?"
+    for c in c1 c2 c3; do
+      if grep -q "contexts.$c" .conc-view.txt 2>/dev/null; then
+        printf '%s yes\n' "$c"
+      else
+        printf '%s no\n' "$c"
+      fi
+    done
+    grep '^current_context' .conc-view.txt 2>/dev/null | head -1 | sed 's/^/current /'
+  else
+    printf 'bin no\n'
+  fi
+} > .conc-probe.txt 2>&1
+""",
+        "result_text": "concurrency probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # The CLI completion probe: script, marker, bash eval; the case reads
+    # .comp-probe.txt.
+    "cmd_comp_probe": {
+        "description": "completion script and bash eval in the run",
+        "files": [],
+        "shell": r"""
+{
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    kubeadp-cli completion > .comp-script.txt 2>&1; printf 'rc %s\n' "$?"
+    head -1 .comp-script.txt | sed 's/^/first /'
+    if grep -q 'bash completion for kubeadp-cli' .comp-script.txt; then
+      printf 'marker yes\n'
+    else
+      printf 'marker no\n'
+    fi
+    if command -v bash >/dev/null 2>&1; then
+      if bash -c 'source <(kubeadp-cli completion) 2>/dev/null \
+           && type _kubeadp_cli_complete >/dev/null'; then
+        printf 'eval ok\n'
+      else
+        printf 'eval fail\n'
+      fi
+    else
+      printf 'eval noshell\n'
+    fi
+  else
+    printf 'bin no\n'
+  fi
+} > .comp-probe.txt 2>&1
+""",
+        "result_text": "completion probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
     # J3: sub-task spawn - report that a sub task was started.
     "j3_subtask": {
         "description": "spawn a sub task and report its id",

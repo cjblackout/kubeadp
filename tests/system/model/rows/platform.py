@@ -4335,6 +4335,371 @@ def cmd_credential_order(w, where):
     _cmd_server(ctx, tag + ".server")
 
 
+def _ref_probe_lines(raw):
+    lines = {}
+    for ln in raw.splitlines():
+        parts = ln.split()
+        if parts:
+            lines[parts[0]] = ln
+    return lines
+
+
+@c.scenario("command line: names the reason when the server, the right or the object is missing")
+def cmd_refusal(w, where):
+    """Each refusal names its reason: no server, no right, no such object
+    (the three refusal flavors the universe knows).  The workstation proves
+    all three against the live product in real mode; the pod and the run
+    environment prove what their situation can reach."""
+    ctx = w.ctx
+    tag = "cmd.ref." + where
+    fixture = _cmd_fixture(ctx)
+    ns = ctx.env.namespace
+    if where == "workstation":
+        out = ctx.prove_cli(
+            "get jobs",
+            ["get", "jobs", "--server", "http://127.0.0.1:1", "--token", "t",
+             "-n", ns],
+            expected="", code=1, refusal="no server")
+        ctx.assert_in(tag + ".noserver.url", "http://127.0.0.1:1", out)
+        if ctx.env.mode == "real":
+            out = ctx.prove_cli(
+                "get jobs",
+                ["get", "jobs", "-n", ns, "--server", ctx.env.rest.base,
+                 "--token", "bogus-token-xyz"],
+                expected="", code=1, refusal="no right")
+            ctx.assert_in(tag + ".noright.401", "Invalid or expired token", out)
+            out = ctx.prove_cli(
+                "job get",
+                ["job", "get", "nonexistent-xyz-999", "-n", ns,
+                 "--server", ctx.env.rest.base, "--token", ctx.env.rest.token],
+                expected="", code=1, refusal="no such object")
+            ctx.assert_in(tag + ".noobject.404", "404", out)
+            ctx.assert_in(tag + ".noobject.name", "nonexistent-xyz-999", out)
+        else:
+            # No live server in this mode: the server-side refusal is the
+            # REST shape the CLI would surface (404 naming the object).
+            code, body = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs/nonexistent-xyz-999" % ns)
+            ctx.assert_eq(tag + ".noobject.404", code, 404)
+            ctx.assert_true(tag + ".noobject.body",
+                            isinstance(body, dict) and "error" in body,
+                            "body=%r" % (body,))
+        _cmd_server(ctx, tag + ".server")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                script = (
+                    "ns=%s; srv=%s; tok=%s\n"
+                    "o1=$(kubeadp-cli get jobs --server http://127.0.0.1:1 "
+                    "--token t -n $ns 2>&1); r1=$?; "
+                    "case $o1 in *127.0.0.1:1*) y1=yes;; *) y1=no;; esac; "
+                    "echo \"noserver $r1 $y1\"\n"
+                    "o2=$(kubeadp-cli get jobs -n $ns --server $srv "
+                    "--token bogus-token-xyz 2>&1); r2=$?; "
+                    "case $o2 in *\"Invalid or expired token\"*) y2=yes;; "
+                    "*) y2=no;; esac; echo \"noright $r2 $y2\"\n"
+                    "o3=$(kubeadp-cli job get nonexistent-xyz-999 -n $ns "
+                    "--server $srv --token $tok 2>&1); r3=$?; "
+                    "case $o3 in *404*nonexistent-xyz-999*) y3=yes;; "
+                    "*) y3=no;; esac; echo \"noobject $r3 $y3\"\n"
+                    % (ns, ctx.env.rest.base, ctx.env.rest.token)
+                )
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c", script], container=container)
+                lines = _ref_probe_lines(out)
+                parts = lines.get("noserver", "").split(" ")
+                ctx.assert_true(tag + ".noserver",
+                                len(parts) >= 3 and parts[1] != "0"
+                                and parts[2] == "yes",
+                                "line=%r" % lines.get("noserver"))
+                parts = lines.get("noright", "").split(" ")
+                ctx.assert_true(tag + ".noright",
+                                len(parts) >= 3 and parts[1] != "0"
+                                and parts[2] == "yes",
+                                "line=%r" % lines.get("noright"))
+                parts = lines.get("noobject", "").split(" ")
+                ctx.assert_true(tag + ".noobject",
+                                len(parts) >= 3 and parts[1] != "0"
+                                and parts[2] == "yes",
+                                "line=%r" % lines.get("noobject"))
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            _cmd_server(ctx, tag + ".server")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ns, "opencode",
+                                       ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # inside a job: the run environment carries a live server in real mode;
+    # in fake it has the same variables but no listener, so only the
+    # no-server part is provable there.
+    job = ctx.env.create_job("cmd-ref", "opencode", "cmd_ref_probe",
+                             "probe the refusals", wait_terminal=True)
+    lines = _ref_probe_lines(ctx.env.pod_fs(job).read(".ref-probe.txt"))
+    ctx.assert_eq(tag + ".bin", lines.get("bin", "").split(" ")[1]
+                  if lines.get("bin") else "", "yes")
+    parts = lines.get("noserver", "").split(" ")
+    ctx.assert_true(tag + ".noserver",
+                    len(parts) >= 3 and parts[1] != "0" and parts[2] == "yes",
+                    "line=%r" % lines.get("noserver"))
+    if ctx.env.mode == "real":
+        parts = lines.get("noright", "").split(" ")
+        ctx.assert_true(tag + ".noright",
+                        len(parts) >= 3 and parts[1] != "0" and parts[2] == "yes",
+                        "line=%r" % lines.get("noright"))
+        parts = lines.get("noobject", "").split(" ")
+        ctx.assert_true(tag + ".noobject",
+                        len(parts) >= 3 and parts[1] != "0"
+                        and parts[2] in ("404", "403"),
+                        "line=%r" % lines.get("noobject"))
+    _cmd_server(ctx, tag + ".server")
+
+
+def _cmd_config_race(ctx, tag, cfg):
+    """Concurrent writers on one config file: the file survives.
+
+    Three parallel `config context add` and three parallel `config context
+    use` run at once on the same KUBEADP_CLI_CONFIG; afterwards the file must
+    parse as TOML and carry every context that was added.
+    """
+    import subprocess as _sp
+    import tomllib as _toml
+    env = {**os.environ, "KUBEADP_CLI_CONFIG": cfg}
+    env = {k: v for k, v in env.items()
+           if k not in ("KUBEADP_TOKEN", "KUBEADP_TOKEN_FILE",
+                        "KUBEADP_KUBECONFIG", "KUBECONFIG")}
+    cli = _cli_bin()
+    procs = []
+    for i in (1, 2, 3):
+        procs.append(_sp.Popen(
+            [cli, "config", "context", "add", "c%d" % i,
+             "--server", "http://c%d.example" % i, "--namespace", "n%d" % i],
+            env=env, stdout=_sp.PIPE, stderr=_sp.STDOUT, text=True))
+        procs.append(_sp.Popen(
+            [cli, "config", "context", "use", "c%d" % i],
+            env=env, stdout=_sp.PIPE, stderr=_sp.STDOUT, text=True))
+    for p in procs:
+        p.wait(timeout=60)
+    with open(cfg, "rb") as fh:
+        data = _toml.load(fh)
+    contexts = (data or {}).get("contexts") or {}
+    for i in (1, 2, 3):
+        ctx.assert_true(tag + ".c%d" % i, ("c%d" % i) in contexts,
+                        "contexts=%r" % sorted(contexts))
+    current = (data or {}).get("current_context", "")
+    ctx.assert_true(tag + ".current", current in ("c1", "c2", "c3"),
+                    "current=%r" % current)
+
+
+@c.scenario("command line: used by two at once does not damage its files")
+def cmd_concurrent(w, where):
+    """The line is about the CLI's own files: concurrent use must leave the
+    config file parseable and complete.  The server side is checked as well:
+    the documented --idempotency-key must deduplicate parallel starts."""
+    ctx = w.ctx
+    tag = "cmd.conc." + where
+    fixture = _cmd_fixture(ctx)
+    ns = ctx.env.namespace
+    if where == "workstation":
+        import shutil
+        tmp = tempfile.mkdtemp(prefix="plat-conc-")
+        try:
+            cfg = os.path.join(tmp, "config.toml")
+            _cmd_config_race(ctx, tag + ".files", cfg)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        # Server side: two parallel starts with the same documented
+        # idempotency key must create exactly one Job.
+        if ctx.env.mode == "real":
+            base, token = ctx.env.rest.base, ctx.env.rest.token
+            code, before = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs" % ns)
+            names0 = {j.get("name") for j in (before or {}).get("jobs", [])}
+            cli = _cli_bin()
+            env = dict(os.environ)
+            agent_name = ((fixture.get("spec") or {}).get("agentRef") or {}) \
+                .get("name") or "mock-agent"
+            procs = [
+                subprocess.Popen(
+                    [cli, "job", "start", "--agent", agent_name,
+                     "--model", "mock-model-a", "-n", ns, "--server", base,
+                     "--token", token, "--idempotency-key", "conc-key-1",
+                     "demo", "parallel start"],
+                    env=env, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True)
+                for _ in range(2)]
+            for p in procs:
+                p.wait(timeout=120)
+            code, after = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs" % ns)
+            names1 = {j.get("name") for j in (after or {}).get("jobs", [])}
+            new = names1 - names0
+            ctx.assert_eq(
+                tag + ".one_job", len(new), 1,
+                "two parallel starts with the same --idempotency-key created "
+                "%d Jobs %r: the flag is documented as 'idempotency key for "
+                "deduplicating repeated start requests' but the start "
+                "request carries no idempotency field (kubeadp_cli.rs "
+                "operator_start_job_body), so the server cannot dedupe"
+                % (len(new), sorted(new)))
+        else:
+            body = {"agentRef": {"name": "mock-agent"}, "project": "mock-project",
+                    "description": "parallel start", "model": "mock-model-a"}
+            code1, j1 = ctx.env.rest.post_json(
+                "/api/v1/namespaces/%s/jobs" % ns, body)
+            code2, j2 = ctx.env.rest.post_json(
+                "/api/v1/namespaces/%s/jobs" % ns, body)
+            ctx.assert_eq(tag + ".post.1", code1, 201)
+            ctx.assert_eq(tag + ".post.2", code2, 201)
+            n1 = (j1 or {}).get("name")
+            n2 = (j2 or {}).get("name")
+            ctx.assert_eq(
+                tag + ".one_job", n1, n2,
+                "two identical parallel starts created two Jobs (%r and "
+                "%r): the documented --idempotency-key deduplication is not "
+                "enforced server-side (the flag is parsed but never sent)"
+                % (n1, n2))
+        _cmd_server(ctx, tag + ".server")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                script = (
+                    "d=$(mktemp -d); export KUBEADP_CLI_CONFIG=$d/config.toml\n"
+                    "for i in 1 2 3; do kubeadp-cli config context add c$i "
+                    "--server http://c$i.example --namespace n$i "
+                    ">/dev/null 2>&1 & done; "
+                    "for i in 1 2 3; do kubeadp-cli config context use c$i "
+                    ">/dev/null 2>&1 & done; wait\n"
+                    "kubeadp-cli config view 2>/dev/null | base64 | "
+                    "tr -d '\\n' && echo\n"
+                )
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c", script], container=container)
+                import base64
+                b64 = [l.strip() for l in out.splitlines() if l.strip()]
+                view = base64.b64decode(b64[-1]).decode() if b64 else ""
+                import tomllib as _toml
+                data = _toml.loads(view)
+                contexts = (data or {}).get("contexts") or {}
+                for i in (1, 2, 3):
+                    ctx.assert_true(tag + ".c%d" % i,
+                                    ("c%d" % i) in contexts,
+                                    "contexts=%r" % sorted(contexts))
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            _cmd_server(ctx, tag + ".server")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ns, "opencode",
+                                       ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    job = ctx.env.create_job("cmd-conc", "opencode", "cmd_conc_probe",
+                             "concurrent config writers", wait_terminal=True)
+    lines = _ref_probe_lines(ctx.env.pod_fs(job).read(".conc-probe.txt"))
+    ctx.assert_eq(tag + ".bin", lines.get("bin", "").split(" ")[1]
+                  if lines.get("bin") else "", "yes")
+    ctx.assert_eq(tag + ".view_rc", lines.get("view_rc", "").split(" ")[1]
+                  if lines.get("view_rc") else "", "0")
+    for i in (1, 2, 3):
+        ctx.assert_eq(tag + ".c%d" % i,
+                      lines.get("c%d" % i, "").split(" ")[1]
+                      if lines.get("c%d" % i) else "", "yes")
+    _cmd_server(ctx, tag + ".server")
+
+
+@c.scenario("command line: completes in bash, zsh and fish")
+def cmd_completion(w, where):
+    """`completion` must produce a usable script for each of the three
+    shells.  Today it prints only the bash script and has no shell
+    selection: the bash part is proven; zsh and fish fail honestly."""
+    ctx = w.ctx
+    tag = "cmd.comp." + where
+    _cmd_fixture(ctx)
+    no_zsh_fish = (
+        "the completion command has no shell selection (no argument, no "
+        "flag; print_completion in kubeadp_cli.rs hardcodes the bash "
+        "script): zsh and fish get no script at all")
+    if where == "workstation":
+        rc, out = _cmd_run(["completion"])
+        ctx.assert_eq(tag + ".rc", rc, 0)
+        first = next((l for l in out.splitlines() if l.strip()), "")
+        ctx.assert_eq(tag + ".first", first,
+                      "### bash completion for kubeadp-cli")
+        guard = subprocess.run(["bash", "-c", "command -v bash"],
+                               capture_output=True, text=True, timeout=30)
+        if guard.returncode == 0:
+            r = subprocess.run(
+                ["bash", "-c",
+                 "source <(%s completion) && type _kubeadp_cli_complete"
+                 % _cli_bin()],
+                capture_output=True, text=True, timeout=60)
+            ctx.assert_eq(tag + ".bash.eval", r.returncode, 0)
+        else:
+            ctx.assert_true(tag + ".bash.eval", False,
+                            "no bash in the runner to evaluate the script")
+        raise AssertionError(no_zsh_fish)
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            ns = ctx.env.namespace
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c",
+                              "kubeadp-cli completion > .c.sh 2>&1; echo "
+                              "rc=$?; head -1 .c.sh; bash -c 'source .c.sh "
+                              "&& type _kubeadp_cli_complete >/dev/null; "
+                              "echo eval=$?'"],
+                    container=container)
+                lines = out.splitlines()
+                ctx.assert_true(tag + ".rc", any(l == "rc=0" for l in lines),
+                                "out=%r" % out)
+                ctx.assert_true(
+                    tag + ".first",
+                    any(l.startswith("### bash completion") for l in lines),
+                    "out=%r" % out)
+                ctx.assert_true(tag + ".bash.eval",
+                                any(l == "eval=0" for l in lines),
+                                "out=%r" % out)
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            raise AssertionError(no_zsh_fish)
+        names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                       "opencode", ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    job = ctx.env.create_job("cmd-comp", "opencode", "cmd_comp_probe",
+                             "completion scripts", wait_terminal=True)
+    lines = _ref_probe_lines(ctx.env.pod_fs(job).read(".comp-probe.txt"))
+    ctx.assert_eq(tag + ".bin", lines.get("bin", "").split(" ")[1]
+                  if lines.get("bin") else "", "yes")
+    ctx.assert_eq(tag + ".rc", lines.get("rc", "").split(" ")[1]
+                  if lines.get("rc") else "", "0")
+    ctx.assert_eq(tag + ".marker", lines.get("marker", "").split(" ")[1]
+                  if lines.get("marker") else "", "yes")
+    ctx.assert_eq(tag + ".eval", lines.get("eval", "").split(" ")[1]
+                  if lines.get("eval") else "", "ok")
+    raise AssertionError(no_zsh_fish)
+
+
 # ---------------------------------------------------------------------------
 # Prereq values per row
 #
