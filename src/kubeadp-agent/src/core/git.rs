@@ -5467,6 +5467,91 @@ mod tests {
         std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
     }
 
+    /// A job that is still starting has no commits on top of its base: its
+    /// `HEAD` resolves to the base commit itself, so `git log base..HEAD` is
+    /// empty by construction. The status route must not spawn a fresh sandbox
+    /// per poll just to learn that: with a few jobs starting at once on a
+    /// loaded node (gVisor), that spawn is what pushed the operator's 10 s job
+    /// poll past its deadline, leaving the job Running with an empty worker
+    /// status. A job that has actually committed must still go through the
+    /// sandboxed call (a job-tamperable gitdir is exactly why the sandbox
+    /// exists).
+    #[test]
+    fn test_starting_job_status_skips_the_sandboxed_git_call() {
+        // The test body touches the process-global KUBEADP_SANDBOX_LAUNCHER
+        // variable (and removes it); serialize against the other launcher
+        // tests for the whole body.
+        let _launcher_guard = super::test_support::launcher_guard();
+
+        let temp_dir = tempdir().unwrap();
+        let state_dir = temp_dir.path().join("state");
+        let ws_dir = temp_dir.path().join("ws");
+        let repo_dir = ws_dir.join("commitrepo");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        // Fake launcher: records that a sandboxed git call was spawned. It
+        // runs no git and prints no commit list.
+        let marker = temp_dir.path().join("sandboxed-git-spawned");
+        let launcher = temp_dir.path().join("fake-launcher.sh");
+        std::fs::write(
+            &launcher,
+            format!("#!/bin/sh\ntouch {}\n", marker.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", &launcher);
+
+        // A starting job: a fresh worktree with no commits of its own
+        // (HEAD == base). Its status must answer without spawning the
+        // sandboxed git.
+        let wt = ws_dir.join("wt_starting");
+        let base = create_worktree(&repo_dir, &wt, "job/starting-a", "main").unwrap();
+        let policy = super::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "starting-a",
+            &wt,
+            Some(&repo_dir),
+        );
+        let commits = worktree_job_commits(&wt, &base, Some(&policy));
+        assert!(commits.is_empty(), "a starting job has no commits: {commits:?}");
+        assert!(
+            !marker.exists(),
+            "the status of a starting job must not spawn the sandboxed git call"
+        );
+
+        // A job that committed: HEAD moved past the base, so the sandboxed
+        // call is exactly what must keep happening.
+        let wt2 = ws_dir.join("wt_committed");
+        let base2 = create_worktree(&repo_dir, &wt2, "job/committed-b", "main").unwrap();
+        std::fs::write(wt2.join("output.txt"), "job output\n").unwrap();
+        let run_git = |args: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(&wt2)
+                .args(args)
+                .status()
+                .expect("execute git command");
+            assert!(status.success());
+        };
+        run_git(&["add", "output.txt"]);
+        run_git(&["commit", "-m", "job commit"]);
+        let policy2 = super::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "committed-b",
+            &wt2,
+            Some(&repo_dir),
+        );
+        let _ = worktree_job_commits(&wt2, &base2, Some(&policy2));
+        assert!(
+            marker.exists(),
+            "a job with commits must still go through the sandboxed git call"
+        );
+
+        std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
+    }
+
     /// The dirty check (`is_worktree_dirty`, the `git status` gc/clean run)
     /// executes the clean filter for stat-changed files, so it must run in the
     /// owning run's sandbox. A planted clean filter in the job worktree's gitdir
