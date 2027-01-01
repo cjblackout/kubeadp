@@ -188,22 +188,87 @@ def _fx(c, w, r, fixed):
             w.notes.setdefault("fixture_values", {})[r.point] = tuple(got)
 
 
+def _key_path(path):
+    """The parts of a row path up to the first list part (stripped):
+    the part of the object the row's patch writes."""
+    parts = []
+    for part in path.split("."):
+        parts.append(part[:-2] if part.endswith("[]") else part)
+        if part.endswith("[]"):
+            break
+    return parts
+
+
+def _paths_touch(p1, p2):
+    """Do two row paths write to one part of the object (one contains
+    the other)? Rows of a batch must not touch: the merged patch would
+    apply one row's value over the other's."""
+    a, b = _key_path(p1), _key_path(p2)
+    n = min(len(a), len(b))
+    return a[:n] == b[:n]
+
+
+def _apply_batch(ctx, w, tag, c, group, done, fixed):
+    """The batch as one step: one apply for the rows (they do not
+    influence each other), then each row's stored value and effect in
+    order."""
+    prepared = []
+    for r in group:
+        _fx(c, w, r, fixed)
+        prepared.append((r, c.values_of(w, r)[0]))
+    body = {}
+    for r, value in prepared:
+        _deep_merge(body, r.patch(value))
+    code, _h, _raw = ctx.env.rest.request("PATCH", w.url(group[0].kind), body)
+    ctx.assert_in("world.%s.batch.set" % tag, code, _ACCEPTED,
+                  "%d rows of %s in one step" % (len(group), group[0].kind))
+    for r, value in prepared:
+        ctx.assert_eq("world.%s.%s.stored" % (tag, r.point),
+                      json.dumps(_stored(w, r)), json.dumps(value))
+        c.prove_row(w, r, value)
+        done.add(r.point)
+    _integrity(ctx, w, tag, "set")
+
+
 def _first_values(ctx, w, tag, c, rows, pending, done, fixed):
     """Set each row to its first value; the proof is due when the effect
-    is due (now, with the run, or with a restart)."""
-    for r in rows:
+    is due (now, with the run, or with a restart). Consecutive rows of
+    one object that do not write to the other's part are changed in one
+    step; a row whose effect is not now stands alone."""
+    i = 0
+    while i < len(rows):
+        r = rows[i]
         if r.effect == c.REFUSED:
-            continue  # the refusal is due in the next-value step
-        _fx(c, w, r, fixed)
-        vals = c.values_of(w, r)
-        if not _set_row(ctx, w, tag, r, vals[0]):
+            i += 1  # the refusal is due in the next-value step
             continue
-        if r.effect == c.NOW:
-            c.prove_row(w, r, vals[0])
+        if r.effect != c.NOW:
+            _fx(c, w, r, fixed)
+            vals = c.values_of(w, r)
+            if _set_row(ctx, w, tag, r, vals[0]):
+                pending.append(r)
+            _integrity(ctx, w, tag, "set")
+            done.add(r.point)
+            i += 1
+            continue
+        group = [r]
+        j = i + 1
+        while j < len(rows):
+            r2 = rows[j]
+            if (r2.effect != c.NOW or r2.kind != r.kind
+                    or any(_paths_touch(g.path, r2.path) for g in group)):
+                break
+            group.append(r2)
+            j += 1
+        if len(group) > 1:
+            _apply_batch(ctx, w, tag, c, group, done, fixed)
         else:
-            pending.append(r)
-        _integrity(ctx, w, tag, "set")
-        done.add(r.point)
+            _fx(c, w, r, fixed)
+            vals = c.values_of(w, r)
+            if _set_row(ctx, w, tag, r, vals[0]):
+                c.prove_row(w, r, vals[0])
+            _integrity(ctx, w, tag, "set")
+            done.add(r.point)
+        i = j
 
 
 def _run_world(ctx, w, tag, kind, model, settings, fake, created,
@@ -234,8 +299,11 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
     fault = settings.get("fault") or "none"
     faulted = fault != "none"
     if faulted:
-        from rows.agents import FAULTS
-        want_worker = {e["scenario"]: e for e in FAULTS}[fault]["worker"]
+        # The same module instance the tables registered (contract.load
+        # names it; a fresh import would re-execute the area file).
+        import importlib
+        rows = importlib.import_module("model_rows_agents")
+        want_worker = {e["scenario"]: e for e in rows.FAULTS}[fault]["worker"]
     else:
         want_worker = "done"
     # The stored agent is the truth (the rows walked so far drive it):
