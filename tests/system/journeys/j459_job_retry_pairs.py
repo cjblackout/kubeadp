@@ -13,6 +13,7 @@ from __future__ import annotations
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
+from truth import job_state
 
 ENGINES = ["opencode"]
 _BASE = "/api/v1/namespaces/%s/jobs/%s"
@@ -23,8 +24,7 @@ def _job_path(ctx, name):
 
 
 def _phase(ctx, name):
-    obj = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
-    return (obj.get("status") or {}).get("phase") or ""
+    return job_state(ctx.env.cluster.get("job", name, ctx.env.namespace))
 
 
 def _poll_phase(ctx, name, want, timeout=120.0):
@@ -59,7 +59,7 @@ def _retry_queued(ctx, name, from_state, tag):
     ctx.assert_eq("j459.%s.retry.post" % tag, code, 200,
                   detail="the retry was refused: %s" % str(body)[:200])
     ctx.prove('rest', 'POST ' + _job_path(ctx, name) + '/retry',
-              (body or {}).get("status"), "re-queued",
+              (body or {}).get("status"), "retried",
               label="j459.%s.retry.rest" % tag)
     phase = _poll_phase(ctx, name, "Queued", timeout=120.0)
     ctx.assert_eq("j459.%s.queued" % tag, phase, "Queued",

@@ -104,7 +104,7 @@ def _retry_queued(ctx, name, from_state, tag, scenario="noop"):
     ctx.assert_eq("j466.%s.retry.post" % tag, code, 200,
                   detail="the retry was refused: %s" % str(body)[:200])
     ctx.prove("rest", "POST " + _BASE % (ctx.env.namespace, name) + "/retry",
-              (body or {}).get("status"), "re-queued",
+              (body or {}).get("status"), "retried",
               label="j466.%s.retry.rest" % tag)
     phase = _poll_phase(ctx, name, "Queued", timeout=120.0)
     ctx.assert_eq("j466.%s.queued" % tag, phase, "Queued",

@@ -1347,12 +1347,14 @@ def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def job_state(job: Optional[Dict[str, Any]]) -> str:
-    """The state of a Job as a user reads it: its phase, or Paused. A paused
-    Job keeps the phase Running; the worker status says that it is paused."""
-    phase = ((job or {}).get("status") or {}).get("phase") or ""
-    if phase == "Running" and job_worker(job or {}).get("status") == "paused":
-        return "Paused"
-    return phase
+    """The state of a Job as a user reads it. The phase alone does not say it:
+    a paused Job keeps the phase Running and a failed run ends in the phase
+    Completed (Failed is a Job that never ran); status.worker.status tells."""
+    status = (job or {}).get("status") or {}
+    worker = (status.get("worker") or {}).get("status")
+    told = {("Running", "paused"): "Paused", ("Completed", "failed"): "Failed"}
+    phase = status.get("phase") or ""
+    return told.get((phase, worker), phase)
 
 
 def wait_worker_worktree(cluster: Any, name: str, namespace: str,
