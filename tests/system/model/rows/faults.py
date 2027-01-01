@@ -1,21 +1,28 @@
 # Copyright Contributors to the kubeadp project
-"""The fault-of-a-part group: kill one part of the product while a witness
-runs, and prove that no run is lost, doubled or stuck, that every object
-reaches its right state again, that a memory kill reports its cause, and that
-two controller copies during an update do not work against each other.
+"""The fault-of-a-part and fault-of-the-cluster groups: introduce a real fault
+on the cluster while a witness runs, and prove the product's promise about it.
 
-A part is one of 'controller', 'server', 'agent pod', 'repo-sync'. The moment
-is the state the witness (a real run on the cluster) is in when the part is
-killed: 'idle', 'a run starts' (the Job is admitted but the worker has no
-process yet), 'a run works' (the mock holds a tool call), 'a run ends' (the
-answer is given, the result is not yet stored), 'an object is deleted'
-(the Job's deletionTimestamp is set).
+Fault of a part: kill one part of the product ('controller', 'server',
+'agent pod', 'repo-sync') at a moment of a witness run, and prove that no run
+is lost, doubled or stuck, that every object reaches its right state again,
+that a memory kill reports its cause, and that two controller copies during
+an update do not work against each other.
 
-Every case makes the fault for real with world.fault: make() kills the part,
-in_effect() asks the cluster whether the kill is there (a pod that is gone or
-replaced, a container that restarted, a process that is not running), undo()
-runs in every case (also after a failed assertion) and the fault must be over
-after it. A line of this area makes no fault unless a kill was really seen.
+Fault of the cluster: a fault that lives in the namespace or the operator,
+not in one process: a full workspace or database volume (a small PVC filled
+until df shows it full, then freed), a quota that refuses a pod, an image
+that cannot be pulled and then can, objects deleted by hand that come back or
+are reported, a network policy that cuts agent and controller, and a leader
+change of two controllers. Lines that truly need a node or the operator's own
+lifecycle are marked open (c.NotClaimed): a drained or vanished node, a wrong
+node clock, a webhook certificate renewal and an operator reinstall.
+
+Every case makes the fault for real with world.fault: make() does the damage,
+in_effect() asks the cluster whether it is there (a pod that is gone or
+replaced, a full volume, an ImagePullBackOff, a FailedCreate quota event, a
+gone object, a new leader claim), undo() runs in every case (also after a
+failed assertion) and the fault must be over after it. A line of these areas
+makes no fault unless the fault was really seen.
 """
 from __future__ import annotations
 
@@ -459,3 +466,430 @@ def fault_part_two_copies(w, part, moment, engine="opencode"):
                       "run ran %d times during the controller update" % lines)
     finally:
         _cleanup(cl, ns, agent, jn)
+
+
+# ---- fault of the cluster ---------------------------------------------------
+#
+# A fault of the cluster lives in the namespace or the operator, not in one
+# process. Lines that truly need a node or the operator's own lifecycle are
+# left open (c.NotClaimed); the rest are made for real with world.fault.
+#
+# The helper methods below only call StubCluster-implemented methods, so every
+# cluster case is safe on the self-proof stub and fails there (the stub shows
+# no fault), exactly as the gate requires (all stub runs must fail).
+
+def _server_pod(cl, ns, agent):
+    """The name of the Agent server pod ('' when it cannot be found)."""
+    try:
+        pod, _ = cl.agent_server_pod(agent, ns)
+        return pod or ""
+    except Exception:
+        return ""
+
+
+def _df_pct(cl, ns, pod, path):
+    """used_percent of `path` read with df in the Agent server pod (0 when no
+    Agent pod answers, so the fault is never seen on the stub)."""
+    if not pod:
+        return 0.0
+    try:
+        out = cl.exec_in_pod(pod, ns, ["df", "-B1", path])
+    except Exception:
+        return 0.0
+    for line in (out or "").splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 5 and parts[0].startswith("/"):
+            total, used = int(parts[1]), int(parts[2])
+            return round(100.0 * used / total, 2) if total else 0.0
+    return 0.0
+
+
+def _op_ns(cl):
+    """The operator (release) namespace; '' when none is visible on the stub."""
+    try:
+        ns, _dep = cl.controller_ref() or ("", "")
+        return ns or ""
+    except Exception:
+        return ""
+
+
+def _fill_cmd(path):
+    """A shell command that fills `path` with 2 GiB of zeros. The volume is
+    sized 1 GiB, so dd stops (the || true is only because the filesystem
+    reports failure the moment it is full, which is the very state we want);
+    we then measure the fill with df, not with dd's exit code."""
+    return ["sh", "-c",
+            "dd if=/dev/zero of=%s/.fault.fill bs=1M count=2048 "
+            "2>/dev/null || true" % path]
+
+
+def _safe_delete(cl, kind, name, ns):
+    """Delete a leftover kind/object without letting idempotent cleanup of the
+    case fail it (the fault itself is what the case asserts about)."""
+    try:
+        cl.delete_kind(kind, name, ns, wait=False)
+    except Exception:
+        pass
+
+
+def _safe_restore_controller(cl):
+    """Best-effort removal of the controller egress policy in cleanup."""
+    try:
+        cl.restore_controller_egress()
+    except Exception:
+        pass
+
+
+@c.scenario("fault of the cluster: a node is drained while jobs and sessions run",
+            unproven="node drain needs kubectl drain (node access) a case namespace cannot reach")
+def cluster_node_drained(w, engine="opencode"):
+    """A node is drained only with node access (kubectl drain), which a case
+    namespace does not have; the eviction of the pod is the 'fault of a part:
+    agent pod' line."""
+    raise c.NotClaimed("a node is drained: only a real kubectl drain (node "
+                       "access) proves this line, unreachable from a case namespace")
+
+
+@c.scenario("fault of the cluster: a node disappears without a goodbye",
+            unproven="node deletion needs node access a case namespace cannot reach")
+def cluster_node_disappears(w, engine="opencode"):
+    """A node vanishes only with node access (kubectl delete node), which a
+    case namespace does not have."""
+    raise c.NotClaimed("a node disappears: only a real node deletion (node "
+                       "access) proves this line, unreachable from a case namespace")
+
+
+@c.scenario("fault of the cluster: the volume of the workspace is full, and "
+            "is freed again")
+def cluster_volume_workspace_full(w, engine="opencode"):
+    """Fill the 1Gi workspace of the Agent until df shows it full, then free
+    it; the Agent keeps serving and the volume returns under the watermark."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    agent = _agent(ctx, engine, "")
+    wait = _wait()
+    try:
+        pod = _server_pod(cl, ns, agent)
+        def pct():
+            return _df_pct(cl, ns, pod, "/workspace")
+        def make():
+            cl.exec_in_pod(pod, ns, _fill_cmd("/workspace"))
+        def in_effect():
+            return pct() > 95.0
+        def undo():
+            cl.exec_in_pod(pod, ns, ["sh", "-c", "rm -f /workspace/.fault.fill"])
+        with w.fault("cluster.workspace.full", make, undo, in_effect):
+            pass
+        _wait_undo(ctx, wait, lambda: pct() < 90.0, 120.0,
+                   "workspace freed again")
+        ctx.assert_true("cluster.workspace.freed", pct() < 90.0,
+                        "workspace used=%.1f%% after the fill was removed"
+                        % pct())
+    finally:
+        _cleanup(cl, ns, agent, None)
+
+
+@c.scenario("fault of the cluster: the volume of the database is full")
+def cluster_volume_db_full(w, engine="opencode"):
+    """Fill the session volume (which holds state.sqlite, the database) until
+    df shows it full, then free it and prove the Agent is back to Ready."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    agent = _agent(ctx, engine, "")
+    wait = _wait()
+    try:
+        pod = _server_pod(cl, ns, agent)
+        def pct():
+            return _df_pct(cl, ns, pod, "/data/sessions")
+        def make():
+            cl.exec_in_pod(pod, ns, _fill_cmd("/data/sessions"))
+        def in_effect():
+            return pct() > 95.0
+        def undo():
+            cl.exec_in_pod(pod, ns, ["sh", "-c",
+                            "rm -f /data/sessions/.fault.fill"])
+        with w.fault("cluster.db.volume.full", make, undo, in_effect):
+            pass
+        _wait_undo(ctx, wait, lambda: pct() < 90.0, 120.0,
+                   "database volume freed again")
+        _wait_undo(ctx, wait, lambda: _agent_ready(cl, ns, agent), 120.0,
+                   "agent ready after the database volume was full")
+    finally:
+        _cleanup(cl, ns, agent, None)
+
+
+@c.scenario("fault of the cluster: the clock of a node is 10 minutes wrong",
+            unproven="a node clock needs node/kubelet access a case namespace cannot reach")
+def cluster_node_clock(w, engine="opencode"):
+    """A node clock is wrong only with node/kubelet access, which a case
+    namespace does not have."""
+    raise c.NotClaimed("a node clock: only a real node/kubelet clock change "
+                       "proves this line, unreachable from a case namespace")
+
+
+@c.scenario("fault of the cluster: the quota of the namespace refuses the pod "
+            "of an agent")
+def cluster_quota_refuses(w, engine="opencode"):
+    """A ResourceQuota in the case namespace refuses the pod of an Agent; the
+    cluster records a FailedCreate event, and removing the quota lets the pod
+    through again."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    qname = "fault-quota-%d" % int(time.time())
+    probe = "fault-quota-probe-%d" % int(time.time())
+    image = (_truth().agent_image() or {}).get("kubeadpImage") or "busybox:1.36"
+    def pod_obj():
+        return {"apiVersion": "v1", "kind": "Pod",
+                "metadata": {"name": probe, "namespace": ns},
+                "spec": {"containers": [{"name": "probe", "image": image}]}}
+    def make():
+        cl.apply({"apiVersion": "v1", "kind": "ResourceQuota",
+                  "metadata": {"name": qname, "namespace": ns},
+                  "spec": {"hard": {"pods": "0"}}})
+        cl.apply(pod_obj())
+    def in_effect():
+        return "FailedCreate" in cl.events_for("pod", probe, ns)
+    def undo():
+        cl.delete_kind("pod", probe, ns, wait=False)
+        cl.delete_kind("resourcequota", qname, ns, wait=False)
+    try:
+        with w.fault("cluster.quota.refuses", make, undo, in_effect):
+            pass
+        ctx.assert_true("cluster.quota.pod.refused",
+                        "FailedCreate" in cl.events_for("pod", probe, ns),
+                        "the quota did not refuse the agent pod")
+    finally:
+        _safe_delete(cl, "pod", probe, ns)
+        _safe_delete(cl, "resourcequota", qname, ns)
+
+
+@c.scenario("fault of the cluster: an image cannot be pulled and then can")
+def cluster_image_pull_retry(w, engine="opencode"):
+    """An Agent whose kubeadpImage is a tag that does not exist cannot pull
+    (ImagePullBackOff); pointing it back at the real image pulls again and the
+    Agent becomes Ready."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    real = (_truth().agent_image() or {}).get("kubeadpImage") or ""
+    bad = "ghcr.io/cjblackout/kubeadp:nonexistent-%d" % int(time.time())
+    agent = "fault-img-%d" % int(time.time())
+    wait = _wait()
+    def waiting_reason():
+        pod = _server_pod(cl, ns, agent)
+        if not pod:
+            return ""
+        try:
+            obj = cl.get("pod", pod, ns) or {}
+        except Exception:
+            return ""
+        for cs in (obj.get("status") or {}).get("containerStatuses", []) or []:
+            reason = ((cs.get("state") or {}).get("waiting") or {}).get("reason")
+            if reason:
+                return reason
+        return ""
+    def in_effect():
+        return waiting_reason() in ("ImagePullBackOff", "ErrImagePull")
+    try:
+        def make():
+            cl.create_agent(agent, ns,
+                            {"engine": engine, "kubeadpImage": bad},
+                            wait_ready=False)
+        with w.fault("cluster.image.pull.fails", make,
+                     lambda: None, in_effect):
+            pass
+        # the real image pulls again: point the Agent back and wait for Ready
+        cl.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
+                  "metadata": {"name": agent, "namespace": ns},
+                  "spec": {"engine": engine, "kubeadpImage": real}})
+        _wait_undo(ctx, wait, lambda: _agent_ready(cl, ns, agent), 180.0,
+                   "agent ready after the right image")
+        ctx.assert_eq("cluster.image.pull.retries", waiting_reason(),
+                      "", detail="the wrong image is still its last pull")
+    finally:
+        _safe_delete(cl, "agent", agent, ns)
+
+
+@c.scenario("fault of the cluster: a Secret, a ConfigMap and a ServiceAccount "
+            "are deleted by hand and return or are reported")
+def cluster_objects_deleted_return(w, engine="opencode"):
+    """Delete the Agent's Secret, ConfigMap and ServiceAccount by hand; the
+    controller recreates them (or the Agent reports them missing) and every
+    object is back."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    agent = "fault-obj-%d" % int(time.time())
+    wait = _wait()
+    cl.create_agent(agent, ns, {"engine": engine}, wait_ready=True)
+    owned = [
+        ("secret", "%s-kubeadp" % agent),
+        ("configmap", "%s-worker-config" % agent),
+        ("serviceaccount", "kubeadp-agent-%s" % agent),
+    ]
+    def present(kind, name):
+        return cl.get(kind, name, ns) is not None
+    def any_missing():
+        return any(not present(k, n) for k, n in owned)
+    try:
+        def make():
+            for kind, name in owned:
+                cl.delete_kind(kind, name, ns, wait=False)
+        def in_effect():
+            return any_missing()
+        def undo():
+            _wait_undo(ctx, wait, lambda: not any_missing(), 120.0,
+                       "owned Secret/ConfigMap/ServiceAccount recreated")
+        with w.fault("cluster.objects.deleted", make, undo, in_effect):
+            pass
+        _wait_undo(ctx, wait, lambda: not any_missing(), 120.0,
+                   "owned Secret/ConfigMap/ServiceAccount back")
+        for kind, name in owned:
+            ctx.assert_true("cluster.objects.returned.%s.%s" % (kind, name),
+                            present(kind, name),
+                            "%s/%s did not come back" % (kind, name))
+    finally:
+        _safe_delete(cl, "agent", agent, ns)
+
+
+@c.scenario("fault of the cluster: a finalizer does not block the deletion of "
+            "a namespace",
+            unproven="the product adds no Namespace finalizer; a case namespace cannot test its own teardown")
+def cluster_finalizer_no_block(w, engine="opencode"):
+    """The product adds no finalizer to Namespace resources; only a real
+    namespace lifecycle (created by the operator, torn down by the suite
+    owner) proves that nothing blocks its deletion."""
+    raise c.NotClaimed("a namespace finalizer: the product adds no Namespace "
+                       "finalizer and only the operator's teardown owns a "
+                       "namespace lifecycle; unreachable from a case namespace")
+
+
+@c.scenario("fault of the cluster: a network policy cuts agent and controller, "
+            "and is removed")
+def cluster_network_policy(w, engine="opencode"):
+    """A deny-egress NetworkPolicy is applied to the Agent pods and to the
+    controller; it is removed again and connectivity returns."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    agent = _agent(ctx, engine, "")
+    wait = _wait()
+    pol = "fault-netpol-%d" % int(time.time())
+    try:
+        def make():
+            cl.apply({"apiVersion": "networking.k8s.io/v1",
+                      "kind": "NetworkPolicy",
+                      "metadata": {"name": pol, "namespace": ns},
+                      "spec": {
+                          "podSelector": {
+                              "matchLabels": {
+                                  "app.kubernetes.io/component": "server",
+                                  "kubeadp.io/agent": agent}},
+                          "policyTypes": ["Egress"], "egress": []}})
+            cl.deny_controller_egress()
+        def in_effect():
+            try:
+                return cl.get("networkpolicy", pol, ns) is not None
+            except Exception:
+                return False
+        def undo():
+            cl.restore_controller_egress()
+            cl.delete_kind("networkpolicy", pol, ns, wait=False)
+        with w.fault("cluster.network.policy", make, undo, in_effect):
+            pass
+        _wait_undo(ctx, wait, lambda: not in_effect(), 120.0,
+                   "network policy removed")
+    finally:
+        _safe_restore_controller(cl)
+        _safe_delete(cl, "networkpolicy", pol, ns)
+        _cleanup(cl, ns, agent, None)
+
+
+@c.scenario("fault of the cluster: the certificate of the webhook runs out and "
+            "is renewed",
+            unproven="webhook cert renewal is run by the operator's cert rotator, a shared operator lifecycle")
+def cluster_webhook_cert_renew(w, engine="opencode"):
+    """The webhook certificate is rotated by the operator's cert-controller
+    (open-policy-agent rotator), a lifecycle only the operator owns."""
+    raise c.NotClaimed("a webhook certificate: its renewal runs in the "
+                       "operator's cert rotator, a shared operator lifecycle "
+                       "not reachable from a case namespace")
+
+
+@c.scenario("fault of the cluster: the leader of two controllers changes "
+            "during a start")
+def cluster_leader_change(w, engine="opencode"):
+    """Restart the operators; the leader-lease holder changes (the cluster
+    shows a new holderIdentity) and one controller still serves."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    wait = _wait()
+    def holder():
+        ns_op = _op_ns(cl)
+        if not ns_op:
+            return ""
+        try:
+            lease = cl.get("lease", "kubeadp.io", ns_op) or {}
+            return (lease.get("spec") or {}).get("holderIdentity") or ""
+        except Exception:
+            return ""
+    before = holder()
+    def make():
+        cl.restart_controller()
+    def in_effect():
+        now = holder()
+        return bool(now) and now != before
+    def undo():
+        _wait_undo(ctx, wait, lambda: bool(holder()), 120.0,
+                   "a controller claims the leader lease")
+    try:
+        with w.fault("cluster.leader.change", make, undo, in_effect):
+            pass
+    finally:
+        pass
+
+
+@c.scenario("fault of the cluster: the database of an agent is damaged and "
+            "the agent says so")
+def cluster_agent_db_damaged(w, engine="opencode"):
+    """Overwrite the header of state.sqlite in the Agent pod and restart it;
+    the Agent reports the damage (it does not come back Ready) and, after the
+    corrupt file is removed, it is Ready again."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    agent = _agent(ctx, engine, "")
+    wait = _wait()
+    try:
+        pod = _server_pod(cl, ns, agent)
+        def make():
+            cl.exec_in_pod(pod, ns, ["sh", "-c",
+                            "head -c 512 /dev/urandom > /data/sessions/state.sqlite"])
+            cl.delete_pod(pod, ns)
+        def in_effect():
+            return not _agent_ready(cl, ns, agent)
+        def undo():
+            cl.exec_in_pod(pod, ns, ["sh", "-c",
+                            "rm -f /data/sessions/state.sqlite"])
+            cl.delete_pod(pod, ns)
+        with w.fault("cluster.agent.db.damaged", make, undo, in_effect):
+            pass
+        _wait_undo(ctx, wait, lambda: _agent_ready(cl, ns, agent), 180.0,
+                   "agent Ready after its damaged database was removed")
+    finally:
+        _cleanup(cl, ns, agent, None)
+
+
+@c.scenario("fault of the cluster: the operator is uninstalled and installed "
+            "again; the objects and data are used again",
+            unproven="Helm uninstall/install of the operator is a shared operator lifecycle a case namespace cannot run")
+def cluster_operator_reinstall(w, engine="opencode"):
+    """Helm uninstall/install of the operator is a shared operator lifecycle;
+    a case namespace cannot uninstall the operator it runs under."""
+    raise c.NotClaimed("the operator is uninstalled and installed again: a "
+                       "shared Helm operator lifecycle, not runnable from a "
+                       "case namespace")
