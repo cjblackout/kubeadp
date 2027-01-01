@@ -606,9 +606,9 @@ write_note() {
   fi
 }
 
-# The default branch of the remote, as short name ("" when unknown).
+# The default branch of the remote at $1, as short name ("" when unknown).
 default_branch() {
-  DEF="$(git -C "$SESSION_DIR" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+  DEF="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
   printf '%s' "${DEF#origin/}"
 }
 
@@ -662,7 +662,7 @@ if [ -d "$SESSION_DIR/.git" ]; then
       exit 0
     fi
     if [ -z "$REPO_REF" ]; then
-      DEF="$(default_branch)"
+      DEF="$(default_branch "$SESSION_DIR")"
       if [ -z "$DEF" ]; then
         write_note "ref-blocked : the default branch of the remote is unknown | way out: set spec.repo.ref to an existing branch or tag, then reapply the repository"
         exit 0
@@ -685,7 +685,7 @@ if [ -d "$SESSION_DIR/.git" ]; then
     if [ -n "$REPO_REF" ] && git -C "$SESSION_DIR" checkout -q -B "$REPO_REF" "refs/remotes/origin/$REPO_REF"; then
       :
     else
-      DEF="$(default_branch)"
+      DEF="$(default_branch "$SESSION_DIR")"
       if [ -z "$DEF" ] || ! git -C "$SESSION_DIR" checkout -q -B "$DEF" "refs/remotes/origin/$DEF"; then
         mv "$SESSION_DIR" "$SESSION_DIR.broken.$NOW"
         clone_fresh
