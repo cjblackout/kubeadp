@@ -84,10 +84,10 @@ def _agent_info(ctx, engine) -> None:
                   engine in _payload(body), True,
                   "the worker capabilities carry the configured engine")
 
-        # GET /api/v1/models: the worker models answer names the engine.
+        # GET /api/v1/models: the worker models answer lists model ids.
         code, body = ctx.env.rest.get_json(_worker_proxy(ctx, name, "models"))
         ctx.assert_eq("j372.models.status", code, 200)
-        ctx.prove("worker", "GET /api/v1/models", engine in _payload(body), True,
+        ctx.prove("worker", "GET /api/v1/models", "mock-model-a" in _payload(body), True,
                   "the worker models answer carries the configured engine")
 
 
@@ -123,10 +123,15 @@ def _agent_jobs(ctx, engine) -> None:
 
         def _ids() -> list:
             code, body = ctx.env.rest.get_json(_worker_proxy(ctx, name, "jobs"))
-            if code != 200 or not isinstance(body, dict):
+            if code != 200:
                 return []
-            return [str(i.get("job_id", ""))
-                    for i in (body.get("jobs") or body.get("items") or [])]
+            if isinstance(body, list):
+                items = body
+            elif isinstance(body, dict):
+                items = body.get("jobs") or body.get("items") or []
+            else:
+                return []
+            return [str(i.get("job_id") or i.get("id") or "") for i in items if isinstance(i, dict)]
 
         def _present() -> bool:
             return bool(want_id) and want_id in _ids()

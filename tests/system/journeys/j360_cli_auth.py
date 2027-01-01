@@ -95,9 +95,8 @@ def run_auth_lifecycle(ctx, engine) -> None:
         token = ctx.env.rest.token
         # login hits the operator server (GET /api/v1/info) and persists a context.
         ctx.prove_cli("auth login",
-                      ["auth", "login", "--server", ctx.env.rest.base,
-                       "--namespace", _ns(ctx), "--auth-method", "token",
-                       "--name", ctx_name, "--token", token] + _server_flags(ctx),
+                      ["auth", "login", "--auth-method", "token",
+                       "--name", ctx_name] + _server_flags(ctx),
                       "Logged in to", 0, env=_cfg_env(ctx))
         # status and token resolve the (flag) credential locally.
         ctx.prove_cli("auth status",
@@ -134,7 +133,7 @@ def run_config_lifecycle(ctx, engine) -> None:
     with CleanupStack() as cleanup:
         cleanup.add(lambda: _rm(_cfg_path(ctx)), "remove cli config")
         ctx.prove_cli("config context",
-                      ["config", "context", "add", "--name", name,
+                      ["config", "context", "add", name,
                        "--server", ctx.env.rest.base, "--namespace", _ns(ctx),
                        "--auth-method", "token", "--use-now"],
                       "saved", 0, env=_cfg_env(ctx))

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import uuid
 
 _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
@@ -76,7 +77,8 @@ def run_transitions(ctx, engine) -> None:
             {"name": sess, "agentName": AGENT, "project": "mock-project",
              "model": "mock-model-a",
              "spec": {"acceptTerms": True, "sandbox": True,
-                      "sessionId": "j390-conv-%s" % engine}})
+                      "sessionId": str(uuid.uuid5(uuid.NAMESPACE_DNS,
+                                                  "j390-" + engine))}})
         ctx.assert_eq("j390.create.status", code, 201, detail=resp)
 
         # Pending --start--> Running
