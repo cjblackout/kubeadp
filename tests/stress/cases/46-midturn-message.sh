@@ -48,8 +48,11 @@ EOF
   }
   poll_until 60 2 "message action result recorded" _msg_result \
     || { fail_case "message action result" "absent" "job status.actions"; return 1; }
+  # (inlined: a bare command substitution of a shell function would be read
+  # as a Tekton variable reference when the case ships through a gate patch
+  # param, so the lookup is spelled out here instead)
   local result
-  result="$(_msg_result)"
+  result="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.actions[?(@.type=="message")].result}' 2>/dev/null || true)"
   case "$result" in
     delivered | stored) : ;;
     *) fail_case "message to a running opencode job is stored in the conversation" "${result:-absent}" \
