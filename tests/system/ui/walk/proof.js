@@ -118,11 +118,19 @@ class FakeLocator {
 class FakePage {
   // faultKey: one of the FAULTS keys, specFn: spec() factory (default) or
   // spec_alt() to seed the object field == 'to' before operating.
-  constructor(faultKey, specFn) {
+  constructor(faultKey, specFn, viewer) {
     this.s = (specFn || spec)();
     this.listeners = { request: [] };
     this.elements = ELEMENTS.map((e) => ({ ...e, visible: true, value: '' }));
     this.faultKey = faultKey || null;
+    // Viewer mode (round-15): the mutating controls are withheld (not visible),
+    // and mutations are answered 403 (see makeApi.status).
+    this.viewer = !!viewer;
+    if (this.viewer) {
+      for (const el of this.elements) {
+        if (el.id === 'edit' || el.id === 'delete') el.visible = false;
+      }
+    }
   }
   rows() { return rowsFor(this.s); }
   activate(el) {
@@ -164,7 +172,10 @@ class FakePage {
       const tagM = (sel.match(/^\[role=dialog\]\s*([a-z]+)/) || [])[1] || (sel.match(/^([a-z]+)\[/) || [])[1] || null;
       return this.elements.find((e) => {
         if (attrName) {
-          const a = String(e[attrName] || '');
+          // The recorded element keys are shortened ('aria' for the real
+          // 'aria-label'); map the attr the CSS selector names onto the key.
+          const KEY = { 'aria-label': 'aria' }[attrName] || attrName;
+          const a = String(e[KEY] || '');
           if (attrOp === '^=' && !a.startsWith(attrVal)) return false;
           if (attrOp === '*=' && !a.includes(attrVal)) return false;
         }
@@ -183,6 +194,12 @@ class FakePage {
 function makeApi(page) {
   return {
     // Independent source of truth — mirrors the mock GET single job.
+    read: async (kind, ns, name) => {
+      if (kind === 'job') return page.s.jobs.find((j) => j.namespace === ns && j.name === name) || null;
+      return null;
+    },
+    // Viewer token: every mutating call is answered 403 (round-15 refused (d)).
+    status: async (method, path, body) => (page.viewer ? { status: 403, body: {} } : { status: 200, body: {} }),
     job: async (ns, name) => page.s.jobs.find((j) => j.namespace === ns && j.name === name) || null,
     // Independent source of truth — mirrors the mock /jobs?name= query.
     listJobsQ: async (q) => {
@@ -193,12 +210,16 @@ function makeApi(page) {
   };
 }
 
-async function run(faultKey, specFn) {
-  const page = new FakePage(faultKey, specFn);
+async function run(faultKey, specFn, viewer) {
+  const page = new FakePage(faultKey, specFn, viewer);
   const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {} });
   const out = [];
+  const SIM = ['/jobs', '/jobs/:ns/:name'];
   for (const entry of table.entries) {
-    const route = /ResourceFilter|ActionIconButtons/.test(entry.id) ? '/jobs' : '/jobs/default/fix-auth-bug';
+    const route = entry.routes && entry.routes[0];
+    if (!SIM.includes(route)) continue; // not simulated by this fake page
+    if (entry.roles && entry.roles.length) continue; // refused twins are driven explicitly
+    if (entry.kind === 'opens' || entry.kind === 'copy-download') continue; // no dialog/clipboard model here
     try {
       const ok = await walk.operate(entry, { route, state: 'proof' });
       out.push({ id: entry.id, ok, points: [...walk.points].filter((p) => p.startsWith('control:')), failures: walk.failures });
@@ -207,7 +228,7 @@ async function run(faultKey, specFn) {
       out.push({ id: entry.id, ok: false, error: err, failures: walk.failures });
     }
   }
-  return out;
+  return { out, located: walk.located };
 }
 
 async function main() {
@@ -215,7 +236,7 @@ async function main() {
   const check = (cond, label, detail = '') => { if (cond) { pass++; console.log('  PASS ' + label); } else { fail++; console.log('  FAIL ' + label + (detail ? ' :: ' + detail : '')); } };
 
   console.log('== 1. happy path: each control records a point, no failure ==');
-  const happy = await run(null);
+  const { out: happy } = await run(null);
   for (const r of happy) check(!!(r.points && r.points.length) && !r.error && r.ok !== false, `${r.id} records point`, JSON.stringify(r.error || r.points));
 
   console.log('== 2. three planted faults are found by name ==');
@@ -225,7 +246,7 @@ async function main() {
     filterNoop: { id: /ResourceFilter/, re: /rows equal listJobsQ/ },
   };
   for (const key of ['noRequest', 'notStored', 'filterNoop']) {
-    const res = await run(key);
+    const res = (await run(key)).out;
     const r = res.find((x) => expected[key].id.test(x.id));
     const label = { noRequest: 'delete-button-without-request', notStored: 'field-not-stored', filterNoop: 'filter-does-nothing' }[key];
     check(!!r && !r.ok, `fault: ${label} fails by name`, (r && (r.error || 'no failure')) || '');
@@ -234,7 +255,7 @@ async function main() {
 
   console.log('== 3. every failure names page/state/control/expected/seen ==');
   for (const key of ['noRequest', 'notStored', 'filterNoop']) {
-    const res = await run(key);
+    const res = (await run(key)).out;
     const r = res.find((x) => !x.ok);
     const msg = r && (r.error || '');
     check(!!msg && /page:/.test(msg) && /state:/.test(msg) && /control:/.test(msg) && /expected:/.test(msg) && /seen:/.test(msg), `fault ${key} names all five fields`, msg || '');
@@ -243,28 +264,57 @@ async function main() {
   console.log('== 4. one planted fault per RULE (component) ==');
   // action rule -> button sends no request
   {
-    const res = await run('noRequest');
+    const res = (await run('noRequest')).out;
     const r = res.find((x) => x.id.includes('ActionIconButtons'));
     check(!!r && !r.ok && /no matching request/.test(r.error || ''), 'rule action: no-request fault fails by name', r && r.error);
   }
   // object rule -> save does not store the field
   {
-    const res = await run('notStored');
+    const res = (await run('notStored')).out;
     const r = res.find((x) => x.id.includes('EditIconButton'));
     check(!!r && !r.ok && /expected: field displayName/.test(r.error || ''), 'rule object: field-not-stored fault fails by name', r && r.error);
   }
   // object rule (correction 2) -> field ALREADY equals the wanted value before
   {
-    const res = await run(null, spec_alt);
+    const res = (await run(null, spec_alt)).out;
     const r = res.find((x) => x.id.includes('EditIconButton'));
     check(!!r && !r.ok && /before already ==/.test(r.error || ''), 'rule object: before-already-equal fault fails by name', r && r.error);
   }
   // filter-sort rule -> Apply does not filter
   {
-    const res = await run('filterNoop');
+    const res = (await run('filterNoop')).out;
     const r = res.find((x) => x.id.includes('ResourceFilter'));
     check(!!r && !r.ok && /rows equal listJobsQ/.test(r.error || ''), 'rule filter-sort: filter-noop fault fails by name', r && r.error);
   }
+
+  console.log('== 5. refused (viewer) is gated on the operator having located the twin ==');
+  // The EditIconButton rename has a viewer-refused twin on the job detail
+  // pattern (the pattern key of /jobs/default/fix-auth-bug).
+  const REF = { id: 'src/components/EditIconButton.tsx button#1', route: '/jobs/:ns/:name' };
+  const { located: opLocated } = await run(null);
+  const refusedEntry = table.entries.find((e) => e.id === REF.id && e.kind === 'refused' && (e.routes || []).includes(REF.route));
+  // (i) operator never located the twin (e.g. wrong locator): the refused proof
+  // must FAIL — isVisible()==false on the viewer page proves nothing by itself.
+  {
+    const page = new FakePage(null, spec, true);
+    const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {}, located: new Set() });
+    try {
+      await walk.operate(refusedEntry, { route: REF.route, state: 'proof-viewer' });
+      check(false, 'refused with twin NOT operator-located fails');
+    } catch (e) {
+      check(/operator located twin/.test(String((e && e.message) || e)), 'refused fails when the wrong locator was never operator-located', String((e && e.message) || e));
+    }
+  }
+  // (ii) operator located the twin AND the viewer control is withheld AND the
+  // viewer-token mutation is 403 AND the object is unchanged: the refusal passes.
+  {
+    const page = new FakePage(null, spec, true);
+    const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {}, located: opLocated });
+    const ok = await walk.operate(refusedEntry, { route: REF.route, state: 'proof-viewer' });
+    check(ok === true && walk.failures.length === 0, 'refused passes only with operator-located twin + withheld control + 403 + unchanged object', walk.failures.join('; '));
+  }
+  // (iii) the same run's operator walk genuinely located the twin.
+  check(opLocated.has(`${REF.id}@@${REF.route}`), 'operator walk of this run located the refused twin', `located=${JSON.stringify([...opLocated])}`);
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

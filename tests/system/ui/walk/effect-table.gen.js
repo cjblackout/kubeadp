@@ -28,7 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 const { loadControlMap } = require('./control-map');
-const { loadPages } = require('./pages');
+const { loadPages, patternOf } = require('./pages');
 const { validate } = require('./effect-table');
 
 const OUT = path.join(__dirname, 'effect-table.json');
@@ -122,7 +122,66 @@ const RULES = [
       };
     },
   },
+  {
+    // Search dialog: the trigger button opens the search dialog (a portal) and
+    // reveals its body control (div#1). The route list comes from control-map
+    // (ctrl.routes), never a hardcoded ROUTES set: a control exists on a page
+    // because control-map.json says so (round-14 point 6).
+    file: 'src/components/SearchDialog.tsx',
+    kinds: ['opens'],
+    forEach(route, page, ctrl) {
+      if (!/ button#1$/.test(ctrl.id)) return null;
+      return {
+        id: ctrl.id,
+        routes: [route],
+        locator: { role: 'button', name: 'Search' },
+        kind: 'opens',
+        reveals: ['src/components/SearchDialog.tsx div#1'],
+        steps: [{ type: 'click', locator: { role: 'button', name: 'Search' } }],
+        note: 'Open the search dialog; the Search dialog becomes visible.',
+      };
+    },
+  },
+
+  {
+    // Raw drawer: the "Raw" trigger opens the raw-YAML slide-over drawer
+    // (role=dialog named 'Raw') revealing the drawer control (div#1).
+    file: 'src/components/RawButton.tsx',
+    kinds: ['opens'],
+    forEach(route, page, ctrl) {
+      if (!/ button#1$/.test(ctrl.id)) return null;
+      return {
+        id: ctrl.id,
+        routes: [route],
+        locator: { testid: 'raw-button' },
+        kind: 'opens',
+        reveals: ['src/components/RawButton.tsx div#1'],
+        steps: [{ type: 'click', locator: { testid: 'raw-button' } }],
+        note: 'Open the Raw drawer; the raw dialog becomes visible.',
+      };
+    },
+  },
 ];
+
+// Reveal targets: controls that exist ONLY to be revealed by an 'opens' rule
+// (the dialog/drawer body itself). Each carries a locator so the opens
+// assertion can find it, and `revealsOnly:true` so the walk never operates it.
+const REVEALS = [
+  {
+    id: 'src/components/SearchDialog.tsx div#1',
+    locator: { role: 'dialog', name: 'Search' },
+    note: 'Search dialog body (revealed by SearchDialog button#1).',
+  },
+  {
+    id: 'src/components/RawButton.tsx div#1',
+    locator: { role: 'dialog', name: 'Raw' },
+    note: 'Raw drawer body (revealed by RawButton button#1).',
+  },
+];
+
+// Forms are being rebuilt at the moment (fields drawn from the server schema);
+// per round-14 the three form entries are removed and NOT filled in this round.
+const FORMS = [];
 
 function loadByHand() {
   if (!fs.existsSync(BY_HAND)) return [];
@@ -139,24 +198,120 @@ function generate(map, pages) {
   for (const rule of RULES) {
     for (const ctrl of byFile.get(rule.file) || []) {
       for (const route of ctrl.routes || []) {
-        // BY_HAND entries win: they are unique and cannot be a rule's output.
         if (byId.has(ctrl.id)) continue;
-        const page = pages[route];
-        const e = rule.forEach(route, page, ctrl, map);
+        // control-map routes are concrete; the table is keyed by PATTERN.
+        const pattern = patternOf(route);
+        const page = pages[pattern];
+        const e = rule.forEach(pattern, page, ctrl, map);
         if (e) entries.push(e);
       }
     }
   }
+  // Reveal targets (dialog/drawer bodies): catch-all entries so an 'opens'
+  // assertion can locate them; marked revealsOnly so the walk never operates
+  // them (they exist only to be revealed).
+  for (const rv of REVEALS) entries.push({ ...rv, routes: [], kind: 'opens', reveals: [], revealsOnly: true });
+  // Forms that store a field, verified by reading the object from REST after
+  // Save. Rule 3: a form field is only filled when the kind has a REST read.
+  for (const f of FORMS) {
+    entries.push({
+      id: f.id,
+      routes: [f.route],
+      locator: { label: f.fieldLabel },
+      kind: 'object',
+      api: f.api,
+      changed: f.changed,
+      to: f.value,
+      note: `Form ${f.route}: set ${f.fieldLabel}='${f.value}', Save Changes, assert ${f.changed} changed (proves the field is stored).`,
+      steps: [
+        { type: 'fill', locator: { label: f.fieldLabel }, value: f.value },
+        { type: 'click', locator: { css: 'button:has-text("Save Changes")' } },
+      ],
+    });
+  }
   // BY_HAND are appended as-is (they do not recur across pages).
   for (const e of loadByHand()) entries.push(e);
-  return dedupe(entries);
+  // Viewer refusals (round-14 point 1): every mutation (action/object) control
+  // also gets a refused twin (roles:['viewer']). Under the viewer role the twin
+  // is operated and proves: (a) the object the button belongs to is present,
+  // (b) the locator resolves, (c) the control is withheld or disabled, and
+  // (d) the mutation itself, fired with the viewer token, is answered 403 and
+  // the object is unchanged. The twin carries the mutation facts (method/path/
+  // body) and the object read (api) so the walk can fire the request directly.
+  const refused = [];
+  for (const e of dedupe(entries)) {
+    if (e.kind !== 'action' && e.kind !== 'object') continue;
+    const M = refusedMut(e, pages);
+    if (!M) continue; // no concrete mutation resolvable -> OPEN (reported)
+    refused.push({
+      id: e.id,
+      routes: e.routes,
+      roles: ['viewer'],
+      kind: 'refused',
+      locator: e.locator,
+      api: M.api,
+      method: M.method,
+      path: M.path,
+      body: M.body,
+      note: `viewer refused: object present, control withheld/disabled, ${M.method} ${M.path} -> 403, object unchanged.`,
+    });
+  }
+  return dedupe([...refused, ...dedupe(entries)]);
+}
+
+// Resolve the concrete mutation + object read a refused twin needs, from its
+// operable parent entry's page facts. Returns null when no concrete mutation
+// path and object read can be derived (that control's refusal stays OPEN).
+function refusedMut(e, pages) {
+  const route = (e.routes || [])[0];
+  const page = pages[route];
+  if (!page) return null;
+  // Object (rename) entries: PUT the object's own path.
+  if (e.kind === 'object' && e.api) {
+    const pl = page.resourcePlural || pluralOf(e.api?.kind || kindOfApi(e.api));
+    const ns = e.api?.arg?.ns;
+    const name = e.api?.arg?.name;
+    if (!ns || !name || !pl) return null;
+    return {
+      api: e.api,
+      method: 'PUT',
+      path: `/api/v1/namespaces/${ns}/${pl}/${name}`,
+      body: null, // refused: any body is 403; null lets the server reject before body
+    };
+  }
+  // Action entries (delete/stop/...): the page carries a destructive fact with a
+  // concrete path and an object read (added in pages.js) when one exists.
+  const dest = page.destructive;
+  if (!dest || !dest.pathConcrete || !dest.get) return null;
+  return {
+    api: dest.get,
+    method: dest.method,
+    path: dest.pathConcrete,
+    body: dest.body || {},
+  };
+}
+
+function pluralOf(kind) {
+  const K = {
+    job: 'jobs', agent: 'agents', cronjob: 'cronjobs', agentsession: 'agentsessions',
+    agenttemplate: 'agenttemplates', project: 'projects', team: 'teams',
+    role: 'roles', a2apolicy: 'a2apolicies', config: 'config',
+  };
+  return K[kind];
+}
+function kindOfApi(api) {
+  const fn = api && api.fn;
+  const map = {
+    job: 'job', agent: 'agent', cronJob: 'cronjob', agentSession: 'agentsession',
+  };
+  return map[fn];
 }
 
 function dedupe(entries) {
   const seen = new Set();
   const out = [];
   for (const e of entries) {
-    const key = `${e.id}|${(e.routes || []).join(',')}`;
+    const key = `${e.id}|${(e.routes || []).join(',')}|${(e.roles || []).join(',') || '*'}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(e);

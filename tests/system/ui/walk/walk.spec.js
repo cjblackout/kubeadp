@@ -16,10 +16,13 @@
 // (light|dark), ROLE (viewer|operator|admin).
 
 const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const path = require('path');
 const { loadControlMap, routeList, controlsForRoute, splitId } = require('./control-map');
 const { loadTable, crossCheck } = require('./effect-table');
 const { pack, routesForShard, SHARDS } = require('./shards');
 const { Walk } = require('./walk');
+const { fillRoute } = require('./pages');
 const { ensureFixtures, fixtureNames } = require('./fixtures');
 const { rest } = require('../lib/rest');
 const { env } = require('../lib/env');
@@ -34,6 +37,20 @@ const myShard = Number(process.env.SHARD || '1');
 const myRoutes = routesForShard(packResult, myShard);
 
 const role = process.env.ROLE || 'operator';
+
+// Round-15 point 0: the viewer-refused proof is gated on the operator having
+// located the same (id, route) in this run. The operator shard writes its
+// located set for its shard; the viewer shard (same route set) seeds from it.
+// run-real.sh therefore runs the roles in the order 'operator viewer admin'.
+const LOCATED_DIR = path.join(__dirname, '..', 'test-results-walk-real');
+const locatedFile = () => path.join(LOCATED_DIR, `located-${myShard}.json`);
+function readLocated() {
+  try { return new Set(JSON.parse(fs.readFileSync(locatedFile(), 'utf8'))); }
+  catch { return new Set(); }
+}
+// One shared Set for all routes/controls of this shard process (operator fills
+// it, viewer is seeded from the operator's file).
+const sharedLocated = new Set(readLocated());
 
 // device/theme come from the Playwright project matrix (playwright.walk.config.js
 // names projects "desktop-light", "mobile-dark", ...). Fall back to env so the
@@ -57,6 +74,17 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
     await ensureFixtures();
   });
 
+  // Round-15 point 0: persist the operator's located set for the viewer shard
+  // of the same run/shard to read (see readLocated above).
+  test.afterAll(async () => {
+    if (role === 'operator') {
+      if (sharedLocated.size) {
+        fs.mkdirSync(LOCATED_DIR, { recursive: true });
+        fs.writeFileSync(locatedFile(), JSON.stringify([...sharedLocated]));
+      }
+    }
+  });
+
   for (const route of myRoutes) {
     test(`route ${route}`, async ({ page }, testInfo) => {
       const { device, theme } = deviceThemeFrom(testInfo.project.name);
@@ -67,19 +95,29 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
         map,
         table,
         ns: env.ns,
+        located: sharedLocated,
         report: (r) => {
           console.log(`WALKPOINT ${JSON.stringify(r)}`);
         },
       });
-      await runner.goto(route, { theme });
+      // A (possibly PATTERN) route is filled with the concrete object address
+      // at navigation time (fillRoute): the pattern is static, only the name is
+      // filled in. Non-detail routes (list/create) pass through unchanged.
+      await runner.goto(fillRoute(route), { theme });
       const onRoute = controlsForRoute(map, route);
       // A control's effect may be route-specific (delete-job on /jobs, but
       // delete-agent on /agents share the same id). entry.routes scopes an
-      // entry to the routes its effect is valid on; on any other route the
-      // control counts as an uncovered gap, not as operated.
-      const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
-      const entered = onRoute.filter((c) => { const e = walk.entryFor(c.id); return e && applies(e); });
-      const gaps = onRoute.filter((c) => !walk.entryFor(c.id) || !applies(walk.entryFor(c.id)));
+      // entry to the routes its effect is valid on; entry.roles scopes refused
+      // (viewer) entries to the role they are asserted under. On any other
+      // route/role the control counts as an uncovered gap, not as operated.
+      const applies = (e) => {
+        if (!e) return false;
+        if (e.routes && e.routes.length && !e.routes.includes(route)) return false;
+        if (e.roles && e.roles.length && !e.roles.includes(role)) return false;
+        return true;
+      };
+      const entered = onRoute.filter((c) => { const e = walk.entryFor(c.id, route, role); return e && !e.revealsOnly && applies(e); });
+      const gaps = onRoute.filter((c) => { const e = walk.entryFor(c.id, route, role); return !e || e.revealsOnly || !applies(e); });
 
       // OPEN reporting (correction): every control without an entry is named
       // and counted; the exit code is 1 while one is open, by default.
@@ -92,11 +130,11 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
       // object; a failed entry does NOT stop the others of its route - collect
       // all, report all.
       const destructive = (e) => e && e.kind === 'action' && /DELETE|\/stop\b/i.test(`${e.method} ${e.path || ''}`);
-      entered.sort((a, b) => (destructive(walk.entryFor(a.id)) ? 1 : 0) - (destructive(walk.entryFor(b.id)) ? 1 : 0));
+      entered.sort((a, b) => (destructive(walk.entryFor(a.id, route, role)) ? 1 : 0) - (destructive(walk.entryFor(b.id, route, role)) ? 1 : 0));
 
       const routeFailures = [];
       for (const c of entered) {
-        const entry = walk.entryFor(c.id);
+        const entry = walk.entryFor(c.id, route, role);
         try {
           await walk.operate(entry, { route, state: `${device}/${theme}/${role}` });
         } catch (e) {
@@ -126,11 +164,16 @@ if (require.main === module) {
   const openByRoute = {};
   for (const route of routeList(map)) {
     const onRoute = controlsForRoute(map, route);
-    const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
+    const applies = (e) => {
+      if (!e) return false;
+      if (e.routes && e.routes.length && !e.routes.includes(route)) return false;
+      if (e.roles && e.roles.length && !e.roles.includes(role)) return false;
+      return true;
+    };
     const open = [];
     for (const c of onRoute) {
-      const e = table.entries.find((x) => x.id === c.id);
-      if (!e || !applies(e)) open.push(c.id);
+      const e = table.entries.find((x) => x.id === c.id && (!x.routes || x.routes.length === 0 || x.routes.includes(route)) && (!x.roles || !x.roles.length || x.roles.includes(role)));
+      if (!applies(e)) open.push(c.id);
     }
     if (open.length) openByRoute[route] = open;
   }
