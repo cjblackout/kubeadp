@@ -721,3 +721,165 @@ def life_memory_shared_across_project(world, engine=None, run=None, **_):
     finally:
         _sweep_job(world, agent, j1, j2)
         gone(ctx, "project", proj, _ns(world))
+
+
+def _owned_secrets(world, uid: str) -> list:
+    if not uid:
+        return []
+    out = []
+    for sec in _clu(world).list("secret", _ns(world)) or []:
+        refs = (sec.get("metadata") or {}).get("ownerReferences") or []
+        if any((r or {}).get("uid") == uid for r in refs):
+            out.append((sec.get("metadata") or {}).get("name") or "")
+    return out
+
+
+# --- 24. disappears after deletion with folder, branch, account, Secrets ----
+@c.scenario("life of a run: disappears after deletion with folder, branch, account, Secrets and memory rows of its own")
+def life_disappears_after_deletion(world, engine=None, run=None, **_):
+    """Expectation from website/docs/operator-guide/storage-and-cleanup.md,
+    website/docs/concepts/workspace-layout.md and
+    website/docs/user-guide/sessions.md: deleting a Job or AgentSession
+    removes the object, its folder, branch, ServiceAccount, owned Secrets,
+    and daemon/session log entries."""
+    ctx = world.ctx
+    engine = _engine(world, engine)
+    agent = _create_persistent_agent(world, engine, "delall")
+    roles = [{"kind": "ClusterRole", "name": "view"}]
+    ns = _ns(world)
+    if run == "session":
+        name = "%s-s" % agent
+        try:
+            _make_session(world, name, agent, {
+                "access": {"roles": roles},
+                "share": {"enabled": True, "mode": "readOnly"},
+            })
+            _start_session(world, name)
+            _wait_running(world, name)
+            obj = _obj_named(world, name)
+            uid = (obj.get("metadata") or {}).get("uid") or ""
+            st = obj.get("status") or {}
+            wdir = _daemon_named(world, agent, name).get("workdir") or ""
+            sa = (st.get("access") or {}).get("serviceAccountName") or ""
+            branch = "session/%s" % (st.get("id") or "")
+            secs_before = _owned_secrets(world, uid)
+            ctx.assert_true("lors.del.sess.before.wdir", bool(wdir), "session folder existed")
+            ctx.assert_true("lors.del.sess.before.sa", bool(sa), "session account existed")
+            _clu(world).delete_kind("agentsession", name, ns, wait=True)
+            ctx.assert_true("lors.del.sess.obj",
+                            _wait(world, lambda: _clu(world).get("agentsession", name, ns) is None, 120.0),
+                            "session object is gone")
+            ctx.assert_true("lors.del.sess.folder",
+                            _wait(world, lambda: (_exec_in(world, agent,
+                                ["sh", "-c", "test -d '%s' && echo yes || echo no" % wdir]) or "").strip() == "no", 90.0),
+                            "session folder is gone")
+            ctx.assert_true("lors.del.sess.sa",
+                            _wait(world, lambda: _clu(world).get("serviceaccount", sa, ns) is None, 90.0),
+                            "session ServiceAccount is gone")
+            ctx.assert_eq("lors.del.sess.secrets", _owned_secrets(world, uid), [])
+            ctx.assert_true("lors.del.sess.before.secrets", bool(secs_before),
+                            "session share Secret existed before deletion")
+            branches = _exec_in(world, agent, ["sh", "-c", "git branch --list '%s' 2>&-" % branch])
+            ctx.assert_not_in("lors.del.sess.branch", branch, branches or "")
+            ctx.assert_eq("lors.del.sess.daemon", _daemon_named(world, agent, name), {})
+        finally:
+            _scen_sweep(world, agent, name)
+        return
+    name = _slug(world, "delall", engine)
+    try:
+        _make_job(world, agent, engine, "j1_edit", "scenario:j1_edit create files",
+                  spec={"access": {"roles": roles}}, name=name, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+        obj = _job_obj(world, name)
+        uid = (obj.get("metadata") or {}).get("uid") or ""
+        wdir = _job_worktree(world, name)
+        sa = (_job_status(world, name).get("access") or {}).get("serviceAccountName") or ""
+        branch = "job/%s" % (_job_worker(world, name).get("id") or "")
+        ctx.assert_true("lors.del.job.before.wdir", bool(wdir), "job folder existed")
+        ctx.assert_true("lors.del.job.before.sa", bool(sa), "job account existed")
+        _clu(world).delete_kind("job", name, ns, wait=True)
+        ctx.assert_true("lors.del.job.obj",
+                        _wait(world, lambda: _clu(world).get("job", name, ns) is None, 120.0),
+                        "job object is gone")
+        ctx.assert_true("lors.del.job.folder",
+                        _wait(world, lambda: (_exec_in(world, agent,
+                            ["sh", "-c", "test -d '%s' && echo yes || echo no" % wdir]) or "").strip() == "no", 90.0),
+                        "job folder is gone")
+        ctx.assert_true("lors.del.job.sa",
+                        _wait(world, lambda: _clu(world).get("serviceaccount", sa, ns) is None, 90.0),
+                        "job ServiceAccount is gone")
+        ctx.assert_eq("lors.del.job.secrets", _owned_secrets(world, uid), [])
+        branches = _exec_in(world, agent, ["sh", "-c", "git branch --list '%s' 2>&-" % branch])
+        ctx.assert_not_in("lors.del.job.branch", branch, branches or "")
+    finally:
+        _sweep_job(world, agent, name)
+
+
+# --- 25. with the same name after a deletion starts empty -------------------
+@c.scenario("life of a run: with the same name after a deletion starts empty")
+def life_same_name_starts_empty(world, engine=None, run=None, **_):
+    """Expectation from website/docs/concepts/workspace-layout.md and
+    website/docs/operator-guide/storage-and-cleanup.md: deleting a Job or
+    AgentSession removes its state; recreating an object with the same name
+    starts with a fresh conversation ID, empty folder, and no prior history."""
+    ctx = world.ctx
+    engine = _engine(world, engine)
+    agent = _create_persistent_agent(world, engine, "recreate")
+    t = tag()
+    first_marker = "FIRST-RUN-%s" % t
+    stale_file = "stale-%s.txt" % t
+    ns = _ns(world)
+    if run == "session":
+        name = "%s-s" % agent
+        try:
+            _make_session(world, name, agent)
+            _start_session(world, name)
+            _wait_running(world, name)
+            sid1 = _conv_id_of_session(world, name)
+            wdir1 = _daemon_named(world, agent, name).get("workdir") or ""
+            _exec_in(world, agent, ["sh", "-c", "printf '%s' > '%s/%s'" % (first_marker, wdir1, stale_file)])
+            ctx.env.rest.post_json(_session_url(world, name) + "/message", {"text": first_marker})
+            _clu(world).delete_kind("agentsession", name, ns, wait=True)
+            ctx.assert_true("lors.recreate.sess.deleted",
+                            _wait(world, lambda: _clu(world).get("agentsession", name, ns) is None, 120.0),
+                            "first session was deleted")
+            _make_session(world, name, agent)
+            _start_session(world, name)
+            _wait_running(world, name)
+            sid2 = _conv_id_of_session(world, name)
+            wdir2 = _daemon_named(world, agent, name).get("workdir") or ""
+            ctx.assert_ne("lors.recreate.sess.new_sid", sid2, sid1)
+            stale = _exec_in(world, agent, ["sh", "-c", "cat '%s/%s' 2>&-" % (wdir2, stale_file)])
+            ctx.assert_not_in("lors.recreate.sess.no_stale_file", first_marker, stale or "")
+            ctx.assert_not_in("lors.recreate.sess.no_stale_log", first_marker, _session_log(world, name))
+        finally:
+            _scen_sweep(world, agent, name)
+        return
+    name = _slug(world, "recreate", engine)
+    try:
+        _make_job(world, agent, engine, "j1_edit",
+                  "scenario:j1_edit %s" % first_marker,
+                  name=name, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+        conv1 = _conv_id_of_job(world, name)
+        wdir1 = _job_worktree(world, name)
+        _exec_in(world, agent, ["sh", "-c", "printf '%s' > '%s/%s'" % (first_marker, wdir1, stale_file)])
+        _clu(world).delete_kind("job", name, ns, wait=True)
+        ctx.assert_true("lors.recreate.job.deleted",
+                        _wait(world, lambda: _clu(world).get("job", name, ns) is None, 120.0),
+                        "first job was deleted")
+        _make_job(world, agent, engine, "j1_edit",
+                  "scenario:j1_edit second fresh run",
+                  name=name, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+        conv2 = _conv_id_of_job(world, name)
+        wdir2 = _job_worktree(world, name)
+        ctx.assert_ne("lors.recreate.job.new_conv", conv2, conv1)
+        stale = _exec_in(world, agent, ["sh", "-c", "cat '%s/%s' 2>&-" % (wdir2, stale_file)])
+        ctx.assert_not_in("lors.recreate.job.no_stale_file", first_marker, stale or "")
+        prompts = _job_prompts(world, name)
+        ctx.assert_true("lors.recreate.job.no_old_prompt",
+                        not any(first_marker in p for p in prompts),
+                        "recreated job did not receive the deleted job's prompt")
+    finally:
+        _sweep_job(world, agent, name)
