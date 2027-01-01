@@ -43,12 +43,13 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
 
-from framework import CaseSpec
+from framework import CaseError, CaseSpec
 
 _MODEL = "mock-model-a"
 _ACCEPTED = (200, 201, 202, 204)
@@ -73,8 +74,10 @@ def _phase(ctx, name, ns):
     return ((obj.get("status") or {}).get("phase")) or ""
 
 
-def _wait_terminal(ctx, name, ns, tag, kind, fake):
-    """Poll one job to a terminal phase; the label carries the run kind."""
+def _wait_terminal(ctx, name, ns, tag, kind, fake, hard=True):
+    """Poll one job to a terminal phase; the label carries the run kind.
+    A non-hard timeout records the failure and lets the walk go on: the
+    offline products do not finish the cron child they admit."""
     def _terminal():
         return _phase(ctx, name, ns) in ("Completed", "Failed", "Stopped")
 
@@ -82,8 +85,15 @@ def _wait_terminal(ctx, name, ns, tag, kind, fake):
         poll_until(_terminal, timeout=15.0 if fake else 300.0, interval=0.5,
                    desc="world job %s terminal" % name)
     except TimeoutError:
-        ctx.fail("world.%s.job.%s.terminal" % (tag, kind),
-                 "phase=%r" % _phase(ctx, name, ns))
+        if hard:
+            ctx.fail("world.%s.job.%s.terminal" % (tag, kind),
+                     "phase=%r" % _phase(ctx, name, ns))
+        else:
+            # Record the failure without raising: the walk goes on (a
+            # ctx.assert would abort it, and its check would never land).
+            ctx.recorder.record("world.%s.job.%s.terminal" % (tag, kind),
+                                False, "phase=%r (never finished here)"
+                                % _phase(ctx, name, ns))
         return False
     ctx.assert_in("world.%s.job.%s.phase" % (tag, kind),
                   _phase(ctx, name, ns), ("Completed", "Failed", "Stopped"))
@@ -194,7 +204,8 @@ def _first_values(ctx, w, tag, c, rows, pending, done, fixed):
 
 
 def _run_world(ctx, w, tag, kind, model, settings, fake, created,
-               with_session, job_overrides=None):
+               with_session, job_overrides=None, life=None, performed=None,
+               skipped=None, extra_jobs=None, life_done=None, sess_done=None):
     """One run of the world's settings. Returns (ran, session): the run
     reached a terminal phase (and a session was created, when the world
     hosts sessions); False while the agent is suspended."""
@@ -222,6 +233,13 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
         ctx.assert_eq("world.%s.job.%s.queued" % (tag, kind),
                       _phase(ctx, job, ns), "Queued")
         return False, None
+    # The life's live actions, while the run is live (or its terminal state
+    # already is the only moment it gets). The life belongs to the world,
+    # not to this run: whoever runs it first carries it (the flag).
+    if life is not None:
+        _life_live(ctx, w, tag, job, life, fake, performed, skipped)
+        if life_done is not None:
+            life_done[0] = True
     if not _wait_terminal(ctx, job, ns, tag, kind, fake):
         return False, None
     # The run's truth: a no-fault run ends with the worker done. The phase
@@ -230,6 +248,15 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
     ctx.assert_eq("world.%s.job.%s.worker" % (tag, kind),
                   (((obj.get("status") or {}).get("worker")) or {}).get("status"),
                   "done")
+    if life is not None:
+        _life_end(ctx, w, tag, job, life, fake, performed, skipped,
+                  extra_jobs)
+        # The re-run must end with the worker done, too (the retry's own
+        # end check).
+        obj = ctx.env.cluster.get("job", job, ns) or {}
+        ctx.assert_eq("world.%s.job.%s.worker.retry" % (tag, kind),
+                      (((obj.get("status") or {}).get("worker")) or {})
+                      .get("status"), "done")
     sess = None
     if with_session:
         sspec = {"acceptTerms": True}
@@ -246,6 +273,10 @@ def _run_world(ctx, w, tag, kind, model, settings, fake, created,
                       (sess_obj.get("spec") or {}).get("agentRef", {}).get("name"),
                       agent)
         created.add("AgentSession")
+        if life is not None:
+            _life_session(ctx, w, tag, sess, life, fake, performed, skipped)
+            if sess_done is not None:
+                sess_done[0] = True
     return True, sess
 
 
@@ -271,7 +302,8 @@ def _read_back(ctx, w, tag, kind, name, caller, role, fake):
     return True
 
 
-def _run_cron(ctx, w, tag, model, settings, fake, created):
+def _run_cron(ctx, w, tag, model, settings, fake, created, life=None,
+              performed=None, skipped=None, life_done=None, extra_jobs=None):
     # The cron child carries the schedule settings together with the
     # settings its job template materializes onto the run.
     if "cron-concurrency" not in settings and "suspend" not in settings:
@@ -319,11 +351,33 @@ def _run_cron(ctx, w, tag, model, settings, fake, created):
     # The trigger's effect: a child CronJob run was materialized.
     ctx.prove("rest", "POST " + trig_path, bool(children), True,
               label="world.%s.cron.child.created" % tag)
+    # The world's life, when the main run never ran (a suspended agent
+    # queues it): the first cron child is the world's run and carries it.
+    life_child = None
+    if life is not None and not life_done[0]:
+        for ch in children:
+            if (ch.get("metadata") or {}).get("name"):
+                life_child = ch["metadata"]["name"]
+                break
     for child in children:
         cname = child.get("metadata", {}).get("name", "")
         if not cname:
             continue
-        if not _wait_terminal(ctx, cname, ns, tag, "cron", fake):
+        if cname == life_child:
+            _life_live(ctx, w, tag, cname, life, fake, performed, skipped)
+            life_done[0] = True
+        # The offline product admits the child but never finishes it: the
+        # timeout there is a known gap, not a product defect, so it is
+        # non-hard (the read-back of an unrun child would prove nothing).
+        term = _wait_terminal(ctx, cname, ns, tag, "cron", fake,
+                              hard=not fake)
+        if cname == life_child:
+            # Runs when the child is terminal (the cluster) or not (the
+            # offline products: its guard records the end actions the
+            # child never got).
+            _life_end(ctx, w, tag, cname, life, fake, performed, skipped,
+                      extra_jobs)
+        if not term:
             continue
         # The child's settings, read back: the schedule as its caller with
         # the settings its job template inherited onto it.
@@ -333,7 +387,291 @@ def _run_cron(ctx, w, tag, model, settings, fake, created):
         ctx.env.cluster.delete_job(cname, ns)
 
 
-def _walk(ctx, engine, world, tag, seed):
+# --- the world's life: the drawn actions, performed when due -----------------
+# The life is drawn by plan.life from the model's transition table,
+# restricted to the actions with a registered driver. The from/to states of
+# every observed transition come from the table; only the observed argument
+# is read from the product, and it is what decides covered from applied.
+
+
+def _transitions():
+    """The model's transition table (tests/system/model/transitions.py)."""
+    mp = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                      os.pardir, "model")
+    if mp not in sys.path:
+        sys.path.insert(0, mp)
+    import transitions
+    return transitions
+
+
+_JOB_TERMINAL = ("Completed", "Failed")
+
+
+def _job_state(obj):
+    """The job's state as the table names it (a paused run is Paused)."""
+    st = obj.get("status") or {}
+    phase = st.get("phase") or ""
+    if phase == "Running" and \
+            ((st.get("worker") or {}).get("status") or "") == "paused":
+        return "Paused"
+    return phase
+
+
+def _job_now(ctx, name, ns):
+    return _job_state(ctx.env.cluster.get("job", name, ns) or {})
+
+
+def _sess_now(ctx, name, ns):
+    return (((ctx.env.cluster.get("agentsession", name, ns) or {})
+             .get("status") or {}).get("phase") or "")
+
+
+def _due(t, resource, action, state):
+    """The action is due in the state: an ALLOWED entry whose states hold
+    it, or a TRANSITIONS entry that leaves from it."""
+    for a in t.ALLOWED:
+        if a["resource"] == resource and a["action"] == action \
+                and state in a["states"]:
+            return True
+    for x in t.TRANSITIONS:
+        if x["resource"] == resource and x["action"] == action \
+                and x["from"] == state:
+            return True
+    return False
+
+
+def _seen(ctx, resource, action, from_s, to_s, key, new):
+    """One observed transition. Covered and asserted when the product's
+    own read shows the target state; applied and open while it does not."""
+    if new == to_s:
+        ctx.observe(resource, action, from_s, to_s, key=key, observed=new)
+    else:
+        ctx.observe(resource, action, from_s, to_s, key=key)
+
+
+def _emit_job(state, emitted, worker):
+    """The run's OWN transition into the state (no action rules: they are
+    emitted where the action is performed, on the same key)."""
+    if state == "Pending" and emitted == "":
+        return "submit", ""
+    if state == "Queued" and emitted == "Pending":
+        return "capacity", "Pending"
+    if state == "Running" and emitted in ("Pending", "Queued"):
+        return "worker-start", emitted
+    if state in _JOB_TERMINAL and emitted == "Running":
+        return ("worker-finish" if worker == "done" else "worker-fail"), \
+            "Running"
+    return None
+
+
+def _watch_job(ctx, job, key, em, budget, interval, stop_on=None,
+               on_state=None, stop_at_terminal=True):
+    """Poll the job's state; on each new distinct state, emit the run's own
+    transition into it (observed: the state is the product's). Returns the
+    last state read."""
+    ns = ctx.env.namespace
+    last = None
+    deadline = time.time() + budget
+    while time.time() < deadline:
+        obj = ctx.env.cluster.get("job", job, ns) or {}
+        state = _job_state(obj)
+        worker = ((obj.get("status") or {}).get("worker") or {}).get(
+            "status") or ""
+        if state != last:
+            last = state
+            hit = _emit_job(state, em[0], worker)
+            if hit:
+                _seen(ctx, "job", hit[0], hit[1], state, key, state)
+            em[0] = state
+            if on_state:
+                on_state(state)
+        if (stop_at_terminal and state in _JOB_TERMINAL) \
+                or (stop_on and stop_on(state)):
+            return state
+        time.sleep(interval)
+    return last or ""
+
+
+def _emit_session(state, emitted):
+    """The session's OWN transition into the state (same rule: the action
+    rules are emitted where the action is performed, on the same key)."""
+    if state == "Pending" and emitted in ("", "Running"):
+        return ("submit" if emitted == "" else "pod-roll"), emitted
+    if state == "Running" and emitted in ("Pending", "Stopped"):
+        return "start", emitted
+    if state == "Stopped" and emitted in ("Pending", "Running"):
+        return "stop", emitted
+    return None
+
+
+def _life_live(ctx, w, tag, job, life, fake, performed, skipped):
+    """The drawn live actions, performed while the run is live: each when
+    the product's state makes it due, its transition observed between the
+    product's own reads; the run's own transitions emitted on new states.
+    An action whose moment never comes (the run ended first) is missed."""
+    ns = ctx.env.namespace
+    t = _transitions()
+    actions = life["live"]
+    pos = [0]
+    em = [""]
+    key = "job/" + job
+
+    def on_state(state):
+        while pos[0] < len(actions) \
+                and _due(t, "job", actions[pos[0]], state):
+            a = actions[pos[0]]
+            pos[0] += 1
+            # The drivers act on the named job: the run that carries the
+            # life, not necessarily the world's main job. A driver whose
+            # answer it cannot prove records its failure and raises: the
+            # life keeps walking (the case keeps the driver's check).
+            try:
+                way = w.act(a, job=job)
+            except CaseError:
+                skipped.append("%s (the %s way refused it)"
+                               % (a, w.last_way))
+                continue
+            performed.append((a, way))
+            ent = next((x for x in t.TRANSITIONS
+                        if x["resource"] == "job" and x["action"] == a
+                        and x["from"] == state), None)
+            to = (ent or {}).get("to") or state
+            if to != state:
+                settle = time.time() + (15.0 if fake else 120.0)
+                interval = 0.5 if fake else 2.0
+                while time.time() < settle \
+                        and _job_now(ctx, job, ns) != to:
+                    time.sleep(interval)
+            new = _job_now(ctx, job, ns)
+            _seen(ctx, "job", a, state, to, key, new)
+            if new == to:
+                em[0] = to
+
+    _watch_job(ctx, job, key, em, 15.0 if fake else 300.0,
+               0.5 if fake else 2.0, on_state=on_state)
+    for a in actions[pos[0]:]:
+        skipped.append("%s (the run ended %s)"
+                       % (a, _job_now(ctx, job, ns) or "unseen"))
+
+
+def _life_end(ctx, w, tag, job, life, fake, performed, skipped, extra_jobs):
+    """The drawn end actions on the finished job: each on the job's own
+    terminal state when it is due; a re-run's transitions are observed on
+    the same key, where they pair with the run's end."""
+    ns = ctx.env.namespace
+    t = _transitions()
+    budget = 15.0 if fake else 300.0
+    interval = 0.5 if fake else 2.0
+    key = "job/" + job
+    # The end actions act on the finished job; offline the cron child is
+    # admitted but never finished, so here they are noted, not performed.
+    if fake and _job_now(ctx, job, ns) not in _JOB_TERMINAL:
+        for a in life["end"]:
+            skipped.append("%s (the job never reached a terminal state)" % a)
+        return
+    for a in life["end"]:
+        cur = _job_now(ctx, job, ns)
+        if not _due(t, "job", a, cur):
+            skipped.append("%s (the job ended %s)" % (a, cur or "unseen"))
+            continue
+        try:
+            way = w.act(a, job=job)
+        except CaseError:
+            # The driver recorded its failure; the action did not happen,
+            # so there is no re-run to watch: noted, and the walk goes on.
+            skipped.append("%s (the %s way refused it)" % (a, w.last_way))
+            continue
+        performed.append((a, way))
+        if a == "retry":
+            new = _watch_job(ctx, job, key, [cur], budget, interval,
+                             stop_on=lambda s: s not in _JOB_TERMINAL,
+                             stop_at_terminal=False)
+            if new and new not in _JOB_TERMINAL:
+                _seen(ctx, "job", "retry", cur, "Queued", key, new)
+                _watch_job(ctx, job, key, [new], budget, interval)
+            else:
+                # The retry did not move the job (held or refused): applied.
+                _seen(ctx, "job", "retry", cur, "Queued", key, cur)
+        elif a == "fork":
+            _seen(ctx, "job", "fork", cur, cur, key, cur)
+            children = ctx.env.cluster.list_labeled(
+                "job", ns, "kubeadp.io/forked-from", job)
+            for child in children:
+                cname = child.get("metadata", {}).get("name", "")
+                if not cname or cname in extra_jobs:
+                    continue
+                extra_jobs.append(cname)
+                _wait_terminal(ctx, cname, ns, tag, "fork", fake)
+        else:  # review
+            _seen(ctx, "job", "review", cur, cur, key, cur)
+
+
+def _life_session(ctx, w, tag, sess, life, fake, performed, skipped):
+    """The drawn session actions while the session is up: observed between
+    the product's own phase reads, the run's transitions and the same way."""
+    ns = ctx.env.namespace
+    t = _transitions()
+    actions = life["session"]
+    pos = [0]
+    em = [""]
+    key = "session/" + sess
+    last = None
+    stable = 0
+    deadline = time.time() + (15.0 if fake else 300.0)
+    interval = 0.5 if fake else 2.0
+    while time.time() < deadline:
+        state = _sess_now(ctx, sess, ns)
+        if state != last:
+            last = state
+            stable = 0
+            hit = _emit_session(state, em[0])
+            if hit:
+                _seen(ctx, "session", hit[0], hit[1], state, key, state)
+            em[0] = state
+        # The watch is done once the state is stable and no drawn action
+        # can still be due in it (the table says which states that is).
+        stuck = not any(
+            _due(t, "session", a.split()[0], state) for a in actions[pos[0]:])
+        if state == last and stuck:
+            stable += 1
+            if stable >= 2:
+                break
+        else:
+            stable = 0
+        if pos[0] < len(actions):
+            base = actions[pos[0]].split()[0]
+            if _due(t, "session", base, state):
+                a = actions[pos[0]]
+                pos[0] += 1
+                try:
+                    way = w.act(a)
+                except CaseError:
+                    skipped.append("%s (the %s way refused it)"
+                                   % (a, w.last_way))
+                    continue
+                performed.append((a, way))
+                ent = next((x for x in t.TRANSITIONS
+                            if x["resource"] == "session"
+                            and x["action"] == base and x["from"] == state),
+                           None)
+                to = (ent or {}).get("to") or state
+                if to != state:
+                    settle = time.time() + (15.0 if fake else 120.0)
+                    while time.time() < settle \
+                            and _sess_now(ctx, sess, ns) != to:
+                        time.sleep(interval)
+                new = _sess_now(ctx, sess, ns)
+                _seen(ctx, "session", base, state, to, key, new)
+                if new == to:
+                    em[0] = to
+                last = new
+                continue
+        time.sleep(interval)
+    for a in actions[pos[0]:]:
+        skipped.append("%s (the session was %s)" % (a, last or "unseen"))
+
+
+def _walk(ctx, engine, world, tag, seed, index):
     """One world through its life: create, rows, run, next, end, delete."""
     ns = ctx.env.namespace
     fake = ctx.env.mode != "real"
@@ -356,6 +694,16 @@ def _walk(ctx, engine, world, tag, seed):
     job_overrides: dict = {}
     fixed: set = set()
 
+    # The world's life, drawn from the transition table with the seed and
+    # the world's index: performed by the FIRST run when the product's
+    # state makes each action due; the later runs stay untroubled.
+    import plan
+    life = plan.life(seed, index, settings, set(c.DRIVERS))
+    performed: list = []
+    skipped: list = []
+    life_done = [False]  # the first run that runs carries the life
+    sess_done = [False]
+
     def next_run():
         nonlocal run_n
         run_n += 1
@@ -363,7 +711,11 @@ def _walk(ctx, engine, world, tag, seed):
         extra_jobs.append(names["Job"] + "-" + kind)
         ran, _sess = _run_world(ctx, w, tag, kind, model, settings, fake,
                                 created, with_session=False,
-                                job_overrides=job_overrides)
+                                job_overrides=job_overrides,
+                                life=None if life_done[0] else life,
+                                performed=performed, skipped=skipped,
+                                extra_jobs=extra_jobs, life_done=life_done,
+                                sess_done=sess_done)
         return ran
 
     with CleanupStack() as cleanup:
@@ -429,7 +781,10 @@ def _walk(ctx, engine, world, tag, seed):
         ran, sess = _run_world(ctx, w, tag, "run", model, settings, fake,
                                created, with_session=hosts in ("sessions",
                                                                "both"),
-                               job_overrides=job_overrides)
+                               job_overrides=job_overrides, life=life,
+                               performed=performed, skipped=skipped,
+                               extra_jobs=extra_jobs, life_done=life_done,
+                               sess_done=sess_done)
         for r in [x for x in pending if x.effect == c.NEXT_RUN and ran]:
             c.prove_row(w, r, c.values_of(w, r)[0])
         if ran:
@@ -479,9 +834,22 @@ def _walk(ctx, engine, world, tag, seed):
                 c.prove_row(w, r, vals[1], live=True)
             _integrity(ctx, w, tag, "next")
 
-        _run_cron(ctx, w, tag, model, settings, fake, created)
+        _run_cron(ctx, w, tag, model, settings, fake, created, life=life,
+                  performed=performed, skipped=skipped, life_done=life_done,
+                  extra_jobs=extra_jobs)
+        if life["session"] and not sess_done[0]:
+            skipped.extend("%s (the world's session never ran)" % a
+                           for a in life["session"])
         _integrity(ctx, w, tag, "end")
         ctx.summary += "; invariants held after every step"
+        if performed or skipped:
+            life_txt = []
+            if performed:
+                life_txt.append("performed " + ", ".join(
+                    "%s by %s" % (a, way) for a, way in performed))
+            if skipped:
+                life_txt.append("missed " + ", ".join(skipped))
+            ctx.summary += "; life: " + ", ".join(life_txt)
         for jn in extra_jobs:
             cleanup.add(lambda j=jn: ctx.env.cluster.delete_job(j, ns),
                         "delete job " + jn)
@@ -489,7 +857,7 @@ def _walk(ctx, engine, world, tag, seed):
 
 def _make(i, world, seed):
     def _run(ctx, engine):
-        _walk(ctx, engine, world, "w%02d" % i, seed)
+        _walk(ctx, engine, world, "w%02d" % i, seed, i)
     return _run
 
 

@@ -96,6 +96,7 @@ class World:
     settings: Dict[str, str]        # dimension -> value, drawn by the planner
     names: Dict[str, str]           # kind -> name of the object of this world
     turn: int = 0                   # position in the turn of the ways
+    last_way: str = ""              # the way the last act used (a failed act keeps it)
     notes: Dict[str, Any] = field(default_factory=dict)  # what observers saw
 
     def get(self, kind: str) -> Dict[str, Any]:
@@ -116,6 +117,7 @@ class World:
             raise KeyError("no driver for the action %r" % action)
         way = way or ways[self.turn % len(ways)]
         self.turn += 1
+        self.last_way = way  # kept when the driver's check fails and raises
         DRIVERS[action][way](self, **args)
         return way
 

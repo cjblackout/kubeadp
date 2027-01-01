@@ -275,6 +275,7 @@ class StubPodFS(PodFS):
 class StubREST(RESTMixin):
     """Every J1 route answers with empty/zero values (a product that does nothing)."""
     base = "http://127.0.0.1:9"  # nothing listens here
+    token = "stub"  # the CLI way carries it like the real client
 
 
     def __init__(self, cluster: StubCluster, namespace: str) -> None:

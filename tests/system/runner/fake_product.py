@@ -723,6 +723,13 @@ class FakeCluster:
             self._reconcile_agent(obj)
         return obj
 
+    def _scale_agent_server(self, agent: str, ns: str, replicas: int) -> None:
+        dep = self.objects.get(("deployment", ns, "%s-server" % agent))
+        if dep is None:
+            return
+        dep["spec"]["replicas"] = replicas
+        dep["status"]["readyReplicas"] = replicas
+
     def _reconcile_agent(self, agent: Dict[str, Any]) -> None:
         """The controller's agent reconcile, as far as the journeys read
         it (agent_state.go decideAgentState, agent_controller.go
@@ -778,6 +785,7 @@ class FakeCluster:
             if life["state"] != "suspended":
                 life["state"] = "suspended"
                 st["ready"] = False
+                self._scale_agent_server(name, ns, 0)
                 standby = spec.get("standby") or {}
                 idle = standby.get("idleTimeout", "") if isinstance(standby, dict) else ""
                 if idle:
@@ -791,6 +799,7 @@ class FakeCluster:
         if life["state"] == "suspended":
             # Resumed: the controller scales the deployment back up.
             life["state"] = "ready"
+            self._scale_agent_server(name, ns, 1)
             life["activity"] = time.time()
             st["ready"] = True
             self._set_cond(agent, "Ready", "True", "Ready",
@@ -819,6 +828,7 @@ class FakeCluster:
                 spec["suspend"] = True
                 life["state"] = "suspended"
                 st["ready"] = False
+                self._scale_agent_server(name, ns, 0)
                 self._set_cond(
                     agent, "Ready", "False", "Suspended",
                     "Agent is suspended (standby configured with %s idle timeout)" % idle)
@@ -1005,6 +1015,14 @@ class FakeCluster:
             "spec": {"containers": [{"name": "kubeadp-agent"}]},
             "status": {"phase": "Running",
                        "containerStatuses": [{"ready": True, "restartCount": 0}]}}
+        # The server Deployment the suspend/resume probes read: suspend
+        # scales it to zero, resume scales it back.
+        self.objects[("deployment", namespace, "%s-server" % name)] = {
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": "%s-server" % name, "namespace": namespace,
+                         "uid": str(uuid.uuid4())},
+            "spec": {"replicas": 1},
+            "status": {"readyReplicas": 1}}
         if (spec.get("templateRef") or {}).get("name"):
             import fake_73; fake_73.reconcile_agent_template_with_creds(self, name, namespace)
         elif self.get("kubeadpconfig", "cluster", "default") is not None:
@@ -1040,6 +1058,7 @@ class FakeCluster:
                  or {}).get("teamRef") or {}).get("name", "")
         self.objects.pop(("agent", namespace, name), None)
         self.objects.pop(("pod", namespace, "%s-server-0" % name), None)
+        self.objects.pop(("deployment", namespace, "%s-server" % name), None)
         if team:
             self._sync_team_member(namespace, team, name, add=False)
 
@@ -1842,6 +1861,9 @@ class FakeCluster:
 
 class FakeREST(RESTMixin):
     """Implements the J1-J4 controller routes against a FakeCluster."""
+    base = "http://127.0.0.1:9"  # nothing listens here: a CLI way offline
+    # fails on the connection, not on the interface, like against the stub
+    token = "fake"  # the CLI way carries it like the real client
 
     def __init__(self, cluster: FakeCluster, namespace: str) -> None:
         self.cluster = cluster
@@ -3533,7 +3555,12 @@ class FakeREST(RESTMixin):
 
     # -- POST actions (J1 + J2) -------------------------------------------
     def _do_action(self, job, name, action_type: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, str], bytes]:
-        wt = self.cluster.worktrees[name]
+        # A job that never ran has no worktree (the offline product admits
+        # the cron child but never finishes it): its actions on work are
+        # refused like a non-running job's, not a crash.
+        wt = self.cluster.worktrees.get(name)
+        if wt is None:
+            return self._err("job is not running", 409, error="ActionFailed")
         worker = job["status"].setdefault("worker", {})
         m = self.cluster.meta.setdefault(name, {})
         # The fake world is synchronous: an action that is executed is
