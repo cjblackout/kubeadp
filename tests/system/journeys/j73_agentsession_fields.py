@@ -123,6 +123,14 @@ def _case_display_name(ctx, engine):
 
         # Rename displayName through the API server; GET serves the new name
         # and status.configHash (populated by the controller) does not change.
+        # Wait for the controller to populate status.configHash before renaming
+        # displayName so we compare two real hashes rather than "" vs a hash.
+        if ctx.env.mode == "real":
+            poll_until(
+                lambda: bool(((ctx.env.cluster.get("agentsession", expected_name, ns) or {}).get("status") or {}).get("configHash")),
+                timeout=30.0, interval=1.0,
+                desc="agentsession %s status.configHash populated" % expected_name,
+            )
         crd = ctx.env.cluster.get("agentsession", expected_name, ns) or {}
         hash_before = (crd.get("status") or {}).get("configHash", "")
         crd["spec"]["displayName"] = "Renamed Session"
