@@ -22,7 +22,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(c.problems(points, lines), [])
 
     def test_a_wrong_product_is_seen(self):
-        rest = NS(token="tok-secret", get_json=lambda path: {"displayName": "other", "phase": "Running"})
+        rest = NS(token="tok-secret", get_json=lambda path: (200, {"displayName": "other", "phase": "Running"}))
         cluster = NS(get=lambda kind, name, ns: {"status": {"phase": "Running"}, "spec": {"env": "tok-secret"}})
         w = c.World(NS(env=NS(rest=rest, cluster=cluster, namespace="ns")), {}, {"Job": "j"})
         seen, wanted = c.PROBES["same_in_rest"](w, c.ROWS["Job.spec.displayName"], "first name")
