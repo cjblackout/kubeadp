@@ -3,7 +3,7 @@
 
 One universe, one place: every point the product has, read from the code
 (tests/coverage/surfaces.py), from the console source (ui/src), from the
-command line source (src/kubeadp-agent) and from model/scenarios.py --
+command line source (src/kubeadp-agent) and from model/scenario_lines.py --
 routes, daemon routes, commands, spec fields, defaults, rules, conditions,
 events, metrics, kubeadp.io keys, chart values, console pages, A2A policy
 actions, pairs of settings, transitions and pairs of transitions, and their
@@ -128,13 +128,13 @@ def cli_flags() -> list[str]:
 
 
 def _scenario_ids() -> list[str]:
-    """Every scenario of use, from model/scenarios.py (one universe, one place)."""
+    """Every scenario of use, from model/scenario_lines.py (one universe, one place)."""
     model_dir = pathlib.Path(__file__).resolve().parents[1] / "system" / "model"
     if str(model_dir) not in sys.path:
         sys.path.insert(0, str(model_dir))
-    import scenarios
+    import scenario_lines
 
-    return scenarios.scenarios()
+    return scenario_lines.scenarios()
 
 
 def triples() -> list[str]:

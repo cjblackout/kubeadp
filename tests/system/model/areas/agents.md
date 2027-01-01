@@ -5,7 +5,7 @@ only when a **case that passes on the deployed test cluster** proves it with
 `ctx.prove` / `ctx.observe`. The full list of points and present tests is
 `tests/system/catalogue.py` (12,601 points, 1,527 present cases) — points come
 from the code (`coverage.py` universe) plus the "scenarios of use" of
-`tests/system/model/scenarios.py`. This document lists, for every open point of
+`tests/system/model/scenario_lines.py`. This document lists, for every open point of
 the area, the journey + case + assertion that proves it. Present journeys come
 first — most points are already carried by them and only have to run. Where no
 case exists yet, the point is marked **OPEN** and a new case is written in a
@@ -161,7 +161,7 @@ The following are **OPEN** and need a new journey case (the fault encodings in
 These are iterative; the orchestrator runs each round and reports what remains
 open, and this ledger is updated so every point has one case+assertion.
 
-## 10. Scenarios of use of the area (tests/system/model/scenarios.py)
+## 10. Scenarios of use of the area (tests/system/model/scenario_lines.py)
 
 The catalogue repeats each scenario line over its dimensions (engine, hosts,
 service, fault, part, moment, ...). The groups that belong to this area and the
@@ -207,7 +207,7 @@ the schema, place where it arrives). What this file holds instead:
   `Completed`; the phase alone proves nothing).
 
 - The **behaviour of agents as scenarios**: `@c.scenario` functions bound to
-  the existing scenario-of-use lines of `model/scenarios.py`, each proving a
+  the existing scenario-of-use lines of `model/scenario_lines.py`, each proving a
   behaviour by an **effect** — a condition, a phase, a rendered replicas
   count — never a re-read of the field just written: a full agent queues and
   starts in order (`maxConcurrentJobs`), an over-budget run reports its quota

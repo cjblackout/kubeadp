@@ -1,6 +1,6 @@
 # Copyright Contributors to the kubeadp project
 """The job area of the contract: a scenario function for every line of the
-'job' and 'schedule' groups of model/scenarios.py, plus a driver for every
+'job' and 'schedule' groups of model/scenario_lines.py, plus a driver for every
 run-control action. A scenario makes the situation of its line for real (an
 engine from world.settings), does the action through the product and compares
 the effect the product produces (the worker result, the pod files, the diff,
@@ -206,7 +206,8 @@ def job_start_from_worktree(world, engine=None, **_):
             _clu(world).delete_kind("job", second["metadata"]["name"], ns)
 
 
-@c.scenario("job: starts from a patch, from a branch, from a tag and from a commit")
+@c.scenario("job: starts from a patch, from a branch, from a tag and from a commit",
+            unproven="a branch, a tag and a commit as the start")
 def job_start_refs(world, engine=None, **_):
     """A job that carries a fromPatch applies it before the engine runs: the
     file the patch adds is in the worktree when the job is done. The
@@ -533,7 +534,8 @@ def job_export_git_am(world, engine=None, **_):
         _clu(world).delete_kind("job", name, ns)
 
 
-@c.scenario("job: discards and reverts changes file by file")
+@c.scenario("job: discards and reverts changes file by file",
+            unproven="the revert of a turn, file by file")
 def job_discard_revert(world, engine=None, **_):
     """A job wrote an untracked scratch file and a plan; asking the product to
     discard the scratch file removes only that file, file by file, and keeps

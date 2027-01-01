@@ -368,7 +368,7 @@ def _open_ws(connect_fn):
 
 # --- session scenario helpers --------------------------------------------------
 #
-# The scenario functions below prove the session lines of model/scenarios.py
+# The scenario functions below prove the session lines of model/scenario_lines.py
 # that the journeys do not carry. Each is self-contained like the cascade
 # above: it provisions its own agent (the engine is a dimension), runs its
 # sessions over REST and sweeps everything it created.

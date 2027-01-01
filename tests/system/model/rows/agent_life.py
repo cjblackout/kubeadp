@@ -1,6 +1,6 @@
 # Copyright Contributors to the kubeadp project
 """The 'agent' area of the contract: a scenario function for every line of the
-'agent' group of model/scenarios.py (dimensions ENGINE x HOST). A scenario
+'agent' group of model/scenario_lines.py (dimensions ENGINE x HOST). A scenario
 makes the situation of its line for real -- provisions an Agent via the
 cluster (teamRef/projects/engine/hosts), runs jobs on it, patches its spec,
 watches the controller's deployment, worker, conditions and PVCs -- and
@@ -594,7 +594,7 @@ def agent_pod_spec_settings(world, engine=None, **_):
 
 # --- 15. a job cannot read the token of the agent -----------------------------
 #
-# This line's text appears in model/scenarios.py under the "isolation" group
+# This line's text appears in model/scenario_lines.py under the "isolation" group
 # ("a job cannot read the token of the agent"), NOT under "agent"; running it
 # through the "agent:" area would not be a real scenario line and fail the
 # table check. It is therefore NOT registered here -- the isolation area owns
