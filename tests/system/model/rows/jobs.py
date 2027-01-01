@@ -235,3 +235,89 @@ def job_retry_prompt(world, engine=None, **_):
                      "the first attempt is still in the files")
     finally:
         _clu(world).delete_kind("job", name, ns)
+
+
+def _actions(world, name: str) -> list:
+    obj = _clu(world).get("job", name, world.ctx.env.namespace) or {}
+    return (obj.get("status") or {}).get("actions") or []
+
+
+@c.scenario("job: is retried after a failed compaction and keeps its earlier result when refused")
+def job_retry_after_failed_compaction(world, engine=None, **_):
+    """A job that already wrote a result is asked to compact; a prompt-less
+    retry of the finished job is then refused, and the refusal leaves the
+    earlier result and the completed state untouched."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit", "write the plan")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-cc.first.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the job finished done")
+        first = _worker(world, name).get("result") or ""
+        ctx.env.rest.post_json(_job_path(world, name) + "/compact", {})
+        code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry", {})
+        ctx.assert_true("job-cc.retry.refused", not (200 <= code < 300),
+                        "a prompt-less retry of a finished job is refused")
+        ctx.assert_eq("job-cc.result.kept", _worker(world, name).get("result") or "", first,
+                      "the refused retry keeps the earlier result")
+        ctx.assert_eq("job-cc.still.completed", _phase(world, name), "Completed",
+                      "the job is still completed")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("job: is retried automatically after a loss of the connection")
+def job_auto_retry_connection(world, engine=None, **_):
+    """A run whose stream is cut (mock f_stream_cut) is retried automatically
+    by the product: the job still reaches Completed with a result, and the
+    job's status records the automatic retry."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "f_stream_cut",
+                             "answer despite the cut stream")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-cut.recovered",
+                        _wait(world, lambda: _phase(world, name) == "Completed" and
+                               bool(_worker(world, name).get("result")), 300.0),
+                        "the job recovered from the cut connection and answered")
+        retried = [a for a in _actions(world, name) if (a.get("type") or "") == "retry"]
+        ctx.assert_true("job-cut.retried", len(retried) >= 1,
+                        "the product retried the job automatically after the loss")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+
+
+def _cond_named(world, name: str, ctype: str) -> dict:
+    conds = ((_clu(world).get("job", name, world.ctx.env.namespace) or {})
+             .get("status", {}).get("conditions") or [])
+    return next((c for c in conds if (c.get("type") or "") == ctype), {})
+
+
+@c.scenario("job: ends with the reason at its time limit and keeps its files")
+def job_time_limit_reason(world, engine=None, **_):
+    """A job whose timeout elapses (mock j4_timeout outlives spec.timeout) is
+    stopped by the controller with condition Stopped/Timeout and its worker
+    killed; the job still ends Completed (with the reason recorded) and its
+    pod filesystem is left readable."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j4_timeout",
+                             "run past the limit", spec={"timeout": "5s"}, max_runtime=5,
+                             wait_terminal=False)
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-timeout.completed",
+                        _wait(world, lambda: _phase(world, name) == "Completed", 120.0),
+                        "the job ended Completed at its time limit")
+        stopped = _cond_named(world, name, "Stopped")
+        ctx.assert_eq("job-timeout.reason", stopped.get("reason"), "Timeout",
+                      "the stopping reason on the finished job is Timeout")
+        ctx.assert_eq("job-timeout.worker.killed", _worker(world, name).get("status"), "killed",
+                      "the worker was killed at the time limit")
+        # keeps its files: the worktree stays mounted and readable after the stop
+        ctx.env.pod_fs(job)
+    finally:
+        _clu(world).delete_kind("job", name, ns)
