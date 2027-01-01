@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	authzv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
@@ -20,7 +21,7 @@ import (
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
-func newTestServerWithSAR(allowedFn func(ra *authzv1.ResourceAttributes) bool) *Server {
+func newTestServerOpts(allowedFn func(ra *authzv1.ResourceAttributes) bool, opts Options) *Server {
 	clientset := fake.NewSimpleClientset()
 	clientset.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		createAction := action.(k8stesting.CreateAction)
@@ -35,11 +36,16 @@ func newTestServerWithSAR(allowedFn func(ra *authzv1.ResourceAttributes) bool) *
 	k8sClient := ctrlfake.NewClientBuilder().WithScheme(s).Build()
 
 	return &Server{
+		opts:          opts,
 		clientset:     clientset,
 		k8sClient:     k8sClient,
 		restConfig:    &rest.Config{Host: "http://localhost"},
 		clusterDomain: "cluster.local",
 	}
+}
+
+func newTestServerWithSAR(allowedFn func(ra *authzv1.ResourceAttributes) bool) *Server {
+	return newTestServerOpts(allowedFn, Options{})
 }
 
 func TestRouteAuthzTable(t *testing.T) {
@@ -242,6 +248,181 @@ func TestLookupAuthzRuleTrailingSlash(t *testing.T) {
 		rule, ok = LookupAuthzRule(http.MethodPost, pat)
 		if !ok || rule.Verb != "create" {
 			t.Fatalf("pattern %q POST: got %+v ok=%v", pat, rule, ok)
+		}
+	}
+}
+
+// httpMethods is the full set of methods chi registers when a route is mounted
+// with r.Handle (the /metrics and static /* routes, which serve every method).
+var httpMethods = []string{
+	http.MethodConnect, http.MethodDelete, http.MethodGet, http.MethodHead,
+	http.MethodOptions, http.MethodPatch, http.MethodPost, http.MethodPut, http.MethodTrace,
+}
+
+// surfaceGlue reports whether a walked route is one of the documented routes
+// that live outside the single route table: the plain health/readiness and
+// OIDC-config endpoints, the Prometheus metrics endpoint and the static UI
+// catch-all. Everything else must come from the table (default deny).
+func surfaceGlue(method, pattern string) bool {
+	if method == http.MethodGet && (pattern == "/health" || pattern == "/ready" || pattern == "/auth/config") {
+		return true
+	}
+	for _, m := range httpMethods {
+		if m == method && (pattern == "/metrics" || pattern == "/*") {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPresentTruthRoutesViaWalk is the present-truth record of the server's
+// whole HTTP surface. It walks the router chi actually serves (never a hand
+// copied list) and asserts that every walked route is either a row of the
+// single route table or explicit surface glue, that every table row is in
+// fact mounted, and that the projection to the RBAC index is exact. A walked
+// route with no right — neither in the table nor declared glue — fails: that
+// is the default-deny invariant, and in production such a route would refuse
+// to serve.
+func TestPresentTruthRoutesViaWalk(t *testing.T) {
+	srv := newTestServerWithSAR(func(ra *authzv1.ResourceAttributes) bool { return true })
+	router := srv.setupRoutes()
+
+	type key struct{ method, pattern string }
+	table := map[key]route{}
+	aliases := map[key]bool{} // opposite slash forms of namespace collection roots
+	for _, rt := range routes {
+		table[key{rt.method, rt.pattern}] = rt
+		if rt.zone == zAPI {
+			if a, ok := collectionAlias(rt.pattern); ok {
+				aliases[key{rt.method, a}] = true
+			}
+		}
+	}
+
+	var walked []key // walked routes that belong to the table
+	var walkedAliases []key
+	var unclassified []key
+	total := 0
+	rbacWalked := 0
+	chi.Walk(router, func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		total++
+		k := key{method, pattern}
+		if rt, ok := table[k]; ok {
+			walked = append(walked, k)
+			if rt.right.kind == kRBAC {
+				rbacWalked++
+			}
+			return nil
+		}
+		if aliases[k] {
+			walkedAliases = append(walkedAliases, k)
+			return nil
+		}
+		if surfaceGlue(method, pattern) {
+			return nil
+		}
+		unclassified = append(unclassified, k)
+		return nil
+	})
+
+	if len(unclassified) > 0 {
+		for _, k := range unclassified {
+			t.Errorf("walked route without a right (default deny would refuse it): %s %s", k.method, k.pattern)
+		}
+	}
+
+	var neverMounted []string
+	for _, k := range walked {
+		delete(table, k)
+	}
+	for _, rt := range table {
+		neverMounted = append(neverMounted, rt.method+" "+rt.pattern)
+	}
+	if len(neverMounted) > 0 {
+		t.Fatalf("routes declared in the table but never mounted on the router: %v", neverMounted)
+	}
+
+	var neverAliased []string
+	for _, k := range walkedAliases {
+		delete(aliases, k)
+	}
+	for k := range aliases {
+		neverAliased = append(neverAliased, k.method+" "+k.pattern)
+	}
+	if len(neverAliased) > 0 {
+		t.Errorf("collection aliases declared but never mounted on the router: %v", neverAliased)
+	}
+
+	if total != 184+18 {
+		t.Errorf("router surface = %d (method, pattern) pairs, want 202 (184 table+glue + 18 collection aliases)", total)
+	}
+	if rbacWalked != len(RouteAuthzTable) {
+		t.Errorf("walked RBAC rows = %d, RouteAuthzTable holds %d", rbacWalked, len(RouteAuthzTable))
+	}
+	if rbacWalked != 153 {
+		t.Errorf("walked RBAC rows = %d, want 153", rbacWalked)
+	}
+}
+
+// concretise replaces every chi path parameter in a pattern with a literal
+// value so a request can be served against the mounted route.
+func concretise(pattern string) string {
+	var b strings.Builder
+	i := 0
+	for i < len(pattern) {
+		if pattern[i] == '{' {
+			if j := strings.IndexByte(pattern[i:], '}'); j >= 0 {
+				b.WriteString("x")
+				i += j + 1
+				continue
+			}
+		}
+		b.WriteByte(pattern[i])
+		i++
+	}
+	return b.String()
+}
+
+// TestPresentTruthStatusCodes pins the three refusal answers of the surface:
+// 401 when authentication is required but absent, 403 when the RBAC rule of a
+// route denies the caller, and 404 when no route matches.
+func TestPresentTruthStatusCodes(t *testing.T) {
+	ctx := context.WithValue(context.Background(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{Username: "bob"})
+
+	// 404: a path no route matches.
+	router := newTestServerWithSAR(func(ra *authzv1.ResourceAttributes) bool { return false }).setupRoutes()
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/no/such/resource", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown path: status = %d, want 404", rec.Code)
+	}
+
+	// 401: authentication enabled, no credentials supplied.
+	authSrv := newTestServerOpts(func(ra *authzv1.ResourceAttributes) bool { return false }, Options{AuthEnabled: true})
+	router = authSrv.setupRoutes()
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/jobs", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated request: status = %d, want 401 (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	// 403: every RBAC route enforced by the authz middleware refuses a denied
+	// caller. Self-enforced routes are mounted without that middleware, so the
+	// walk test above still records their right; the middleware-enforced set is
+	// the non-self zAPI RBAC rows.
+	denyAll := newTestServerWithSAR(func(ra *authzv1.ResourceAttributes) bool { return false })
+	router = denyAll.setupRoutes()
+	for _, rt := range routes {
+		if rt.zone != zAPI || rt.right.kind != kRBAC || rt.self {
+			continue
+		}
+		path := concretise(rt.pattern)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(rt.method, path, nil).WithContext(ctx)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("denied caller: %s %s (right %s %s %s): status = %d, want 403 (body: %s)",
+				rt.method, path, rt.right.res, rt.right.verb, rt.right.sub, rec.Code, rec.Body.String())
 		}
 	}
 }
