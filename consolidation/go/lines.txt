@@ -1,0 +1,22 @@
+DIRECTORY                       FILES     PROD     TEST      GEN    TOTAL
+--------------------------------------------------------------------------
+(root)                              2      709        0        0      709
+api                                25     5977      699     4702    11378
+charts/kubeadp                     45     3552        0    25225    28777
+cmd/kubeadp                        21     2086      697        0     2783
+deploy/crds                         9        0        0    25225    25225
+deploy/local-dev                   15      699        0        0      699
+hack                                7      352        0        0      352
+internal/a2a                       15     1953      950        0     2903
+internal/controller               157    25648    34798        0    60446
+internal/features                   2       92       52        0      144
+internal/kubeadp                   30     4020     1819        0     5839
+internal/logging                    7     1078      840        0     1918
+internal/names                      1       33        0        0       33
+internal/server                   106    17950    17683        0    35633
+internal/stresscheck                7     1320      432        0     1752
+internal/teams                      4      367      234        0      601
+internal/tracker                    7     1428      697        0     2125
+--------------------------------------------------------------------------
+TOTAL (Go area)                   460    67264    58901    55152   181317
+vendor/ (excluded from area)     5469        0        0  1654340  1654340

@@ -1,0 +1,1129 @@
+[
+  {
+    "method": "UNKNOWN",
+    "path": "/a2a-inbox/claim",
+    "handler": "post(claim",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/core/a2a/http.rs",
+    "line": 289
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/a2a-inbox/mark-injected",
+    "handler": "post(mark_injected",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/core/a2a/http.rs",
+    "line": 290
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/a2a-inbox/peek",
+    "handler": "post(peek",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/core/a2a/http.rs",
+    "line": 288
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/a2a/deliver",
+    "handler": "axum::routing::post(session_deliver",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/orchestrate/a2a.rs",
+    "line": 746
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/a2a/deliver",
+    "handler": "axum::routing::post(deliver",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/orchestrate/a2a.rs",
+    "line": 839
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/a2a/deliver",
+    "handler": "axum::routing::post(deliver",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/worker/a2a.rs",
+    "line": 1107
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions",
+    "handler": "get(list_sessions",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 139
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}",
+    "handler": "get(get_session",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 140
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/access-token",
+    "handler": "put(put_session_access_token",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 160
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/attach",
+    "handler": "get(crate::server::attach::attach_session",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 156
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/cat",
+    "handler": "get(session_cat",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 154
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/credentials",
+    "handler": "put(put_session_run_creds",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 164
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/files",
+    "handler": "get(session_files",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 153
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/log",
+    "handler": "get(get_session_log",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 152
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/message",
+    "handler": "post(inject_message",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 155
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/restart",
+    "handler": "post(restart_session",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 151
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/start",
+    "handler": "post(start_session",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 149
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/api/v1/sessions/{name}/stop",
+    "handler": "post(stop_session",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/sessions.rs",
+    "line": 150
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth",
+    "handler": "post(start_auth",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 149
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth",
+    "handler": "post(start_auth",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 266
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/cancel",
+    "handler": "post(cancel_auth",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 151
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/cancel",
+    "handler": "post(cancel_auth",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 268
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/code",
+    "handler": "post(submit_auth_code",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 150
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/code",
+    "handler": "post(submit_auth_code",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 267
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/credentials",
+    "handler": "put(auth_set_credentials",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 153
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/credentials",
+    "handler": "put(auth_set_credentials",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 270
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/credentials/{provider}",
+    "handler": "delete(auth_delete_credentials",
+    "path_params": [
+      "provider"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 154
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/credentials/{provider}",
+    "handler": "delete(auth_delete_credentials",
+    "path_params": [
+      "provider"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 271
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/methods",
+    "handler": "get(auth_methods",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 152
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/methods",
+    "handler": "get(auth_methods",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 269
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/status",
+    "handler": "get(auth_status",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 143
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/auth/status",
+    "handler": "get(auth_status",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 260
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/capabilities",
+    "handler": "get(capabilities::capabilities_handler",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 165
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/capabilities",
+    "handler": "get(capabilities::capabilities_handler",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 275
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/gc",
+    "handler": "post(gc_job",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 140
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/gc",
+    "handler": "post(gc_job",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 258
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/healthz",
+    "handler": "axum::routing::get(move || response(Arc::clone(&heartbeat",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/liveness.rs",
+    "line": 143
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/healthz",
+    "handler": "get(healthz_handler",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/obs.rs",
+    "line": 175
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/info",
+    "handler": "get(info_cmd",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 144
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/info",
+    "handler": "get(info_cmd",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 261
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/init",
+    "handler": "post(init_job",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 141
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/init",
+    "handler": "post(init_job",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 259
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs",
+    "handler": "post(start_job",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 104
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs",
+    "handler": "post(start_job",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 224
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/repair",
+    "handler": "post(repair_all",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 111
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/repair",
+    "handler": "post(repair_all",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 229
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/wait",
+    "handler": "post(wait_jobs",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 109
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/wait",
+    "handler": "post(wait_jobs",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 228
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}",
+    "handler": "get(job_status",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 112
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}",
+    "handler": "get(job_status",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 230
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/access-token",
+    "handler": "put(job_access_token_put",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 115
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/access-token",
+    "handler": "put(job_access_token_put",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 233
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/archive",
+    "handler": "get(archive_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 135
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/archive",
+    "handler": "get(archive_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 253
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/cat",
+    "handler": "get(cat_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 134
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/cat",
+    "handler": "get(cat_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 252
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/clean",
+    "handler": "delete(clean_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 113
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/clean",
+    "handler": "delete(clean_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 231
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/commit",
+    "handler": "post(commit_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 127
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/commit",
+    "handler": "post(commit_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 245
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/compact",
+    "handler": "post(runs::compact_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 297
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/credentials",
+    "handler": "put(job_run_creds_put",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 119
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/credentials",
+    "handler": "put(job_run_creds_put",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 237
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/diff",
+    "handler": "get(diff_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 132
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/diff",
+    "handler": "get(diff_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 250
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/discard",
+    "handler": "post(discard_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 128
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/discard",
+    "handler": "post(discard_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 246
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/events",
+    "handler": "get(events::events_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 137
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/events",
+    "handler": "get(events::events_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 255
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/export",
+    "handler": "get(export_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 129
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/export",
+    "handler": "get(export_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 247
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/files",
+    "handler": "get(files_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 133
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/files",
+    "handler": "get(files_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 251
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/fork",
+    "handler": "post(runs::fork_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 298
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/interrupt",
+    "handler": "post(runs::interrupt_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 294
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/kill",
+    "handler": "post(kill_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 114
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/kill",
+    "handler": "post(kill_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 232
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/log",
+    "handler": "get(log_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 131
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/log",
+    "handler": "get(log_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 249
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/message",
+    "handler": "post(runs::message_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 296
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/pause",
+    "handler": "post(runs::pause_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 295
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/permissions",
+    "handler": "get(runs::permissions_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 301
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/repair",
+    "handler": "post(repair_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 126
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/repair",
+    "handler": "post(repair_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 244
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/result",
+    "handler": "get(result_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 136
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/result",
+    "handler": "get(result_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 254
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/retry",
+    "handler": "post(retry_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 125
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/retry",
+    "handler": "post(retry_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 243
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/revert",
+    "handler": "post(runs::revert_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 299
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/review",
+    "handler": "post(review_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 130
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/review",
+    "handler": "post(review_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 248
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/jobs/{job_id}/todo",
+    "handler": "get(runs::todo_job",
+    "path_params": [
+      "job_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 300
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/metrics",
+    "handler": "get(metrics_handler",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/obs.rs",
+    "line": 166
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/models",
+    "handler": "get(models_cmd",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 145
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/models",
+    "handler": "get(models_cmd",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 262
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/projects",
+    "handler": "get(projects_cmd",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 138
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/projects",
+    "handler": "get(projects_cmd",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 256
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/projects/{name}/branches",
+    "handler": "get(project_branches_cmd",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 139
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/projects/{name}/branches",
+    "handler": "get(project_branches_cmd",
+    "path_params": [
+      "name"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 257
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/quota",
+    "handler": "get(quota_cmd",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 146
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/quota",
+    "handler": "get(quota_cmd",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 263
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/quota/decisions",
+    "handler": "get(quota_decisions",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 148
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/quota/decisions",
+    "handler": "get(quota_decisions",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 265
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/quota/refresh",
+    "handler": "post(quota_refresh",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 147
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/quota/refresh",
+    "handler": "post(quota_refresh",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 264
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/readyz",
+    "handler": "get(readyz_handler",
+    "path_params": [],
+    "file": "src/kubeadp-agent/src/server/obs.rs",
+    "line": 174
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/compact",
+    "handler": "post(runs::compact_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 168
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/compact",
+    "handler": "post(runs::compact_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 283
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/fork",
+    "handler": "post(runs::fork_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 169
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/fork",
+    "handler": "post(runs::fork_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 284
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/interrupt",
+    "handler": "post(runs::interrupt_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 166
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/interrupt",
+    "handler": "post(runs::interrupt_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 281
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/pause",
+    "handler": "post(runs::pause_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 167
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/pause",
+    "handler": "post(runs::pause_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 282
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/permissions",
+    "handler": "get(runs::permissions_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 172
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/permissions",
+    "handler": "get(runs::permissions_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 287
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/revert",
+    "handler": "post(runs::revert_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 170
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/revert",
+    "handler": "post(runs::revert_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 285
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/todo",
+    "handler": "get(runs::todo_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 171
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/runs/{run_id}/todo",
+    "handler": "get(runs::todo_run",
+    "path_params": [
+      "run_id"
+    ],
+    "file": "src/kubeadp-agent/src/server/mod.rs",
+    "line": 286
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/{provider_id}",
+    "handler": "any(proxy_root_handler",
+    "path_params": [
+      "provider_id"
+    ],
+    "file": "src/kubeadp-agent/src/core/quota/tap.rs",
+    "line": 127
+  },
+  {
+    "method": "UNKNOWN",
+    "path": "/{provider_id}/{*rest}",
+    "handler": "any(proxy_handler",
+    "path_params": [
+      "provider_id",
+      "*rest"
+    ],
+    "file": "src/kubeadp-agent/src/core/quota/tap.rs",
+    "line": 126
+  }
+]

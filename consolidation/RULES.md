@@ -1,0 +1,15 @@
+# Rules for every package
+
+- Read `consolidation/TARGET.md` first. Your package text names your files. Change no other file; when you need a change elsewhere, ask the job that owns it or name it in the final report.
+- **No feature is removed.** Before you start, write `consolidation/packages/<package>.md` with a table of every behaviour of the code you replace: every public function, option, error case, guard against races, security check, log field and message. After the work every row names its new place (file and function). A row without a place means the package is not done.
+- `python3 consolidation/check.py` compares routes, rights, CRD fields, commands, settings, environment names, metrics, conditions, events, form fields and test cases with the saved state. It must report nothing missing. Do not edit the saved state or the scripts; when a script cannot read your new form, leave it and name the lines in the final report.
+- `consolidation/baseline/unit-tests.txt` lists every unit test, `suite-cases.txt` every case and check of the cluster and dashboard suites. A test that moves into a table keeps its old name as the case name.
+- Every test case stays. Tests may move into tables and shared fixtures, in commits of their own, each case under its own name. Never change a test and the code it covers in the same commit, except for renamed imports.
+- Less code comes from design, not from longer lines, fewer error messages, removed checks or removed comments that explain a reason. Code is formatted with the standard formatter. Standard libraries and present dependencies before own code; no new dependency without naming it.
+- Build the new form, switch over, delete the old form in the same package. No half-finished state, no two ways of doing one thing at the end.
+- Gate your own change: submit the PipelineRun for your language on hydra (examples in /workspace/homelab/system/argocd/clusters/hydra/ci-build/examples/, unpushed work goes into the `patch` param, base revision `job/consolidation`), fix every `GATE <name> FAIL`, repeat until all pass, delete finished runs by exact name. Name the run and its result lines in the final report. Never build or test locally, only `cargo fmt` and `gofmt`.
+- The folder `consolidation/` is working material: never commit it (keep it in `.git/info/exclude`).
+- Commit after every step (`git commit -s`, conventional commits). Do not push. Never add attribution lines and never mention an AI assistant in commits, code or docs. No task ids in code or docs.
+- Talk to the other jobs of the consolidation over A2A when you touch something they use: say which interface changes, ask instead of guessing. Do not report progress to the orchestrator.
+- Do not take corrective or remedial action on unexpected state outside your files: report it and stop.
+- Final report, at most 25 lines: lines before and after of production code and tests (counted with `git diff --numstat` against `origin/job/consolidation`), rows of the behaviour table without a place (must be none), gate run and results, and where you see further reduction by design.

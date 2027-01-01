@@ -1,0 +1,91 @@
+{
+  "source": "src/kubeadp-agent/src/state/migrations.rs",
+  "highest_version": 19,
+  "declared_versions": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "tables_created": [
+    "a2a_audit",
+    "a2a_expiry",
+    "a2a_message",
+    "a2a_message_new",
+    "applied_sessions",
+    "jobs",
+    "jobset",
+    "jobset_member",
+    "never",
+    "quota_snapshots",
+    "run_meta",
+    "session_events",
+    "session_state",
+    "supervisor_state",
+    "usage_ledger"
+  ],
+  "tables_dropped": [
+    "a2a_message",
+    "jobset",
+    "jobset_member"
+  ],
+  "active_tables": [
+    "a2a_audit",
+    "a2a_expiry",
+    "a2a_message_new",
+    "applied_sessions",
+    "jobs",
+    "never",
+    "quota_snapshots",
+    "run_meta",
+    "session_events",
+    "session_state",
+    "supervisor_state",
+    "usage_ledger"
+  ],
+  "indexes": [
+    "a2a_audit_run_idx",
+    "a2a_audit_timestamp_idx",
+    "a2a_expiry_run_idx",
+    "a2a_message_pending_idx",
+    "idx_jobs_idempotency_key",
+    "jobset_member_agent_idx",
+    "run_meta_kind_idx",
+    "session_events_session_idx",
+    "usage_ledger_attempt_unique",
+    "usage_ledger_job_idx",
+    "usage_ledger_ts_idx"
+  ],
+  "alter_columns": [
+    "ALTER TABLE jobs ADD COLUMN compact_before_retry INTEGER",
+    "ALTER TABLE jobs ADD COLUMN continuation_count INTEGER",
+    "ALTER TABLE jobs ADD COLUMN idempotency_key TEXT",
+    "ALTER TABLE run_meta ADD COLUMN compact_cause TEXT",
+    "ALTER TABLE run_meta ADD COLUMN compact_tokens_after INTEGER",
+    "ALTER TABLE run_meta ADD COLUMN compact_tokens_before INTEGER",
+    "ALTER TABLE run_meta ADD COLUMN paused_at INTEGER",
+    "ALTER TABLE session_state ADD COLUMN remote_control TEXT",
+    "ALTER TABLE supervisor_state ADD COLUMN heartbeat_epoch_ms INTEGER",
+    "ALTER TABLE usage_ledger ADD COLUMN retry_count INTEGER"
+  ],
+  "pragmas": [
+    "PRAGMA journal_mode = WAL",
+    "PRAGMA table_info",
+    "PRAGMA user_version"
+  ]
+}

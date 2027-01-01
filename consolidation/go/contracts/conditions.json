@@ -1,0 +1,521 @@
+{
+  "constants": {
+    "ConditionAgentReady": "AgentReady",
+    "ConditionApplied": "Applied",
+    "ConditionCompactionPartlySupported": "CompactionPartlySupported",
+    "ConditionConfigValid": "ConfigValid",
+    "ConditionDeprecatedOrchestrator": "DeprecatedOrchestrator",
+    "ConditionEngineSignedOut": "EngineSignedOut",
+    "ConditionEngineValid": "EngineValid",
+    "ConditionHostsChangeBlocked": "HostsChangeBlocked",
+    "ConditionMemory": "Memory",
+    "ConditionReady": "Ready",
+    "ConditionServerHealthy": "ServerHealthy",
+    "ConditionServerReady": "ServerReady",
+    "ConditionShareReady": "ShareReady",
+    "ConditionStandbyConfigWarning": "StandbyConfigWarning",
+    "ConditionStorageExpansion": "StorageExpansion",
+    "ConditionSupervised": "Supervised",
+    "ConditionSuspended": "Suspended",
+    "ConditionTeamValid": "TeamValid",
+    "ConditionTemplateValid": "TemplateValid",
+    "ConditionTypeActionQueued": "ActionQueued",
+    "ConditionTypeAgentAvailable": "AgentAvailable",
+    "ConditionTypeConfigValid": "ConfigValid",
+    "ConditionTypeEngineSetupRequired": "EngineSetupRequired",
+    "ConditionTypeInstructionsLoaded": "InstructionsLoaded",
+    "ConditionTypeJobLost": "JobLost",
+    "ConditionTypeJobStalled": "JobStalled",
+    "ConditionTypeMemoryReady": "MemoryReady",
+    "ConditionTypeMountsVisible": "MountsVisible",
+    "ConditionTypeProjectValid": "Valid",
+    "ConditionTypeQueued": "Queued",
+    "ConditionTypeQuotaDenied": "QuotaDenied",
+    "ConditionTypeQuotaOK": "QuotaOK",
+    "ConditionTypeQuotaWarning": "QuotaWarning",
+    "ConditionTypeReady": "Ready",
+    "ConditionTypeReconcileError": "ReconcileError",
+    "ConditionTypeSandboxReady": "SandboxReady",
+    "ConditionTypeStopped": "Stopped",
+    "ConditionTypeStorageBounded": "StorageBounded",
+    "ConditionTypeSucceeded": "Succeeded",
+    "ConditionTypeWorkerReachable": "WorkerReachable",
+    "ConditionTypeWorkerSyncStale": "WorkerSyncStale",
+    "ConditionUpdatePending": "UpdatePending",
+    "ReasonAccessRefused": "AccessRefused",
+    "ReasonActionWaitingForAgent": "WaitingForAgent",
+    "ReasonActionWaitingForCapacity": "WaitingForCapacity",
+    "ReasonActionWaitingForQuota": "WaitingForQuota",
+    "ReasonActionWaitingForWorker": "WaitingForWorker",
+    "ReasonAgentAtCapacity": "AgentAtCapacity",
+    "ReasonAgentDoesNotHostJobs": "AgentDoesNotHostJobs",
+    "ReasonAgentError": "AgentError",
+    "ReasonAgentNotFound": "AgentNotFound",
+    "ReasonAgentRequired": "AgentRequired",
+    "ReasonAgentSandboxNotReady": "AgentSandboxNotReady",
+    "ReasonAgentServerNotReady": "AgentServerNotReady",
+    "ReasonAgentSuspended": "AgentSuspended",
+    "ReasonAllMembersReady": "AllMembersReady",
+    "ReasonAllMembersSuspended": "AllMembersSuspended",
+    "ReasonApplied": "Applied",
+    "ReasonAppliedPendingRestart": "AppliedPendingRestart",
+    "ReasonApplyFailed": "ApplyFailed",
+    "ReasonCapacityAvailable": "CapacityAvailable",
+    "ReasonContextError": "ContextError",
+    "ReasonDelivered": "Delivered",
+    "ReasonDeliveryFailed": "DeliveryFailed",
+    "ReasonEngineSetupBlocked": "SetupBlocked",
+    "ReasonEngineSetupReady": "Ready",
+    "ReasonEngineSetupRequired": "SetupRequired",
+    "ReasonHeldForQuota": "HeldForQuota",
+    "ReasonInstructionsExceedLimit": "ExceedLimit",
+    "ReasonInstructionsLoaded": "Loaded",
+    "ReasonInstructionsMissing": "Missing",
+    "ReasonInstructionsNotConfigured": "NotConfigured",
+    "ReasonInvalid": "InvalidCredential",
+    "ReasonIssued": "Issued",
+    "ReasonJobFailed": "Failed",
+    "ReasonJobIncomplete": "Incomplete",
+    "ReasonJobKilled": "Killed",
+    "ReasonJobLost": "Lost",
+    "ReasonJobQuotaExhausted": "QuotaExhausted",
+    "ReasonJobResumed": "JobResumed",
+    "ReasonJobSelfTerminated": "SelfTerminated",
+    "ReasonJobStalled": "JobStalled",
+    "ReasonKeyMissing": "SecretKeyMissing",
+    "ReasonListError": "TeamListError",
+    "ReasonLivenessUnverified": "LivenessUnverified",
+    "ReasonMemoryReady": "Ready",
+    "ReasonMemorySavesFailing": "SavesFailing",
+    "ReasonMountUnsupp": "MountPathUnsupported",
+    "ReasonMountsVisible": "Visible",
+    "ReasonMountsVisibleInvisible": "Invisible",
+    "ReasonNoAgents": "NoAgents",
+    "ReasonNoLimits": "NoLimits",
+    "ReasonNoTeam": "NoTeam",
+    "ReasonPayloadTooLarge": "PayloadTooLarge",
+    "ReasonPermissionRequired": "PermissionRequired",
+    "ReasonProjectNotAttached": "ProjectNotAttached",
+    "ReasonProviderQuotaDenied": "ProviderQuotaDenied",
+    "ReasonQuestionAsked": "QuestionAsked",
+    "ReasonQuotaExceeded": "QuotaExceeded",
+    "ReasonQuotaUnreadable": "QuotaUnreadable",
+    "ReasonReconcileError": "ReconcileError",
+    "ReasonReconcilePanic": "ReconcilePanic",
+    "ReasonRepositoryRequired": "RepositoryRequired",
+    "ReasonRequiresPodRoll": "RequiresPodRoll",
+    "ReasonRevoked": "Revoked",
+    "ReasonSandboxProbeFailed": "ProbeFailed",
+    "ReasonSandboxProbePassed": "ProbePassed",
+    "ReasonSecretNotFound": "SecretNotFound",
+    "ReasonServerTokenPending": "ServerTokenPending",
+    "ReasonSettingsInvalid": "SettingsInvalid",
+    "ReasonSomeMembersNotReady": "SomeMembersNotReady",
+    "ReasonStorageBounded": "Bounded",
+    "ReasonStorageExceeded": "StorageExceeded",
+    "ReasonSubmitFailed": "SubmitFailed",
+    "ReasonTimeout": "Timeout",
+    "ReasonTokenRequestFailed": "TokenRequestFailed",
+    "ReasonUnsupported": "SettingsUnsupported",
+    "ReasonUpdatePending": "UpdatePending",
+    "ReasonUserStopped": "UserStopped",
+    "ReasonValid": "Valid",
+    "ReasonWorkerSyncFresh": "WorkerSyncFresh",
+    "ReasonWorkerSyncStale": "WorkerSyncStale",
+    "ReasonWorkerUnreachable": "WorkerUnreachable"
+  },
+  "reasons": [
+    "AccessRefused",
+    "AccessRevoked",
+    "Active",
+    "AgentAtCapacity",
+    "AgentAvailable",
+    "AgentDoesNotHostJobs",
+    "AgentError",
+    "AgentNotFound",
+    "AgentRequired",
+    "AgentSandboxNotReady",
+    "AgentServerNotReady",
+    "AgentSuspended",
+    "AllMembersReady",
+    "AllMembersSuspended",
+    "Applied",
+    "AppliedPendingRestart",
+    "ApplyFailed",
+    "Bounded",
+    "CapacityAvailable",
+    "Completed",
+    "ContextError",
+    "DaemonTooOld",
+    "Delivered",
+    "DeliveryFailed",
+    "DeploymentCreationFailed",
+    "DeploymentReady",
+    "Disabled",
+    "Enabled",
+    "ExceedLimit",
+    "Expired",
+    "Failed",
+    "FileSystemResizePending",
+    "HeldForQuota",
+    "HostsSessions",
+    "Incomplete",
+    "InvalidConfig",
+    "InvalidContexts",
+    "InvalidCredential",
+    "InvalidProjects",
+    "InvalidRule",
+    "InvalidWorkerConfig",
+    "Invisible",
+    "Issued",
+    "JobResumed",
+    "JobStalled",
+    "JobsRunning",
+    "Killed",
+    "LivenessUnverified",
+    "Loaded",
+    "Lost",
+    "MembersExist",
+    "MeshReady",
+    "Missing",
+    "MountPathUnsupported",
+    "NoAgents",
+    "NoLimits",
+    "NoQueuedActions",
+    "NoTeam",
+    "NotConfigured",
+    "NotReported",
+    "NotSignedIn",
+    "PayloadTooLarge",
+    "PermissionRequired",
+    "ProbeFailed",
+    "ProbePassed",
+    "ProjectNotAttached",
+    "ProviderQuotaDenied",
+    "ProviderQuotaUnreadable",
+    "QuestionAsked",
+    "QuotaExceeded",
+    "QuotaExhausted",
+    "QuotaUnreadable",
+    "Ready",
+    "ReconcileError",
+    "ReconcilePanic",
+    "RepositoryRequired",
+    "RequiresPodRoll",
+    "Resizing",
+    "Revoked",
+    "SavesFailing",
+    "SecretConflict",
+    "SecretKeyMissing",
+    "SecretNotFound",
+    "SelfTerminated",
+    "ServerTokenPending",
+    "Session",
+    "SessionNotReady",
+    "SessionPaused",
+    "SessionReasonApplied",
+    "SessionReasonAppliedPendingRestart",
+    "SessionReasonApplyFailed",
+    "SessionReasonRequiresPodRoll",
+    "SettingsInvalid",
+    "SettingsUnsupported",
+    "SetupBlocked",
+    "SetupRequired",
+    "SomeMembersNotReady",
+    "StallRecovered",
+    "StatusFallback",
+    "StorageExceeded",
+    "SubmitFailed",
+    "TeamListError",
+    "TeamReasonNoAgents",
+    "TeamReasonValid",
+    "Timeout",
+    "TokenRequestFailed",
+    "Unsupported",
+    "UpdateApplied",
+    "UpdatePending",
+    "UserStopped",
+    "Valid",
+    "ValidWorkerConfig",
+    "Visible",
+    "WaitingForAgent",
+    "WaitingForCapacity",
+    "WaitingForQuota",
+    "WaitingForWorker",
+    "WorkerReachable",
+    "WorkerSyncFresh",
+    "WorkerSyncStale",
+    "WorkerUnreachable"
+  ],
+  "type_reason_pairs": {
+    "A2APolicyReadyCondition": [
+      "InvalidRule",
+      "Ready"
+    ],
+    "A2AReady": [
+      "DaemonTooOld",
+      "Disabled",
+      "Enabled",
+      "MeshReady"
+    ],
+    "AccessTokenCondition": [
+      "reason"
+    ],
+    "ActionQueued": [
+      "NoQueuedActions",
+      "adm.reason"
+    ],
+    "AgentAvailable": [
+      "AgentAvailable",
+      "AgentNotFound"
+    ],
+    "AgentConditionStorageExpansion": [
+      "FileSystemResizePending",
+      "Resizing",
+      "blocked"
+    ],
+    "AgentConditionUpdatePending": [
+      "JobsRunning",
+      "UpdateApplied"
+    ],
+    "ConfigValid": [
+      "InvalidContexts",
+      "InvalidProjects",
+      "InvalidWorkerConfig",
+      "ValidWorkerConfig"
+    ],
+    "DeploymentReady": [
+      "DeploymentCreationFailed",
+      "DeploymentReady"
+    ],
+    "EngineSetupRequired": [
+      "Ready",
+      "SetupBlocked",
+      "SetupRequired"
+    ],
+    "JobLost": [
+      "Lost",
+      "StatusFallback",
+      "workerStatusReason"
+    ],
+    "JobStalled": [
+      "JobStalled",
+      "StallRecovered"
+    ],
+    "MembersReady": [
+      "AllMembersReady",
+      "TeamReasonNoAgents",
+      "notReadyReason"
+    ],
+    "Queued": [
+      "AgentAtCapacity",
+      "AgentServerNotReady",
+      "AgentSuspended",
+      "CapacityAvailable",
+      "NoLimits",
+      "QuotaExceeded",
+      "reason"
+    ],
+    "QuotaDenied": [
+      "ProviderQuotaDenied"
+    ],
+    "QuotaOK": [
+      "ProviderQuotaUnreadable"
+    ],
+    "QuotaWarning": [
+      "reason"
+    ],
+    "Ready": [
+      "AgentNotFound",
+      "InvalidSchedule",
+      "JobResumed",
+      "MembersExist",
+      "MissedDeadline",
+      "RunSkipped",
+      "Scheduled",
+      "StatusFallback",
+      "Suspended",
+      "Valid",
+      "agentErrorReason",
+      "readyReason",
+      "reason",
+      "reasonSubmitFailed",
+      "reasonSubmitRefused",
+      "reasonSubmitRetrying",
+      "reasonWorkerJobStarted"
+    ],
+    "ReconcileError": [
+      "ReconcilePanic"
+    ],
+    "SandboxReady": [
+      "ProbePassed"
+    ],
+    "SessionConditionAgentReady": [
+      "HostsSessions"
+    ],
+    "SessionConditionApplied": [
+      "SessionReasonApplied",
+      "SessionReasonAppliedPendingRestart",
+      "SessionReasonApplyFailed",
+      "SessionReasonRequiresPodRoll"
+    ],
+    "SessionConditionConfigValid": [
+      "InvalidConfig",
+      "Valid"
+    ],
+    "SessionConditionEngineSignedOut": [
+      "NotSignedIn"
+    ],
+    "SessionConditionShareReady": [
+      "Active",
+      "Expired",
+      "SecretConflict",
+      "SessionNotReady",
+      "SessionPaused"
+    ],
+    "SessionConditionSupervised": [
+      "Session",
+      "reason"
+    ],
+    "Stopped": [
+      "Timeout",
+      "UserStopped",
+      "workerStatusReason"
+    ],
+    "StorageBounded": [
+      "NotReported"
+    ],
+    "Succeeded": [
+      "AccessRefused",
+      "Completed",
+      "JobStalled",
+      "StatusFallback",
+      "workerStatusReason"
+    ],
+    "Valid": [
+      "TeamReasonNoAgents",
+      "TeamReasonValid",
+      "Valid"
+    ],
+    "WorkerReachable": [
+      "WorkerReachable",
+      "WorkerUnreachable",
+      "reason"
+    ],
+    "WorkerSyncStale": [
+      "WorkerSyncFresh",
+      "WorkerSyncStale",
+      "reason"
+    ],
+    "accessTokenReasonAccessRefused": [
+      "accessTokenReasonRevoked"
+    ],
+    "accessTokenReasonDeliveryFailed": [
+      "newK8sState"
+    ],
+    "accessTokenReasonIssued": [
+      "accessTokenReasonUnsupported"
+    ],
+    "accessTokenReasonRevoked": [
+      "AccessTokenCondition"
+    ],
+    "accessTokenReasonTokenRequestFailed": [
+      "accessTokenReasonServerTokenPending"
+    ],
+    "cond": [
+      "reason"
+    ],
+    "condType": [
+      "reason"
+    ],
+    "condition": [
+      "AgentSuspended"
+    ],
+    "conditionType": [
+      "reason"
+    ],
+    "kubeadpv1alpha1.AccessGranted": [
+      "AccessRefused",
+      "AccessRevoked"
+    ],
+    "kubeadpv1alpha1.RunCredentialsCondition": [
+      "reason"
+    ],
+    "reason": [
+      "metav1.Condition"
+    ],
+    "res.Reason": [
+      "res.Err",
+      "res.Reason"
+    ],
+    "runCredsReasonDelivered": [
+      "cancel",
+      "r.Client"
+    ],
+    "runCredsReasonDeliveryFailed": [
+      "runCredsReasonDelivered"
+    ],
+    "runCredsReasonRevoked": [
+      "WorkerReachable",
+      "r.Client"
+    ],
+    "runCredsReasonSettingsInvalid": [
+      "err"
+    ]
+  },
+  "types": [
+    "A2APolicyReadyCondition",
+    "A2AReady",
+    "AccessTokenCondition",
+    "ActionQueued",
+    "AgentAvailable",
+    "AgentConditionStorageExpansion",
+    "AgentConditionUpdatePending",
+    "AgentReady",
+    "Applied",
+    "CompactionPartlySupported",
+    "ConfigValid",
+    "DeploymentReady",
+    "DeprecatedOrchestrator",
+    "EngineSetupRequired",
+    "EngineSignedOut",
+    "EngineValid",
+    "HostsChangeBlocked",
+    "InstructionsLoaded",
+    "JobLost",
+    "JobStalled",
+    "MembersReady",
+    "Memory",
+    "MemoryReady",
+    "MountsVisible",
+    "Queued",
+    "QuotaDenied",
+    "QuotaOK",
+    "QuotaWarning",
+    "Ready",
+    "ReconcileError",
+    "SandboxReady",
+    "ServerHealthy",
+    "ServerReady",
+    "SessionConditionAgentReady",
+    "SessionConditionApplied",
+    "SessionConditionConfigValid",
+    "SessionConditionEngineSignedOut",
+    "SessionConditionShareReady",
+    "SessionConditionSupervised",
+    "ShareReady",
+    "StandbyConfigWarning",
+    "Stopped",
+    "StorageBounded",
+    "StorageExpansion",
+    "Succeeded",
+    "Supervised",
+    "Suspended",
+    "TeamValid",
+    "TemplateValid",
+    "UpdatePending",
+    "Valid",
+    "WorkerReachable",
+    "WorkerSyncStale"
+  ]
+}

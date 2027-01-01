@@ -1,0 +1,5856 @@
+{
+  "counts": {
+    "stress": 52,
+    "system_journeys": 104,
+    "system_ui": 28,
+    "tests_ui": 8,
+    "ui_vitest": 899,
+    "e2e": 21
+  },
+  "suites": {
+    "stress": [
+      {
+        "id": "01-crds-generated",
+        "file": "tests/stress/cases/01-crds-generated.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "01-crds",
+        "file": "tests/stress/cases/01-crds.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "02-agents",
+        "file": "tests/stress/cases/02-agents.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "03-jobs",
+        "file": "tests/stress/cases/03-jobs.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "04-cronjobs",
+        "file": "tests/stress/cases/04-cronjobs.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "05-projects-teams",
+        "file": "tests/stress/cases/05-projects-teams.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "06-sessions-a2a",
+        "file": "tests/stress/cases/06-sessions-a2a.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "07-quota",
+        "file": "tests/stress/cases/07-quota.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "08-rest-authz-generated",
+        "file": "tests/stress/cases/08-rest-authz-generated.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "08-rest-authz",
+        "file": "tests/stress/cases/08-rest-authz.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "09-cli-generated",
+        "file": "tests/stress/cases/09-cli-generated.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "09-cli",
+        "file": "tests/stress/cases/09-cli.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "10-security",
+        "file": "tests/stress/cases/10-security.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "11-resilience",
+        "file": "tests/stress/cases/11-resilience.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "12-parity-generated",
+        "file": "tests/stress/cases/12-parity-generated.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "12-parity",
+        "file": "tests/stress/cases/12-parity.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "13-observability",
+        "file": "tests/stress/cases/13-observability.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "14-teams",
+        "file": "tests/stress/cases/14-teams.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "15-features",
+        "file": "tests/stress/cases/15-features.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "16-logs-by-plane",
+        "file": "tests/stress/cases/16-logs-by-plane.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "17-directory",
+        "file": "tests/stress/cases/17-directory.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "18-engine-native",
+        "file": "tests/stress/cases/18-engine-native.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "19-hindsight-bank",
+        "file": "tests/stress/cases/19-hindsight-bank.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "20-auth",
+        "file": "tests/stress/cases/20-auth.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "22-audit",
+        "file": "tests/stress/cases/22-audit.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "23-a2a-policies",
+        "file": "tests/stress/cases/23-a2a-policies.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "24-helm-lifecycle",
+        "file": "tests/stress/cases/24-helm-lifecycle.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "25-rest-routes-coverage",
+        "file": "tests/stress/cases/25-rest-routes-coverage.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "26-product-surfaces",
+        "file": "tests/stress/cases/26-product-surfaces.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "27-engine-home",
+        "file": "tests/stress/cases/27-engine-home.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "28-compaction",
+        "file": "tests/stress/cases/28-compaction.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "28-operator-stability",
+        "file": "tests/stress/cases/28-operator-stability.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "29-a2a-messages",
+        "file": "tests/stress/cases/29-a2a-messages.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "29-tracker-bridge",
+        "file": "tests/stress/cases/29-tracker-bridge.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "30-a2a-read",
+        "file": "tests/stress/cases/30-a2a-read.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "31-display-name",
+        "file": "tests/stress/cases/31-display-name.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "32-roles",
+        "file": "tests/stress/cases/32-roles.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "33-a2a-sessions",
+        "file": "tests/stress/cases/33-a2a-sessions.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "33-agent-liveness",
+        "file": "tests/stress/cases/33-agent-liveness.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "33-error-logging",
+        "file": "tests/stress/cases/33-error-logging.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "34-memory-resilience",
+        "file": "tests/stress/cases/34-memory-resilience.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "35-oidc-outage",
+        "file": "tests/stress/cases/35-oidc-outage.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "36-team-disabled-live",
+        "file": "tests/stress/cases/36-team-disabled-live.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "37-server-tls",
+        "file": "tests/stress/cases/37-server-tls.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "38-suspended-agent-session",
+        "file": "tests/stress/cases/38-suspended-agent-session.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "39-agent-hosts",
+        "file": "tests/stress/cases/39-agent-hosts.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "40-run-creds",
+        "file": "tests/stress/cases/40-run-creds.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "41-workspace-layout",
+        "file": "tests/stress/cases/41-workspace-layout.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "42-inrun-cli",
+        "file": "tests/stress/cases/42-inrun-cli.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "42-sandbox-ssh",
+        "file": "tests/stress/cases/42-sandbox-ssh.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "43-hotfix1",
+        "file": "tests/stress/cases/43-hotfix1.sh",
+        "what": "!/usr/bin/env bash"
+      },
+      {
+        "id": "44-antigravity-sign-in",
+        "file": "tests/stress/cases/44-antigravity-sign-in.sh",
+        "what": "!/usr/bin/env bash"
+      }
+    ],
+    "system_journeys": [
+      {
+        "id": "j10_access::run_j10_01",
+        "file": "tests/system/journeys/j10_access.py",
+        "line": 169
+      },
+      {
+        "id": "j10_access::run_j10_02",
+        "file": "tests/system/journeys/j10_access.py",
+        "line": 190
+      },
+      {
+        "id": "j10_access::run_j10_03",
+        "file": "tests/system/journeys/j10_access.py",
+        "line": 210
+      },
+      {
+        "id": "j10_access::run_j10_04",
+        "file": "tests/system/journeys/j10_access.py",
+        "line": 249
+      },
+      {
+        "id": "j10_access::run_j10_05",
+        "file": "tests/system/journeys/j10_access.py",
+        "line": 279
+      },
+      {
+        "id": "j10_access::run_j10_06",
+        "file": "tests/system/journeys/j10_access.py",
+        "line": 307
+      },
+      {
+        "id": "j10_access::run_j10_07",
+        "file": "tests/system/journeys/j10_access.py",
+        "line": 326
+      },
+      {
+        "id": "j10_access::run_j10_08",
+        "file": "tests/system/journeys/j10_access.py",
+        "line": 338
+      },
+      {
+        "id": "j11_health::run_smallest_cpu",
+        "file": "tests/system/journeys/j11_health.py",
+        "line": 85
+      },
+      {
+        "id": "j11_health::run_concurrent_no_restarts",
+        "file": "tests/system/journeys/j11_health.py",
+        "line": 95
+      },
+      {
+        "id": "j11_health::run_api_latency_under_load",
+        "file": "tests/system/journeys/j11_health.py",
+        "line": 117
+      },
+      {
+        "id": "j11_health::run_health_ready",
+        "file": "tests/system/journeys/j11_health.py",
+        "line": 146
+      },
+      {
+        "id": "j11_health::run_engine_enum_admission",
+        "file": "tests/system/journeys/j11_health.py",
+        "line": 160
+      },
+      {
+        "id": "j12_auth::run_bearer_token_validation",
+        "file": "tests/system/journeys/j12_auth.py",
+        "line": 69
+      },
+      {
+        "id": "j12_auth::run_unauthenticated_401",
+        "file": "tests/system/journeys/j12_auth.py",
+        "line": 101
+      },
+      {
+        "id": "j12_auth::run_per_role_rbac",
+        "file": "tests/system/journeys/j12_auth.py",
+        "line": 120
+      },
+      {
+        "id": "j13_teams::run_team_crud_and_members",
+        "file": "tests/system/journeys/j13_teams.py",
+        "line": 55
+      },
+      {
+        "id": "j13_teams::run_team_a2a_policy",
+        "file": "tests/system/journeys/j13_teams.py",
+        "line": 87
+      },
+      {
+        "id": "j13_teams::run_a2a_operator_directory",
+        "file": "tests/system/journeys/j13_teams.py",
+        "line": 112
+      },
+      {
+        "id": "j14_persistence_logs::run_always_persistent_agent",
+        "file": "tests/system/journeys/j14_persistence_logs.py",
+        "line": 39
+      },
+      {
+        "id": "j14_persistence_logs::run_agent_logs",
+        "file": "tests/system/journeys/j14_persistence_logs.py",
+        "line": 59
+      },
+      {
+        "id": "j14_persistence_logs::run_kubeadp_cli_only",
+        "file": "tests/system/journeys/j14_persistence_logs.py",
+        "line": 74
+      },
+      {
+        "id": "j15_hindsight_usage::run_memory_off",
+        "file": "tests/system/journeys/j15_hindsight_usage.py",
+        "line": 29
+      },
+      {
+        "id": "j15_hindsight_usage::run_token_usage_per_engine",
+        "file": "tests/system/journeys/j15_hindsight_usage.py",
+        "line": 57
+      },
+      {
+        "id": "j1_job_files::run_status",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 90
+      },
+      {
+        "id": "j1_job_files::run_result",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 107
+      },
+      {
+        "id": "j1_job_files::run_log",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 129
+      },
+      {
+        "id": "j1_job_files::run_events",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 144
+      },
+      {
+        "id": "j1_job_files::run_files",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 162
+      },
+      {
+        "id": "j1_job_files::run_cat",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 188
+      },
+      {
+        "id": "j1_job_files::run_diff",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 203
+      },
+      {
+        "id": "j1_job_files::run_diff_stat",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 218
+      },
+      {
+        "id": "j1_job_files::run_export",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 243
+      },
+      {
+        "id": "j1_job_files::run_commit",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 316
+      },
+      {
+        "id": "j1_job_files::run_discard",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 350
+      },
+      {
+        "id": "j1_job_files::run_review",
+        "file": "tests/system/journeys/j1_job_files.py",
+        "line": 365
+      },
+      {
+        "id": "j2_actions::run_todo",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 143
+      },
+      {
+        "id": "j2_actions::run_message",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 164
+      },
+      {
+        "id": "j2_actions::run_compact",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 184
+      },
+      {
+        "id": "j2_actions::run_fork",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 209
+      },
+      {
+        "id": "j2_actions::run_revert_unrevert",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 249
+      },
+      {
+        "id": "j2_actions::run_interrupt",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 269
+      },
+      {
+        "id": "j2_actions::run_pause_resume",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 294
+      },
+      {
+        "id": "j2_actions::run_stop",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 321
+      },
+      {
+        "id": "j2_actions::run_kill",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 345
+      },
+      {
+        "id": "j2_actions::run_retry",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 366
+      },
+      {
+        "id": "j2_actions::run_session",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 388
+      },
+      {
+        "id": "j2_actions::run_session_messages",
+        "file": "tests/system/journeys/j2_actions.py",
+        "line": 403
+      },
+      {
+        "id": "j3_projects::run_default_single_repo",
+        "file": "tests/system/journeys/j3_projects.py",
+        "line": 111
+      },
+      {
+        "id": "j3_projects::run_default_several_repos",
+        "file": "tests/system/journeys/j3_projects.py",
+        "line": 132
+      },
+      {
+        "id": "j3_projects::run_explicit_project",
+        "file": "tests/system/journeys/j3_projects.py",
+        "line": 163
+      },
+      {
+        "id": "j3_projects::run_private_repo_creds",
+        "file": "tests/system/journeys/j3_projects.py",
+        "line": 191
+      },
+      {
+        "id": "j3_projects::run_repo_update_picked_up",
+        "file": "tests/system/journeys/j3_projects.py",
+        "line": 219
+      },
+      {
+        "id": "j4_capacity::run_queueing_order",
+        "file": "tests/system/journeys/j4_capacity.py",
+        "line": 104
+      },
+      {
+        "id": "j4_capacity::run_retry_while_full",
+        "file": "tests/system/journeys/j4_capacity.py",
+        "line": 137
+      },
+      {
+        "id": "j4_capacity::run_cancel_queued_retry",
+        "file": "tests/system/journeys/j4_capacity.py",
+        "line": 177
+      },
+      {
+        "id": "j4_capacity::run_timeout",
+        "file": "tests/system/journeys/j4_capacity.py",
+        "line": 217
+      },
+      {
+        "id": "j4_capacity::run_queued_retry_waits_without_expiring",
+        "file": "tests/system/journeys/j4_capacity.py",
+        "line": 240
+      },
+      {
+        "id": "j5_failures::run_model_error",
+        "file": "tests/system/journeys/j5_failures.py",
+        "line": 131
+      },
+      {
+        "id": "j5_failures::run_quota",
+        "file": "tests/system/journeys/j5_failures.py",
+        "line": 158
+      },
+      {
+        "id": "j5_failures::run_stall_abort",
+        "file": "tests/system/journeys/j5_failures.py",
+        "line": 180
+      },
+      {
+        "id": "j5_failures::run_worker_restart_persist",
+        "file": "tests/system/journeys/j5_failures.py",
+        "line": 216
+      },
+      {
+        "id": "j5_failures::run_worker_restart_lost",
+        "file": "tests/system/journeys/j5_failures.py",
+        "line": 245
+      },
+      {
+        "id": "j5_failures::run_controller_restart",
+        "file": "tests/system/journeys/j5_failures.py",
+        "line": 273
+      },
+      {
+        "id": "j5_failures::run_lost_job",
+        "file": "tests/system/journeys/j5_failures.py",
+        "line": 295
+      },
+      {
+        "id": "j6_defects::run_models_nonempty",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 97
+      },
+      {
+        "id": "j6_defects::run_session_engine_matches_agent",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 126
+      },
+      {
+        "id": "j6_defects::run_login_start_link_or_code",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 154
+      },
+      {
+        "id": "j6_defects::run_default_workspace_not_listed",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 220
+      },
+      {
+        "id": "j6_defects::run_job_files_scoped",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 251
+      },
+      {
+        "id": "j6_defects::run_storage_matches_df",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 289
+      },
+      {
+        "id": "j6_defects::run_empty_checklist",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 314
+      },
+      {
+        "id": "j6_defects::run_quota_refresh_has_data",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 327
+      },
+      {
+        "id": "j6_defects::run_queued_retry_not_expired",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 346
+      },
+      {
+        "id": "j6_defects::run_no_stuck_running_after_restart",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 376
+      },
+      {
+        "id": "j6_defects::run_remote_control_route_removed",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 413
+      },
+      {
+        "id": "j6_defects::run_incomplete_crd_rejected",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 430
+      },
+      {
+        "id": "j6_defects::run_instructions_visible",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 453
+      },
+      {
+        "id": "j6_defects::run_mounts_reported",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 472
+      },
+      {
+        "id": "j6_defects::run_job_without_project_succeeds",
+        "file": "tests/system/journeys/j6_defects.py",
+        "line": 486
+      },
+      {
+        "id": "j7_sessions::run_create_orchestrator",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 126
+      },
+      {
+        "id": "j7_sessions::run_deny_non_orchestrator",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 154
+      },
+      {
+        "id": "j7_sessions::run_read_back_ids",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 168
+      },
+      {
+        "id": "j7_sessions::run_message",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 258
+      },
+      {
+        "id": "j7_sessions::run_lifecycle",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 286
+      },
+      {
+        "id": "j7_sessions::run_duplicate",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 326
+      },
+      {
+        "id": "j7_sessions::run_log_tail",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 344
+      },
+      {
+        "id": "j7_sessions::run_delete",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 376
+      },
+      {
+        "id": "j7_sessions::run_suspended",
+        "file": "tests/system/journeys/j7_sessions.py",
+        "line": 391
+      },
+      {
+        "id": "j8_cronjobs::run_create_valid",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 115
+      },
+      {
+        "id": "j8_cronjobs::run_reject_invalid",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 133
+      },
+      {
+        "id": "j8_cronjobs::run_two_triggers",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 154
+      },
+      {
+        "id": "j8_cronjobs::run_forbid_trigger",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 192
+      },
+      {
+        "id": "j8_cronjobs::run_replace_trigger",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 210
+      },
+      {
+        "id": "j8_cronjobs::run_max_retained",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 268
+      },
+      {
+        "id": "j8_cronjobs::run_suspend_resume",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 286
+      },
+      {
+        "id": "j8_cronjobs::run_history",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 312
+      },
+      {
+        "id": "j8_cronjobs::run_delete",
+        "file": "tests/system/journeys/j8_cronjobs.py",
+        "line": 341
+      },
+      {
+        "id": "j9_quota::run_usage_reported",
+        "file": "tests/system/journeys/j9_quota.py",
+        "line": 61
+      },
+      {
+        "id": "j9_quota::run_strict_deny",
+        "file": "tests/system/journeys/j9_quota.py",
+        "line": 78
+      },
+      {
+        "id": "j9_quota::run_strict_allow",
+        "file": "tests/system/journeys/j9_quota.py",
+        "line": 105
+      },
+      {
+        "id": "j9_quota::run_warn_hold_override",
+        "file": "tests/system/journeys/j9_quota.py",
+        "line": 127
+      },
+      {
+        "id": "j9_quota::run_audit_runs_stamps",
+        "file": "tests/system/journeys/j9_quota.py",
+        "line": 153
+      },
+      {
+        "id": "j9_quota::run_worker_quota_ledger",
+        "file": "tests/system/journeys/j9_quota.py",
+        "line": 171
+      }
+    ],
+    "system_ui": [
+      {
+        "id": "job create form accepts Hindsight bank override",
+        "file": "tests/system/ui/specs/hindsight-bank.spec.js",
+        "line": 5
+      },
+      {
+        "id": "restores the J1 fixture before this project runs",
+        "file": "tests/system/ui/tests/00-restore.spec.js",
+        "line": 21
+      },
+      {
+        "id": "creates a job, shows it in the list, and deletes it again",
+        "file": "tests/system/ui/tests/01-j1-create.spec.js",
+        "line": 16
+      },
+      {
+        "id": "header, grid, description, agent, worker panel and conditions match API + CR",
+        "file": "tests/system/ui/tests/02-j1-overview.spec.js",
+        "line": 15
+      },
+      {
+        "id": "diff tab renders the exact diff and stat summary",
+        "file": "tests/system/ui/tests/03-j1-diff-files-todo.spec.js",
+        "line": 15
+      },
+      {
+        "id": "files tab lists the worktree and cat matches API, fixture and pod fs",
+        "file": "tests/system/ui/tests/03-j1-diff-files-todo.spec.js",
+        "line": 38
+      },
+      {
+        "id": "todo tab renders exactly the API/fixture checklist",
+        "file": "tests/system/ui/tests/03-j1-diff-files-todo.spec.js",
+        "line": 87
+      },
+      {
+        "id": "logs tab shows the full authoritative log body in order",
+        "file": "tests/system/ui/tests/04-j1-logs-yaml.spec.js",
+        "line": 13
+      },
+      {
+        "id": "yaml tab renders the job document matching the CR",
+        "file": "tests/system/ui/tests/04-j1-logs-yaml.spec.js",
+        "line": 58
+      },
+      {
+        "id": "export, review, commit, discard, retry, kill each have verified effect",
+        "file": "tests/system/ui/tests/05-j1-actions.spec.js",
+        "line": 20
+      },
+      {
+        "id": "message is recorded with the typed prompt (API + CR + panel agree)",
+        "file": "tests/system/ui/tests/06-j2-message.spec.js",
+        "line": 17
+      },
+      {
+        "id": "project cards and the worker projects endpoint match the fixture",
+        "file": "tests/system/ui/tests/07-j3-projects.spec.js",
+        "line": 16
+      },
+      {
+        "id": "dashboard stat cards match job phases and the agent quota matches the fixture",
+        "file": "tests/system/ui/tests/08-j4-capacity-queue.spec.js",
+        "line": 17
+      },
+      {
+        "id": "model list on the Models tab matches the fixture and the worker API",
+        "file": "tests/system/ui/tests/09-d3-models.spec.js",
+        "line": 21
+      },
+      {
+        "id": "session rows and the agentsessions endpoint run the agent engine",
+        "file": "tests/system/ui/tests/10-d4-session-engine.spec.js",
+        "line": 26
+      },
+      {
+        "id": "starting the login flow yields a link and instructions for the user",
+        "file": "tests/system/ui/tests/11-d5-login-link.spec.js",
+        "line": 25
+      },
+      {
+        "id": "the terminal error panel keeps its actions on screen (desktop and phone)",
+        "file": "tests/system/ui/tests/12-d6-terminal-clip.spec.js",
+        "line": 24
+      },
+      {
+        "id": "no project card (and no REST project) is the default workspace",
+        "file": "tests/system/ui/tests/13-d7-workspace-project.spec.js",
+        "line": 22
+      },
+      {
+        "id": "no listed file belongs to another project (dashboard and REST)",
+        "file": "tests/system/ui/tests/14-d8-files-scope.spec.js",
+        "line": 27
+      },
+      {
+        "id": "the Storage Free cell shows the worker disk figure (dashboard and REST)",
+        "file": "tests/system/ui/tests/15-d9-storage-dash.spec.js",
+        "line": 25
+      },
+      {
+        "id": "a job that kept no list shows an empty checklist on API and Todo tab",
+        "file": "tests/system/ui/tests/16-da-checklist.spec.js",
+        "line": 15
+      },
+      {
+        "id": "refreshing the provider quota keeps the five_hour usage on API and Quota tab",
+        "file": "tests/system/ui/tests/17-db-quota-refresh.spec.js",
+        "line": 14
+      },
+      {
+        "id": "missing global instructions and invisible mounts show as False conditions on API and overview",
+        "file": "tests/system/ui/tests/18-dc-agent-conditions.spec.js",
+        "line": 19
+      },
+      {
+        "id": "redirecting /sessions/<ns>/<name> lands on the agent page and keeps the target session expanded",
+        "file": "tests/system/ui/tests/19-dd-sessions-redirect.spec.js",
+        "line": 19
+      },
+      {
+        "id": "expanding a second session closes the first so only the new one shows a terminal",
+        "file": "tests/system/ui/tests/20-de-session-collapse.spec.js",
+        "line": 20
+      },
+      {
+        "id": "login screen offers configured sign-in methods and bearer token reaches dashboard",
+        "file": "tests/system/ui/tests/21-auth.spec.js",
+        "line": 9
+      },
+      {
+        "id": "OIDC browser login, identity, admin pages, CSRF header, reload persistence, and logout",
+        "file": "tests/system/ui/tests/22-auth-oidc.spec.js",
+        "line": 13
+      },
+      {
+        "id": "OIDC wrong password shows provider error without dashboard session",
+        "file": "tests/system/ui/tests/22-auth-oidc.spec.js",
+        "line": 93
+      }
+    ],
+    "tests_ui": [
+      {
+        "id": "redirects from the old route and shows the rules table",
+        "file": "tests/ui/src/specs/23-agent-messaging.spec.js",
+        "line": 69
+      },
+      {
+        "id": "expands a rule to its definition list",
+        "file": "tests/ui/src/specs/23-agent-messaging.spec.js",
+        "line": 80
+      },
+      {
+        "id": "creates a rule from the form and it appears in the table",
+        "file": "tests/ui/src/specs/23-agent-messaging.spec.js",
+        "line": 88
+      },
+      {
+        "id": "asks before a custom rule is deleted",
+        "file": "tests/ui/src/specs/23-agent-messaging.spec.js",
+        "line": 98
+      },
+      {
+        "id": "opens the test access panel and lists the actions",
+        "file": "tests/ui/src/specs/23-agent-messaging.spec.js",
+        "line": 106
+      },
+      {
+        "id": "lists the principals of the directory",
+        "file": "tests/ui/src/specs/23-agent-messaging.spec.js",
+        "line": 118
+      },
+      {
+        "id": "shows the audit log and its empty and disabled states",
+        "file": "tests/ui/src/specs/23-agent-messaging.spec.js",
+        "line": 124
+      },
+      {
+        "id": "tells a recording that is off from an empty one",
+        "file": "tests/ui/src/specs/23-agent-messaging.spec.js",
+        "line": 137
+      }
+    ],
+    "ui_vitest": [
+      {
+        "id": "renders ShareTerminalPage at /s/:token without AuthGate blocking",
+        "file": "ui/src/__tests__/App.test.tsx",
+        "line": 35
+      },
+      {
+        "id": "protects admin routes with AuthGate when unauthenticated",
+        "file": "ui/src/__tests__/App.test.tsx",
+        "line": 48
+      },
+      {
+        "id": "adds the stored token to API requests and signals 401",
+        "file": "ui/src/__tests__/auth.test.ts",
+        "line": 14
+      },
+      {
+        "id": "stores a token from the URL fragment and clears the fragment",
+        "file": "ui/src/__tests__/auth.test.ts",
+        "line": 50
+      },
+      {
+        "id": "refreshes an expired token once and retries the request",
+        "file": "ui/src/__tests__/auth.test.ts",
+        "line": 59
+      },
+      {
+        "id": "announces a 403 once with the server message",
+        "file": "ui/src/__tests__/auth.test.ts",
+        "line": 86
+      },
+      {
+        "id": "does not announce a refusal to list (the page names the missing right)",
+        "file": "ui/src/__tests__/auth.test.ts",
+        "line": 98
+      },
+      {
+        "id": "collects a non-empty set of source files",
+        "file": "ui/src/__tests__/consoleWordingGuard.test.ts",
+        "line": 49
+      },
+      {
+        "id": "${rel} never forces a case with uppercase or capitalize",
+        "file": "ui/src/__tests__/consoleWordingGuard.test.ts",
+        "line": 57
+      },
+      {
+        "id": "${rel} avoids internal role terms in visible text",
+        "file": "ui/src/__tests__/consoleWordingGuard.test.ts",
+        "line": 61
+      },
+      {
+        "id": "${rel} keeps all date formatting in the shared time utilities",
+        "file": "ui/src/__tests__/consoleWordingGuard.test.ts",
+        "line": 66
+      },
+      {
+        "id": "keeps active tab and primary highlight readable in dark mode",
+        "file": "ui/src/__tests__/darkContrast.test.ts",
+        "line": 32
+      },
+      {
+        "id": "keeps muted text readable on every dark surface",
+        "file": "ui/src/__tests__/darkContrast.test.ts",
+        "line": 38
+      },
+      {
+        "id": "keeps muted text readable on every light surface",
+        "file": "ui/src/__tests__/darkContrast.test.ts",
+        "line": 47
+      },
+      {
+        "id": "defines the light stone scale before the dark one, which overrides it",
+        "file": "ui/src/__tests__/darkContrast.test.ts",
+        "line": 56
+      },
+      {
+        "id": "uses no dark: variants of the stone scale",
+        "file": "ui/src/__tests__/darkContrast.test.ts",
+        "line": 62
+      },
+      {
+        "id": "limits hover and focus colours to that state",
+        "file": "ui/src/__tests__/darkContrast.test.ts",
+        "line": 70
+      },
+      {
+        "id": "Delete Project is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 63
+      },
+      {
+        "id": "Delete Team is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 80
+      },
+      {
+        "id": "Remove credentials is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 97
+      },
+      {
+        "id": "Run Garbage Collection (Prune Now) is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 120
+      },
+      {
+        "id": "Clean Job is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 133
+      },
+      {
+        "id": "Kill Job is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 144
+      },
+      {
+        "id": "Delete Link is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 155
+      },
+      {
+        "id": "Delete Agent is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 172
+      },
+      {
+        "id": "Delete Job is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 184
+      },
+      {
+        "id": "Delete CronJob is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 196
+      },
+      {
+        "id": "Delete Template is confirmed first",
+        "file": "ui/src/__tests__/deletion-confirmations.test.tsx",
+        "line": 213
+      },
+      {
+        "id": "${rel} avoids legacy worker/orchestrator agent role labels",
+        "file": "ui/src/__tests__/hostsWordingGuard.test.ts",
+        "line": 29
+      },
+      {
+        "id": "awaits loadSession() before rendering the app",
+        "file": "ui/src/__tests__/index.test.ts",
+        "line": 40
+      },
+      {
+        "id": "reports the outage and keeps the session instead of signing out",
+        "file": "ui/src/__tests__/providerDown.test.ts",
+        "line": 36
+      },
+      {
+        "id": "does not ask for a login while the provider is down",
+        "file": "ui/src/__tests__/providerDown.test.ts",
+        "line": 48
+      },
+      {
+        "id": "clears the outage when a refresh succeeds again",
+        "file": "ui/src/__tests__/providerDown.test.ts",
+        "line": 69
+      },
+      {
+        "id": "retries on growing intervals, capped at 60 s",
+        "file": "ui/src/__tests__/providerDown.test.ts",
+        "line": 93
+      },
+      {
+        "id": "the Retry button tries again immediately",
+        "file": "ui/src/__tests__/providerDown.test.ts",
+        "line": 124
+      },
+      {
+        "id": "a 401 after a 503 ends the outage, hides the banner and asks for a login once",
+        "file": "ui/src/__tests__/providerDown.test.ts",
+        "line": 147
+      },
+      {
+        "id": "directory entries only use DirectoryEntry fields",
+        "file": "ui/src/api/__tests__/a2aTypes.test.ts",
+        "line": 74
+      },
+      {
+        "id": "audit rows only use A2AAuditEntry fields",
+        "file": "ui/src/api/__tests__/a2aTypes.test.ts",
+        "line": 82
+      },
+      {
+        "id": "policies only use A2APolicyItem and A2APolicyRule fields",
+        "file": "ui/src/api/__tests__/a2aTypes.test.ts",
+        "line": 90
+      },
+      {
+        "id": "mock responses carry the server response fields",
+        "file": "ui/src/api/__tests__/a2aTypes.test.ts",
+        "line": 103
+      },
+      {
+        "id": "uses the plain-text body of an authorization refusal",
+        "file": "ui/src/api/__tests__/httpError.test.ts",
+        "line": 7
+      },
+      {
+        "id": "prefers the message of a JSON error",
+        "file": "ui/src/api/__tests__/httpError.test.ts",
+        "line": 17
+      },
+      {
+        "id": "falls back to the status for an empty body",
+        "file": "ui/src/api/__tests__/httpError.test.ts",
+        "line": 24
+      },
+      {
+        "id": "refreshes on 401 and retries the original request once",
+        "file": "ui/src/api/__tests__/requestRefresh.test.ts",
+        "line": 13
+      },
+      {
+        "id": "signals signed-out when refresh fails on 401",
+        "file": "ui/src/api/__tests__/requestRefresh.test.ts",
+        "line": 35
+      },
+      {
+        "id": "coalesces concurrent 401s into a single /auth/refresh call",
+        "file": "ui/src/api/__tests__/requestRefresh.test.ts",
+        "line": 52
+      },
+      {
+        "id": "preserves 404 as ApiError(404) without calling refresh or signing out",
+        "file": "ui/src/api/__tests__/requestRefresh.test.ts",
+        "line": 83
+      },
+      {
+        "id": "keeps the session (no sign-out) when the provider is down",
+        "file": "ui/src/api/__tests__/requestRefresh.test.ts",
+        "line": 104
+      },
+      {
+        "id": "text getters (getJobDiff) refresh on 401 and retry",
+        "file": "ui/src/api/__tests__/requestRefresh.test.ts",
+        "line": 121
+      },
+      {
+        "id": "text getters (getJobDiff) signal signed-out when the refresh fails",
+        "file": "ui/src/api/__tests__/requestRefresh.test.ts",
+        "line": 143
+      },
+      {
+        "id": "refreshAgentQuota surfaces Retry-After on the error",
+        "file": "ui/src/api/__tests__/requestRefresh.test.ts",
+        "line": 160
+      },
+      {
+        "id": "does not retry 501 Not Implemented (unsupported feature)",
+        "file": "ui/src/api/__tests__/retryUnlessClientError.test.ts",
+        "line": 14
+      },
+      {
+        "id": "retries network errors without an HTTP status twice",
+        "file": "ui/src/api/__tests__/retryUnlessClientError.test.ts",
+        "line": 30
+      },
+      {
+        "id": "ignores existing cluster-wide rules when unchanged",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 57
+      },
+      {
+        "id": "flags roles in another namespace than the owner",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 67
+      },
+      {
+        "id": "shows loading state then object-specific empty state",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 87
+      },
+      {
+        "id": "shows error state when roles fail to load",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 105
+      },
+      {
+        "id": "renders service account and granted, pending, and refused states",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 112
+      },
+      {
+        "id": "matches multiple own rules in the same namespace independently",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 151
+      },
+      {
+        "id": "is read-only with reason when caller cannot update",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 185
+      },
+      {
+        "id": "is read-only with reason on finished jobs",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 198
+      },
+      {
+        "id": "defaults ClusterRole scope to This Namespace and requires Whole Cluster explicitly for cluster-admin",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 208
+      },
+      {
+        "id": "rejects duplicate role entries with an inline message",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 243
+      },
+      {
+        "id": "shows conflict message with Reload button on 409",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 265
+      },
+      {
+        "id": "enforces the limit of 12 roles",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 284
+      },
+      {
+        "id": "defaults typed ClusterRole scope to the owner namespace until Cluster-Wide is picked",
+        "file": "ui/src/components/__tests__/AccessTab.test.tsx",
+        "line": 306
+      },
+      {
+        "id": "renders the same task-grouped sections in create and edit modes",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 81
+      },
+      {
+        "id": "renders immutable name read-only and hosts checkboxes editable on edit",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 98
+      },
+      {
+        "id": "does not expose unsupported chart-level fields",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 113
+      },
+      {
+        "id": "keeps api mock reference intact",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 122
+      },
+      {
+        "id": "blocks submit and shows empty state + New Team link when namespace has no teams",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 126
+      },
+      {
+        "id": "preselects the sole team when namespace has exactly one team",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 149
+      },
+      {
+        "id": "preselects default when namespace has multiple teams including default",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 176
+      },
+      {
+        "id": "leaves picker unselected when multiple teams exist without default and blocks submit",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 191
+      },
+      {
+        "id": "blocks submit on create when selected team does not exist in namespace",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 214
+      },
+      {
+        "id": "shows warning on edit when current team is missing but does not block saving",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 242
+      },
+      {
+        "id": "blocks create without a project, offers only namespace projects, and submits the payload",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 272
+      },
+      {
+        "id": "shows an error for invalid plugin options instead of crashing",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 310
+      },
+      {
+        "id": "preselects an existing project on edit and saves",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 369
+      },
+      {
+        "id": "shows the data sharing of the template and sets a change on the agent",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 386
+      },
+      {
+        "id": "inherits Retain from the chosen template on create and does not send Delete",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 422
+      },
+      {
+        "id": "follows another template when the user has not changed deletion policy",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 478
+      },
+      {
+        "id": "shows inherited Retain on edit without writing Delete or dirtying changes",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 519
+      },
+      {
+        "id": "sends explicit Delete when user intentionally overrides a Retain template",
+        "file": "ui/src/components/__tests__/AgentForm.test.tsx",
+        "line": 568
+      },
+      {
+        "id": "shows a warning when the agent has no pods",
+        "file": "ui/src/components/__tests__/AgentPodLogsViewer.test.tsx",
+        "line": 79
+      },
+      {
+        "id": "renders the shared filter bar and streams the agent lines",
+        "file": "ui/src/components/__tests__/AgentPodLogsViewer.test.tsx",
+        "line": 87
+      },
+      {
+        "id": "shows no pending changes or unsaved-changes marker before any edit",
+        "file": "ui/src/components/__tests__/AgentTemplateForm.test.tsx",
+        "line": 67
+      },
+      {
+        "id": "lists a pending change for each edited field group",
+        "file": "ui/src/components/__tests__/AgentTemplateForm.test.tsx",
+        "line": 78
+      },
+      {
+        "id": "does not crash when the inline config is invalid JSON",
+        "file": "ui/src/components/__tests__/AgentTemplateForm.test.tsx",
+        "line": 117
+      },
+      {
+        "id": "shows empty-state message when models list is empty",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 63
+      },
+      {
+        "id": "says that the agent cannot be reached, without the network error, and that it is being deleted",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 71
+      },
+      {
+        "id": "shows ",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 85
+      },
+      {
+        "id": "loads cached quota (fresh=false) on Quota tab open and never requests fresh=true automatically",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 97
+      },
+      {
+        "id": "auth tab: renders provider/method dropdowns, saves API key write-only, and removes configured provider",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 107
+      },
+      {
+        "id": "returns to the start of the sign-in when the code is refused",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 161
+      },
+      {
+        "id": "offers cancel control when auth/start returns 409 auth_in_progress",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 184
+      },
+      {
+        "id": "jobs tab: renders table with Job CR link when matched and Direct when unmatched",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 221
+      },
+      {
+        "id": "shows shared not-ready state and skips requests on all worker tabs when agent is not ready",
+        "file": "ui/src/components/__tests__/AgentWorkerTabs.test.tsx",
+        "line": 259
+      },
+      {
+        "id": "shows the login and none of the application while unauthenticated",
+        "file": "ui/src/components/__tests__/AuthGate.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "renders the application once the server accepts the caller",
+        "file": "ui/src/components/__tests__/AuthGate.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "drops cached data and shows the login when a session ends",
+        "file": "ui/src/components/__tests__/AuthGate.test.tsx",
+        "line": 43
+      },
+      {
+        "id": "explains a refused login on the login screen",
+        "file": "ui/src/components/__tests__/AuthGate.test.tsx",
+        "line": 53
+      },
+      {
+        "id": "never shows login when auth mode is disabled",
+        "file": "ui/src/components/__tests__/AuthGate.test.tsx",
+        "line": 60
+      },
+      {
+        "id": "renders all breadcrumb items",
+        "file": "ui/src/components/__tests__/Breadcrumbs.test.tsx",
+        "line": 7
+      },
+      {
+        "id": "renders links for items with ",
+        "file": "ui/src/components/__tests__/Breadcrumbs.test.tsx",
+        "line": 21
+      },
+      {
+        "id": "renders plain text for the last item (no ",
+        "file": "ui/src/components/__tests__/Breadcrumbs.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "has proper aria label",
+        "file": "ui/src/components/__tests__/Breadcrumbs.test.tsx",
+        "line": 47
+      },
+      {
+        "id": "renders separator between items",
+        "file": "ui/src/components/__tests__/Breadcrumbs.test.tsx",
+        "line": 55
+      },
+      {
+        "id": "does not render separator before first item",
+        "file": "ui/src/components/__tests__/Breadcrumbs.test.tsx",
+        "line": 69
+      },
+      {
+        "id": "renders checked and unchecked states and calls onChange on label click",
+        "file": "ui/src/components/__tests__/Checkbox.test.tsx",
+        "line": 7
+      },
+      {
+        "id": "supports indeterminate state with aria-checked mixed",
+        "file": "ui/src/components/__tests__/Checkbox.test.tsx",
+        "line": 18
+      },
+      {
+        "id": "offers the known values and takes another one",
+        "file": "ui/src/components/__tests__/Choice.test.tsx",
+        "line": 28
+      },
+      {
+        "id": "shows a stored value that is not listed",
+        "file": "ui/src/components/__tests__/Choice.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "is a text box when no values are known",
+        "file": "ui/src/components/__tests__/Choice.test.tsx",
+        "line": 43
+      },
+      {
+        "id": "adds listed values to a list once",
+        "file": "ui/src/components/__tests__/Choice.test.tsx",
+        "line": 48
+      },
+      {
+        "id": "renders top-level section with description, badge, aria attributes, and keeps content mounted",
+        "file": "ui/src/components/__tests__/CollapsibleSection.test.tsx",
+        "line": 11
+      },
+      {
+        "id": "renders subsection closed by default, without description, and remembers state",
+        "file": "ui/src/components/__tests__/CollapsibleSection.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "auto-opens subsection and shows red dot when hasError is true",
+        "file": "ui/src/components/__tests__/CollapsibleSection.test.tsx",
+        "line": 74
+      },
+      {
+        "id": "treats TeamValid=False/NoTeam and InstructionsLoaded=False/NotConfigured as informational",
+        "file": "ui/src/components/__tests__/ConditionsSection.test.tsx",
+        "line": 6
+      },
+      {
+        "id": "reads a condition that names a problem the right way round",
+        "file": "ui/src/components/__tests__/ConditionsSection.test.tsx",
+        "line": 25
+      },
+      {
+        "id": "treats EngineSetupRequired=True as unhealthy and False/Ready as healthy",
+        "file": "ui/src/components/__tests__/ConditionsSection.test.tsx",
+        "line": 33
+      },
+      {
+        "id": "round-trips an unchanged config to an empty spec patch",
+        "file": "ui/src/components/__tests__/ConfigForm.test.tsx",
+        "line": 117
+      },
+      {
+        "id": "shows the cleanup at once and counts what is set in the folded sections",
+        "file": "ui/src/components/__tests__/ConfigForm.test.tsx",
+        "line": 129
+      },
+      {
+        "id": "asks for the collector when telemetry is switched on",
+        "file": "ui/src/components/__tests__/ConfigForm.test.tsx",
+        "line": 136
+      },
+      {
+        "id": "offers the default engine of the agents",
+        "file": "ui/src/components/__tests__/ConfigForm.test.tsx",
+        "line": 149
+      },
+      {
+        "id": "patches only the changed field when the cluster domain changes",
+        "file": "ui/src/components/__tests__/ConfigForm.test.tsx",
+        "line": 165
+      },
+      {
+        "id": "renders nothing when open is false",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 14
+      },
+      {
+        "id": "renders title and message when open",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 19
+      },
+      {
+        "id": "renders default button labels",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 25
+      },
+      {
+        "id": "renders custom button labels",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "calls onConfirm when confirm button is clicked",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 37
+      },
+      {
+        "id": "calls onCancel when cancel button is clicked",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 44
+      },
+      {
+        "id": "cancels when the dialog receives a cancel event (Escape)",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 51
+      },
+      {
+        "id": "does not cancel when busy",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 59
+      },
+      {
+        "id": "applies danger variant styles to confirm button",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 72
+      },
+      {
+        "id": "applies warning variant styles to confirm button",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 78
+      },
+      {
+        "id": "applies default variant styles to confirm button",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 84
+      },
+      {
+        "id": "marks the dialog as an alertdialog linked to its title and message",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 90
+      },
+      {
+        "id": "shows an error below the message when provided",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 100
+      },
+      {
+        "id": "focuses Cancel first for danger, Confirm otherwise",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 109
+      },
+      {
+        "id": "restores focus to the opener when closed",
+        "file": "ui/src/components/__tests__/ConfirmDialog.test.tsx",
+        "line": 118
+      },
+      {
+        "id": "names a lost connection after the second failed request, until the next answer",
+        "file": "ui/src/components/__tests__/ConnectionBanner.test.tsx",
+        "line": 11
+      },
+      {
+        "id": "shows a row and reveals inline Text content when expanded",
+        "file": "ui/src/components/__tests__/ContextList.test.tsx",
+        "line": 14
+      },
+      {
+        "id": "loads ConfigMap content on demand using the context id",
+        "file": "ui/src/components/__tests__/ContextList.test.tsx",
+        "line": 25
+      },
+      {
+        "id": "shows the error when content cannot be read (403)",
+        "file": "ui/src/components/__tests__/ContextList.test.tsx",
+        "line": 39
+      },
+      {
+        "id": "shows the truncated note when content is cut at 1 MiB",
+        "file": "ui/src/components/__tests__/ContextList.test.tsx",
+        "line": 49
+      },
+      {
+        "id": "lists the files of a ConfigMap context",
+        "file": "ui/src/components/__tests__/ContextList.test.tsx",
+        "line": 63
+      },
+      {
+        "id": "links the repository of a Git context where the host is known",
+        "file": "ui/src/components/__tests__/ContextList.test.tsx",
+        "line": 80
+      },
+      {
+        "id": "shows a worker repository without a matching context as a Workspace row",
+        "file": "ui/src/components/__tests__/ContextList.test.tsx",
+        "line": 99
+      },
+      {
+        "id": "renders the context table from items",
+        "file": "ui/src/components/__tests__/ContextsEditor.test.tsx",
+        "line": 8
+      },
+      {
+        "id": "opens an add draft without adding to items until confirmed",
+        "file": "ui/src/components/__tests__/ContextsEditor.test.tsx",
+        "line": 19
+      },
+      {
+        "id": "round-trips a Git context through cleanContextItem unchanged",
+        "file": "ui/src/components/__tests__/ContextsEditor.test.tsx",
+        "line": 29
+      },
+      {
+        "id": "drops empty optional fields in cleanContextItem",
+        "file": "ui/src/components/__tests__/ContextsEditor.test.tsx",
+        "line": 45
+      },
+      {
+        "id": "validates required fields per type",
+        "file": "ui/src/components/__tests__/ContextsEditor.test.tsx",
+        "line": 58
+      },
+      {
+        "id": "detects duplicate names",
+        "file": "ui/src/components/__tests__/ContextsEditor.test.tsx",
+        "line": 72
+      },
+      {
+        "id": "shows the Copied title after a successful copy and resets after 2 seconds",
+        "file": "ui/src/components/__tests__/CopyButton.test.tsx",
+        "line": 12
+      },
+      {
+        "id": "shows a failure indicator when the clipboard rejects the write",
+        "file": "ui/src/components/__tests__/CopyButton.test.tsx",
+        "line": 29
+      },
+      {
+        "id": "shows a failure indicator when the clipboard is unavailable",
+        "file": "ui/src/components/__tests__/CopyButton.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "opens on click, lists all create items, and closes on Escape returning focus",
+        "file": "ui/src/components/__tests__/CreateMenu.test.tsx",
+        "line": 15
+      },
+      {
+        "id": "navigates items with ArrowDown/ArrowUp and closes on outside click",
+        "file": "ui/src/components/__tests__/CreateMenu.test.tsx",
+        "line": 32
+      },
+      {
+        "id": "round-trips an unchanged CronJob to an empty spec patch",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 108
+      },
+      {
+        "id": "patches only the changed field when the schedule changes",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 132
+      },
+      {
+        "id": "has no attach control and never sends attach on create",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 155
+      },
+      {
+        "id": "sends skills, MCP servers, and instructions in the job template",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 184
+      },
+      {
+        "id": "sends sandbox grant changes in the job template patch",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 232
+      },
+      {
+        "id": "previews the next executions in the form time zone",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 260
+      },
+      {
+        "id": "shows a live cron error in the editor and previews a named weekday",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 283
+      },
+      {
+        "id": "sends the display name of the jobs and leaves the server defaults unset",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 295
+      },
+      {
+        "id": "names the changes in words",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 311
+      },
+      {
+        "id": "rejects the @daily descriptor the server does not accept",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 320
+      },
+      {
+        "id": "rejects a fractional Max Retained Jobs instead of truncating it",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 334
+      },
+      {
+        "id": "sends access: null in the job spec when all stored access roles are removed",
+        "file": "ui/src/components/__tests__/CronJobForm.test.tsx",
+        "line": 351
+      },
+      {
+        "id": "renders only the object name when there is no display name",
+        "file": "ui/src/components/__tests__/DisplayName.test.tsx",
+        "line": 7
+      },
+      {
+        "id": "renders only the object name when display name equals the name",
+        "file": "ui/src/components/__tests__/DisplayName.test.tsx",
+        "line": 13
+      },
+      {
+        "id": "shows only the display name, with the object name as its tooltip",
+        "file": "ui/src/components/__tests__/DisplayName.test.tsx",
+        "line": 19
+      },
+      {
+        "id": "returns the object name when there is no display name",
+        "file": "ui/src/components/__tests__/DisplayName.test.tsx",
+        "line": 26
+      },
+      {
+        "id": "returns the display name when it differs from the object name",
+        "file": "ui/src/components/__tests__/DisplayName.test.tsx",
+        "line": 30
+      },
+      {
+        "id": "returns the object name when display name equals it",
+        "file": "ui/src/components/__tests__/DisplayName.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "renders as a Link with accessible name and tooltip when ",
+        "file": "ui/src/components/__tests__/EditIconButton.test.tsx",
+        "line": 20
+      },
+      {
+        "id": "renders as a button when onClick is set",
+        "file": "ui/src/components/__tests__/EditIconButton.test.tsx",
+        "line": 30
+      },
+      {
+        "id": "shares the exact same trigger classes as the Raw icon button",
+        "file": "ui/src/components/__tests__/EditIconButton.test.tsx",
+        "line": 39
+      },
+      {
+        "id": "renders nothing without effective settings",
+        "file": "ui/src/components/__tests__/EffectiveSettingsPanel.test.tsx",
+        "line": 17
+      },
+      {
+        "id": "renders nothing when effective has no entries",
+        "file": "ui/src/components/__tests__/EffectiveSettingsPanel.test.tsx",
+        "line": 22
+      },
+      {
+        "id": "lists every setting with its type and source",
+        "file": "ui/src/components/__tests__/EffectiveSettingsPanel.test.tsx",
+        "line": 27
+      },
+      {
+        "id": "renders decorative 1em currentColor SVG beside name for all known engines",
+        "file": "ui/src/components/__tests__/EngineLabel.test.tsx",
+        "line": 10
+      },
+      {
+        "id": "renders unknown engine name without a logo",
+        "file": "ui/src/components/__tests__/EngineLabel.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "sets role=",
+        "file": "ui/src/components/__tests__/EngineLabel.test.tsx",
+        "line": 37
+      },
+      {
+        "id": "maps anthropic provider id to the Claude Code logo mark",
+        "file": "ui/src/components/__tests__/EngineLabel.test.tsx",
+        "line": 42
+      },
+      {
+        "id": "renders icons inside Select options and chosen value without changing accessible names",
+        "file": "ui/src/components/__tests__/EngineLabel.test.tsx",
+        "line": 50
+      },
+      {
+        "id": "forbids direct JSX {engineDisplayName(...)} outside EngineLabel",
+        "file": "ui/src/components/__tests__/EngineLabel.test.tsx",
+        "line": 74
+      },
+      {
+        "id": "knows which engines have terms of their own",
+        "file": "ui/src/components/__tests__/EngineTermsFields.test.tsx",
+        "line": 6
+      },
+      {
+        "id": "renders nothing for other engines",
+        "file": "ui/src/components/__tests__/EngineTermsFields.test.tsx",
+        "line": 13
+      },
+      {
+        "id": "renders the terms link and the Data Sharing checkbox for Antigravity",
+        "file": "ui/src/components/__tests__/EngineTermsFields.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "renders the request id with a copy button when ApiError carries one",
+        "file": "ui/src/components/__tests__/ErrorState.test.tsx",
+        "line": 7
+      },
+      {
+        "id": "omits the request id row when absent",
+        "file": "ui/src/components/__tests__/ErrorState.test.tsx",
+        "line": 15
+      },
+      {
+        "id": "lists the entries the worker reports, directories first, and opens a file",
+        "file": "ui/src/components/__tests__/FilesViewer.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "reads the folder of a session",
+        "file": "ui/src/components/__tests__/FilesViewer.test.tsx",
+        "line": 52
+      },
+      {
+        "id": "descends into a directory and goes back up",
+        "file": "ui/src/components/__tests__/FilesViewer.test.tsx",
+        "line": 60
+      },
+      {
+        "id": "says so when the worktree is empty",
+        "file": "ui/src/components/__tests__/FilesViewer.test.tsx",
+        "line": 70
+      },
+      {
+        "id": "keeps the Advanced part closed, counts its values and remembers its state",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 42
+      },
+      {
+        "id": "opens the section and its Advanced part when a field in it has an error",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 56
+      },
+      {
+        "id": "asks before a changed form is left",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 64
+      },
+      {
+        "id": "counts only values that are set",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 85
+      },
+      {
+        "id": "keeps the main sections open and the optional ones closed",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 90
+      },
+      {
+        "id": "expands and collapses the optional sections via Expand All / Collapse All",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 106
+      },
+      {
+        "id": "auto-expands sections with validation errors",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 127
+      },
+      {
+        "id": "remembers section collapse state per kind in localStorage",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 142
+      },
+      {
+        "id": "shows Changes summary toggle in edit mode",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 171
+      },
+      {
+        "id": "updates active nav entry and aria-current when sections enter view",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 276
+      },
+      {
+        "id": "sets active on nav click and suppresses observer events during programmatic scroll",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 309
+      },
+      {
+        "id": "uses auto scroll behavior when prefers-reduced-motion is enabled",
+        "file": "ui/src/components/__tests__/FormShell.test.tsx",
+        "line": 349
+      },
+      {
+        "id": "renders nothing when no values are present",
+        "file": "ui/src/components/__tests__/HindsightMemoryRows.test.tsx",
+        "line": 6
+      },
+      {
+        "id": "renders nothing when memory object is empty",
+        "file": "ui/src/components/__tests__/HindsightMemoryRows.test.tsx",
+        "line": 11
+      },
+      {
+        "id": "hides rows without values and shows present ones in title case",
+        "file": "ui/src/components/__tests__/HindsightMemoryRows.test.tsx",
+        "line": 16
+      },
+      {
+        "id": "prefers memory.bank over fallback bank and renders last save through TimeAgo",
+        "file": "ui/src/components/__tests__/HindsightMemoryRows.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "edits the ConfigMap and key",
+        "file": "ui/src/components/__tests__/InstructionsEditor.test.tsx",
+        "line": 8
+      },
+      {
+        "id": "toggles the optional flag",
+        "file": "ui/src/components/__tests__/InstructionsEditor.test.tsx",
+        "line": 20
+      },
+      {
+        "id": "renders the stored values",
+        "file": "ui/src/components/__tests__/InstructionsEditor.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "requires a follow-up prompt for a job that finished successfully",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 36
+      },
+      {
+        "id": "allows an empty retry for a failed job",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 44
+      },
+      {
+        "id": "forks with the prompt that was typed, or with the one of the job",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 52
+      },
+      {
+        "id": "resumes with the prompt that was typed",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 66
+      },
+      {
+        "id": "hides worker actions when unbound or lost",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 74
+      },
+      {
+        "id": "gates Pause and Resume by worker status",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 99
+      },
+      {
+        "id": "exports directly (no commit message) when the job has no uncommitted changes",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 125
+      },
+      {
+        "id": "prompts for a commit message when the job has uncommitted changes and exports with ?message=",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 144
+      },
+      {
+        "id": "reads the created files from the change list",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 171
+      },
+      {
+        "id": "offers the files the job created and sends the chosen ones",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 175
+      },
+      {
+        "id": "presets the checkbox to the effective value",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 205
+      },
+      {
+        "id": "sends compact when the user changes it away from the effective value",
+        "file": "ui/src/components/__tests__/JobActionBar.test.tsx",
+        "line": 217
+      },
+      {
+        "id": "renders the diff",
+        "file": "ui/src/components/__tests__/JobDiffViewer.test.tsx",
+        "line": 10
+      },
+      {
+        "id": "shows a diff that is too large to serve with the remedy, not an error code",
+        "file": "ui/src/components/__tests__/JobDiffViewer.test.tsx",
+        "line": 17
+      },
+      {
+        "id": "disables the project picker until an agent is selected",
+        "file": "ui/src/components/__tests__/JobOptionsForm.test.tsx",
+        "line": 62
+      },
+      {
+        "id": "cascades project -> repository -> branch and preselects default branch",
+        "file": "ui/src/components/__tests__/JobOptionsForm.test.tsx",
+        "line": 70
+      },
+      {
+        "id": "does not preselect the default branch for a stored project",
+        "file": "ui/src/components/__tests__/JobOptionsForm.test.tsx",
+        "line": 90
+      },
+      {
+        "id": "round-trips an unchanged job spec to an empty worker patch",
+        "file": "ui/src/components/__tests__/JobOptionsForm.test.tsx",
+        "line": 109
+      },
+      {
+        "id": "patches only the changed field when one option changes",
+        "file": "ui/src/components/__tests__/JobOptionsForm.test.tsx",
+        "line": 118
+      },
+      {
+        "id": "round-trips an explicit On and Off to the request payload",
+        "file": "ui/src/components/__tests__/JobOptionsForm.test.tsx",
+        "line": 129
+      },
+      {
+        "id": "omits compaction when left inherited (Inherited)",
+        "file": "ui/src/components/__tests__/JobOptionsForm.test.tsx",
+        "line": 140
+      },
+      {
+        "id": "reads the stored beforeRetry value back into the tri-state",
+        "file": "ui/src/components/__tests__/JobOptionsForm.test.tsx",
+        "line": 145
+      },
+      {
+        "id": "renders the full report as markdown and leaves HTML alone",
+        "file": "ui/src/components/__tests__/JobReport.test.tsx",
+        "line": 12
+      },
+      {
+        "id": "falls back to the shortened report when the agent does not answer",
+        "file": "ui/src/components/__tests__/JobReport.test.tsx",
+        "line": 22
+      },
+      {
+        "id": "shows texts, tools and thoughts instead of engine events, and the raw log on demand",
+        "file": "ui/src/components/__tests__/JobTranscriptViewer.test.tsx",
+        "line": 19
+      },
+      {
+        "id": "reads only what is new",
+        "file": "ui/src/components/__tests__/JobTranscriptViewer.test.tsx",
+        "line": 50
+      },
+      {
+        "id": "loads the latest log portion first and the earlier one on demand",
+        "file": "ui/src/components/__tests__/JobTranscriptViewer.test.tsx",
+        "line": 65
+      },
+      {
+        "id": "reads a long transcript to its end",
+        "file": "ui/src/components/__tests__/JobTranscriptViewer.test.tsx",
+        "line": 99
+      },
+      {
+        "id": "renders nothing without a job",
+        "file": "ui/src/components/__tests__/JobWorkerPanel.test.tsx",
+        "line": 9
+      },
+      {
+        "id": "shows job fields",
+        "file": "ui/src/components/__tests__/JobWorkerPanel.test.tsx",
+        "line": 14
+      },
+      {
+        "id": "displays a pendingPermissions badge when greater than zero",
+        "file": "ui/src/components/__tests__/JobWorkerPanel.test.tsx",
+        "line": 29
+      },
+      {
+        "id": "shows the stalled-job banner with attempt and next action",
+        "file": "ui/src/components/__tests__/JobWorkerPanel.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "shows the aborted banner",
+        "file": "ui/src/components/__tests__/JobWorkerPanel.test.tsx",
+        "line": 54
+      },
+      {
+        "id": "marks requests pending, done and failed",
+        "file": "ui/src/components/__tests__/JobWorkerPanel.test.tsx",
+        "line": 71
+      },
+      {
+        "id": "renders nothing when labels is undefined",
+        "file": "ui/src/components/__tests__/Labels.test.tsx",
+        "line": 6
+      },
+      {
+        "id": "renders nothing when labels is empty",
+        "file": "ui/src/components/__tests__/Labels.test.tsx",
+        "line": 11
+      },
+      {
+        "id": "renders all labels when no maxDisplay is set",
+        "file": "ui/src/components/__tests__/Labels.test.tsx",
+        "line": 16
+      },
+      {
+        "id": "renders key=value format with key in separate span",
+        "file": "ui/src/components/__tests__/Labels.test.tsx",
+        "line": 25
+      },
+      {
+        "id": "sets title attribute with key=value",
+        "file": "ui/src/components/__tests__/Labels.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "limits displayed labels with maxDisplay",
+        "file": "ui/src/components/__tests__/Labels.test.tsx",
+        "line": 37
+      },
+      {
+        "id": "shows ",
+        "file": "ui/src/components/__tests__/Labels.test.tsx",
+        "line": 47
+      },
+      {
+        "id": "does not show ",
+        "file": "ui/src/components/__tests__/Labels.test.tsx",
+        "line": 53
+      },
+      {
+        "id": "renders Dashboard and all four sections with no Service Accounts entry",
+        "file": "ui/src/components/__tests__/Layout.test.tsx",
+        "line": 32
+      },
+      {
+        "id": "collapses a section and persists the choice in localStorage",
+        "file": "ui/src/components/__tests__/Layout.test.tsx",
+        "line": 50
+      },
+      {
+        "id": "keeps the active route section unfolded even if collapsed in localStorage",
+        "file": "ui/src/components/__tests__/Layout.test.tsx",
+        "line": 62
+      },
+      {
+        "id": "shows grouped dividers and tooltips when collapsed to icon rail",
+        "file": "ui/src/components/__tests__/Layout.test.tsx",
+        "line": 69
+      },
+      {
+        "id": "renders the Roles entry in the System section, unfolded on a roles route",
+        "file": "ui/src/components/__tests__/Layout.test.tsx",
+        "line": 84
+      },
+      {
+        "id": "adds entries on Enter and button click, prevents empty/duplicate, and removes entries",
+        "file": "ui/src/components/__tests__/ListEditor.test.tsx",
+        "line": 21
+      },
+      {
+        "id": "keeps a typed entry when the user leaves the box",
+        "file": "ui/src/components/__tests__/ListEditor.test.tsx",
+        "line": 45
+      },
+      {
+        "id": "supports keyed variant with kind selector and helper mapping",
+        "file": "ui/src/components/__tests__/ListEditor.test.tsx",
+        "line": 54
+      },
+      {
+        "id": "maps keyed entries to and from CR field groups",
+        "file": "ui/src/components/__tests__/ListEditor.test.tsx",
+        "line": 71
+      },
+      {
+        "id": "renders the controls and the shown/loaded counter",
+        "file": "ui/src/components/__tests__/LogFilterBar.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "shows a removable chip and enables Clear for active filters",
+        "file": "ui/src/components/__tests__/LogFilterBar.test.tsx",
+        "line": 51
+      },
+      {
+        "id": "names each chip as the filter it removes, distinct from the source control",
+        "file": "ui/src/components/__tests__/LogFilterBar.test.tsx",
+        "line": 68
+      },
+      {
+        "id": "marks an invalid regular expression",
+        "file": "ui/src/components/__tests__/LogFilterBar.test.tsx",
+        "line": 76
+      },
+      {
+        "id": "clears the filters to the defaults",
+        "file": "ui/src/components/__tests__/LogFilterBar.test.tsx",
+        "line": 81
+      },
+      {
+        "id": "applies a changed filter only with Apply or Enter",
+        "file": "ui/src/components/__tests__/LogFilterBar.test.tsx",
+        "line": 90
+      },
+      {
+        "id": "writes each line as time, level, source, object, message and fields",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 81
+      },
+      {
+        "id": "shows the paused state with the count of new lines",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 102
+      },
+      {
+        "id": "copies the plain text of the filtered lines",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 109
+      },
+      {
+        "id": "never passes control characters of a log line to the terminal",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 120
+      },
+      {
+        "id": "turns a job name into a link that navigates via onJobLink",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 138
+      },
+      {
+        "id": "appends only the new lines when the front of the list was trimmed",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 156
+      },
+      {
+        "id": "shortens a very long message on the screen but not in the copy",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 175
+      },
+      {
+        "id": "does not move the view when new lines arrive while paused",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 184
+      },
+      {
+        "id": "Jump to End scrolls and resumes following",
+        "file": "ui/src/components/__tests__/LogScreen.test.tsx",
+        "line": 196
+      },
+      {
+        "id": "reads the filters from the URL so a link reopens the same view",
+        "file": "ui/src/components/__tests__/LogScreenView.test.tsx",
+        "line": 63
+      },
+      {
+        "id": "says when no line matches the filter",
+        "file": "ui/src/components/__tests__/LogScreenView.test.tsx",
+        "line": 80
+      },
+      {
+        "id": "opens a stream for the default control-plane source",
+        "file": "ui/src/components/__tests__/LogScreenView.test.tsx",
+        "line": 91
+      },
+      {
+        "id": "keeps one time order across sources, even when lines arrive out of order",
+        "file": "ui/src/components/__tests__/LogScreenView.test.tsx",
+        "line": 101
+      },
+      {
+        "id": "keeps non-JSON lines with the entry that started them, per source",
+        "file": "ui/src/components/__tests__/LogScreenView.test.tsx",
+        "line": 117
+      },
+      {
+        "id": "freezes the screen while Follow is off and counts the new lines",
+        "file": "ui/src/components/__tests__/LogScreenView.test.tsx",
+        "line": 137
+      },
+      {
+        "id": "flushes a burst of lines in one update, not one per line",
+        "file": "ui/src/components/__tests__/LogScreenView.test.tsx",
+        "line": 167
+      },
+      {
+        "id": "renders the Logs header",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 64
+      },
+      {
+        "id": "waits until the worker job exists",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 69
+      },
+      {
+        "id": "says that a finished job has no other logs",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 74
+      },
+      {
+        "id": "creates EventSource with correct URL for a job with a worker job",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 79
+      },
+      {
+        "id": "shows ",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 85
+      },
+      {
+        "id": "displays log lines from SSE messages",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 96
+      },
+      {
+        "id": "shows line numbers for log entries",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 110
+      },
+      {
+        "id": "shows line count in footer",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 124
+      },
+      {
+        "id": "updates status from SSE status messages",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 137
+      },
+      {
+        "id": "shows error message from SSE error events",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 149
+      },
+      {
+        "id": "updates status and closes on complete event",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 161
+      },
+      {
+        "id": "shows reconnecting message on connection error after successful connection",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 174
+      },
+      {
+        "id": "shows waiting message on initial connection error before ever connecting",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 186
+      },
+      {
+        "id": "shows stream ended message on error when not running",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 198
+      },
+      {
+        "id": "clears logs when Clear button is clicked",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 210
+      },
+      {
+        "id": "toggles search bar with search button",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 228
+      },
+      {
+        "id": "filters logs by search query",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 242
+      },
+      {
+        "id": "closes search with Close button",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 263
+      },
+      {
+        "id": "toggles fullscreen",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 274
+      },
+      {
+        "id": "shows ",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 292
+      },
+      {
+        "id": "closes EventSource on unmount",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 297
+      },
+      {
+        "id": "does not create EventSource without a worker job",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 306
+      },
+      {
+        "id": "reconnects with exponential backoff on SSE error while running",
+        "file": "ui/src/components/__tests__/LogViewer.test.tsx",
+        "line": 311
+      },
+      {
+        "id": "lists the servers",
+        "file": "ui/src/components/__tests__/MCPServersEditor.test.tsx",
+        "line": 9
+      },
+      {
+        "id": "adds a server with arguments and variables; a comma stays part of its argument",
+        "file": "ui/src/components/__tests__/MCPServersEditor.test.tsx",
+        "line": 15
+      },
+      {
+        "id": "names what is missing only after the first try",
+        "file": "ui/src/components/__tests__/MCPServersEditor.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "lists the models of the agent",
+        "file": "ui/src/components/__tests__/ModelPicker.test.tsx",
+        "line": 29
+      },
+      {
+        "id": "takes a name when the agent cannot list its models",
+        "file": "ui/src/components/__tests__/ModelPicker.test.tsx",
+        "line": 44
+      },
+      {
+        "id": "opens a namespace by name when the list of namespaces is not available",
+        "file": "ui/src/components/__tests__/NamespaceSelector.test.tsx",
+        "line": 15
+      },
+      {
+        "id": "selects the only match with Enter",
+        "file": "ui/src/components/__tests__/NamespaceSelector.test.tsx",
+        "line": 24
+      },
+      {
+        "id": "is reachable by keyboard without a session",
+        "file": "ui/src/components/__tests__/OriginChip.test.tsx",
+        "line": 26
+      },
+      {
+        "id": "says that a job without origin was submitted",
+        "file": "ui/src/components/__tests__/OriginChip.test.tsx",
+        "line": 36
+      },
+      {
+        "id": "keeps the rest of the console and names the error",
+        "file": "ui/src/components/__tests__/PageErrorBoundary.test.tsx",
+        "line": 29
+      },
+      {
+        "id": "renders the page again on retry",
+        "file": "ui/src/components/__tests__/PageErrorBoundary.test.tsx",
+        "line": 36
+      },
+      {
+        "id": "saves only what was changed and keeps every other field",
+        "file": "ui/src/components/__tests__/ProjectForm.test.tsx",
+        "line": 42
+      },
+      {
+        "id": "creates a project with a repository, an MCP server and a path to read",
+        "file": "ui/src/components/__tests__/ProjectForm.test.tsx",
+        "line": 51
+      },
+      {
+        "id": "adds a secret from an external store under Credentials",
+        "file": "ui/src/components/__tests__/ProjectForm.test.tsx",
+        "line": 84
+      },
+      {
+        "id": "needs a valid name",
+        "file": "ui/src/components/__tests__/ProjectForm.test.tsx",
+        "line": 110
+      },
+      {
+        "id": "is disabled with a hint before an agent is chosen",
+        "file": "ui/src/components/__tests__/ProjectPicker.test.tsx",
+        "line": 32
+      },
+      {
+        "id": "preselects the project when exactly one is attached",
+        "file": "ui/src/components/__tests__/ProjectPicker.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "offers the projects attached to the agent, not all namespace projects",
+        "file": "ui/src/components/__tests__/ProjectPicker.test.tsx",
+        "line": 45
+      },
+      {
+        "id": "shows a repository picker when the project has several repositories",
+        "file": "ui/src/components/__tests__/ProjectPicker.test.tsx",
+        "line": 59
+      },
+      {
+        "id": "does not show a repository picker when the project has one or no repositories",
+        "file": "ui/src/components/__tests__/ProjectPicker.test.tsx",
+        "line": 71
+      },
+      {
+        "id": "is hidden while the provider is up",
+        "file": "ui/src/components/__tests__/ProviderDownBanner.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "shows the outage with the last-attempt time and a Retry button",
+        "file": "ui/src/components/__tests__/ProviderDownBanner.test.tsx",
+        "line": 28
+      },
+      {
+        "id": "retries on demand and hides again once the provider recovers",
+        "file": "ui/src/components/__tests__/ProviderDownBanner.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "denies for strict with zero available",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 6
+      },
+      {
+        "id": "does not deny for strict with capacity available",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 10
+      },
+      {
+        "id": "holds for warn with a violation or zero available",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 14
+      },
+      {
+        "id": "does not hold for warn without a violation and with capacity",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 19
+      },
+      {
+        "id": "records for audit",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "stays silent for off or missing status",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 27
+      },
+      {
+        "id": "shows the strict denial warning",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "shows the warn held warning",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 46
+      },
+      {
+        "id": "shows the audit recorded warning",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 56
+      },
+      {
+        "id": "renders nothing when there is no relevant status",
+        "file": "ui/src/components/__tests__/QuotaCreateWarning.test.tsx",
+        "line": 67
+      },
+      {
+        "id": "triggers one on-demand refresh on mount without polling on rerender",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 21
+      },
+      {
+        "id": "asks again until an unreachable agent answers",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 75
+      },
+      {
+        "id": "refreshes again when the Refresh button is clicked",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 94
+      },
+      {
+        "id": "shows refresh errors instead of swallowing them",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 149
+      },
+      {
+        "id": "renders all Claude Code quota windows including Opus, Sonnet, and Extra Usage",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 178
+      },
+      {
+        "id": "keeps data-testid=",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 266
+      },
+      {
+        "id": "renders summary panel and model group panels from API data",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 302
+      },
+      {
+        "id": "marks expired reset times as Stale",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 387
+      },
+      {
+        "id": "shows a limit without reset time without marking it stale or showing Resets",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 435
+      },
+      {
+        "id": "marks a snapshot stale from the server-provided stale marker",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 486
+      },
+      {
+        "id": "keeps a fresh snapshot current when the server reports it as not stale",
+        "file": "ui/src/components/__tests__/QuotaPanel.test.tsx",
+        "line": 538
+      },
+      {
+        "id": "opens the Raw drawer, renders loader YAML, copies, and closes",
+        "file": "ui/src/components/__tests__/RawButton.test.tsx",
+        "line": 35
+      },
+      {
+        "id": "shows ErrorState when loading YAML fails",
+        "file": "ui/src/components/__tests__/RawButton.test.tsx",
+        "line": 76
+      },
+      {
+        "id": "opens automatically when URL hash is #yaml and clears hash on close",
+        "file": "ui/src/components/__tests__/RawButton.test.tsx",
+        "line": 93
+      },
+      {
+        "id": "renders static options and selects a value",
+        "file": "ui/src/components/__tests__/ReferencePicker.test.tsx",
+        "line": 15
+      },
+      {
+        "id": "shows empty state hint when no options exist",
+        "file": "ui/src/components/__tests__/ReferencePicker.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "supports Other fallback input when allowCustom is enabled",
+        "file": "ui/src/components/__tests__/ReferencePicker.test.tsx",
+        "line": 47
+      },
+      {
+        "id": "has a name and a label field, and always Apply and Clear",
+        "file": "ui/src/components/__tests__/ResourceFilter.test.tsx",
+        "line": 20
+      },
+      {
+        "id": "leaves out the label field and dropdowns without options",
+        "file": "ui/src/components/__tests__/ResourceFilter.test.tsx",
+        "line": 28
+      },
+      {
+        "id": "applies text, dropdowns and switches together",
+        "file": "ui/src/components/__tests__/ResourceFilter.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "applies with Enter",
+        "file": "ui/src/components/__tests__/ResourceFilter.test.tsx",
+        "line": 45
+      },
+      {
+        "id": "clears everything it shows",
+        "file": "ui/src/components/__tests__/ResourceFilter.test.tsx",
+        "line": 51
+      },
+      {
+        "id": "renders rows in desktop table and mobile list",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 60
+      },
+      {
+        "id": "shows the values of a table row as chips without the label of the column header",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 67
+      },
+      {
+        "id": "labels the values of a phone row with chips",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 74
+      },
+      {
+        "id": "sorts rows by numeric and string columns",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 82
+      },
+      {
+        "id": "calls onSort when sortable header button is clicked",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 107
+      },
+      {
+        "id": "asks for a namespace when the list is refused",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 115
+      },
+      {
+        "id": "renders error state with retry button",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 120
+      },
+      {
+        "id": "renders empty state when rows are empty",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 128
+      },
+      {
+        "id": "renders row actions",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 133
+      },
+      {
+        "id": "expands a row with renderExpanded and keyboard support",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 140
+      },
+      {
+        "id": "does not render a toggle when isExpandable is false for a row",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 155
+      },
+      {
+        "id": "gives a cell its full text as a tooltip only while the text is cut off",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 163
+      },
+      {
+        "id": "sorts all rows before it cuts them into pages",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 174
+      },
+      {
+        "id": "shows no page controls for a short list unless asked",
+        "file": "ui/src/components/__tests__/ResourceTable.test.tsx",
+        "line": 187
+      },
+      {
+        "id": "requires a name when creating",
+        "file": "ui/src/components/__tests__/RoleForm.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "saves an existing privileged role without re-asking when only the availability changed",
+        "file": "ui/src/components/__tests__/RoleForm.test.tsx",
+        "line": 45
+      },
+      {
+        "id": "asks for confirmation when the privileged rules themselves changed",
+        "file": "ui/src/components/__tests__/RoleForm.test.tsx",
+        "line": 71
+      },
+      {
+        "id": "treats a top-level aggregationRule ClusterRole as read-only but keeps the availability switch",
+        "file": "ui/src/components/__tests__/RoleForm.test.tsx",
+        "line": 94
+      },
+      {
+        "id": "keeps non-resource rules in their place and sends them in the original order",
+        "file": "ui/src/components/__tests__/RoleForm.test.tsx",
+        "line": 124
+      },
+      {
+        "id": "shows the namespace it will actually create the role in",
+        "file": "ui/src/components/__tests__/RoleForm.test.tsx",
+        "line": 156
+      },
+      {
+        "id": "shows the fixed kubeadp.io/role=true label field on create and edit",
+        "file": "ui/src/components/__tests__/RoleForm.test.tsx",
+        "line": 162
+      },
+      {
+        "id": "shows a dash for empty lists and ",
+        "file": "ui/src/components/__tests__/RoleRuleRows.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "describes a deletion with an incomplete user list without claiming it is unused",
+        "file": "ui/src/components/__tests__/RoleRuleRows.test.tsx",
+        "line": 30
+      },
+      {
+        "id": "describes a deletion with known users",
+        "file": "ui/src/components/__tests__/RoleRuleRows.test.tsx",
+        "line": 36
+      },
+      {
+        "id": "adds a rule; the API group follows from the resource",
+        "file": "ui/src/components/__tests__/RulesEditor.test.tsx",
+        "line": 21
+      },
+      {
+        "id": "Escape closes the open list and keeps the rule being written",
+        "file": "ui/src/components/__tests__/RulesEditor.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "names what is missing",
+        "file": "ui/src/components/__tests__/RulesEditor.test.tsx",
+        "line": 42
+      },
+      {
+        "id": "stops at the limit",
+        "file": "ui/src/components/__tests__/RulesEditor.test.tsx",
+        "line": 54
+      },
+      {
+        "id": "shows a rule for addresses without actions and leaves it as it is",
+        "file": "ui/src/components/__tests__/RulesEditor.test.tsx",
+        "line": 60
+      },
+      {
+        "id": "asks where a rule applies and refuses what the caller may not create",
+        "file": "ui/src/components/__tests__/RulesEditor.test.tsx",
+        "line": 70
+      },
+      {
+        "id": "renders stored paths and variables",
+        "file": "ui/src/components/__tests__/SandboxGrantsEditor.test.tsx",
+        "line": 6
+      },
+      {
+        "id": "adds a read-only path and reports it through onChange",
+        "file": "ui/src/components/__tests__/SandboxGrantsEditor.test.tsx",
+        "line": 18
+      },
+      {
+        "id": "adds an environment variable with a prefix wildcard",
+        "file": "ui/src/components/__tests__/SandboxGrantsEditor.test.tsx",
+        "line": 27
+      },
+      {
+        "id": "rejects invalid environment variable names",
+        "file": "ui/src/components/__tests__/SandboxGrantsEditor.test.tsx",
+        "line": 36
+      },
+      {
+        "id": "opens with Ctrl+K and closes with Escape",
+        "file": "ui/src/components/__tests__/SearchDialog.test.tsx",
+        "line": 11
+      },
+      {
+        "id": "ranks exact names first and matches every word",
+        "file": "ui/src/components/__tests__/SearchDialog.test.tsx",
+        "line": 22
+      },
+      {
+        "id": "renders placeholder when no value is selected",
+        "file": "ui/src/components/__tests__/Select.test.tsx",
+        "line": 18
+      },
+      {
+        "id": "does not show search box when options <= 8",
+        "file": "ui/src/components/__tests__/Select.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "shows search box when options > 8 and filters options",
+        "file": "ui/src/components/__tests__/Select.test.tsx",
+        "line": 29
+      },
+      {
+        "id": "calls onChange when an option is clicked",
+        "file": "ui/src/components/__tests__/Select.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "supports keyboard navigation with ArrowDown, Enter, and Escape",
+        "file": "ui/src/components/__tests__/Select.test.tsx",
+        "line": 48
+      },
+      {
+        "id": "portals the listbox into document.body outside overflow-hidden containers",
+        "file": "ui/src/components/__tests__/Select.test.tsx",
+        "line": 69
+      },
+      {
+        "id": "shows orchestrator-only message when agent is a worker",
+        "file": "ui/src/components/__tests__/SessionDrawer.test.tsx",
+        "line": 17
+      },
+      {
+        "id": "checks the names in the create form",
+        "file": "ui/src/components/__tests__/SessionDrawer.test.tsx",
+        "line": 39
+      },
+      {
+        "id": "shows the effective settings table in the config view",
+        "file": "ui/src/components/__tests__/SessionDrawer.test.tsx",
+        "line": 89
+      },
+      {
+        "id": "links the remote control in the session row",
+        "file": "ui/src/components/__tests__/SessionDrawer.test.tsx",
+        "line": 154
+      },
+      {
+        "id": "keeps Share and Open Remote Control as separate buttons",
+        "file": "ui/src/components/__tests__/SessionDrawer.test.tsx",
+        "line": 176
+      },
+      {
+        "id": "does not link a remote control address that is not https",
+        "file": "ui/src/components/__tests__/SessionDrawer.test.tsx",
+        "line": 193
+      },
+      {
+        "id": "shows nothing for the remote control of an engine that does not support it",
+        "file": "ui/src/components/__tests__/SessionDrawer.test.tsx",
+        "line": 208
+      },
+      {
+        "id": "disables the restart button only for the session that restarts",
+        "file": "ui/src/components/__tests__/SessionDrawer.test.tsx",
+        "line": 224
+      },
+      {
+        "id": "shows the Agent dropdown when agent prop is omitted (Sessions page)",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 96
+      },
+      {
+        "id": "hides the Agent dropdown when agent prop is provided (Agent detail page)",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 110
+      },
+      {
+        "id": "round-trips an unchanged session to an empty spec patch",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 124
+      },
+      {
+        "id": "does not write turnSync when a session leaves it unset",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 153
+      },
+      {
+        "id": "hides the Remote Control control when the agent engine is OpenCode",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 193
+      },
+      {
+        "id": "writes remoteControl false when Remote Control is switched off on create",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 221
+      },
+      {
+        "id": "accepts the terms by default and does not create a session without them",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 251
+      },
+      {
+        "id": "patches remoteControl false when Remote Control is switched off in edit mode",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 278
+      },
+      {
+        "id": "does not write remoteControl when a session leaves it unset",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 311
+      },
+      {
+        "id": "patches only the changed field when the remote name changes",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 342
+      },
+      {
+        "id": "sends the complete spec in the create payload",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 372
+      },
+      {
+        "id": "sends access: null when all stored access roles are removed",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 416
+      },
+      {
+        "id": "keeps explicitly-off hindsight fields off when other fields change",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 450
+      },
+      {
+        "id": "sends an explicit false when an on hindsight setting is switched off",
+        "file": "ui/src/components/__tests__/SessionForm.test.tsx",
+        "line": 498
+      },
+      {
+        "id": "keeps the ids of the lines that are still in the tail and numbers the new ones",
+        "file": "ui/src/components/__tests__/SessionLog.test.tsx",
+        "line": 11
+      },
+      {
+        "id": "starts over with new ids when nothing of the shown lines is left",
+        "file": "ui/src/components/__tests__/SessionLog.test.tsx",
+        "line": 20
+      },
+      {
+        "id": "handles repeated lines and an empty log",
+        "file": "ui/src/components/__tests__/SessionLog.test.tsx",
+        "line": 26
+      },
+      {
+        "id": "turns a JSON event line into a readable row with verb, message and extras",
+        "file": "ui/src/components/__tests__/SessionLog.test.tsx",
+        "line": 35
+      },
+      {
+        "id": "renders a full event with all common extras",
+        "file": "ui/src/components/__tests__/SessionLog.test.tsx",
+        "line": 47
+      },
+      {
+        "id": "passes non-JSON lines through unchanged",
+        "file": "ui/src/components/__tests__/SessionLog.test.tsx",
+        "line": 56
+      },
+      {
+        "id": "passes through JSON that is not a session event object",
+        "file": "ui/src/components/__tests__/SessionLog.test.tsx",
+        "line": 61
+      },
+      {
+        "id": "shows input and output tokens in separate tiles",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 7
+      },
+      {
+        "id": "shows the cached count under input only when it is above zero",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 30
+      },
+      {
+        "id": "renders small counts without k/M formatting",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 57
+      },
+      {
+        "id": "falls back to zero values when token usage is missing",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 72
+      },
+      {
+        "id": "renders nothing without a summary",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 87
+      },
+      {
+        "id": "shows the remote control state, name and a new-tab link while the connection is up",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 94
+      },
+      {
+        "id": "does not render a link for a remote control address that is not https",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 107
+      },
+      {
+        "id": "hides the remote control for engines that do not support it",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 117
+      },
+      {
+        "id": "shows the remote control reason as the chip tooltip when unavailable",
+        "file": "ui/src/components/__tests__/SessionPanel.test.tsx",
+        "line": 127
+      },
+      {
+        "id": "enables a read-only share link",
+        "file": "ui/src/components/__tests__/SessionShareDialog.test.tsx",
+        "line": 14
+      },
+      {
+        "id": "saves settings without moving expiry when expiresIn is left empty",
+        "file": "ui/src/components/__tests__/SessionShareDialog.test.tsx",
+        "line": 33
+      },
+      {
+        "id": "copies the share link URL",
+        "file": "ui/src/components/__tests__/SessionShareDialog.test.tsx",
+        "line": 58
+      },
+      {
+        "id": "asks for confirmation before allowing typing",
+        "file": "ui/src/components/__tests__/SessionShareDialog.test.tsx",
+        "line": 78
+      },
+      {
+        "id": "confirms before disabling the share link",
+        "file": "ui/src/components/__tests__/SessionShareDialog.test.tsx",
+        "line": 94
+      },
+      {
+        "id": "shows an error alert when saving fails",
+        "file": "ui/src/components/__tests__/SessionShareDialog.test.tsx",
+        "line": 109
+      },
+      {
+        "id": "dials the session terminal route read-only by default and sends the initial size",
+        "file": "ui/src/components/__tests__/SessionTerminal.test.tsx",
+        "line": 94
+      },
+      {
+        "id": "renders replayed binary frames and updates the status line from state frames",
+        "file": "ui/src/components/__tests__/SessionTerminal.test.tsx",
+        "line": 106
+      },
+      {
+        "id": "sends keystrokes to the socket only in rw mode",
+        "file": "ui/src/components/__tests__/SessionTerminal.test.tsx",
+        "line": 128
+      },
+      {
+        "id": "reverts to read-only with a banner when the rw handshake fails",
+        "file": "ui/src/components/__tests__/SessionTerminal.test.tsx",
+        "line": 154
+      },
+      {
+        "id": "shows an explanatory empty state with retry when the session is not running",
+        "file": "ui/src/components/__tests__/SessionTerminal.test.tsx",
+        "line": 188
+      },
+      {
+        "id": "centres the fallback panel and keeps it fully visible at narrow widths",
+        "file": "ui/src/components/__tests__/SessionTerminal.test.tsx",
+        "line": 205
+      },
+      {
+        "id": "shows session not found when the session disappears and stops dialing",
+        "file": "ui/src/components/__tests__/SessionTerminal.test.tsx",
+        "line": 235
+      },
+      {
+        "id": "reconnects with exponential backoff after an unexpected close",
+        "file": "ui/src/components/__tests__/SessionTerminal.test.tsx",
+        "line": 249
+      },
+      {
+        "id": "renders the skill table from items",
+        "file": "ui/src/components/__tests__/SkillsEditor.test.tsx",
+        "line": 8
+      },
+      {
+        "id": "shows the empty state and add label",
+        "file": "ui/src/components/__tests__/SkillsEditor.test.tsx",
+        "line": 18
+      },
+      {
+        "id": "confirms a draft into items",
+        "file": "ui/src/components/__tests__/SkillsEditor.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "keeps the draft open when required fields are missing",
+        "file": "ui/src/components/__tests__/SkillsEditor.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "round-trips a full skill through cleanSkill",
+        "file": "ui/src/components/__tests__/SkillsEditor.test.tsx",
+        "line": 50
+      },
+      {
+        "id": "drops empty optional fields in cleanSkill",
+        "file": "ui/src/components/__tests__/SkillsEditor.test.tsx",
+        "line": 66
+      },
+      {
+        "id": "renders the phase text",
+        "file": "ui/src/components/__tests__/StatusBadge.test.tsx",
+        "line": 6
+      },
+      {
+        "id": "shows animated dot for Running phase",
+        "file": "ui/src/components/__tests__/StatusBadge.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "shows animated dot for Queued phase",
+        "file": "ui/src/components/__tests__/StatusBadge.test.tsx",
+        "line": 30
+      },
+      {
+        "id": "does not show animated dot for Completed phase but shows static dot",
+        "file": "ui/src/components/__tests__/StatusBadge.test.tsx",
+        "line": 37
+      },
+      {
+        "id": "handles case-insensitive phases",
+        "file": "ui/src/components/__tests__/StatusBadge.test.tsx",
+        "line": 46
+      },
+      {
+        "id": "uses default style for unknown phases",
+        "file": "ui/src/components/__tests__/StatusBadge.test.tsx",
+        "line": 52
+      },
+      {
+        "id": "names the class of the cluster default",
+        "file": "ui/src/components/__tests__/StorageSection.test.tsx",
+        "line": 46
+      },
+      {
+        "id": "changes one field and leaves the others alone",
+        "file": "ui/src/components/__tests__/StorageSection.test.tsx",
+        "line": 51
+      },
+      {
+        "id": "shows the values of the template and says so",
+        "file": "ui/src/components/__tests__/StorageSection.test.tsx",
+        "line": 63
+      },
+      {
+        "id": "keeps a stored storage class that no longer exists",
+        "file": "ui/src/components/__tests__/StorageSection.test.tsx",
+        "line": 71
+      },
+      {
+        "id": "takes the class as text when the classes cannot be loaded",
+        "file": "ui/src/components/__tests__/StorageSection.test.tsx",
+        "line": 76
+      },
+      {
+        "id": "fixes size and class of existing volumes, not their fate",
+        "file": "ui/src/components/__tests__/StorageSection.test.tsx",
+        "line": 84
+      },
+      {
+        "id": "writes the default fate only for a new object",
+        "file": "ui/src/components/__tests__/StorageSection.test.tsx",
+        "line": 93
+      },
+      {
+        "id": "moves the common policy of older objects to the volumes",
+        "file": "ui/src/components/__tests__/StorageSection.test.tsx",
+        "line": 101
+      },
+      {
+        "id": "creates a team; the name follows the display name until it is changed",
+        "file": "ui/src/components/__tests__/TeamForm.test.tsx",
+        "line": 10
+      },
+      {
+        "id": "keeps WebSocket and terminal alive when toggling between expanded and maximized",
+        "file": "ui/src/components/__tests__/TerminalPanel.test.tsx",
+        "line": 59
+      },
+      {
+        "id": "renders relative time",
+        "file": "ui/src/components/__tests__/TimeAgo.test.tsx",
+        "line": 15
+      },
+      {
+        "id": "renders ",
+        "file": "ui/src/components/__tests__/TimeAgo.test.tsx",
+        "line": 20
+      },
+      {
+        "id": "shows full timestamp in title attribute",
+        "file": "ui/src/components/__tests__/TimeAgo.test.tsx",
+        "line": 25
+      },
+      {
+        "id": "applies custom className",
+        "file": "ui/src/components/__tests__/TimeAgo.test.tsx",
+        "line": 32
+      },
+      {
+        "id": "accepts Date objects",
+        "file": "ui/src/components/__tests__/TimeAgo.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "AgentTemplateForm: create/edit parity and immutable name on edit",
+        "file": "ui/src/components/__tests__/UnifiedFormsPhase2.test.tsx",
+        "line": 65
+      },
+      {
+        "id": "JobForm: renders its sections",
+        "file": "ui/src/components/__tests__/UnifiedFormsPhase2.test.tsx",
+        "line": 113
+      },
+      {
+        "id": "JobForm: a job without a project is not sent",
+        "file": "ui/src/components/__tests__/UnifiedFormsPhase2.test.tsx",
+        "line": 119
+      },
+      {
+        "id": "CronJobForm: create and edit show the same form",
+        "file": "ui/src/components/__tests__/UnifiedFormsPhase2.test.tsx",
+        "line": 128
+      },
+      {
+        "id": "CronJobForm: edit sends only the changed fields",
+        "file": "ui/src/components/__tests__/UnifiedFormsPhase2.test.tsx",
+        "line": 157
+      },
+      {
+        "id": "ProjectForm: create/edit parity and immutable name on edit",
+        "file": "ui/src/components/__tests__/UnifiedFormsPhase2.test.tsx",
+        "line": 202
+      },
+      {
+        "id": "TeamForm: create/edit parity and immutable name on edit",
+        "file": "ui/src/components/__tests__/UnifiedFormsPhase2.test.tsx",
+        "line": 227
+      },
+      {
+        "id": "ConfigForm: renders edit form with collapsible sections",
+        "file": "ui/src/components/__tests__/UnifiedFormsPhase2.test.tsx",
+        "line": 252
+      },
+      {
+        "id": "uses the dropdown and checkbox of the console, never the ones of the browser",
+        "file": "ui/src/components/__tests__/controls.test.ts",
+        "line": 11
+      },
+      {
+        "id": "uses CollapsibleSection instead of custom <details> or aria-expanded toggles",
+        "file": "ui/src/components/__tests__/formCollapsibles.test.ts",
+        "line": 27
+      },
+      {
+        "id": "has no section for leftovers: rare settings stand in the Advanced part of their section",
+        "file": "ui/src/components/__tests__/formCollapsibles.test.ts",
+        "line": 43
+      },
+      {
+        "id": "keeps the kind change when switching an attribute row type",
+        "file": "ui/src/components/messaging/__tests__/RuleForm.test.tsx",
+        "line": 47
+      },
+      {
+        "id": "submits the rule with the kind the user selected",
+        "file": "ui/src/components/messaging/__tests__/RuleForm.test.tsx",
+        "line": 59
+      },
+      {
+        "id": "does not save a limit without a value, it would match everyone",
+        "file": "ui/src/components/messaging/__tests__/RuleForm.test.tsx",
+        "line": 80
+      },
+      {
+        "id": "does not take ",
+        "file": "ui/src/components/messaging/__tests__/RuleForm.test.tsx",
+        "line": 89
+      },
+      {
+        "id": "renders effect badges",
+        "file": "ui/src/components/messaging/__tests__/chips.test.tsx",
+        "line": 32
+      },
+      {
+        "id": "renders an Any chip for an empty selector",
+        "file": "ui/src/components/messaging/__tests__/chips.test.tsx",
+        "line": 39
+      },
+      {
+        "id": "renders one chip per attribute",
+        "file": "ui/src/components/messaging/__tests__/chips.test.tsx",
+        "line": 44
+      },
+      {
+        "id": "shows All for an empty action list and collapses long lists",
+        "file": "ui/src/components/messaging/__tests__/chips.test.tsx",
+        "line": 52
+      },
+      {
+        "id": "renders Never for a rule without a ttl",
+        "file": "ui/src/components/messaging/__tests__/chips.test.tsx",
+        "line": 61
+      },
+      {
+        "id": "renders the Any chip on its own",
+        "file": "ui/src/components/messaging/__tests__/chips.test.tsx",
+        "line": 66
+      },
+      {
+        "id": "round-trips a full selector to attribute rows and back",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 40
+      },
+      {
+        "id": "treats an empty list as Any",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 55
+      },
+      {
+        "id": "builds a selector from a directory entry",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 61
+      },
+      {
+        "id": "skips empty attribute values",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 73
+      },
+      {
+        "id": "renders selector values as chips",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 78
+      },
+      {
+        "id": "has the seven API actions in order",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 84
+      },
+      {
+        "id": "treats an empty action list as all actions",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 89
+      },
+      {
+        "id": "classifies managed team policies",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 97
+      },
+      {
+        "id": "classifies lineage policies as system owned by the root",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 104
+      },
+      {
+        "id": "classifies custom policies",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 116
+      },
+      {
+        "id": "parses durations",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 125
+      },
+      {
+        "id": "computes the expiry from the creation of the policy object",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 147
+      },
+      {
+        "id": "derives rule status",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 154
+      },
+      {
+        "id": "maps outcomes to results",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 174
+      },
+      {
+        "id": "maps reasons to terms and keeps unknown reasons",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 184
+      },
+      {
+        "id": "maps server decisions",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 199
+      },
+      {
+        "id": "parses namespace/policy/rule references",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 209
+      },
+      {
+        "id": "keeps only stored fields",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 214
+      },
+      {
+        "id": "renders the policy object as YAML",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 225
+      },
+      {
+        "id": "matches agents and teams by name on either side",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 237
+      },
+      {
+        "id": "matches by team",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 259
+      },
+      {
+        "id": "ignores rules that do not name the subject",
+        "file": "ui/src/components/messaging/__tests__/model.test.ts",
+        "line": 266
+      },
+      {
+        "id": "starts collapsed and displays one-line summaries when fields are set",
+        "file": "ui/src/components/pod/__tests__/PodSpecEditor.test.tsx",
+        "line": 200
+      },
+      {
+        "id": "round-trips a full podSpec through AgentForm edit without losing any field",
+        "file": "ui/src/components/pod/__tests__/PodSpecEditor.test.tsx",
+        "line": 225
+      },
+      {
+        "id": "refuses to save invalid YAML and keeps it when the section is closed",
+        "file": "ui/src/components/pod/__tests__/PodSpecEditor.test.tsx",
+        "line": 281
+      },
+      {
+        "id": "resolves nested properties and array items",
+        "file": "ui/src/components/pod/__tests__/schemaValidator.test.ts",
+        "line": 69
+      },
+      {
+        "id": "treats empty input as valid undefined",
+        "file": "ui/src/components/pod/__tests__/schemaValidator.test.ts",
+        "line": 77
+      },
+      {
+        "id": "reports line numbers for unknown fields and type errors",
+        "file": "ui/src/components/pod/__tests__/schemaValidator.test.ts",
+        "line": 84
+      },
+      {
+        "id": "accepts int-or-string and enforces required fields",
+        "file": "ui/src/components/pod/__tests__/schemaValidator.test.ts",
+        "line": 97
+      },
+      {
+        "id": "enforces enum values and reports YAML syntax errors with line numbers",
+        "file": "ui/src/components/pod/__tests__/schemaValidator.test.ts",
+        "line": 111
+      },
+      {
+        "id": "dismisses a toast after four seconds",
+        "file": "ui/src/contexts/__tests__/ToastContext.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "leaves no timer behind when it is unmounted",
+        "file": "ui/src/contexts/__tests__/ToastContext.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "loads all expected CRD kinds from charts/kubeadp/crds",
+        "file": "ui/src/forms/__tests__/crdCoverage.test.ts",
+        "line": 39
+      },
+      {
+        "id": "${kind}: every .spec path is covered, allow-listed, or ignored with no overlaps or stale paths",
+        "file": "ui/src/forms/__tests__/crdCoverage.test.ts",
+        "line": 50
+      },
+      {
+        "id": "auditKindCoverage detects uncovered, overlapping, and unknown paths",
+        "file": "ui/src/forms/__tests__/crdCoverage.test.ts",
+        "line": 86
+      },
+      {
+        "id": "auditKindCoverage supports coveredSubtrees while still catching fields outside them",
+        "file": "ui/src/forms/__tests__/crdCoverage.test.ts",
+        "line": 108
+      },
+      {
+        "id": "starts at the trigger and ends with it when there is no room to the right",
+        "file": "ui/src/hooks/__tests__/useDropdownPosition.test.tsx",
+        "line": 24
+      },
+      {
+        "id": "stays inside a narrow window",
+        "file": "ui/src/hooks/__tests__/useDropdownPosition.test.tsx",
+        "line": 30
+      },
+      {
+        "id": "returns empty filters by default",
+        "file": "ui/src/hooks/__tests__/useFilterState.test.tsx",
+        "line": 17
+      },
+      {
+        "id": "reads initial state from URL search params",
+        "file": "ui/src/hooks/__tests__/useFilterState.test.tsx",
+        "line": 24
+      },
+      {
+        "id": "updates URL when setFilters is called with values",
+        "file": "ui/src/hooks/__tests__/useFilterState.test.tsx",
+        "line": 33
+      },
+      {
+        "id": "removes params when values are empty",
+        "file": "ui/src/hooks/__tests__/useFilterState.test.tsx",
+        "line": 46
+      },
+      {
+        "id": "opens the tab of the address",
+        "file": "ui/src/hooks/__tests__/useHashTab.test.tsx",
+        "line": 28
+      },
+      {
+        "id": "falls back for an unknown tab",
+        "file": "ui/src/hooks/__tests__/useHashTab.test.tsx",
+        "line": 33
+      },
+      {
+        "id": "follows a link to a tab, also a second time",
+        "file": "ui/src/hooks/__tests__/useHashTab.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "pages until the server total is reached, in order",
+        "file": "ui/src/hooks/__tests__/useListAll.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "stops after one call when the list is empty",
+        "file": "ui/src/hooks/__tests__/useListAll.test.tsx",
+        "line": 30
+      },
+      {
+        "id": "stops when the last page is shorter than the limit",
+        "file": "ui/src/hooks/__tests__/useListAll.test.tsx",
+        "line": 37
+      },
+      {
+        "id": "trusts the delivered page when the server omits the total",
+        "file": "ui/src/hooks/__tests__/useListAll.test.tsx",
+        "line": 44
+      },
+      {
+        "id": "bounds the walk when the server keeps reporting a growing total",
+        "file": "ui/src/hooks/__tests__/useListAll.test.tsx",
+        "line": 52
+      },
+      {
+        "id": "resolves to the full item array and uses the given query key",
+        "file": "ui/src/hooks/__tests__/useListAll.test.tsx",
+        "line": 67
+      },
+      {
+        "id": "refetches through the latest fetchPage",
+        "file": "ui/src/hooks/__tests__/useListAll.test.tsx",
+        "line": 76
+      },
+      {
+        "id": "keeps the newest lines of every level",
+        "file": "ui/src/hooks/__tests__/useLogFeed.test.ts",
+        "line": 16
+      },
+      {
+        "id": "shows the same lines while paused, however many arrive",
+        "file": "ui/src/hooks/__tests__/useLogFeed.test.ts",
+        "line": 21
+      },
+      {
+        "id": "keeps the focus in the panel and gives it back",
+        "file": "ui/src/hooks/__tests__/useModal.test.tsx",
+        "line": 25
+      },
+      {
+        "id": "formats known condition types in Title Case",
+        "file": "ui/src/lib/__tests__/conditions.test.ts",
+        "line": 10
+      },
+      {
+        "id": "formats unknown CamelCase, kebab-case, and snake_case types in Title Case",
+        "file": "ui/src/lib/__tests__/conditions.test.ts",
+        "line": 16
+      },
+      {
+        "id": "formats reasons and fixes known typos",
+        "file": "ui/src/lib/__tests__/conditions.test.ts",
+        "line": 21
+      },
+      {
+        "id": "formats statuses in Title Case",
+        "file": "ui/src/lib/__tests__/conditions.test.ts",
+        "line": 29
+      },
+      {
+        "id": "capitalizes messages sentence-style and fixes typos",
+        "file": "ui/src/lib/__tests__/conditions.test.ts",
+        "line": 35
+      },
+      {
+        "id": "orders standard Kubernetes fields and strips metadata.managedFields",
+        "file": "ui/src/lib/__tests__/yaml.test.ts",
+        "line": 5
+      },
+      {
+        "id": "applies apiVersion and kind defaults when omitted on the resource",
+        "file": "ui/src/lib/__tests__/yaml.test.ts",
+        "line": 28
+      },
+      {
+        "id": "denies a staging principal talking to production by the label rule",
+        "file": "ui/src/mocks/__tests__/a2aCanMessage.test.ts",
+        "line": 7
+      },
+      {
+        "id": "allows a call between two agents of the same team",
+        "file": "ui/src/mocks/__tests__/a2aCanMessage.test.ts",
+        "line": 18
+      },
+      {
+        "id": "denies by default when no rule matches the action",
+        "file": "ui/src/mocks/__tests__/a2aCanMessage.test.ts",
+        "line": 26
+      },
+      {
+        "id": "renders page title",
+        "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx",
+        "line": 27
+      },
+      {
+        "id": "renders form fields",
+        "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx",
+        "line": 33
+      },
+      {
+        "id": "renders cancel and submit buttons",
+        "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx",
+        "line": 39
+      },
+      {
+        "id": "shows inline validation errors when submitting without required fields",
+        "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx",
+        "line": 46
+      },
+      {
+        "id": "sends worker fields when role is worker",
+        "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx",
+        "line": 56
+      },
+      {
+        "id": "never sends worker when role switches to orchestrator after filling worker fields",
+        "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx",
+        "line": 95
+      },
+      {
+        "id": "sends sessions section values when sessions is hosted",
+        "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx",
+        "line": 126
+      },
+      {
+        "id": "renders agent name and namespace",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 44
+      },
+      {
+        "id": "shows live status badge for agents",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 52
+      },
+      {
+        "id": "shows agent profile when available",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 60
+      },
+      {
+        "id": "shows workspace directory",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 68
+      },
+      {
+        "id": "shows a Team panel for agents in a peer group",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 77
+      },
+      {
+        "id": "does not show a Team panel for agents without a peer group",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 105
+      },
+      {
+        "id": "shows max concurrent jobs",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 115
+      },
+      {
+        "id": "shows labels section",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 124
+      },
+      {
+        "id": "shows credentials section",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 134
+      },
+      {
+        "id": "shows one Runtime section with the server status",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 144
+      },
+      {
+        "id": "shows conditions for agents with conditions",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 156
+      },
+      {
+        "id": "describes instructions and mount visibility conditions in plain words",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 167
+      },
+      {
+        "id": "shows ",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 184
+      },
+      {
+        "id": "opens the read-only Raw view from the header",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 195
+      },
+      {
+        "id": "shows breadcrumbs",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 211
+      },
+      {
+        "id": "shows plugins section when agent has plugins",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 223
+      },
+      {
+        "id": "shows opencode config section when agent has config",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 237
+      },
+      {
+        "id": "shows error state for nonexistent agent",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 246
+      },
+      {
+        "id": "shows live component status for an orchestrator with populated status",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 254
+      },
+      {
+        "id": "shows unknown values for live component status when orchestrator status is absent",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 266
+      },
+      {
+        "id": "shows persistent volumes with sizes for agents with persistence configured",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 278
+      },
+      {
+        "id": "shows default persistent PVCs when persistence overrides are not configured",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 295
+      },
+      {
+        "id": "shows used and requested storage for each volume when the worker reports it",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 308
+      },
+      {
+        "id": "shows wanted and actual claim size when they differ",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 322
+      },
+      {
+        "id": "lists each session as a collapsed section with name and state",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 363
+      },
+      {
+        "id": "opens the session section with the terminal when its header is clicked",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 377
+      },
+      {
+        "id": "keeps only one section open at a time",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 388
+      },
+      {
+        "id": "collapses the section (and disconnects the terminal) when closed again",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 404
+      },
+      {
+        "id": "shows the log view for an opened session",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 417
+      },
+      {
+        "id": "hides the Message option for an orchestrator session",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 431
+      },
+      {
+        "id": "shows the config view of an opened session",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 439
+      },
+      {
+        "id": "deletes a session from its section",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 450
+      },
+      {
+        "id": "opens the create form from the header ",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 465
+      },
+      {
+        "id": "creates a session from the inline form",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 476
+      },
+      {
+        "id": "starts a stopped session from its section actions",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 494
+      },
+      {
+        "id": "expands the session named in the URL",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 504
+      },
+      {
+        "id": "does not show the sessions tab for non-orchestrator agents",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 515
+      },
+      {
+        "id": "says when the sandbox of the agent cannot start",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 522
+      },
+      {
+        "id": "shows recorded out-of-memory kills on the agent",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 538
+      },
+      {
+        "id": "shows no memory section when no out-of-memory kill was recorded",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 559
+      },
+      {
+        "id": "shows a waiting update and applies it only after a confirmation",
+        "file": "ui/src/pages/__tests__/AgentDetailPage.test.tsx",
+        "line": 566
+      },
+      {
+        "id": "prefills fields, shows immutable fields read-only, and saves only what changed",
+        "file": "ui/src/pages/__tests__/AgentEditPage.test.tsx",
+        "line": 16
+      },
+      {
+        "id": "shows conflict message on 409",
+        "file": "ui/src/pages/__tests__/AgentEditPage.test.tsx",
+        "line": 70
+      },
+      {
+        "id": "shows section navigator, projects picker, and changes summary",
+        "file": "ui/src/pages/__tests__/AgentEditPage.test.tsx",
+        "line": 98
+      },
+      {
+        "id": "shows the title, subtitle and the actions on top",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 51
+      },
+      {
+        "id": "has the three tabs and the rules tab is active by default",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 59
+      },
+      {
+        "id": "resolves the old tab ids to the matching tabs",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 67
+      },
+      {
+        "id": "lists the rules with a fixed default deny row last",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 72
+      },
+      {
+        "id": "shows an invalid rule with the server error",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 89
+      },
+      {
+        "id": "hides the system rules of single jobs behind a toggle",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 95
+      },
+      {
+        "id": "expands a rule to its definition list",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 109
+      },
+      {
+        "id": "opens the test access panel",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 119
+      },
+      {
+        "id": "opens the rule form on New Rule and creates a policy",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 132
+      },
+      {
+        "id": "reports an invalid name only after the first submit and keeps the dialog open",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 143
+      },
+      {
+        "id": "shows an expired rule as expired, not as expiring",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 154
+      },
+      {
+        "id": "asks before a custom rule is deleted",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 173
+      },
+      {
+        "id": "saves an edited rule and keeps the other rules of the policy",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 188
+      },
+      {
+        "id": "sends the loaded generation when saving an edited rule",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 205
+      },
+      {
+        "id": "shows a conflict instead of overwriting when the policy changed",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 220
+      },
+      {
+        "id": "lists the principals of the directory",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 234
+      },
+      {
+        "id": "lists the audit entries newest first with their result and reason",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 246
+      },
+      {
+        "id": "tells why the server refuses the page",
+        "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx",
+        "line": 269
+      },
+      {
+        "id": "renders page title",
+        "file": "ui/src/pages/__tests__/AgentTemplateCreatePage.test.tsx",
+        "line": 22
+      },
+      {
+        "id": "renders form fields",
+        "file": "ui/src/pages/__tests__/AgentTemplateCreatePage.test.tsx",
+        "line": 28
+      },
+      {
+        "id": "lists only engine display names without default wording",
+        "file": "ui/src/pages/__tests__/AgentTemplateCreatePage.test.tsx",
+        "line": 36
+      },
+      {
+        "id": "renders cancel and submit buttons",
+        "file": "ui/src/pages/__tests__/AgentTemplateCreatePage.test.tsx",
+        "line": 50
+      },
+      {
+        "id": "renders template name",
+        "file": "ui/src/pages/__tests__/AgentTemplateDetailPage.test.tsx",
+        "line": 29
+      },
+      {
+        "id": "shows not found error",
+        "file": "ui/src/pages/__tests__/AgentTemplateDetailPage.test.tsx",
+        "line": 37
+      },
+      {
+        "id": "renders delete button",
+        "file": "ui/src/pages/__tests__/AgentTemplateDetailPage.test.tsx",
+        "line": 45
+      },
+      {
+        "id": "renders page title matching sidebar",
+        "file": "ui/src/pages/__tests__/AgentTemplatesPage.test.tsx",
+        "line": 17
+      },
+      {
+        "id": "renders template rows in table from API",
+        "file": "ui/src/pages/__tests__/AgentTemplatesPage.test.tsx",
+        "line": 22
+      },
+      {
+        "id": "shows error state when API fails",
+        "file": "ui/src/pages/__tests__/AgentTemplatesPage.test.tsx",
+        "line": 39
+      },
+      {
+        "id": "shows empty state",
+        "file": "ui/src/pages/__tests__/AgentTemplatesPage.test.tsx",
+        "line": 53
+      },
+      {
+        "id": "renders page title and description",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 19
+      },
+      {
+        "id": "renders agent rows in table from API",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 25
+      },
+      {
+        "id": "shows the table columns in order",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "shows running / max jobs and team link",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 53
+      },
+      {
+        "id": "opens ConfirmDialog when delete row action is clicked",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 68
+      },
+      {
+        "id": "toggles suspend for an agent from the row",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 83
+      },
+      {
+        "id": "renders template filter and search input",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 100
+      },
+      {
+        "id": "shows error state when API fails",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 108
+      },
+      {
+        "id": "shows agents beyond the first 100 that the server caps per request",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 123
+      },
+      {
+        "id": "shows empty state when no agents found",
+        "file": "ui/src/pages/__tests__/AgentsPage.test.tsx",
+        "line": 164
+      },
+      {
+        "id": "renders page title",
+        "file": "ui/src/pages/__tests__/ConfigPage.test.tsx",
+        "line": 21
+      },
+      {
+        "id": "lists every setting that has a value, by section",
+        "file": "ui/src/pages/__tests__/ConfigPage.test.tsx",
+        "line": 29
+      },
+      {
+        "id": "shows not found state when config does not exist",
+        "file": "ui/src/pages/__tests__/ConfigPage.test.tsx",
+        "line": 64
+      },
+      {
+        "id": "renders page title, breadcrumbs, and collapsible sections",
+        "file": "ui/src/pages/__tests__/CronJobCreatePage.test.tsx",
+        "line": 20
+      },
+      {
+        "id": "shows inline validation when submitting with missing required fields",
+        "file": "ui/src/pages/__tests__/CronJobCreatePage.test.tsx",
+        "line": 32
+      },
+      {
+        "id": "renders cancel and submit buttons",
+        "file": "ui/src/pages/__tests__/CronJobCreatePage.test.tsx",
+        "line": 43
+      },
+      {
+        "id": "renders cronjob name and status",
+        "file": "ui/src/pages/__tests__/CronJobDetailPage.test.tsx",
+        "line": 30
+      },
+      {
+        "id": "renders schedule information",
+        "file": "ui/src/pages/__tests__/CronJobDetailPage.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "shows not found error for invalid cronjob",
+        "file": "ui/src/pages/__tests__/CronJobDetailPage.test.tsx",
+        "line": 48
+      },
+      {
+        "id": "renders action buttons",
+        "file": "ui/src/pages/__tests__/CronJobDetailPage.test.tsx",
+        "line": 56
+      },
+      {
+        "id": "disables Run Now button when maxRetainedJobs limit is reached",
+        "file": "ui/src/pages/__tests__/CronJobDetailPage.test.tsx",
+        "line": 67
+      },
+      {
+        "id": "renders page title and description",
+        "file": "ui/src/pages/__tests__/CronJobsPage.test.tsx",
+        "line": 18
+      },
+      {
+        "id": "renders cronjob list from API",
+        "file": "ui/src/pages/__tests__/CronJobsPage.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "toggles suspend for a cron job from the row",
+        "file": "ui/src/pages/__tests__/CronJobsPage.test.tsx",
+        "line": 36
+      },
+      {
+        "id": "shows error state when API fails",
+        "file": "ui/src/pages/__tests__/CronJobsPage.test.tsx",
+        "line": 46
+      },
+      {
+        "id": "shows empty state when no cronjobs exist",
+        "file": "ui/src/pages/__tests__/CronJobsPage.test.tsx",
+        "line": 60
+      },
+      {
+        "id": "renders the dashboard heading and the Create menu",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 13
+      },
+      {
+        "id": "renders stat cards with data from API",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 19
+      },
+      {
+        "id": "reports a failed request instead of an empty cluster",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 32
+      },
+      {
+        "id": "shows a teams summary when teams exist",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 46
+      },
+      {
+        "id": "hides the teams summary when no teams exist",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 61
+      },
+      {
+        "id": "shows stat values once loaded",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 77
+      },
+      {
+        "id": "counts job states from the server totals, not the newest 100",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 89
+      },
+      {
+        "id": "renders recent jobs section with job names",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 146
+      },
+      {
+        "id": "renders job names as links to detail pages",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 156
+      },
+      {
+        "id": "renders agents sidebar",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 165
+      },
+      {
+        "id": "renders agent names as links to detail pages",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 175
+      },
+      {
+        "id": "shows agent status badges",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 184
+      },
+      {
+        "id": "shows ",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 194
+      },
+      {
+        "id": "shows empty state when no jobs exist",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 201
+      },
+      {
+        "id": "shows empty state when no agents exist",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 221
+      },
+      {
+        "id": "shows a three-segment success rate bar with legend counts",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 239
+      },
+      {
+        "id": "shows total tokens as a stacked bar with Input, Cached, and Output legend entries",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 266
+      },
+      {
+        "id": "shows the total tokens card with zeros when no jobs or agents exist",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 296
+      },
+      {
+        "id": "shows a dash and empty bar in the success rate card when no jobs exist",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 327
+      },
+      {
+        "id": "shows loading dashes while data is fetching",
+        "file": "ui/src/pages/__tests__/DashboardPage.test.tsx",
+        "line": 356
+      },
+      {
+        "id": "asks for the task first and does not ask for a namespace",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 45
+      },
+      {
+        "id": "names what is missing and shows the errors at the fields after submit",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 53
+      },
+      {
+        "id": "offers the agents of all namespaces and creates the job in the one of the agent",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 61
+      },
+      {
+        "id": "shows a warn quota warning when the selected agent has a violation",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 71
+      },
+      {
+        "id": "shows a strict denial warning when the selected agent is exhausted",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 78
+      },
+      {
+        "id": "submits only what was filled in",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 84
+      },
+      {
+        "id": "refuses a wrong object name at the field",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 106
+      },
+      {
+        "id": "shows error message when creation fails",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 114
+      },
+      {
+        "id": "renders Cancel",
+        "file": "ui/src/pages/__tests__/JobCreatePage.test.tsx",
+        "line": 126
+      },
+      {
+        "id": "renders job details from API",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 39
+      },
+      {
+        "id": "shows agent reference as link",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 55
+      },
+      {
+        "id": "shows duration",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 64
+      },
+      {
+        "id": "shows labels when present",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 72
+      },
+      {
+        "id": "shows conditions when present",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 81
+      },
+      {
+        "id": "shows description when present",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 92
+      },
+      {
+        "id": "shows the effective settings table with name, type, and source",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 100
+      },
+      {
+        "id": "renders LogViewer for running jobs",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 117
+      },
+      {
+        "id": "opens Raw drawer from header button",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 133
+      },
+      {
+        "id": "shows Stop button for running jobs",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 149
+      },
+      {
+        "id": "shows Stop button for waiting jobs",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 157
+      },
+      {
+        "id": "does not show Stop button for completed jobs",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 165
+      },
+      {
+        "id": "shows Delete button",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 175
+      },
+      {
+        "id": "offers to run the job again",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 183
+      },
+      {
+        "id": "asks before it stops a job",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 188
+      },
+      {
+        "id": "opens confirm dialog when Delete is clicked",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 198
+      },
+      {
+        "id": "calls delete API when confirmed",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 213
+      },
+      {
+        "id": "shows error state when job is not found",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 249
+      },
+      {
+        "id": "shows breadcrumbs navigation",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 257
+      },
+      {
+        "id": "shows a held-for-quota banner with a Start Anyway action",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 267
+      },
+      {
+        "id": "posts quota-override when Start Anyway is clicked",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 279
+      },
+      {
+        "id": "hides Start Anyway when the user has no quota-override right",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 302
+      },
+      {
+        "id": "shows a denied-by-quota banner without the override action",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 317
+      },
+      {
+        "id": "shows no quota banner for a normal job",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 326
+      },
+      {
+        "id": "shows one lost explanation, no error banner and no worker endpoints for a lost job",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 337
+      },
+      {
+        "id": "renders a Tracker Task link for http and https URLs",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 388
+      },
+      {
+        "id": "does not render non-http tracker URLs as a link",
+        "file": "ui/src/pages/__tests__/JobDetailPage.test.tsx",
+        "line": 409
+      },
+      {
+        "id": "renders page title and description",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 24
+      },
+      {
+        "id": "renders job list from API",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 31
+      },
+      {
+        "id": "shows loading skeleton while fetching",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 41
+      },
+      {
+        "id": "shows error state when API fails",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 53
+      },
+      {
+        "id": "shows empty state when no jobs exist",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 69
+      },
+      {
+        "id": "renders ",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 87
+      },
+      {
+        "id": "renders page size selector",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 94
+      },
+      {
+        "id": "renders status filter",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 105
+      },
+      {
+        "id": "renders status badges for jobs in the table",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 112
+      },
+      {
+        "id": "renders job names as links to detail pages",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 125
+      },
+      {
+        "id": "renders pagination controls when data has pagination",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 140
+      },
+      {
+        "id": "filters jobs by namespace when namespace changes",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 153
+      },
+      {
+        "id": "deletes the selected jobs from the Actions dropdown after confirmation",
+        "file": "ui/src/pages/__tests__/JobsPage.test.tsx",
+        "line": 192
+      },
+      {
+        "id": "renders the heading, the filter bar and the streamed control-plane lines",
+        "file": "ui/src/pages/__tests__/LogsPage.test.tsx",
+        "line": 104
+      },
+      {
+        "id": "shows a not-permitted state when the caller cannot read the logs",
+        "file": "ui/src/pages/__tests__/LogsPage.test.tsx",
+        "line": 120
+      },
+      {
+        "id": "offers the previous container once a single restarted pod is selected",
+        "file": "ui/src/pages/__tests__/LogsPage.test.tsx",
+        "line": 126
+      },
+      {
+        "id": "shows agent lines and a warning for an unreachable agent",
+        "file": "ui/src/pages/__tests__/LogsPage.test.tsx",
+        "line": 144
+      },
+      {
+        "id": "filters the loaded entries by minimum level",
+        "file": "ui/src/pages/__tests__/LogsPage.test.tsx",
+        "line": 160
+      },
+      {
+        "id": "renders page title",
+        "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx",
+        "line": 20
+      },
+      {
+        "id": "renders form fields",
+        "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx",
+        "line": 26
+      },
+      {
+        "id": "shows the namespace placeholder when All Namespaces is active",
+        "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "hides the namespace dropdown when a single namespace is chosen",
+        "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx",
+        "line": 41
+      },
+      {
+        "id": "sanitizes the name input to a kubernetes-style name",
+        "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx",
+        "line": 51
+      },
+      {
+        "id": "renders cancel and submit buttons",
+        "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx",
+        "line": 60
+      },
+      {
+        "id": "renders the project list",
+        "file": "ui/src/pages/__tests__/ProjectsPage.test.tsx",
+        "line": 22
+      },
+      {
+        "id": "leaves out a namespace the caller may not read",
+        "file": "ui/src/pages/__tests__/ProjectsPage.test.tsx",
+        "line": 32
+      },
+      {
+        "id": "deletes the selected projects from the Actions dropdown after confirmation",
+        "file": "ui/src/pages/__tests__/ProjectsPage.test.tsx",
+        "line": 46
+      },
+      {
+        "id": "keeps typed input when the window regains focus with a changed server object",
+        "file": "ui/src/pages/__tests__/RoleEditPage.test.tsx",
+        "line": 23
+      },
+      {
+        "id": "keeps the form and the message on a conflict until a reload succeeds",
+        "file": "ui/src/pages/__tests__/RoleEditPage.test.tsx",
+        "line": 80
+      },
+      {
+        "id": "lists labelled namespace and cluster roles in a single /api/v1/roles request",
+        "file": "ui/src/pages/__tests__/RolesPage.test.tsx",
+        "line": 21
+      },
+      {
+        "id": "filters by scope",
+        "file": "ui/src/pages/__tests__/RolesPage.test.tsx",
+        "line": 68
+      },
+      {
+        "id": "shows one short line once when the caller has no permission to view roles",
+        "file": "ui/src/pages/__tests__/RolesPage.test.tsx",
+        "line": 79
+      },
+      {
+        "id": "shows kubectl label commands in the empty state",
+        "file": "ui/src/pages/__tests__/RolesPage.test.tsx",
+        "line": 86
+      },
+      {
+        "id": "retries the roles list on server error",
+        "file": "ui/src/pages/__tests__/RolesPage.test.tsx",
+        "line": 93
+      },
+      {
+        "id": "does not blame agents",
+        "file": "ui/src/pages/__tests__/RolesPage.test.tsx",
+        "line": 106
+      },
+      {
+        "id": "lists the sessions as a table with links to the session on its agent",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 15
+      },
+      {
+        "id": "shows only the engine in the Engine column",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 28
+      },
+      {
+        "id": "shows a colored state dot to the left of each session name",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 38
+      },
+      {
+        "id": "asks before it deletes a session",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 48
+      },
+      {
+        "id": "asks before it stops or restarts a session",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 58
+      },
+      {
+        "id": "disables only the buttons of the session that is starting",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 68
+      },
+      {
+        "id": "ends the selection with the same button",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 81
+      },
+      {
+        "id": "deletes the selected sessions from the Actions dropdown after confirmation",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 92
+      },
+      {
+        "id": "selects all sessions with the header checkbox",
+        "file": "ui/src/pages/__tests__/SessionsPage.test.tsx",
+        "line": 109
+      },
+      {
+        "id": "redirects /sessions to the agents list",
+        "file": "ui/src/pages/__tests__/SessionsRedirectPage.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "redirects /sessions/create with namespace and agent to the agent page with the create form",
+        "file": "ui/src/pages/__tests__/SessionsRedirectPage.test.tsx",
+        "line": 39
+      },
+      {
+        "id": "redirects /sessions/create without an agent to the agents list",
+        "file": "ui/src/pages/__tests__/SessionsRedirectPage.test.tsx",
+        "line": 44
+      },
+      {
+        "id": "redirects a session URL to its agent page with the session expanded",
+        "file": "ui/src/pages/__tests__/SessionsRedirectPage.test.tsx",
+        "line": 49
+      },
+      {
+        "id": "falls back to the agents list for an unknown session",
+        "file": "ui/src/pages/__tests__/SessionsRedirectPage.test.tsx",
+        "line": 54
+      },
+      {
+        "id": "hides the header and footer while maximized and restores them",
+        "file": "ui/src/pages/__tests__/ShareTerminalPage.test.tsx",
+        "line": 66
+      },
+      {
+        "id": "renders page title",
+        "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx",
+        "line": 20
+      },
+      {
+        "id": "renders form fields",
+        "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx",
+        "line": 26
+      },
+      {
+        "id": "shows the namespace placeholder when All Namespaces is active",
+        "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx",
+        "line": 34
+      },
+      {
+        "id": "hides the namespace dropdown when a single namespace is chosen",
+        "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx",
+        "line": 41
+      },
+      {
+        "id": "sanitizes the name input to a kubernetes-style name",
+        "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx",
+        "line": 51
+      },
+      {
+        "id": "renders cancel and submit buttons",
+        "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx",
+        "line": 60
+      },
+      {
+        "id": "renders page title and description",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 35
+      },
+      {
+        "id": "renders a team row per peer group and links to the detail page",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 40
+      },
+      {
+        "id": "shows member and orchestrator counts in the team row",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 57
+      },
+      {
+        "id": "deletes the selected teams from the Actions dropdown after confirmation",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 69
+      },
+      {
+        "id": "shows the empty state when there are no teams",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 87
+      },
+      {
+        "id": "renders the team header, health and Sessions/Jobs sections",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 109
+      },
+      {
+        "id": "shows sessions and jobs from two agents with Agent links and empty/no-right states",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 123
+      },
+      {
+        "id": "hides Sessions and Jobs sections when no team agent hosts them",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 221
+      },
+      {
+        "id": "shows an error when the caller lacks permission to list jobs",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 244
+      },
+      {
+        "id": "shows a not found card when the team does not exist",
+        "file": "ui/src/pages/__tests__/TeamsPage.test.tsx",
+        "line": 267
+      },
+      {
+        "id": "matches exact strings",
+        "file": "ui/src/utils/__tests__/agent.test.ts",
+        "line": 6
+      },
+      {
+        "id": "matches * wildcard (any string)",
+        "file": "ui/src/utils/__tests__/agent.test.ts",
+        "line": 11
+      },
+      {
+        "id": "matches ? wildcard (single char)",
+        "file": "ui/src/utils/__tests__/agent.test.ts",
+        "line": 17
+      },
+      {
+        "id": "matches * for any namespace",
+        "file": "ui/src/utils/__tests__/agent.test.ts",
+        "line": 22
+      },
+      {
+        "id": "escapes special regex characters",
+        "file": "ui/src/utils/__tests__/agent.test.ts",
+        "line": 27
+      },
+      {
+        "id": "matches complex patterns",
+        "file": "ui/src/utils/__tests__/agent.test.ts",
+        "line": 32
+      },
+      {
+        "id": "resolves true when the write succeeds",
+        "file": "ui/src/utils/__tests__/clipboard.test.ts",
+        "line": 9
+      },
+      {
+        "id": "resolves false when the write is denied",
+        "file": "ui/src/utils/__tests__/clipboard.test.ts",
+        "line": 16
+      },
+      {
+        "id": "resolves false when the clipboard is unavailable",
+        "file": "ui/src/utils/__tests__/clipboard.test.ts",
+        "line": 23
+      },
+      {
+        "id": "returns null when no cookie is set",
+        "file": "ui/src/utils/__tests__/cookies.test.ts",
+        "line": 13
+      },
+      {
+        "id": "returns the stored namespace value",
+        "file": "ui/src/utils/__tests__/cookies.test.ts",
+        "line": 17
+      },
+      {
+        "id": "decodes URI-encoded values",
+        "file": "ui/src/utils/__tests__/cookies.test.ts",
+        "line": 22
+      },
+      {
+        "id": "returns correct value when multiple cookies exist",
+        "file": "ui/src/utils/__tests__/cookies.test.ts",
+        "line": 27
+      },
+      {
+        "id": "sets the namespace cookie",
+        "file": "ui/src/utils/__tests__/cookies.test.ts",
+        "line": 36
+      },
+      {
+        "id": "overwrites existing namespace cookie",
+        "file": "ui/src/utils/__tests__/cookies.test.ts",
+        "line": 41
+      },
+      {
+        "id": "handles special characters via encoding",
+        "file": "ui/src/utils/__tests__/cookies.test.ts",
+        "line": 47
+      },
+      {
+        "id": "distinguishes the wrong field count from a bad field value",
+        "file": "ui/src/utils/__tests__/cron.test.ts",
+        "line": 46
+      },
+      {
+        "id": "computes the runs in the given time zone",
+        "file": "ui/src/utils/__tests__/cron.test.ts",
+        "line": 55
+      },
+      {
+        "id": "defaults to UTC when no time zone is given",
+        "file": "ui/src/utils/__tests__/cron.test.ts",
+        "line": 64
+      },
+      {
+        "id": "honours ranges with steps",
+        "file": "ui/src/utils/__tests__/cron.test.ts",
+        "line": 71
+      },
+      {
+        "id": "returns an empty list for invalid expressions",
+        "file": "ui/src/utils/__tests__/cron.test.ts",
+        "line": 78
+      },
+      {
+        "id": "maps every bad end to red styles",
+        "file": "ui/src/utils/__tests__/jobStatus.test.ts",
+        "line": 36
+      },
+      {
+        "id": "names the compaction before a retry only while the job runs",
+        "file": "ui/src/utils/__tests__/jobStatus.test.ts",
+        "line": 44
+      },
+      {
+        "id": "maps Paused to amber style",
+        "file": "ui/src/utils/__tests__/jobStatus.test.ts",
+        "line": 51
+      },
+      {
+        "id": "round-trips the non-default filters",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 29
+      },
+      {
+        "id": "omits default values",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 47
+      },
+      {
+        "id": "keeps previous and container in the view state",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 52
+      },
+      {
+        "id": "filters by minimum level",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 74
+      },
+      {
+        "id": "filters by object substring",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 78
+      },
+      {
+        "id": "filters by job name",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 82
+      },
+      {
+        "id": "filters by session name",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 86
+      },
+      {
+        "id": "combines level and object with AND",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 90
+      },
+      {
+        "id": "does a plain text search over message, source and fields",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 94
+      },
+      {
+        "id": "does a regex text search",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 99
+      },
+      {
+        "id": "an invalid regex matches nothing",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 103
+      },
+      {
+        "id": "filters by a field key=value",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 107
+      },
+      {
+        "id": "lists one chip per active filter",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 115
+      },
+      {
+        "id": "removes one chip",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 122
+      },
+      {
+        "id": "renders time, level, source, object, message and fields",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 131
+      },
+      {
+        "id": "prefers the agent as the source",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 147
+      },
+      {
+        "id": "isValidRegex",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 154
+      },
+      {
+        "id": "time ranges map to sinceSeconds",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 158
+      },
+      {
+        "id": "shows date and time for a line that is not from today",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 165
+      },
+      {
+        "id": "shows only the time for a line from today",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 169
+      },
+      {
+        "id": "returns the raw value when the timestamp cannot be parsed",
+        "file": "ui/src/utils/__tests__/logFilters.test.ts",
+        "line": 174
+      },
+      {
+        "id": "delivers only log events and dedupes a reconnect that replays the tail",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 48
+      },
+      {
+        "id": "drops error events and passes through unstructured lines",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 77
+      },
+      {
+        "id": "reads the one-shot text and delivers every line",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 94
+      },
+      {
+        "id": "names a missing right instead of an unreachable agent",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 111
+      },
+      {
+        "id": "warns when the agent has no pod",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 130
+      },
+      {
+        "id": "expands All Agents into one stream per agent",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 146
+      },
+      {
+        "id": "keeps lines that repeat in the log, also across a reconnect",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 170
+      },
+      {
+        "id": "delivers everything when the reconnect has no overlap",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 191
+      },
+      {
+        "id": "reconnects without limit after healthy connections and warns when it gives up",
+        "file": "ui/src/utils/__tests__/logStreams.test.ts",
+        "line": 211
+      },
+      {
+        "id": "maps a structured JSON line onto Time/Level/Component/Object/Text",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 6
+      },
+      {
+        "id": "treats a non-JSON line as plain text at info level",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 26
+      },
+      {
+        "id": "does not build an object when only one of namespace/name is present",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 36
+      },
+      {
+        "id": "ignores reserved keys when collecting the extra fields",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 42
+      },
+      {
+        "id": "maps a structured daemon JSON line with component, job, session and message",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 50
+      },
+      {
+        "id": "links a job id to the name of its Job",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 89
+      },
+      {
+        "id": "links a session",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 93
+      },
+      {
+        "id": "keeps an unknown run as text",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 97
+      },
+      {
+        "id": "recognises JSON object lines only",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 105
+      },
+      {
+        "id": "orders lines by time, ties in arrival order",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 117
+      },
+      {
+        "id": "keeps lines without a time at the front, in arrival order",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 125
+      },
+      {
+        "id": "compares equal times by arrival order",
+        "file": "ui/src/utils/__tests__/parseLogLine.test.ts",
+        "line": 134
+      },
+      {
+        "id": "returns Healthy when status is Healthy",
+        "file": "ui/src/utils/__tests__/teamHealth.test.ts",
+        "line": 5
+      },
+      {
+        "id": "returns Incomplete in amber for a team without members",
+        "file": "ui/src/utils/__tests__/teamHealth.test.ts",
+        "line": 17
+      },
+      {
+        "id": "returns Unavailable in red and lists not-ready members",
+        "file": "ui/src/utils/__tests__/teamHealth.test.ts",
+        "line": 30
+      },
+      {
+        "id": "is Healthy and does not count a suspended member as not ready",
+        "file": "ui/src/utils/__tests__/teamHealth.test.ts",
+        "line": 46
+      },
+      {
+        "id": "names who can use a template",
+        "file": "ui/src/utils/__tests__/templates.test.ts",
+        "line": 5
+      },
+      {
+        "id": "returns ",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 25
+      },
+      {
+        "id": "returns ",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 30
+      },
+      {
+        "id": "returns ",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 35
+      },
+      {
+        "id": "returns ",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 40
+      },
+      {
+        "id": "returns ",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 45
+      },
+      {
+        "id": "returns seconds ago for times between 6-59 seconds",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 50
+      },
+      {
+        "id": "returns minutes ago",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 55
+      },
+      {
+        "id": "returns hours ago",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 60
+      },
+      {
+        "id": "returns days ago",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 65
+      },
+      {
+        "id": "returns weeks ago",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 70
+      },
+      {
+        "id": "returns months ago",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 75
+      },
+      {
+        "id": "returns years ago",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 80
+      },
+      {
+        "id": "accepts string dates",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 85
+      },
+      {
+        "id": "writes the unit in full and without ",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 91
+      },
+      {
+        "id": "returns a locale string for a Date object",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 99
+      },
+      {
+        "id": "accepts string dates",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 106
+      },
+      {
+        "id": "formats a local time of day as HH:mm:ss",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 114
+      },
+      {
+        "id": "pads single digit hours, minutes and seconds",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 119
+      },
+      {
+        "id": "formats a local day key as YYYY-MM-DD",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 124
+      },
+      {
+        "id": "combines date and time",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 129
+      },
+      {
+        "id": "formats a full date and time string",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 134
+      },
+      {
+        "id": "returns an empty string for invalid dates",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 138
+      },
+      {
+        "id": "compares local calendar days",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 143
+      },
+      {
+        "id": "formats a full ISO timestamp",
+        "file": "ui/src/utils/__tests__/time.test.ts",
+        "line": 148
+      }
+    ],
+    "e2e": [
+      {
+        "id": "should reconcile status with ObservedGeneration and Ready condition",
+        "file": "e2e/agenttemplate_test.go",
+        "line": 22
+      },
+      {
+        "id": "should use template values when Agent does not override",
+        "file": "e2e/agenttemplate_test.go",
+        "line": 68
+      },
+      {
+        "id": "should use Agent values when Agent specifies its own fields",
+        "file": "e2e/agenttemplate_test.go",
+        "line": 150
+      },
+      {
+        "id": "should allow multiple agents to reference the same template",
+        "file": "e2e/agenttemplate_test.go",
+        "line": 228
+      },
+      {
+        "id": "should fail job when referenced template does not exist",
+        "file": "e2e/agenttemplate_test.go",
+        "line": 295
+      },
+      {
+        "id": "should remove template label when templateRef is removed from Agent",
+        "file": "e2e/agenttemplate_test.go",
+        "line": 344
+      },
+      {
+        "id": "should create CronJob with nextScheduleTime set",
+        "file": "e2e/cronjob_test.go",
+        "line": 44
+      },
+      {
+        "id": "should clear nextScheduleTime when suspended and restore when resumed",
+        "file": "e2e/cronjob_test.go",
+        "line": 82
+      },
+      {
+        "id": "should create Deployment and Service for Agent",
+        "file": "e2e/server_test.go",
+        "line": 23
+      },
+      {
+        "id": "should set ServerReady and ServerHealthy conditions",
+        "file": "e2e/server_test.go",
+        "line": 98
+      },
+      {
+        "id": "should create Job Pod that connects to Agent Deployment",
+        "file": "e2e/server_test.go",
+        "line": 148
+      },
+      {
+        "id": "should handle multiple Jobs connecting to the same Agent Deployment",
+        "file": "e2e/server_test.go",
+        "line": 222
+      },
+      {
+        "id": "should mount credentials as env vars in Agent Deployment",
+        "file": "e2e/server_test.go",
+        "line": 314
+      },
+      {
+        "id": "should set OPENCODE_PERMISSION when config has no permission field",
+        "file": "e2e/server_test.go",
+        "line": 383
+      },
+      {
+        "id": "should load Text context via context-init container in Deployment",
+        "file": "e2e/server_test.go",
+        "line": 426
+      },
+      {
+        "id": "should create a PVC when session persistence is configured",
+        "file": "e2e/server_test.go",
+        "line": 486
+      },
+      {
+        "id": "should NOT create a PVC when persistence is not configured",
+        "file": "e2e/server_test.go",
+        "line": 564
+      },
+      {
+        "id": "should create a workspace PVC when configured",
+        "file": "e2e/server_test.go",
+        "line": 601
+      },
+      {
+        "id": "should scale deployment to 0 when suspended and back to 1 when resumed",
+        "file": "e2e/server_test.go",
+        "line": 667
+      },
+      {
+        "id": "should auto-suspend after idle timeout and auto-resume when job created",
+        "file": "e2e/server_test.go",
+        "line": 751
+      },
+      {
+        "id": "TestE2E",
+        "file": "e2e/suite_test.go",
+        "line": 86
+      }
+    ]
+  },
+  "exact_title_overlaps": [
+    {
+      "normalized_title": "accepts string dates",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "accepts string dates",
+          "file": "ui/src/utils/__tests__/time.test.ts"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "accepts string dates",
+          "file": "ui/src/utils/__tests__/time.test.ts"
+        }
+      ]
+    },
+    {
+      "normalized_title": "asks before a custom rule is deleted",
+      "occurrences": [
+        {
+          "suite": "tests_ui",
+          "id": "asks before a custom rule is deleted",
+          "file": "tests/ui/src/specs/23-agent-messaging.spec.js"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "asks before a custom rule is deleted",
+          "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "expands a rule to its definition list",
+      "occurrences": [
+        {
+          "suite": "tests_ui",
+          "id": "expands a rule to its definition list",
+          "file": "tests/ui/src/specs/23-agent-messaging.spec.js"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "expands a rule to its definition list",
+          "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "hides the namespace dropdown when a single namespace is chosen",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "hides the namespace dropdown when a single namespace is chosen",
+          "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "hides the namespace dropdown when a single namespace is chosen",
+          "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "lists the principals of the directory",
+      "occurrences": [
+        {
+          "suite": "tests_ui",
+          "id": "lists the principals of the directory",
+          "file": "tests/ui/src/specs/23-agent-messaging.spec.js"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "lists the principals of the directory",
+          "file": "ui/src/pages/__tests__/AgentMessagingPage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "renders cancel and submit buttons",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "renders cancel and submit buttons",
+          "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders cancel and submit buttons",
+          "file": "ui/src/pages/__tests__/AgentTemplateCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders cancel and submit buttons",
+          "file": "ui/src/pages/__tests__/CronJobCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders cancel and submit buttons",
+          "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders cancel and submit buttons",
+          "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "renders form fields",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "renders form fields",
+          "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders form fields",
+          "file": "ui/src/pages/__tests__/AgentTemplateCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders form fields",
+          "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders form fields",
+          "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "renders job names as links to detail pages",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "renders job names as links to detail pages",
+          "file": "ui/src/pages/__tests__/DashboardPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders job names as links to detail pages",
+          "file": "ui/src/pages/__tests__/JobsPage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "renders page title",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title",
+          "file": "ui/src/pages/__tests__/AgentCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title",
+          "file": "ui/src/pages/__tests__/AgentTemplateCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title",
+          "file": "ui/src/pages/__tests__/ConfigPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title",
+          "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title",
+          "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "renders page title and description",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title and description",
+          "file": "ui/src/pages/__tests__/AgentsPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title and description",
+          "file": "ui/src/pages/__tests__/CronJobsPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title and description",
+          "file": "ui/src/pages/__tests__/JobsPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "renders page title and description",
+          "file": "ui/src/pages/__tests__/TeamsPage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "sanitizes the name input to a kubernetes style name",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "sanitizes the name input to a kubernetes-style name",
+          "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "sanitizes the name input to a kubernetes-style name",
+          "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "shows empty state when no jobs exist",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "shows empty state when no jobs exist",
+          "file": "ui/src/pages/__tests__/DashboardPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "shows empty state when no jobs exist",
+          "file": "ui/src/pages/__tests__/JobsPage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "shows error state when api fails",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "shows error state when API fails",
+          "file": "ui/src/pages/__tests__/AgentTemplatesPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "shows error state when API fails",
+          "file": "ui/src/pages/__tests__/AgentsPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "shows error state when API fails",
+          "file": "ui/src/pages/__tests__/CronJobsPage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "shows error state when API fails",
+          "file": "ui/src/pages/__tests__/JobsPage.test.tsx"
+        }
+      ]
+    },
+    {
+      "normalized_title": "shows the namespace placeholder when all namespaces is active",
+      "occurrences": [
+        {
+          "suite": "ui_vitest",
+          "id": "shows the namespace placeholder when All Namespaces is active",
+          "file": "ui/src/pages/__tests__/ProjectCreatePage.test.tsx"
+        },
+        {
+          "suite": "ui_vitest",
+          "id": "shows the namespace placeholder when All Namespaces is active",
+          "file": "ui/src/pages/__tests__/TeamCreatePage.test.tsx"
+        }
+      ]
+    }
+  ]
+}

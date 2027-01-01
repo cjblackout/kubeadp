@@ -1,0 +1,767 @@
+{
+  "config_file_env_vars": [
+    "AGENT_ORCHESTRATE_CONFIG",
+    "AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE",
+    "AGENT_ORCHESTRATE_LISTEN",
+    "AGENT_ORCHESTRATE_SESSION_LOG_RING_BYTES",
+    "AGENT_ORCHESTRATE_TOKEN",
+    "AGENT_ORCHESTRATE_TOKEN_FILE",
+    "AGENT_RUN_A2A_ACK_SECS",
+    "AGENT_RUN_A2A_ECHO",
+    "AGENT_RUN_A2A_FORCE_SECS",
+    "AGENT_RUN_A2A_INBOX_TTL_SECS",
+    "AGENT_RUN_A2A_INTERRUPT_MIN_SECS",
+    "AGENT_RUN_A2A_LIVE_IDLE_SECS",
+    "AGENT_RUN_A2A_LIVE_STDIN",
+    "AGENT_RUN_A2A_MCP_ENABLED",
+    "AGENT_RUN_ANTIGRAVITY_MCP_SOURCE",
+    "AGENT_RUN_ANTIGRAVITY_PATH",
+    "AGENT_RUN_API_LISTEN",
+    "AGENT_RUN_CLAUDE_CODE_PATH",
+    "AGENT_RUN_DEFAULT_BASE_BRANCH",
+    "AGENT_RUN_DEFAULT_EFFORT",
+    "AGENT_RUN_DEFAULT_ENGINE",
+    "AGENT_RUN_DEFAULT_MODEL",
+    "AGENT_RUN_GC_MAX_AGE_DAYS",
+    "AGENT_RUN_HINDSIGHT_API_KEY",
+    "AGENT_RUN_HINDSIGHT_AUTO_RECALL",
+    "AGENT_RUN_HINDSIGHT_AUTO_RETAIN",
+    "AGENT_RUN_HINDSIGHT_ENABLED",
+    "AGENT_RUN_HINDSIGHT_PATH",
+    "AGENT_RUN_HINDSIGHT_PROFILE",
+    "AGENT_RUN_HINDSIGHT_TAG",
+    "AGENT_RUN_HINDSIGHT_TURN_SYNC",
+    "AGENT_RUN_HINDSIGHT_URL",
+    "AGENT_RUN_HTTPS_PROXY",
+    "AGENT_RUN_HTTP_PROXY",
+    "AGENT_RUN_JOBS_DIR_NAME",
+    "AGENT_RUN_LAUNCH_TIMEOUT_SECS",
+    "AGENT_RUN_MAX_PARALLEL",
+    "AGENT_RUN_MAX_RUNTIME",
+    "AGENT_RUN_NO_PROXY",
+    "AGENT_RUN_OPENCODE_PATH",
+    "AGENT_RUN_REPOS_ROOT",
+    "AGENT_RUN_SHUTDOWN_GRACE",
+    "AGENT_RUN_STALL_MINUTES",
+    "AGENT_RUN_STATE_ROOT",
+    "AGENT_RUN_WORKSPACE_ROOT",
+    "CLAUDE_DEFAULT_SESSION",
+    "CLAUDE_DEFAULT_SESSION_ID",
+    "CLAUDE_MAX_CRASHES",
+    "CLAUDE_REMOTE_PREFIX",
+    "CLAUDE_SESSION_ARGS",
+    "CLAUDE_WORKSPACES",
+    "CLAUDE_WORKSPACE_ROOT",
+    "KUBEADP_API_ALLOW_UNAUTHENTICATED",
+    "KUBEADP_API_TOKEN_FILE",
+    "KUBEADP_COMPACTION_AUTO",
+    "KUBEADP_COMPACTION_BEFORE_RETRY",
+    "KUBEADP_COMPACTION_INSTRUCTIONS",
+    "KUBEADP_COMPACTION_KEEP_TOKENS",
+    "KUBEADP_COMPACTION_MODEL",
+    "KUBEADP_COMPACTION_THRESHOLD_TOKENS",
+    "KUBEADP_CONFIG_FILE",
+    "KUBEADP_ENGINE_TERMS_DATA_SHARING",
+    "KUBEADP_INSTRUCTIONS_FILE",
+    "KUBEADP_QUOTA_ACCOUNT_KEY",
+    "KUBEADP_QUOTA_FIVE_HOUR_COST_USD",
+    "KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT",
+    "KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT",
+    "KUBEADP_QUOTA_FIVE_HOUR_TOKENS",
+    "KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS",
+    "KUBEADP_QUOTA_MODE",
+    "KUBEADP_QUOTA_OPENCODE_TAP",
+    "KUBEADP_QUOTA_PROBE_OPENCODE",
+    "KUBEADP_QUOTA_STALE_AFTER_SECS",
+    "KUBEADP_QUOTA_WEEKLY_COST_USD",
+    "KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT",
+    "KUBEADP_QUOTA_WEEKLY_PACING",
+    "KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT",
+    "KUBEADP_QUOTA_WEEKLY_TOKENS",
+    "KUBEADP_SANDBOX_ENV_ALLOW",
+    "KUBEADP_SANDBOX_RO_PATHS"
+  ],
+  "config_file_sections_and_keys": [
+    "common",
+    "orchestrator",
+    "quota",
+    "repo_sync",
+    "worker"
+  ],
+  "config_structs": [
+    {
+      "struct": "CompactionConfig",
+      "file": "src/kubeadp-agent/src/core/config.rs",
+      "fields": [
+        {
+          "name": "auto",
+          "type": "bool"
+        },
+        {
+          "name": "threshold_tokens",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "keep_tokens",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "model",
+          "type": "Option<String>"
+        },
+        {
+          "name": "instructions",
+          "type": "Option<String>"
+        },
+        {
+          "name": "before_retry",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "struct": "CompactionConfigFile",
+      "file": "src/kubeadp-agent/src/core/config.rs",
+      "fields": [
+        {
+          "name": "auto",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "threshold_tokens",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "keep_tokens",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "model",
+          "type": "Option<String>"
+        },
+        {
+          "name": "instructions",
+          "type": "Option<String>"
+        },
+        {
+          "name": "before_retry",
+          "type": "Option<bool>"
+        }
+      ]
+    },
+    {
+      "struct": "Config",
+      "file": "src/kubeadp-agent/src/core/config.rs",
+      "fields": [
+        {
+          "name": "config_path",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "workspace_root",
+          "type": "PathBuf"
+        },
+        {
+          "name": "jobs_dir_name",
+          "type": "String"
+        },
+        {
+          "name": "antigravity_path",
+          "type": "PathBuf"
+        },
+        {
+          "name": "claude_code_path",
+          "type": "PathBuf"
+        },
+        {
+          "name": "opencode_path",
+          "type": "PathBuf"
+        },
+        {
+          "name": "default_model",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_effort",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_base_branch",
+          "type": "String"
+        },
+        {
+          "name": "state_root",
+          "type": "PathBuf"
+        },
+        {
+          "name": "repos_root",
+          "type": "PathBuf"
+        },
+        {
+          "name": "home",
+          "type": "PathBuf"
+        },
+        {
+          "name": "antigravity_home",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "antigravity_mcp_source",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "sandbox_home",
+          "type": "PathBuf"
+        },
+        {
+          "name": "sandbox_ro_paths",
+          "type": "Vec<PathBuf>"
+        },
+        {
+          "name": "sandbox_env_allow",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "gc_max_age_days",
+          "type": "u64"
+        },
+        {
+          "name": "max_parallel",
+          "type": "u32"
+        },
+        {
+          "name": "shutdown_grace_secs",
+          "type": "u64"
+        },
+        {
+          "name": "launch_timeout_secs",
+          "type": "u64"
+        },
+        {
+          "name": "stall_minutes",
+          "type": "u64"
+        },
+        {
+          "name": "max_runtime",
+          "type": "Option<chrono::Duration>"
+        },
+        {
+          "name": "hindsight_enabled",
+          "type": "bool"
+        },
+        {
+          "name": "hindsight_tag",
+          "type": "Option<String>"
+        },
+        {
+          "name": "hindsight_path",
+          "type": "PathBuf"
+        },
+        {
+          "name": "hindsight_auto_recall",
+          "type": "bool"
+        },
+        {
+          "name": "hindsight_auto_retain",
+          "type": "bool"
+        },
+        {
+          "name": "hindsight_turn_sync",
+          "type": "bool"
+        },
+        {
+          "name": "hindsight_url",
+          "type": "Option<String>"
+        },
+        {
+          "name": "hindsight_api_key",
+          "type": "Option<String>"
+        },
+        {
+          "name": "hindsight_profile",
+          "type": "Option<String>"
+        },
+        {
+          "name": "http_proxy",
+          "type": "Option<String>"
+        },
+        {
+          "name": "https_proxy",
+          "type": "Option<String>"
+        },
+        {
+          "name": "no_proxy",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_engine",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_session_engine",
+          "type": "Option<String>"
+        },
+        {
+          "name": "a2a_interrupt_min_secs",
+          "type": "u64"
+        },
+        {
+          "name": "a2a_live_stdin",
+          "type": "bool"
+        },
+        {
+          "name": "a2a_live_idle_secs",
+          "type": "u64"
+        },
+        {
+          "name": "a2a_ack_secs",
+          "type": "u64"
+        },
+        {
+          "name": "a2a_force_secs",
+          "type": "u64"
+        },
+        {
+          "name": "a2a_inbox_ttl_secs",
+          "type": "u64"
+        },
+        {
+          "name": "a2a_echo",
+          "type": "bool"
+        },
+        {
+          "name": "quota",
+          "type": "crate::core::quota::QuotaPolicyConfig"
+        },
+        {
+          "name": "compaction",
+          "type": "CompactionConfig"
+        },
+        {
+          "name": "engine_terms",
+          "type": "Option<EngineTerms>"
+        },
+        {
+          "name": "boot_id",
+          "type": "String"
+        }
+      ]
+    },
+    {
+      "struct": "ConfigFile",
+      "file": "src/kubeadp-agent/src/core/config.rs",
+      "fields": [
+        {
+          "name": "workspace_root",
+          "type": "Option<String>"
+        },
+        {
+          "name": "jobs_dir_name",
+          "type": "Option<String>"
+        },
+        {
+          "name": "antigravity_path",
+          "type": "Option<String>"
+        },
+        {
+          "name": "claude_code_path",
+          "type": "Option<String>"
+        },
+        {
+          "name": "opencode_path",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_model",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_effort",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_base_branch",
+          "type": "Option<String>"
+        },
+        {
+          "name": "state_root",
+          "type": "Option<String>"
+        },
+        {
+          "name": "repos_root",
+          "type": "Option<String>"
+        },
+        {
+          "name": "gc_max_age_days",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "max_parallel",
+          "type": "Option<u32>"
+        },
+        {
+          "name": "shutdown_grace_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "launch_timeout_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "stall_minutes",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "max_runtime",
+          "type": "Option<String>"
+        },
+        {
+          "name": "hindsight_enabled",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "hindsight_tag",
+          "type": "Option<String>"
+        },
+        {
+          "name": "hindsight_path",
+          "type": "Option<String>"
+        },
+        {
+          "name": "hindsight_auto_recall",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "hindsight_auto_retain",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "hindsight_turn_sync",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "hindsight_url",
+          "type": "Option<String>"
+        },
+        {
+          "name": "hindsight_api_key",
+          "type": "Option<String>"
+        },
+        {
+          "name": "hindsight_profile",
+          "type": "Option<String>"
+        },
+        {
+          "name": "http_proxy",
+          "type": "Option<String>"
+        },
+        {
+          "name": "https_proxy",
+          "type": "Option<String>"
+        },
+        {
+          "name": "no_proxy",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_engine",
+          "type": "Option<String>"
+        },
+        {
+          "name": "default_session_engine",
+          "type": "Option<String>"
+        },
+        {
+          "name": "a2a_interrupt_min_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "a2a_live_stdin",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "a2a_live_idle_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "a2a_ack_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "a2a_force_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "a2a_inbox_ttl_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "a2a_echo",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "quota",
+          "type": "Option<QuotaConfigFile>"
+        },
+        {
+          "name": "compaction",
+          "type": "Option<CompactionConfigFile>"
+        },
+        {
+          "name": "engine_terms",
+          "type": "Option<EngineTerms>"
+        }
+      ]
+    },
+    {
+      "struct": "QuotaConfigFile",
+      "file": "src/kubeadp-agent/src/core/config.rs",
+      "fields": [
+        {
+          "name": "mode",
+          "type": "Option<String>"
+        },
+        {
+          "name": "five_hour_min_remaining_percent",
+          "type": "Option<f64>"
+        },
+        {
+          "name": "weekly_min_remaining_percent",
+          "type": "Option<f64>"
+        },
+        {
+          "name": "weekly_pacing",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "five_hour_reserve_percent",
+          "type": "Option<f64>"
+        },
+        {
+          "name": "weekly_reserve_percent",
+          "type": "Option<f64>"
+        },
+        {
+          "name": "five_hour_tokens",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "five_hour_cost_usd",
+          "type": "Option<f64>"
+        },
+        {
+          "name": "weekly_tokens",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "weekly_cost_usd",
+          "type": "Option<f64>"
+        },
+        {
+          "name": "account_key",
+          "type": "Option<String>"
+        },
+        {
+          "name": "min_refresh_interval_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "stale_after_secs",
+          "type": "Option<u64>"
+        },
+        {
+          "name": "opencode_tap",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "probe_opencode",
+          "type": "Option<bool>"
+        }
+      ]
+    },
+    {
+      "struct": "SessionConfig",
+      "file": "src/kubeadp-agent/src/orchestrate/config.rs",
+      "fields": [
+        {
+          "name": "name",
+          "type": "String"
+        },
+        {
+          "name": "workdir",
+          "type": "PathBuf"
+        },
+        {
+          "name": "session_id",
+          "type": "String"
+        },
+        {
+          "name": "claude_code_binary",
+          "type": "PathBuf"
+        },
+        {
+          "name": "claude_args",
+          "type": "Vec<String>"
+        },
+        {
+          "name": "antigravity_binary",
+          "type": "PathBuf"
+        },
+        {
+          "name": "env",
+          "type": "HashMap<String"
+        },
+        {
+          "name": "session_file",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "memory_file",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "instructions_file",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "readiness_poll_secs",
+          "type": "f64"
+        },
+        {
+          "name": "hang_timeout_secs",
+          "type": "f64"
+        },
+        {
+          "name": "kill_grace_secs",
+          "type": "f64"
+        },
+        {
+          "name": "pty_eof_grace_secs",
+          "type": "f64"
+        },
+        {
+          "name": "kill_wait_secs",
+          "type": "f64"
+        },
+        {
+          "name": "sandbox",
+          "type": "bool"
+        },
+        {
+          "name": "grants",
+          "type": "Option<SessionGrants>"
+        },
+        {
+          "name": "access",
+          "type": "bool"
+        },
+        {
+          "name": "remote_control",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "remote_name",
+          "type": "Option<String>"
+        },
+        {
+          "name": "accept_terms",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "model",
+          "type": "Option<String>"
+        },
+        {
+          "name": "repository",
+          "type": "Option<SessionRepository>"
+        },
+        {
+          "name": "base_backoff_secs",
+          "type": "f64"
+        },
+        {
+          "name": "max_backoff_secs",
+          "type": "f64"
+        },
+        {
+          "name": "healthy_run_secs",
+          "type": "f64"
+        },
+        {
+          "name": "max_crashes",
+          "type": "usize"
+        },
+        {
+          "name": "crash_window_secs",
+          "type": "f64"
+        },
+        {
+          "name": "prefix_output",
+          "type": "bool"
+        },
+        {
+          "name": "transcript_path",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "failed_cooldown_secs",
+          "type": "f64"
+        },
+        {
+          "name": "backoff_window_secs",
+          "type": "f64"
+        },
+        {
+          "name": "resume_fail_quarantine_after",
+          "type": "usize"
+        },
+        {
+          "name": "resume_fail_uptime_secs",
+          "type": "f64"
+        }
+      ]
+    },
+    {
+      "struct": "SupervisorConfig",
+      "file": "src/kubeadp-agent/src/orchestrate/config.rs",
+      "fields": [
+        {
+          "name": "state_file",
+          "type": "PathBuf"
+        },
+        {
+          "name": "heartbeat_interval_secs",
+          "type": "f64"
+        },
+        {
+          "name": "stale_heartbeat_secs",
+          "type": "f64"
+        },
+        {
+          "name": "shutdown_grace_secs",
+          "type": "f64"
+        },
+        {
+          "name": "antigravity_path",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "claude_code_path",
+          "type": "Option<PathBuf>"
+        },
+        {
+          "name": "default_sandbox",
+          "type": "Option<bool>"
+        },
+        {
+          "name": "engine_terms",
+          "type": "Option<crate::core::config::EngineTerms>"
+        },
+        {
+          "name": "sessions",
+          "type": "Vec<SessionConfig>"
+        }
+      ]
+    }
+  ]
+}

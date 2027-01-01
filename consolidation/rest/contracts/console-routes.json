@@ -1,0 +1,732 @@
+[
+  {
+    "route": "/",
+    "component": "DashboardPage",
+    "file": "ui/src/pages/DashboardPage.tsx",
+    "direct_api_calls": [
+      "api.getNamespaces",
+      "api.listAgents",
+      "api.listAllAgents",
+      "api.listAllJobs",
+      "api.listJobs",
+      "api.listTeams"
+    ],
+    "transitive_api_calls": [
+      "api.getNamespaces",
+      "api.listAgents",
+      "api.listAllAgents",
+      "api.listAllJobs",
+      "api.listJobs",
+      "api.listTeams"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/*",
+    "component": "NotFoundPage",
+    "file": "ui/src/pages/NotFoundPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/a2a",
+    "redirect": "/messaging"
+  },
+  {
+    "route": "/agents",
+    "component": "ResourceListPage",
+    "file": "ui/src/pages/ResourceListPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/agents/:namespace/:name",
+    "component": "AgentDetailPage",
+    "file": "ui/src/pages/AgentDetailPage.tsx",
+    "direct_api_calls": [
+      "agentHostsJobs",
+      "agentHostsSessions",
+      "api.deleteAgent",
+      "api.getAgent",
+      "api.getAgentYaml",
+      "api.listProjects",
+      "api.listTeams",
+      "api.patchAgent",
+      "api.resumeAgent",
+      "api.suspendAgent",
+      "api.updateAgentNow",
+      "formatHosts"
+    ],
+    "transitive_api_calls": [
+      "a2aApi.listPolicies",
+      "agentHostsJobs",
+      "agentHostsSessions",
+      "api.cancelAgentWorkerAuth",
+      "api.createAgentSession",
+      "api.deleteAgent",
+      "api.deleteAgentSession",
+      "api.deleteAgentWorkerAuthCredentials",
+      "api.deleteSessionShare",
+      "api.fetchAgentPodLogText",
+      "api.fetchSystemLogText",
+      "api.getAccessDiscovery",
+      "api.getAccessRoles",
+      "api.getAgent",
+      "api.getAgentPodLogsUrl",
+      "api.getAgentPods",
+      "api.getAgentQuota",
+      "api.getAgentSessionLog",
+      "api.getAgentWorkerAuthMethods",
+      "api.getAgentWorkerAuthStatus",
+      "api.getAgentWorkerJobs",
+      "api.getAgentWorkerModels",
+      "api.getAgentWorkerQuota",
+      "api.getAgentYaml",
+      "api.getNamespaces",
+      "api.getRunFile",
+      "api.getRunFiles",
+      "api.getSessionShare",
+      "api.getSystemLogStreamUrl",
+      "api.initAgentWorker",
+      "api.listAgentSessions",
+      "api.listAgentTemplates",
+      "api.listAgents",
+      "api.listAllAgentTemplates",
+      "api.listAllAgents",
+      "api.listJobs",
+      "api.listProjectRepoBranches",
+      "api.listProjects",
+      "api.listReferenceKeys",
+      "api.listReferences",
+      "api.listTeams",
+      "api.messageAgentSession",
+      "api.patchAgent",
+      "api.patchAgentSession",
+      "api.previewObjectName",
+      "api.refreshAgentQuota",
+      "api.repairAgentWorkerJobs",
+      "api.restartAgentSession",
+      "api.resumeAgent",
+      "api.runAgentWorkerGC",
+      "api.setAgentWorkerAuthCredentials",
+      "api.startAgentSession",
+      "api.startAgentWorkerAuth",
+      "api.stopAgentSession",
+      "api.submitAgentWorkerAuthCode",
+      "api.suspendAgent",
+      "api.updateAgentNow",
+      "api.updateJobAccess",
+      "api.updateSessionAccess",
+      "api.updateSessionShare",
+      "engineDisplayName",
+      "formatHosts",
+      "httpError",
+      "isForbiddenError"
+    ],
+    "raw_api_paths": [
+      "/api/v1/namespaces/${namespace}/agents/${agentName}/terminal"
+    ]
+  },
+  {
+    "route": "/agents/:namespace/:name/edit",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/agents/create",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/config",
+    "component": "ConfigPage",
+    "file": "ui/src/pages/ConfigPage.tsx",
+    "direct_api_calls": [
+      "api.getConfig",
+      "api.getConfigYaml",
+      "isNotFoundError"
+    ],
+    "transitive_api_calls": [
+      "api.getAgentWorkerModels",
+      "api.getConfig",
+      "api.getConfigYaml",
+      "api.getNamespaces",
+      "api.getSchema",
+      "api.listAgentTemplates",
+      "api.listAgents",
+      "api.listAllAgentTemplates",
+      "api.listAllAgents",
+      "api.listProjects",
+      "api.listReferenceKeys",
+      "api.listReferences",
+      "api.listStorageClasses",
+      "api.listTeams",
+      "api.patchConfig",
+      "engineDisplayName",
+      "isNotFoundError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/cronjobs",
+    "component": "ResourceListPage",
+    "file": "ui/src/pages/ResourceListPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/cronjobs/:namespace/:name",
+    "component": "CronJobDetailPage",
+    "file": "ui/src/pages/CronJobDetailPage.tsx",
+    "direct_api_calls": [
+      "api.deleteCronJob",
+      "api.deleteJob",
+      "api.getCronJob",
+      "api.getCronJobHistory",
+      "api.getCronJobYaml",
+      "api.resumeCronJob",
+      "api.suspendCronJob",
+      "api.triggerCronJob"
+    ],
+    "transitive_api_calls": [
+      "agentHostsJobs",
+      "agentHostsSessions",
+      "api.createCronJob",
+      "api.deleteCronJob",
+      "api.deleteJob",
+      "api.getAccessDiscovery",
+      "api.getAccessRoles",
+      "api.getAgentWorkerModels",
+      "api.getCronJob",
+      "api.getCronJobHistory",
+      "api.getCronJobYaml",
+      "api.getNamespaces",
+      "api.listAgentTemplates",
+      "api.listAgents",
+      "api.listAllAgentTemplates",
+      "api.listAllAgents",
+      "api.listJobs",
+      "api.listProjectRepoBranches",
+      "api.listProjects",
+      "api.listReferenceKeys",
+      "api.listReferences",
+      "api.listTeams",
+      "api.patchCronJob",
+      "api.previewObjectName",
+      "api.resumeCronJob",
+      "api.suspendCronJob",
+      "api.triggerCronJob",
+      "engineDisplayName",
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/cronjobs/:namespace/:name/edit",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/cronjobs/create",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/jobs",
+    "component": "ResourceListPage",
+    "file": "ui/src/pages/ResourceListPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/jobs/:namespace/:name",
+    "component": "JobDetailPage",
+    "file": "ui/src/pages/JobDetailPage.tsx",
+    "direct_api_calls": [
+      "api.deleteJob",
+      "api.getJob",
+      "api.getJobYaml",
+      "api.getQuotaOverrideRight",
+      "api.overrideJobQuota",
+      "api.patchJobDisplayName",
+      "api.stopJob"
+    ],
+    "transitive_api_calls": [
+      "api.cleanJob",
+      "api.commitJob",
+      "api.compactJob",
+      "api.deleteJob",
+      "api.discardJob",
+      "api.forkJob",
+      "api.getAccessDiscovery",
+      "api.getAccessRoles",
+      "api.getAgentWorkerCapabilities",
+      "api.getAgentWorkerModels",
+      "api.getJob",
+      "api.getJobDiff",
+      "api.getJobExportUrl",
+      "api.getJobLog",
+      "api.getJobLogsUrl",
+      "api.getJobReport",
+      "api.getJobTodo",
+      "api.getJobTranscript",
+      "api.getJobYaml",
+      "api.getNamespaces",
+      "api.getQuotaOverrideRight",
+      "api.getRunFile",
+      "api.getRunFiles",
+      "api.interruptJob",
+      "api.killJob",
+      "api.listAgentTemplates",
+      "api.listAgents",
+      "api.listAllAgentTemplates",
+      "api.listAllAgents",
+      "api.listProjects",
+      "api.listReferences",
+      "api.listTeams",
+      "api.messageJob",
+      "api.overrideJobQuota",
+      "api.patchJobDisplayName",
+      "api.pauseJob",
+      "api.resumeJob",
+      "api.retryJob",
+      "api.reviewJob",
+      "api.stopJob",
+      "api.unrevertJob",
+      "api.updateJobAccess",
+      "api.updateSessionAccess",
+      "capabilitiesFor",
+      "engineDisplayName"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/jobs/create",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/logs",
+    "component": "LogsPage",
+    "file": "ui/src/pages/LogsPage.tsx",
+    "direct_api_calls": [
+      "api.getSystemLogSources",
+      "api.listAgentSessions",
+      "api.listAgents",
+      "api.listJobs",
+      "isForbiddenError"
+    ],
+    "transitive_api_calls": [
+      "api.fetchAgentPodLogText",
+      "api.fetchSystemLogText",
+      "api.getAgentPodLogsUrl",
+      "api.getAgentPods",
+      "api.getSystemLogSources",
+      "api.getSystemLogStreamUrl",
+      "api.listAgentSessions",
+      "api.listAgents",
+      "api.listJobs",
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/messaging",
+    "component": "AgentMessagingPage",
+    "file": "ui/src/pages/AgentMessagingPage.tsx",
+    "direct_api_calls": [
+      "a2aApi.createPolicy",
+      "a2aApi.deletePolicy",
+      "a2aApi.getAudit",
+      "a2aApi.getDirectory",
+      "a2aApi.listPolicies",
+      "a2aApi.updatePolicy",
+      "api.getNamespaces",
+      "namespacesError"
+    ],
+    "transitive_api_calls": [
+      "a2aApi.canMessage",
+      "a2aApi.createPolicy",
+      "a2aApi.deletePolicy",
+      "a2aApi.getAudit",
+      "a2aApi.getDirectory",
+      "a2aApi.listPolicies",
+      "a2aApi.updatePolicy",
+      "api.getNamespaces",
+      "api.listAgentTemplates",
+      "api.listAgents",
+      "api.listAllAgentTemplates",
+      "api.listAllAgents",
+      "api.listProjects",
+      "api.listReferences",
+      "api.listTeams",
+      "isForbiddenError",
+      "namespacesError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/projects",
+    "component": "ResourceListPage",
+    "file": "ui/src/pages/ResourceListPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/projects/:namespace/:name",
+    "component": "ProjectDetailPage",
+    "file": "ui/src/pages/ProjectDetailPage.tsx",
+    "direct_api_calls": [
+      "api.deleteProject",
+      "api.getProject",
+      "api.getProjectContextContent",
+      "api.listAgents",
+      "api.patchAgent",
+      "engineDisplayName",
+      "formatHosts"
+    ],
+    "transitive_api_calls": [
+      "api.deleteProject",
+      "api.getNamespaces",
+      "api.getProject",
+      "api.getProjectContextContent",
+      "api.listAgentTemplates",
+      "api.listAgents",
+      "api.listAllAgentTemplates",
+      "api.listAllAgents",
+      "api.listProjects",
+      "api.listReferences",
+      "api.listTeams",
+      "api.patchAgent",
+      "engineDisplayName",
+      "formatHosts",
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/projects/:namespace/:name/edit",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/projects/create",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/roles",
+    "component": "ResourceListPage",
+    "file": "ui/src/pages/ResourceListPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/roles/:namespace/:name",
+    "component": "RoleDetailPage",
+    "file": "ui/src/pages/RoleDetailPage.tsx",
+    "direct_api_calls": [
+      "api.deleteClusterRole",
+      "api.deleteRole",
+      "api.getClusterRole",
+      "api.getRole"
+    ],
+    "transitive_api_calls": [
+      "api.deleteClusterRole",
+      "api.deleteRole",
+      "api.getClusterRole",
+      "api.getRole",
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/roles/:namespace/:name/edit",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/roles/cluster/:name",
+    "component": "RoleDetailPage",
+    "file": "ui/src/pages/RoleDetailPage.tsx",
+    "direct_api_calls": [
+      "api.deleteClusterRole",
+      "api.deleteRole",
+      "api.getClusterRole",
+      "api.getRole"
+    ],
+    "transitive_api_calls": [
+      "api.deleteClusterRole",
+      "api.deleteRole",
+      "api.getClusterRole",
+      "api.getRole",
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/roles/cluster/:name/edit",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/roles/create",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/s/:token",
+    "component": "ShareTerminalPage",
+    "file": "ui/src/pages/ShareTerminalPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/service-accounts",
+    "redirect": "/agents"
+  },
+  {
+    "route": "/sessions",
+    "component": "ResourceListPage",
+    "file": "ui/src/pages/ResourceListPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/sessions/:namespace/:name",
+    "component": "SessionsRedirectPage",
+    "file": "ui/src/pages/SessionsRedirectPage.tsx",
+    "direct_api_calls": [
+      "api.getAgentSession"
+    ],
+    "transitive_api_calls": [
+      "api.getAgentSession"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/sessions/:namespace/:name/edit",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/sessions/create",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/teams",
+    "component": "ResourceListPage",
+    "file": "ui/src/pages/ResourceListPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/teams/:namespace/:group",
+    "component": "TeamDetailPage",
+    "file": "ui/src/pages/TeamDetailPage.tsx",
+    "direct_api_calls": [
+      "api.deleteTeam",
+      "api.getTeam",
+      "api.listJobs",
+      "formatHosts"
+    ],
+    "transitive_api_calls": [
+      "a2aApi.listPolicies",
+      "agentHostsJobs",
+      "agentHostsSessions",
+      "api.createAgentSession",
+      "api.deleteAgentSession",
+      "api.deleteSessionShare",
+      "api.deleteTeam",
+      "api.getAccessDiscovery",
+      "api.getAccessRoles",
+      "api.getAgent",
+      "api.getAgentSessionLog",
+      "api.getAgentWorkerModels",
+      "api.getNamespaces",
+      "api.getRunFile",
+      "api.getRunFiles",
+      "api.getSessionShare",
+      "api.getTeam",
+      "api.listAgentSessions",
+      "api.listAgentTemplates",
+      "api.listAgents",
+      "api.listAllAgentTemplates",
+      "api.listAllAgents",
+      "api.listJobs",
+      "api.listProjectRepoBranches",
+      "api.listProjects",
+      "api.listReferenceKeys",
+      "api.listReferences",
+      "api.listTeams",
+      "api.messageAgentSession",
+      "api.patchAgentSession",
+      "api.previewObjectName",
+      "api.restartAgentSession",
+      "api.startAgentSession",
+      "api.stopAgentSession",
+      "api.updateJobAccess",
+      "api.updateSessionAccess",
+      "api.updateSessionShare",
+      "engineDisplayName",
+      "formatHosts",
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/teams/:namespace/:group/edit",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/teams/create",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/templates",
+    "component": "ResourceListPage",
+    "file": "ui/src/pages/ResourceListPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/templates/:namespace/:name",
+    "component": "AgentTemplateDetailPage",
+    "file": "ui/src/pages/AgentTemplateDetailPage.tsx",
+    "direct_api_calls": [
+      "api.deleteAgentTemplate",
+      "api.getAgentTemplate",
+      "api.getAgentTemplateYaml",
+      "api.listAgents",
+      "formatHosts"
+    ],
+    "transitive_api_calls": [
+      "api.deleteAgentTemplate",
+      "api.getAgentTemplate",
+      "api.getAgentTemplateYaml",
+      "api.listAgents",
+      "engineDisplayName",
+      "formatHosts"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/templates/:namespace/:name/edit",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  },
+  {
+    "route": "/templates/create",
+    "component": "ResourceFormPage",
+    "file": "ui/src/pages/ResourceFormPage.tsx",
+    "direct_api_calls": [],
+    "transitive_api_calls": [
+      "isForbiddenError"
+    ],
+    "raw_api_paths": []
+  }
+]

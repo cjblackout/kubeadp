@@ -1,0 +1,9 @@
+kubeadp.io_a2apolicies.yaml: IDENTICAL
+kubeadp.io_agents.yaml: IDENTICAL
+kubeadp.io_agentsessions.yaml: IDENTICAL
+kubeadp.io_agenttemplates.yaml: IDENTICAL
+kubeadp.io_cronjobs.yaml: IDENTICAL
+kubeadp.io_jobs.yaml: IDENTICAL
+kubeadp.io_kubeadpconfigs.yaml: IDENTICAL
+kubeadp.io_projects.yaml: IDENTICAL
+kubeadp.io_teams.yaml: IDENTICAL

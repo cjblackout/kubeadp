@@ -1,0 +1,168 @@
+{
+  "kubeadp_agent_dispatcher": [
+    "--version",
+    "a2a-hook",
+    "a2a-wait",
+    "mcp-a2a",
+    "orchestrator",
+    "relay-connect",
+    "relay-inner",
+    "repo-sync",
+    "run",
+    "sandbox-exec",
+    "sandbox-probe",
+    "version",
+    "worker"
+  ],
+  "clap_subcommand_enums": [
+    {
+      "enum": "A2aCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 2479,
+      "variants": [
+        "Directory"
+      ]
+    },
+    {
+      "enum": "A2aPoliciesCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 2501,
+      "variants": [
+        "List"
+      ]
+    },
+    {
+      "enum": "AgentCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 246,
+      "variants": [
+        "Suspend"
+      ]
+    },
+    {
+      "enum": "AuthSubcommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 422,
+      "variants": [
+        "Login"
+      ]
+    },
+    {
+      "enum": "ConfigCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 211,
+      "variants": [
+        "Context"
+      ]
+    },
+    {
+      "enum": "ContextCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 222,
+      "variants": [
+        "List",
+        "Use"
+      ]
+    },
+    {
+      "enum": "CronjobCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 296,
+      "variants": [
+        "Trigger"
+      ]
+    },
+    {
+      "enum": "JobCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 536,
+      "variants": [
+        "Cat",
+        "Clean",
+        "Commit",
+        "Diff",
+        "Discard",
+        "Export",
+        "Files",
+        "Get",
+        "List",
+        "Logs",
+        "Message",
+        "Result",
+        "Retry",
+        "Review",
+        "Start",
+        "Stop",
+        "Wait",
+        "Watch"
+      ]
+    },
+    {
+      "enum": "SessionCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 306,
+      "variants": [
+        "Get",
+        "Ls"
+      ]
+    },
+    {
+      "enum": "TeamCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 406,
+      "variants": [
+        "Describe",
+        "Ls"
+      ]
+    },
+    {
+      "enum": "TemplateCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 414,
+      "variants": [
+        "Describe",
+        "Get"
+      ]
+    },
+    {
+      "enum": "TopCommand",
+      "file": "src/kubeadp-agent/src/cli/kubeadp_cli.rs",
+      "line": 102,
+      "variants": [
+        "Config",
+        "Describe",
+        "Get",
+        "List"
+      ]
+    }
+  ],
+  "exit_calls": [
+    "src/kubeadp-agent/src/orchestrate/entry.rs:103: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:107: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:112: exit(0)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:117: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:1250: exit(0)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:130: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:152: exit(3)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:166: exit(0)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:169: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:176: exit(3)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:182: exit(3)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:210: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:215: exit(0)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:225: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:232: exit(2)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:236: exit(4)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:331: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:336: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:342: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:361: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:367: exit(0)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:371: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:606: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:640: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:761: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:84: exit(1)",
+    "src/kubeadp-agent/src/orchestrate/entry.rs:93: exit(1)"
+  ]
+}

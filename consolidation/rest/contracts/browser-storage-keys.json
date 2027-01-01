@@ -1,0 +1,170 @@
+{
+  "localStorage": {
+    "kubeadp-theme": [
+      "ui/src/utils/theme.ts:3",
+      "ui/src/utils/theme.ts:const:STORAGE_KEY"
+    ],
+    "kubeadp.token": [
+      "ui/src/auth.ts:const:KEY"
+    ],
+    "kubeadp.token.exp": [
+      "ui/src/auth.ts:const:EXP_KEY"
+    ],
+    "kubeadp:last-namespace": [
+      "ui/src/contexts/NamespaceContext.tsx:const:LAST_NAMESPACE_KEY"
+    ],
+    "kubeadp:sidebar-collapsed-sections": [
+      "ui/src/components/Layout.tsx:const:SIDEBAR_SECTIONS_KEY"
+    ]
+  },
+  "sessionStorage": {},
+  "cookies": {
+    "document.cookie": [
+      "ui/src/utils/cookies.ts:25"
+    ]
+  },
+  "url_search_params": {
+    "action": [
+      "ui/src/mocks/handlers.ts:1077"
+    ],
+    "agent": [
+      "ui/src/components/JobForm.tsx:31"
+    ],
+    "create": [
+      "ui/src/pages/AgentDetailPage.tsx:399"
+    ],
+    "follow": [
+      "ui/src/mocks/handlers.ts:291"
+    ],
+    "from": [
+      "ui/src/mocks/handlers.ts:1075"
+    ],
+    "labelSelector": [
+      "ui/src/api/client.ts:1683",
+      "ui/src/api/client.ts:1696",
+      "ui/src/api/client.ts:1900",
+      "ui/src/api/client.ts:1911",
+      "ui/src/api/client.ts:2061",
+      "ui/src/api/client.ts:2072",
+      "ui/src/api/client.ts:2105",
+      "ui/src/api/client.ts:2116",
+      "ui/src/mocks/handlers.ts:85"
+    ],
+    "labels": [
+      "ui/src/hooks/useFilterState.ts:25"
+    ],
+    "limit": [
+      "ui/src/api/client.ts:1685",
+      "ui/src/api/client.ts:1698",
+      "ui/src/api/client.ts:1901",
+      "ui/src/api/client.ts:1912",
+      "ui/src/api/client.ts:1987",
+      "ui/src/api/client.ts:1997",
+      "ui/src/api/client.ts:2048",
+      "ui/src/api/client.ts:2062",
+      "ui/src/api/client.ts:2073",
+      "ui/src/api/client.ts:2106",
+      "ui/src/api/client.ts:2117",
+      "ui/src/api/client.ts:2164",
+      "ui/src/mocks/handlers.ts:82"
+    ],
+    "login_error": [
+      "ui/src/pages/LoginPage.tsx:39"
+    ],
+    "name": [
+      "ui/src/api/client.ts:1682",
+      "ui/src/api/client.ts:1695",
+      "ui/src/api/client.ts:1899",
+      "ui/src/api/client.ts:1910",
+      "ui/src/api/client.ts:1986",
+      "ui/src/api/client.ts:1996",
+      "ui/src/api/client.ts:2047",
+      "ui/src/api/client.ts:2060",
+      "ui/src/api/client.ts:2071",
+      "ui/src/api/client.ts:2104",
+      "ui/src/api/client.ts:2115",
+      "ui/src/hooks/useFilterState.ts:24",
+      "ui/src/mocks/handlers.ts:84"
+    ],
+    "namespace": [
+      "ui/src/components/JobForm.tsx:28",
+      "ui/src/mocks/handlers.ts:1056",
+      "ui/src/mocks/handlers.ts:1065",
+      "ui/src/mocks/handlers.ts:1332",
+      "ui/src/pages/kinds/agents.tsx:213",
+      "ui/src/pages/kinds/projects.tsx:98",
+      "ui/src/pages/kinds/roles.tsx:204",
+      "ui/src/pages/kinds/teams.tsx:122"
+    ],
+    "offset": [
+      "ui/src/api/client.ts:1686",
+      "ui/src/api/client.ts:1699",
+      "ui/src/api/client.ts:1902",
+      "ui/src/api/client.ts:1913",
+      "ui/src/api/client.ts:1988",
+      "ui/src/api/client.ts:1998",
+      "ui/src/api/client.ts:2049",
+      "ui/src/api/client.ts:2063",
+      "ui/src/api/client.ts:2074",
+      "ui/src/api/client.ts:2107",
+      "ui/src/api/client.ts:2118",
+      "ui/src/api/client.ts:2165",
+      "ui/src/mocks/handlers.ts:87"
+    ],
+    "order": [
+      "ui/src/hooks/useFilterState.ts:61"
+    ],
+    "output": [
+      "ui/src/mocks/handlers.ts:275",
+      "ui/src/mocks/handlers.ts:341",
+      "ui/src/mocks/handlers.ts:473",
+      "ui/src/mocks/handlers.ts:788",
+      "ui/src/mocks/handlers.ts:948"
+    ],
+    "phase": [
+      "ui/src/mocks/handlers.ts:243"
+    ],
+    "rerun": [
+      "ui/src/components/JobForm.tsx:37"
+    ],
+    "session": [
+      "ui/src/pages/AgentDetailPage.tsx:392",
+      "ui/src/pages/AgentDetailPage.tsx:398"
+    ],
+    "sort": [
+      "ui/src/hooks/useFilterState.ts:60"
+    ],
+    "sortBy": [
+      "ui/src/api/client.ts:1687",
+      "ui/src/api/client.ts:1700"
+    ],
+    "sortOrder": [
+      "ui/src/api/client.ts:1688",
+      "ui/src/api/client.ts:1701",
+      "ui/src/api/client.ts:1903",
+      "ui/src/api/client.ts:1914",
+      "ui/src/api/client.ts:1989",
+      "ui/src/api/client.ts:1999",
+      "ui/src/api/client.ts:2064",
+      "ui/src/api/client.ts:2075",
+      "ui/src/api/client.ts:2108",
+      "ui/src/api/client.ts:2119",
+      "ui/src/api/client.ts:2166",
+      "ui/src/mocks/handlers.ts:88"
+    ],
+    "state": [
+      "ui/src/api/client.ts:1684",
+      "ui/src/api/client.ts:1697",
+      "ui/src/mocks/handlers.ts:89"
+    ],
+    "template": [
+      "ui/src/pages/kinds/agents.tsx:212"
+    ],
+    "to": [
+      "ui/src/mocks/handlers.ts:1076"
+    ],
+    "toNamespace": [
+      "ui/src/mocks/handlers.ts:1078"
+    ]
+  }
+}
