@@ -145,7 +145,7 @@ pub(crate) fn parse_gitmodules_entries(worktree: &Path) -> Result<Vec<(String, S
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e).with_context(|| format!("failed to stat {}", gm_path.display())),
         Ok(meta) if !meta.is_file() => {
-            return Err(invalid(".gitmodules must be a regular file"));
+            return Err(invalid(".gitmodules must be a regular file".to_string()));
         }
         Ok(_) => {}
     }
