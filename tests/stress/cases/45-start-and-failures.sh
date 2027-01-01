@@ -289,3 +289,55 @@ EOF
   cleanup_k8s agents.kubeadp.io "$agent" "$STRESS_NS"
   return 0
 }
+
+# A retry reads spec.compaction.beforeRetry of the Job when it is asked for,
+# also when it was changed after the Job finished, and continues the work in the
+# same worktree: the file of the second attempt lies next to the first one.
+case_startfail_04_retry_reads_the_current_compaction() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  local job="stress-startfail-04" before value path
+  cleanup_init
+  trap cleanup_run RETURN
+  ensure_worker_agent "stress-worker" || return $?
+
+  for before in false true; do
+    cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<YAML || return 1
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: echo one > first.txt'
+YAML
+    wait_job_phase "$job" "Completed" 120 || return 1
+    kctl -n "$STRESS_NS" patch jobs.kubeadp.io "$job" --type=merge \
+      -p "{\"spec\":{\"compaction\":{\"beforeRetry\":${before}}}}" >/dev/null || return 1
+    kctl -n "$STRESS_NS" annotate jobs.kubeadp.io "$job" --overwrite \
+      "kubeadp.io/retry=${before}" "kubeadp.io/retry-prompt=RUN: echo two > second.txt" >/dev/null || return 1
+
+    value=""
+    for _ in $(seq 1 60); do
+      if rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/cat?path=second.txt" >/dev/null 2>&1 \
+        && [[ "$REST_BODY" == *two* ]]; then
+        value="two"
+        break
+      fi
+      sleep 3
+    done
+    assert_eq "two" "$value" "file of the retry with beforeRetry=${before}" || return 1
+    path="/api/v1/namespaces/${STRESS_NS}/jobs/${job}/cat?path=first.txt"
+    rest_call admin GET "$path" || return 1
+    assert_contains "$REST_BODY" "one" "file of the first attempt" || return 1
+  done
+
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  return 0
+}

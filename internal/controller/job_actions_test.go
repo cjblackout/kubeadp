@@ -1182,3 +1182,103 @@ func TestRetryWithPromptOfTwoRunningJobsAnsweredByResume(t *testing.T) {
 		t.Errorf("the retry must not wait for the full capacity: %+v", c)
 	}
 }
+
+// A retry must carry the Job's CURRENT spec.compaction.beforeRetry to the worker
+// (Defect-2 fix): the value is read at retry time, not copied from an earlier
+// start, so a change made to a finished Job is honoured on the next retry. An
+// explicit value on the request (or the kubeadp.io/retry-compact annotation)
+// still wins over the spec.
+func TestRetryCarriesCurrentCompactionBeforeRetry(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	newFixture := func(t *testing.T, jobID string, beforeRetry *bool) (*fakekubeadp.Worker, *JobReconciler, *kubeadpv1alpha1.Job) {
+		t.Helper()
+		fw := fakekubeadp.New("tok")
+		t.Cleanup(fw.Close)
+		// The retry route on the fake worker only dispatches for a registered
+		// job, so register this Job's worker job before dispatching the retry.
+		fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "completed"})
+		agent := &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+			Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+		}
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+			Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+		}
+		job := &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+			Spec: kubeadpv1alpha1.JobSpec{
+				AgentRef:   &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+				Compaction: &kubeadpv1alpha1.JobCompaction{BeforeRetry: beforeRetry},
+			},
+			Status: kubeadpv1alpha1.JobExecutionStatus{
+				Phase:  kubeadpv1alpha1.JobPhaseCompleted,
+				JobID:  jobID,
+				Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "failed"},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+			WithStatusSubresource(job).Build()
+		return fw, &JobReconciler{Client: cl, Scheme: scheme}, job
+	}
+
+	t.Run("spec says compact", func(t *testing.T) {
+		fw, r, job := newFixture(t, "job-cc-true", ptr.To(true))
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-1", Type: "retry", By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions: %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-true"); got == nil || !*got {
+			t.Fatalf("RetryCompact = %v, want true (the retry must carry spec.compaction.beforeRetry)", got)
+		}
+	})
+
+	t.Run("spec says no compact", func(t *testing.T) {
+		fw, r, job := newFixture(t, "job-cc-false", ptr.To(false))
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-1", Type: "retry", By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions: %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-false"); got == nil || *got {
+			t.Fatalf("RetryCompact = %v, want false", got)
+		}
+	})
+
+	// An explicit value on the request still wins over the spec.
+	t.Run("explicit request value wins", func(t *testing.T) {
+		fw, r, job := newFixture(t, "job-cc-explicit", ptr.To(true))
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-1", Type: "retry", Compact: ptr.To(false), By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions: %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-explicit"); got == nil || *got {
+			t.Fatalf("RetryCompact = %v, want false (the explicit request value must win)", got)
+		}
+	})
+
+	// A change to spec.compaction.beforeRetry on a finished Job is honoured on
+	// the next retry: the second retry carries the current value, not the one
+	// that applied to the first.
+	t.Run("changed spec honoured on next retry", func(t *testing.T) {
+		fw, r, job := newFixture(t, "job-cc-changed", ptr.To(true))
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-first", Type: "retry", By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions (first): %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-changed"); got == nil || !*got {
+			t.Fatalf("first retry RetryCompact = %v, want true", got)
+		}
+		// The operator flips the spec on the finished Job, then retries again.
+		job.Spec.Compaction.BeforeRetry = ptr.To(false)
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-second", Type: "retry", By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions (second): %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-changed"); got == nil || *got {
+			t.Fatalf("second retry RetryCompact = %v, want false (the current spec value must be read at retry time)", got)
+		}
+	})
+}

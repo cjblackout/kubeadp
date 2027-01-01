@@ -41,7 +41,6 @@ use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
     StdinMode, TurnInput,
 };
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The stable antigravity engine id (the value `config`/request `engine` bodies and
@@ -461,11 +460,31 @@ fn after_conversation_id(after: &str) -> bool {
 const COMPACTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 /// Upper bound on joining a compaction stdout reader after the child exits.
 const READER_JOIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How many times a job compaction is attempted before the retry is refused.
+/// A clean end that answered `/compact` as a text prompt (no checkpoint) is
+/// retried up to this many times in all, because the engine may simply not
+/// have finished loading its slash commands yet.
+const COMPACTION_ATTEMPTS: usize = 3;
+/// How long the input of a compaction waits for the engine's `init` event. An
+/// engine that reads its input before it says anything never sends the event
+/// first, so the input is delivered after this time in any case.
+const COMPACTION_READY_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Pause between compaction attempts.
+const COMPACTION_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The compaction evidence collected by the stdout reader: whether the child
-/// confirmed through a checkpoint step and the last assistant text seen.
+/// signalled it was ready (its `init` stream event), whether a checkpoint step
+/// was seen at all and whether it confirmed the compaction, and the last
+/// assistant text seen.
 #[derive(Default)]
 struct AntigravityCompactProbe {
+    /// An `init` stream event was seen: the engine signalled it was ready to
+    /// process a turn, which is when `/compact` is delivered.
+    ready: bool,
+    /// A checkpoint `step_update` was seen (whatever its state). Distinguishes
+    /// a clean end that answered `/compact` as a text prompt (none) from a
+    /// genuine refusal that ran a checkpoint that failed to reach DONE.
+    saw_checkpoint: bool,
     confirmed: bool,
     last_text: String,
 }
@@ -473,20 +492,61 @@ struct AntigravityCompactProbe {
 /// The error shape of an antigravity compaction child.
 #[derive(Debug)]
 enum CompactError {
-    EngineFailure { text: String },
-    NonZero { code: Option<i32>, last: String },
+    /// A checkpoint step ran but did not reach DONE: the engine explicitly
+    /// refused the compaction. Not retried.
+    EngineFailure {
+        text: String,
+    },
+    /// A clean end (exit 0, SUCCESS result) with no checkpoint at all: the
+    /// `/compact` line was consumed as a text prompt. Retried by the caller.
+    NotConfirmed {
+        text: String,
+    },
+    NonZero {
+        code: Option<i32>,
+        last: String,
+    },
     Timeout,
     Probe(String),
 }
 
-/// Reads the antigravity `stream-json` compaction output and records whether a
-/// checkpoint step confirmed the compaction. A `step_update` whose
-/// `step_type` is `checkpoint` and `state` is `DONE` is the confirmation (the
-/// 1.6.1 `/compact` contract emits exactly that, followed by a `result` with
-/// `status == "SUCCESS"`). Assistant text deltas are kept as the last output,
-/// and a failing `result` is captured too.
+/// The input of a compaction child, delivered once by whoever comes first: the
+/// reader at the `init` event or the timer at [`COMPACTION_READY_LIMIT`].
+type PendingInput = std::sync::Arc<std::sync::Mutex<Option<(std::process::ChildStdin, String)>>>;
+
+/// Writes the pending input and closes stdin, which ends the child's turn.
+fn deliver_input(pending: &PendingInput) {
+    use std::io::Write;
+    let taken = pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((mut stdin, line)) = taken {
+        let _ = stdin.write_all(line.as_bytes());
+        let _ = stdin.flush();
+    }
+}
+
+/// Delivers the input after `limit` when the engine has not become ready.
+fn deliver_input_after(pending: PendingInput, limit: std::time::Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(limit);
+        deliver_input(&pending);
+    });
+}
+
+/// Reads the antigravity `stream-json` compaction output and delivers the
+/// `/compact` input, then records whether a checkpoint step confirmed the
+/// compaction. The `/compact` line is written to the child's stdin only after
+/// the engine signals it is ready -- its `init` stream event -- and then the
+/// stdin is closed (the EOF that ends the turn), so a too-early delivery that
+/// the engine would answer as a plain text prompt is avoided. The caller also
+/// starts [`deliver_input_after`] for an engine that waits for its input first.
+///
+/// A `step_update` whose `step_type` is `checkpoint` and `state` is `DONE` is
+/// the confirmation (the 1.6.1 `/compact` contract emits exactly that,
+/// followed by a `result` with `status == "SUCCESS"`). Assistant text deltas
+/// are kept as the last output, and a failing `result` is captured too.
 fn read_antigravity_compact_stream(
     stdout: std::process::ChildStdout,
+    input: PendingInput,
     probe: std::sync::Arc<std::sync::Mutex<AntigravityCompactProbe>>,
 ) {
     use std::io::BufRead;
@@ -501,13 +561,19 @@ fn read_antigravity_compact_stream(
         };
         let mut p = probe.lock().unwrap_or_else(|e| e.into_inner());
         match v.get("event").and_then(|e| e.as_str()) {
+            Some("init") => {
+                p.ready = true;
+                deliver_input(&input);
+            }
             Some("step_update") => {
                 let su = v.get("step_update");
                 if su.and_then(|s| s.get("step_type")).and_then(|s| s.as_str())
                     == Some("checkpoint")
-                    && su.and_then(|s| s.get("state")).and_then(|s| s.as_str()) == Some("DONE")
                 {
-                    p.confirmed = true;
+                    p.saw_checkpoint = true;
+                    if su.and_then(|s| s.get("state")).and_then(|s| s.as_str()) == Some("DONE") {
+                        p.confirmed = true;
+                    }
                 } else if let Some(t) = su
                     .and_then(|s| s.get("text_delta"))
                     .and_then(|s| s.as_str())
@@ -538,7 +604,10 @@ fn read_antigravity_compact_stream(
 /// Waits for an antigravity compaction child to exit and judges the outcome.
 /// A confirmed checkpoint with exit 0 is success; a clean exit without a
 /// confirmation is a failure (a retry must never start without the compaction
-/// the caller forbade); a loss of the reader is a probe error; running past
+/// the caller forbade): a checkpoint that ran but did not reach DONE is an
+/// engine refusal, while a clean end that answered `/compact` as a plain text
+/// prompt (no checkpoint at all) is [`CompactError::NotConfirmed`], which the
+/// caller retries. A loss of the reader is a probe error; running past
 /// `limit` is a timeout. Antigravity has no "not enough messages" answer, so
 /// there is no [`CompactError`]/outcome for it on the job path.
 async fn antigravity_compact_await(
@@ -574,12 +643,47 @@ async fn antigravity_compact_await(
             last: p.last_text.clone(),
         });
     }
-    if !p.confirmed {
+    if p.confirmed {
+        return Ok(());
+    }
+    if p.saw_checkpoint {
+        // A checkpoint ran but did not reach DONE: the engine itself refused.
         return Err(CompactError::EngineFailure {
             text: "the engine did not confirm the compaction".to_string(),
         });
     }
-    Ok(())
+    // Clean end with a plain model answer and no checkpoint: `/compact` was
+    // consumed as a text prompt before the engine processed it as a command.
+    // This is its own retryable case, not counted as a job result.
+    Err(CompactError::NotConfirmed {
+        text: p.last_text.clone(),
+    })
+}
+
+/// Maps a non-retryable compaction error to the engine error a job caller
+/// sees.
+fn antigravity_compact_error(run_id: &str, e: CompactError) -> EngineError {
+    match e {
+        CompactError::Timeout => EngineError::Internal(format!(
+            "job '{run_id}' did not compact: the compaction did not finish within the time limit"
+        )),
+        CompactError::Probe(e) => {
+            EngineError::Internal(format!("job '{run_id}' did not compact: {e}"))
+        }
+        CompactError::EngineFailure { text } => {
+            EngineError::Internal(format!("job '{run_id}' did not compact: {text}"))
+        }
+        CompactError::NotConfirmed { text } => {
+            EngineError::Internal(format!("job '{run_id}' did not compact: {text}"))
+        }
+        CompactError::NonZero { code, last } => {
+            let tail = antigravity_compact_tail(&last);
+            EngineError::Internal(format!(
+                "job '{run_id}' did not compact: the program exited with code {}. Last output: {tail}",
+                code.map(|c| c.to_string()).unwrap_or_else(|| "?".to_string())
+            ))
+        }
+    }
 }
 
 /// Renders the last assistant text for an error message, with a clear
@@ -601,6 +705,12 @@ impl AntigravityEngine {
     /// sandboxed start a retry uses and confirm the compaction through a
     /// checkpoint step in the program's stream output, then wait for the
     /// program itself to end.
+    ///
+    /// The `/compact` line is delivered only after the engine signals it is
+    /// ready (`init`), so it cannot be answered as a plain text prompt. A clean
+    /// end that still answered it as text (no checkpoint) is retried, at most
+    /// [`COMPACTION_ATTEMPTS`] times in all with a pause between, before the
+    /// compaction is refused.
     async fn compact_job(
         &self,
         run: &Run,
@@ -622,76 +732,82 @@ impl AntigravityEngine {
         let Some(conversation_id) = run.context_id.clone() else {
             return Ok(Compaction::NothingToCompact);
         };
+        let run_id = run.id.clone();
 
-        let plan = self.compact_job_plan(&meta, &conversation_id, instructions)?;
-        // The `/compact` input travels as the piped first framed stdin line, the
-        // same way a normal retry turn delivers its prompt; remember it before
-        // the plan is consumed to build the sandboxed command.
-        let first_line = match &plan.stdin {
-            StdinMode::Pipe { first_line } => first_line.clone(),
-            _ => None,
-        };
-        let (mut cmd, policy_path, _) =
-            crate::core::runner::sandboxed_with_policy_tag(plan, &config, &meta, Some("compact"))
-                .map_err(|e| {
+        for attempt in 0..COMPACTION_ATTEMPTS {
+            // The plan is rebuilt per attempt; each compaction runs as its own
+            // sandboxed child on the same conversation.
+            let plan = self.compact_job_plan(&meta, &conversation_id, instructions)?;
+            // The `/compact` input travels as the piped first framed stdin line,
+            // the same way a normal retry turn delivers its prompt; remember it
+            // before the plan is consumed to build the sandboxed command.
+            let first_line = match &plan.stdin {
+                StdinMode::Pipe { first_line } => first_line.clone(),
+                _ => None,
+            };
+            let (mut cmd, policy_path, _) = crate::core::runner::sandboxed_with_policy_tag(
+                plan,
+                &config,
+                &meta,
+                Some("compact"),
+            )
+            .map_err(|e| {
                 EngineError::Internal(format!("build antigravity compaction start: {e}"))
             })?;
-        cmd.current_dir(&meta.worktree_path);
-        // The compaction child must be its own process-group leader so the whole
-        // group can be killed, matching the other engines' compaction children.
-        // Its stdin is piped so the framed `/compact` line can be delivered.
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        cmd.stdin(std::process::Stdio::piped());
-        cmd.stdout(std::process::Stdio::piped());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| EngineError::Internal(format!("start antigravity compaction: {e}")))?;
-        // Deliver `/compact` over stdin and close it (EOF). The write runs on a
-        // thread so a large input can never deadlock against a child that has
-        // not started reading yet.
-        if let Some(line) = first_line {
-            if let Some(mut stdin) = child.stdin.take() {
-                std::thread::spawn(move || {
-                    let _ = stdin.write_all(line.as_bytes());
-                    let _ = stdin.flush();
-                });
+            cmd.current_dir(&meta.worktree_path);
+            // The compaction child must be its own process-group leader so the whole
+            // group can be killed, matching the other engines' compaction children.
+            // Its stdin is piped so the framed `/compact` line can be delivered once
+            // the engine signals it is ready.
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+            cmd.stdin(std::process::Stdio::piped());
+            cmd.stdout(std::process::Stdio::piped());
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| EngineError::Internal(format!("start antigravity compaction: {e}")))?;
+            // Both stdin (to deliver `/compact` after `init`) and stdout move into
+            // the reader thread, which writes the line when the engine is ready.
+            let input: PendingInput =
+                std::sync::Arc::new(std::sync::Mutex::new(child.stdin.take().zip(first_line)));
+            let stdout = child.stdout.take().ok_or_else(|| {
+                EngineError::Internal("antigravity compaction stdout not piped".to_string())
+            })?;
+            // The guard guarantees the process group is killed and reaped and the
+            // sandbox policy file removed on every path, including a panic.
+            let mut guard = ServeProcessGuard::new(child, policy_path);
+
+            let probe =
+                std::sync::Arc::new(std::sync::Mutex::new(AntigravityCompactProbe::default()));
+            let reader_probe = std::sync::Arc::clone(&probe);
+            deliver_input_after(std::sync::Arc::clone(&input), COMPACTION_READY_LIMIT);
+            let reader = std::thread::spawn(move || {
+                read_antigravity_compact_stream(stdout, input, reader_probe)
+            });
+
+            match antigravity_compact_await(&mut guard, &probe, reader).await {
+                Ok(()) => {
+                    return Ok(Compaction::Done {
+                        tokens_before: None,
+                        tokens_after: None,
+                    });
+                }
+                Err(CompactError::NotConfirmed { text }) => {
+                    // A clean end that answered `/compact` as a text prompt: the
+                    // engine had not finished loading its commands. Retry it.
+                    if attempt + 1 < COMPACTION_ATTEMPTS {
+                        tokio::time::sleep(COMPACTION_RETRY_PAUSE).await;
+                        continue;
+                    }
+                    return Err(EngineError::Internal(format!(
+                        "job '{run_id}' did not compact after {COMPACTION_ATTEMPTS} attempts: {text}"
+                    )));
+                }
+                Err(e) => return Err(antigravity_compact_error(&run_id, e)),
             }
         }
-        let stdout = child.stdout.take().ok_or_else(|| {
-            EngineError::Internal("antigravity compaction stdout not piped".to_string())
-        })?;
-        // The guard guarantees the process group is killed and reaped and the
-        // sandbox policy file removed on every path, including a panic.
-        let mut guard = ServeProcessGuard::new(child, policy_path);
-
-        let probe = std::sync::Arc::new(std::sync::Mutex::new(AntigravityCompactProbe::default()));
-        let probe_reader = std::sync::Arc::clone(&probe);
-        let reader =
-            std::thread::spawn(move || read_antigravity_compact_stream(stdout, probe_reader));
-
-        let run_id = run.id.clone();
-        match antigravity_compact_await(&mut guard, &probe, reader).await {
-            Ok(()) => Ok(Compaction::Done {
-                tokens_before: None,
-                tokens_after: None,
-            }),
-            Err(CompactError::Timeout) => Err(EngineError::Internal(format!(
-                "job '{run_id}' did not compact: the compaction did not finish within the time limit"
-            ))),
-            Err(CompactError::Probe(e)) => Err(EngineError::Internal(format!(
-                "job '{run_id}' did not compact: {e}"
-            ))),
-            Err(CompactError::EngineFailure { text }) => Err(EngineError::Internal(format!(
-                "job '{run_id}' did not compact: {text}"
-            ))),
-            Err(CompactError::NonZero { code, last }) => {
-                let tail = antigravity_compact_tail(&last);
-                Err(EngineError::Internal(format!(
-                    "job '{run_id}' did not compact: the program exited with code {}. Last output: {tail}",
-                    code.map(|c| c.to_string()).unwrap_or_else(|| "?".to_string())
-                )))
-            }
-        }
+        Err(EngineError::Internal(format!(
+            "job '{run_id}' did not compact"
+        )))
     }
 
     /// Builds the launch plan for a `/compact` job resume: exactly the launch a
@@ -2059,13 +2175,38 @@ mod tests {
     }
 
     #[test]
+    fn compact_input_reaches_an_engine_that_reads_before_it_speaks() {
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(r#"line=$(cat); printf '%s\n' '{"event":"init","init":{}}'; printf 'got %s' "$line""#)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input: PendingInput = std::sync::Arc::new(std::sync::Mutex::new(
+            child.stdin.take().zip(Some("/compact".to_string())),
+        ));
+        deliver_input_after(
+            std::sync::Arc::clone(&input),
+            std::time::Duration::from_millis(50),
+        );
+        let out = child.wait_with_output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).ends_with("got /compact"));
+        // Delivered once: the event that comes later finds nothing to write.
+        assert!(input.lock().unwrap().is_none());
+    }
+
+    #[test]
     fn compact_reader_confirms_checkpoint_and_joins_after_exit() {
+        // The `/compact` input is only delivered after the engine's `init`
+        // event; the checkpoint that confirms the compaction then arrives.
         let dir = tempdir().unwrap();
         let script = dir.path().join("fake-anti.sh");
         std::fs::write(
             &script,
             r#"#!/bin/sh
-cat > /dev/null
+printf '%s\n' '{"event":"init","init":{}}'
+line=$(head -n 1)
 printf '%s\n' '{"event":"step_update","step_update":{"step_type":"checkpoint","state":"DONE"}}'
 printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":""}}'
 exit 0
@@ -2081,19 +2222,15 @@ exit 0
         cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(std::process::Stdio::piped());
         let mut child = cmd.spawn().unwrap();
-        let mut stdin = child.stdin.take().unwrap();
         let payload = crate::core::a2a_live::frame_user_line("/compact");
-        std::thread::spawn(move || {
-            use std::io::Write as _;
-            let _ = stdin.write_all(payload.as_bytes());
-            let _ = stdin.flush();
-        });
+        let input: PendingInput =
+            std::sync::Arc::new(std::sync::Mutex::new(child.stdin.take().zip(Some(payload))));
         let stdout = child.stdout.take().unwrap();
         let policy_path = script.with_extension("policy.json");
         let mut guard = ServeProcessGuard::new(child, policy_path);
         let probe = std::sync::Arc::new(std::sync::Mutex::new(AntigravityCompactProbe::default()));
         let pr = std::sync::Arc::clone(&probe);
-        let reader = std::thread::spawn(move || read_antigravity_compact_stream(stdout, pr));
+        let reader = std::thread::spawn(move || read_antigravity_compact_stream(stdout, input, pr));
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
