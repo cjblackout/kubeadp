@@ -61,6 +61,8 @@ spec:
   hosts: [jobs, sessions]
   projects: [{ name: ${proj_a} }, { name: ${proj_b} }]
   workspaceDir: /workspace
+  # A credential as a file needs a sandbox that can mount, which runc has not.
+  podSpec: { runtimeClassName: "${STRESS_RUNTIME_CLASS:-gvisor}" }
   config: $(mock_config)
 EOF
   wait_agent_ready "stress-rc-agent" 180 || return 1
@@ -793,6 +795,8 @@ spec:
   hosts: [jobs]
   projects: [{ name: stress-rc-proj-a }]
   workspaceDir: /workspace
+  # A credential as a file needs a sandbox that can mount, which runc has not.
+  podSpec: { runtimeClassName: "${STRESS_RUNTIME_CLASS:-gvisor}" }
   config: `mock_config`
 EOF
   wait_agent_ready stress-rc-agent-3 180 || return 1
