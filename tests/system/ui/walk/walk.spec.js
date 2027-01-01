@@ -73,8 +73,13 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
       });
       await runner.goto(route, { theme });
       const onRoute = controlsForRoute(map, route);
-      const entered = onRoute.filter((c) => walk.entryFor(c.id));
-      const gaps = onRoute.filter((c) => !walk.entryFor(c.id));
+      // A control's effect may be route-specific (delete-job on /jobs, but
+      // delete-agent on /agents share the same id). entry.routes scopes an
+      // entry to the routes its effect is valid on; on any other route the
+      // control counts as an uncovered gap, not as operated.
+      const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
+      const entered = onRoute.filter((c) => { const e = walk.entryFor(c.id); return e && applies(e); });
+      const gaps = onRoute.filter((c) => !walk.entryFor(c.id) || !applies(walk.entryFor(c.id)));
       if (process.env.STRICT_GAPS === '1' && gaps.length && !process.env.PROOF) {
         const names = gaps.map((g) => g.id).join(', ');
         const err = new Error(`route ${route}: ${gaps.length} control(s) without an effect-table entry: ${names}`);

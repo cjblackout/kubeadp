@@ -4,6 +4,7 @@
   "entries": [
     {
       "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": ["/jobs"],
       "locator": { "css": "button[title^=\"Delete \"]" },
       "kind": "action",
       "method": "DELETE",
@@ -17,6 +18,7 @@
     },
     {
       "id": "src/components/EditIconButton.tsx button#1",
+      "routes": ["/jobs/default/fix-auth-bug"],
       "locator": { "css": "button[aria-label*=\"Edit Display Name\"]" },
       "kind": "object",
       "api": { "fn": "job", "arg": { "ns": "default", "name": "fix-auth-bug" } },
@@ -31,6 +33,7 @@
     },
     {
       "id": "src/components/ResourceFilter.tsx button#2",
+      "routes": ["/jobs"],
       "locator": { "css": "button:has-text(\"Apply\")" },
       "kind": "filter-sort",
       "ref": { "via": "listJobsQ", "query": { "name": "fix" }, "listKey": "jobs" },
