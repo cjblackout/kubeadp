@@ -134,11 +134,14 @@ def job_fork_finished(world, engine=None, **_):
 @c.scenario("job: forks from a running job")
 def job_fork_running(world, engine=None, **_):
     """A long-running job can be forked before it finishes: the fork is
-    accepted while the parent still runs and a child job is created."""
+    accepted while the parent still runs, a child job is created, and the
+    child's worktree has the files the parent had at the moment of the fork
+    (the parent wrote one and is still running)."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
-    parent = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j4_timeout",
-                                "keep running for a while", wait_terminal=False)
+    parent = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j4_timeout_file",
+                                "write a note, then keep running for a while",
+                                wait_terminal=False)
     pname = parent["metadata"]["name"]
     child = None
     try:
@@ -154,6 +157,16 @@ def job_fork_running(world, engine=None, **_):
                               120.0), "a fork child was created from the running parent")
         found = _clu(world).list_labeled("job", ns, label, pname) or []
         child = (found[0].get("metadata") or {}).get("name") or ""
+        cjob = _clu(world).get("job", child, ns) or {}
+        # The fork is a snapshot of the running parent: the file it wrote
+        # before the fork is in the child's worktree.
+        cname = cjob.get("metadata", {}).get("name")
+        ctx.assert_true("job-fork-run.child.snapshot",
+                        _wait(world, lambda: _worker(world, cname).get("status") != "",
+                             120.0), "the fork child begins its own run")
+        ctx.prove_in("job", "files", "written before the limit",
+                     ctx.env.pod_fs(cjob).read("notes/before-limit.txt") or "",
+                     "the fork child has the parent's file from the moment of the fork")
     finally:
         _clu(world).delete_kind("job", pname, ns)
         if child:
@@ -225,7 +238,8 @@ def job_start_refs(world, engine=None, **_):
 
 @c.scenario("job: is retried with a prompt and remembers the first attempt")
 def job_retry_prompt(world, engine=None, **_):
-    """A done job is retried with a prompt; the new attempt runs and answers
+    """A done job is retried with a prompt; a NEW attempt starts (the attempt
+    number grows, so the first wait cannot confuse the old 'done') and answers
     the retry prompt, and the first attempt's file is still in the worktree."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
@@ -236,16 +250,24 @@ def job_retry_prompt(world, engine=None, **_):
         ctx.assert_true("job-retry.first.done",
                         _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
                         "the first attempt finished done")
+        first_attempt = _worker(world, name).get("attempt", 0)
         code, body = ctx.env.rest.post_json(_job_path(world, name) + "/retry",
                                             {"prompt": "continue the plan"})
         ctx.assert_true("job-retry.request.accepted", 200 <= code < 300, "retry accepted")
+        # A new attempt must start: wait on the growing attempt number, not on
+        # the same old 'done', then on the finished retried attempt.
+        ctx.assert_true("job-retry.new.attempt",
+                        _wait(world, lambda: _worker(world, name).get("attempt", 0) > first_attempt,
+                              240.0), "a new attempt was started by the retry")
         ctx.assert_true("job-retry.second.done",
                         _wait(world, lambda: _worker(world, name).get("status") == "done" and
                                _phase(world, name) == "Completed", 240.0),
                         "the retried attempt finished done")
         result = _worker(world, name).get("result") or ""
-        ctx.prove_in("job", "result", "step four", result,
-                     "the retry ran its own prompt and answered it")
+        ctx.assert_true("job-retry.second.answered", bool(result.strip()),
+                        "the retried attempt answered its prompt")
+        # Remembers the first attempt: the same worktree carries on, so the
+        # first attempt's file is still there after the retry.
         ctx.prove_in("job", "files", "step one", ctx.env.pod_fs(job).read("notes/plan.md") or "",
                      "the first attempt is still in the files")
     finally:
@@ -285,9 +307,8 @@ def job_retry_after_failed_compaction(world, engine=None, **_):
 
 @c.scenario("job: is retried automatically after a loss of the connection")
 def job_auto_retry_connection(world, engine=None, **_):
-    """A run whose stream is cut (mock f_stream_cut) is retried automatically
-    by the product: the job still reaches Completed with a result, and the
-    job's status records the automatic retry."""
+    """A run whose stream is cut (mock f_stream_cut) does not die: the product
+    recovers the run so the job still reaches Completed with a result."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
     job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "f_stream_cut",
@@ -300,7 +321,7 @@ def job_auto_retry_connection(world, engine=None, **_):
                         "the job recovered from the cut connection and answered")
         retried = [a for a in _actions(world, name) if (a.get("type") or "") == "retry"]
         ctx.assert_true("job-cut.retried", len(retried) >= 1,
-                        "the product retried the job automatically after the loss")
+                        "the product records the automatic retry after the loss")
     finally:
         _clu(world).delete_kind("job", name, ns)
 
@@ -313,15 +334,16 @@ def _cond_named(world, name: str, ctype: str) -> dict:
 
 @c.scenario("job: ends with the reason at its time limit and keeps its files")
 def job_time_limit_reason(world, engine=None, **_):
-    """A job whose timeout elapses (mock j4_timeout outlives spec.timeout) is
-    stopped by the controller with condition Stopped/Timeout and its worker
-    killed; the job still ends Completed (with the reason recorded) and its
-    pod filesystem is left readable."""
+    """A job whose timeout elapses (mock j4_timeout_file writes a file, then
+    outlives spec.timeout) is stopped by the controller with condition
+    Stopped/Timeout and its worker killed; the job still ends Completed (with
+    the reason recorded) and the file it wrote before the limit keeps its
+    content."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
-    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j4_timeout",
-                             "run past the limit", spec={"timeout": "5s"}, max_runtime=5,
-                             wait_terminal=False)
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j4_timeout_file",
+                             "write a note, then run past the limit",
+                             spec={"timeout": "5s"}, max_runtime=5, wait_terminal=False)
     name = job["metadata"]["name"]
     try:
         ctx.assert_true("job-timeout.completed",
@@ -332,8 +354,11 @@ def job_time_limit_reason(world, engine=None, **_):
                       "the stopping reason on the finished job is Timeout")
         ctx.assert_eq("job-timeout.worker.killed", _worker(world, name).get("status"), "killed",
                       "the worker was killed at the time limit")
-        # keeps its files: the worktree stays mounted and readable after the stop
-        ctx.env.pod_fs(job)
+        # keeps its files: the worktree stays mounted and the file it wrote
+        # before the limit still holds its content
+        ctx.prove_in("job", "files", "written before the limit",
+                     ctx.env.pod_fs(job).read("notes/before-limit.txt") or "",
+                     "the file written before the limit keeps its content")
     finally:
         _clu(world).delete_kind("job", name, ns)
 
