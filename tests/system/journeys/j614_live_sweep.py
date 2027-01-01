@@ -246,10 +246,7 @@ def _wait_job_terminal(ctx, ns, job, fake):
 
 def _all_match(w, rows, values):
     for r in rows:
-        try:
-            seen, wanted = c.PROBES[r.probe](w, r, values[r.point])
-        except Exception:
-            return False
+        seen, wanted = c.PROBES[r.probe](w, r, values[r.point])
         if seen != wanted:
             return False
     return True

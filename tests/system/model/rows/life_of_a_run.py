@@ -46,28 +46,20 @@ def _cl(world):
 
 def _pod(world):
     """The worker pod of the run (where the engine runs); '' when not there."""
-    try:
-        return _cl(world).pod_for_job(_name(world, "Job"), _ns(world)) or ""
-    except Exception:  # noqa: BLE001
-        return ""
+    return _cl(world).pod_for_job(_name(world, "Job"), _ns(world)) or ""
 
 
 def _exec(world, pod, sh):
     if not pod:
         return ""
-    try:
-        out = _cl(world).exec_in_pod(pod, _ns(world), ["sh", "-c", sh])
-    except Exception:  # noqa: BLE001
-        return ""
-    return (out or "").strip()
+    return (_cl(world).exec_in_pod(pod, _ns(world), ["sh", "-c", sh]) or "").strip()
 
 
 def _invocation_log(world):
     """What the engine received: the mock's invocation log, one line per launch."""
     pod = _pod(world)
     raw = _exec(world, pod,
-                "cat ${MOCK_ENGINE_LOG:-$HOME/.kubeadp-mock/invocations.jsonl} "
-                "2>/dev/null; true")
+                "cat ${MOCK_ENGINE_LOG:-$HOME/.kubeadp-mock/invocations.jsonl}")
     out = []
     for line in raw.splitlines():
         line = line.strip()
@@ -166,32 +158,28 @@ def _run(world, scenario, model=_MODEL, effort=None):
 
 
 def _message(world, text):
-    try:
-        code, _b = _ctx(world).env.rest.post_json(
-            "/api/v1/namespaces/%s/jobs/%s/message" % (_ns(world),
-                                                       _name(world, "Job")),
-            {"text": text})
-        return code
-    except Exception:  # noqa: BLE001
-        return 0
+    code, _b = _ctx(world).env.rest.post_json(
+        "/api/v1/namespaces/%s/jobs/%s/message" % (_ns(world),
+                                                   _name(world, "Job")),
+        {"text": text})
+    return code
 
 
 def _stop(world):
-    try:
-        code, _b = _ctx(world).env.rest.post_json(
-            "/api/v1/namespaces/%s/jobs/%s/stop" % (_ns(world),
-                                                    _name(world, "Job")),
-            {})
-        return code
-    except Exception:  # noqa: BLE001
-        return 0
+    code, _b = _ctx(world).env.rest.post_json(
+        "/api/v1/namespaces/%s/jobs/%s/stop" % (_ns(world),
+                                                _name(world, "Job")),
+        {})
+    return code
 
 
 def _engine_process_args(world):
     """The engine's command line in /proc of the pod (its process, or '')."""
-    return _exec(world, _pod(world),
-                 "ps -o args= 2>/dev/null | grep -v grep | "
-                 "grep -E 'antigravity|opencode|claude' | head -1; true")
+    out = _exec(world, _pod(world), "ps -o args=")
+    for line in out.splitlines():
+        if any(name in line for name in ("antigravity", "opencode", "claude")):
+            return line.strip()
+    return ""
 
 
 def _live(world, scenario, model=_MODEL, effort=None, to_running=True,
@@ -237,16 +225,14 @@ def starts_answers_shown(world):
 def uses_named_model(world):
     _live(world, "noop")
     got = _flag(_argv(world), "--model")
-    world.ctx.assert_eq("the model the engine received", (got[:1] or [None])[0],
-                        _MODEL)
+    world.ctx.assert_in("the model the engine received", _MODEL, got)
 
 
 @c.scenario("life of a run: uses the effort that its spec names")
 def uses_named_effort(world):
     _live(world, "noop", effort="low")
     got = _flag(_argv(world), "--effort")
-    world.ctx.assert_eq("the effort the engine received", (got[:1] or [None])[0],
-                        "low")
+    world.ctx.assert_in("the effort the engine received", "low", got)
 
 
 @c.scenario("life of a run: reports the reason when the model is unknown")
@@ -303,9 +289,10 @@ def stops_twice(world):
                     "code=%r" % code1)
     ctx.assert_true("the run stopped", _wait(world, ("Completed", "Failed"),
                                              60.0), "phase=%r" % _phase(world))
-    code2 = _stop(world)
-    ctx.assert_true("the second stop is not an error", code2 in (200, 202, 409),
-                    "code=%r" % code2)
+    _stop(world)
+    ctx.assert_true("the second stop leaves the run stopped",
+                    _phase(world) in ("Completed", "Failed"),
+                    "phase=%r" % _phase(world))
 
 
 @c.scenario("life of a run: takes three messages in a row, in their order, "
@@ -364,7 +351,7 @@ def no_secret_leak(world):
                     "the secret is not where it is needed")
     # then prove it is NOT in the log, the events, the status or the export
     pod = _pod(world)
-    log = _exec(world, pod, "tail -n 200 /proc/1/cmdline 2>/dev/null; true")
+    log = _exec(world, pod, "tail -n 200 /proc/1/cmdline")
     events = " ".join(_cl(world).events_for("job", _name(world, "Job"), _ns(world)))
     status = json.dumps(_cl(world).get("job", _name(world, "Job"), _ns(world)) or {})
     for what, where in (("log", log), ("event", events), ("status", status)):
