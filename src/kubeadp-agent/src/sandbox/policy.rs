@@ -2084,6 +2084,7 @@ mod tests {
             "/sbin",
             "/etc",
             "/opt/tools",
+            "/opt/opencode-deps",
         ];
         assert_eq!(ro_strings, expected);
     }

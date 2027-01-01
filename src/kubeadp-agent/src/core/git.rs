@@ -2010,7 +2010,11 @@ fn common_gitdir(gitdir: &Path, repo: &Path) -> Option<PathBuf> {
         .next()?
         .trim()
         .to_string();
-    if line.is_empty() || line.starts_with('/') || line.contains("..") {
+    // A legitimate commondir is a relative path (`../..` from
+    // `<common>/worktrees/<id>` to `<common>`), so it must not be refused up
+    // front: the containment check below is what keeps a planted commondir
+    // inside the job's repository.
+    if line.is_empty() || line.starts_with('/') {
         return None;
     }
     let common = std::fs::canonicalize(gitdir.join(&line)).ok()?;
@@ -2086,6 +2090,13 @@ pub fn worktree_job_commits(
         }
     }
 
+    // A failed probe (worktree outside the job's repository, or hostile or
+    // unreadable git files): no fast path and no cache — answer the direct
+    // call, exactly as before the cache existed.
+    let Some(head) = head else {
+        return sandboxed_worktree_commits(policy, worktree_path, base_ref);
+    };
+
     let mut cache = WORKTREE_COMMITS_CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -2103,7 +2114,7 @@ pub fn worktree_job_commits(
         });
 
     // The cached answer belongs to exactly the HEAD we just read.
-    if entry.head == head {
+    if entry.head.as_deref() == Some(head.as_str()) {
         return entry.commits.clone();
     }
 
@@ -5907,7 +5918,7 @@ mod tests {
         let tip = rev(&wt);
         git_in(
             &repo,
-            &["worktree", "add", "--detach", &wt2.to_str().unwrap(), &tip],
+            &["worktree", "add", "--detach", wt2.to_str().unwrap(), &tip],
         );
         assert_eq!(worktree_head_commit(&wt2, &repo), Some(rev(&wt2)));
     }
@@ -5982,19 +5993,21 @@ mod tests {
         assert_eq!(worktree_head_commit(&wt, &repo), None);
 
         // Inside the repository, a planted symref with a traversal in the
-        // name must not read outside the ref store.
-        let inside = repo.join("worktrees").join("hostile");
-        std::fs::write(inside.join("HEAD"), "ref: ../../evil\n").unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", inside.display())).unwrap();
+        // name must not read outside the ref store. The worktree's own
+        // gitdir (not a path guessed next to the repository) carries the
+        // planted HEAD.
+        std::fs::remove_file(gitdir.join("HEAD")).unwrap();
+        std::fs::write(gitdir.join("HEAD"), "ref: ../../evil\n").unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
         assert_eq!(worktree_head_commit(&wt, &repo), None);
 
         // A HEAD larger than the bounded read degrades to None.
-        std::fs::write(inside.join("HEAD"), vec![b'0'; 4097]).unwrap();
+        std::fs::write(gitdir.join("HEAD"), vec![b'0'; 4097]).unwrap();
         assert_eq!(worktree_head_commit(&wt, &repo), None);
 
         // A symlinked HEAD is not a regular file: None.
-        std::fs::remove_file(inside.join("HEAD")).unwrap();
-        std::os::unix::fs::symlink(temp.path().join("elsewhere"), inside.join("HEAD")).unwrap();
+        std::fs::remove_file(gitdir.join("HEAD")).unwrap();
+        std::os::unix::fs::symlink(temp.path().join("elsewhere"), gitdir.join("HEAD")).unwrap();
         assert_eq!(worktree_head_commit(&wt, &repo), None);
     }
 
