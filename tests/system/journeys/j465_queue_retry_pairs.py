@@ -186,8 +186,10 @@ def run_queued_end_retry(ctx, engine):
     """A run killed or stopped while it waits in the queue retries."""
     with CleanupStack() as cleanup:
         killed = _make_failed(ctx, engine, "J465-02", "j5_model_error", cleanup)
+        _st = (ctx.env.cluster.get("job", killed, ctx.env.namespace) or {}).get("status") or {}
         ctx.assert_eq("j465.kill.failed", _phase(ctx, killed), "Failed",
-                      detail="the fault run did not fail")
+                      detail="the fault run did not fail (phase=%r worker.status=%r; truth.py:1383-1391)"
+                             % (_st.get("phase"), (_st.get("worker") or {}).get("status")))
         _retry_queued(ctx, killed, "Failed", "kill")
         code, status = _post_action(ctx, killed, "/kill", {}, "kill")
         ctx.assert_eq("j465.kill.post", code, 200,
@@ -256,8 +258,10 @@ def run_queued_start_fork_lost(ctx, engine):
     queue."""
     with CleanupStack() as cleanup:
         forked = _make_failed(ctx, engine, "J465-04", "j5_model_error", cleanup)
+        _st = (ctx.env.cluster.get("job", forked, ctx.env.namespace) or {}).get("status") or {}
         ctx.assert_eq("j465.fork.failed", _phase(ctx, forked), "Failed",
-                      detail="the fault run did not fail")
+                      detail="the fault run did not fail (phase=%r worker.status=%r; truth.py:1383-1391)"
+                             % (_st.get("phase"), (_st.get("worker") or {}).get("status")))
         _retry_queued(ctx, forked, "Failed", "fork", scenario="j5_stall")
         ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
         _observe_running(ctx, forked)
@@ -377,8 +381,10 @@ def run_queued_start_unreachable(ctx, engine):
                       detail="the agent did not store its engine")
         job = _make_failed(ctx, engine, "J465-07", "j5_model_error", cleanup,
                            agent=agent)
+        _st = (ctx.env.cluster.get("job", job, ctx.env.namespace) or {}).get("status") or {}
         ctx.assert_eq("j465.unreach.failed", _phase(ctx, job), "Failed",
-                      detail="the fault run did not fail")
+                      detail="the fault run did not fail (phase=%r worker.status=%r; truth.py:1383-1391)"
+                             % (_st.get("phase"), (_st.get("worker") or {}).get("status")))
         _retry_queued(ctx, job, "Failed", "unreach", scenario="j5_stall")
         ctx.env.cluster.dequeue(ctx.env.namespace, agent)
         _observe_running(ctx, job)
