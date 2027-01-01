@@ -206,7 +206,7 @@ impl SessionStore {
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, Option<String>>(9)?,
                         row.get::<_, Option<String>>(10)?,
-                        row.get::<_, String>(11)?,
+                        row.get::<_, Option<String>>(11)?,
                     ))
                 })
                 .map_err(|e| {
