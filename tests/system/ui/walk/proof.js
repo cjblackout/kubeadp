@@ -197,8 +197,10 @@ async function run(faultKey, specFn) {
   const page = new FakePage(faultKey, specFn);
   const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {} });
   const out = [];
+  const SIM = ['/jobs', '/jobs/default/fix-auth-bug'];
   for (const entry of table.entries) {
-    const route = /ResourceFilter|ActionIconButtons/.test(entry.id) ? '/jobs' : '/jobs/default/fix-auth-bug';
+    const route = entry.routes && entry.routes[0];
+    if (!SIM.includes(route)) continue; // not simulated by this fake page
     try {
       const ok = await walk.operate(entry, { route, state: 'proof' });
       out.push({ id: entry.id, ok, points: [...walk.points].filter((p) => p.startsWith('control:')), failures: walk.failures });
