@@ -244,10 +244,13 @@ def run_override_rights(ctx, engine):
 # what project/team/agent show meanwhile. Start-rate/429/reset are real-only.
 # ---------------------------------------------------------------------------
 def run_startrate_429_reset(ctx, engine):
-    # Start-rate quota (maxJobStarts) is enforced by the admission gate: with a
-    # limit of 2 jobs per window and plenty of provider tokens, a third job
-    # start is denied and the over-budget job fails (job_controller.go
-    # start-rate gate). The denial is the observable effect of maxJobStarts.
+    # Start-rate quota (maxJobStarts) is enforced by the controller's
+    # start-rate gate: with a limit of 2 jobs per window and plenty of provider
+    # tokens, a third job start is refused and the over-budget job is QUEUED
+    # (job_controller.go checkAgentQuota -> Phase Queued, Condition
+    # Queued/QuotaExceeded, "job queued") until the window resets -- it does
+    # not fail, because it has not started yet. The queued phase is the
+    # observable effect of maxJobStarts.
     for mode in ("Strict", "Warn", "Audit"):
         ar = "j26-startrate-%s" % mode.lower()
         ctx.env.cluster.create_agent(ar, ctx.env.namespace, {
@@ -261,13 +264,13 @@ def run_startrate_429_reset(ctx, engine):
                            "scenario:%s" % EDIT, agent=ar, wait_terminal=False)
         over = ctx.env.create_job(ctx.case.case_id, engine, EDIT,
                                   "scenario:%s" % EDIT, agent=ar, wait_terminal=False)
-        over_phase = _poll_phase(ctx, over["metadata"]["name"], "Failed",
+        over_phase = _poll_phase(ctx, over["metadata"]["name"], "Queued",
                                  timeout_s=60.0).get("status", {}).get("phase")
         ctx.prove("crd", "job.startrate.%s.over" % mode.lower(),
-                  over_phase, "Failed", "job.startrate.%s.over" % mode.lower())
-        # The denial is the maxJobStarts=2 start-rate effect.
+                  over_phase, "Queued", "job.startrate.%s.over" % mode.lower())
+        # The queue is the maxJobStarts=2 start-rate effect.
         ctx.prove("crd_field", "Agent.spec.quota.maxJobStarts",
-                  over_phase, "Failed", "field.quota.maxjobstarts")
+                  over_phase, "Queued", "field.quota.maxjobstarts")
         _reset_role(ctx)
         ctx.env.cluster.delete_agent(ar, ctx.env.namespace)
 
@@ -279,12 +282,17 @@ def run_startrate_429_reset(ctx, engine):
     ctx.assert_eq("quota.cached.ondemand.code", code, 200)
     ctx.prove("rest", "GET " + _agent_path(ctx, warn) + "/quota",
               (body or {}).get("enforcement"), "Warn", "quota.refresh.on.demand.mode")
-    # Refresh with an unknown engine is refused (invalid_engine).
+    # Refresh with an unknown engine is refused (invalid_engine in fake,
+    # unknown_engine from the real worker via writeWorkerError).
     code2, body2 = ctx.env.rest.post_json(_agent_path(ctx, warn) + "/quota/refresh",
                                           {"engine": "nope"})
     ctx.assert_eq("quota.refresh.unknown.code", code2, 400)
+    ctx.assert_in("quota.refresh.unknown.field",
+                  (body2 or {}).get("code", "").lower(),
+                  ("invalid_engine", "unknown_engine"))
     ctx.prove("rest", "POST " + _agent_path(ctx, warn) + "/quota/refresh",
-              (body2 or {}).get("code"), "invalid_engine", "quota.refresh.unknown.field")
+              (body2 or {}).get("code", "").lower() in ("invalid_engine", "unknown_engine"),
+              True, "quota.refresh.unknown.rejected")
     # An on-demand refresh for the known engine is accepted and returns the
     # enforcement mode of the cached view.
     post = ctx.env.rest.post_json(_agent_path(ctx, warn) + "/quota/refresh", {})
