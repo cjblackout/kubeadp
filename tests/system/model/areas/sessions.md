@@ -316,23 +316,115 @@ Rows carried so far (batch 1 + 2), by probe:
 - `grants_effective` — `grants.env`, `grants.roPaths`, `grants.rwPaths` (`status.effective.grants` with `grantsOrigin=session`).
 - `engine_args_seen` — `claudeArgs` (claude-code: the flags reach the engine argv; other engines: the `config_hash` moved).
 
+- `repo_effect` — `repo`, `repo.url`, `repo.ref`, `repo.secretRef`,
+  `repo.secretRef.name` (batch 3; the session-clone init container of the
+  agent pod carries `REPO_URL`/`REPO_REF` and the credential-helper envs; a
+  change rolls the pod, the clone happens once — a later change updates the
+  env but does not re-clone, so the workdir content stays as cloned).
+- `context_mount` — `contexts[].type`, `.configMap`, `.configMap.name`,
+  `.configMap.key`, `.mountPath`, `.text` (batch 3; the daemon writes a
+  mounted context into the session workdir without a commit,
+  `orchestrate/session.rs` `write_without_commit` — the file carries the
+  text or the ConfigMap key's data, a Git context its README).
+- `context_optional` — `contexts[].configMap.optional` (required mounts,
+  an optional context naming a missing ConfigMap is skipped and the session
+  stays healthy).
+- `context_file_mode` — `contexts[].fileMode` (the stat mode of the
+  mounted file; the CRD doc promises executable scripts, `0755`).
+- `context_delivered` — `contexts[].name`, `.description` (the name shows
+  in `status.effective.contexts`, the mounted content stays; a description
+  change documents, it does not alter the delivery).
+- `context_git` — `contexts[].git`, `.git.repository`, `.git.ref`,
+  `.git.sync.enabled` (the clone lands at `mountPath`; the ref selects the
+  branch — gitea's `repo-e` release README differs; sync is accepted and
+  ignored for run contexts, `context_types.go` GitSync).
+- `context_git_shallow` — `contexts[].git.depth` (depth 1 leaves
+  `.git/shallow`, depth 0 does not).
+- `mcp_effect` — `mcpServers[].name`, `.package`, `.args`, `.args[]`,
+  `.env` (batch 3; the names show in `status.effective.mcpServers`; the
+  engine's own entry — opencode `mcp` in `OPENCODE_CONFIG_CONTENT`,
+  claude-code `--mcp-config` file — carries the package bin path, the args
+  and the env names).
+- `creds_effect` — `credentials`, `credentials[].name`, `.secretRef`,
+  `.secretRef.name`, `.secretRef.key` (batch 3; the status entry carries
+  name/origin `session`/secretName/key/state `Delivered`, condition
+  `Credentials=True/Delivered`, `run_creds.go`).
+- `creds_env_effect` — `credentials[].env` (the env file
+  `creds/env/<ENV>` exists in the daemon's per-session credential
+  directory; the value is never read).
+- `creds_file_effect` — `credentials[].mountPath`, `.fileMode` (the file
+  `creds/files/<name>` with the requested mode; the bind target is the
+  mountPath).
+- `access_effect` — `access`, `access.roles`, `access.roles[]`,
+  `access.roles[].kind`, `access.roles[].name` (batch 3; the binding of the
+  grantable `ClusterRole/view` is `granted`, a non-grantable role `refused`
+  with the availability reason).
+- `access_rule_effect` — `access.rules`, `access.rules[]`,
+  `access.rules[].verbs`/`verbs[]`/`resources`/`resources[]`/`namespace`/
+  `apiGroups`/`apiGroups[]`/`resourceNames`/`resourceNames[]` (batch 3; an
+  own rule is refused in this posture and the reason names the rule content
+  — verbs, resources and, when set, the namespace,
+  `refusedOwnRuleReason` `access.go:320-333`).
+
+Fixtures (the walker calls the helper before the row; the registry
+`FIXTURES` in the rows file maps a point prefix to it):
+
+- `_fix_repo` — deploys the gitea fixture (`runner/gitea.py`), creates the
+  credential Secrets `cov-git-cred-a/b`, rewrites the repo URLs in
+  `row.good` with the in-cluster address.
+- `_fix_git_context` — same base for Git contexts.
+- `_fix_context_configmaps` — the ConfigMaps `cov-ctx-cm-a/b`.
+- `_fix_mcp_packages` — places a fake npm package (package.json with a bin
+  entry, a bin script) into the plugin volume per package name, where the
+  daemon resolves MCP servers from.
+- `_fix_credentials` — the Secrets `cov-cred-secret-a` (keys `token`,
+  `token2`) and `cov-cred-secret-b`.
+
+Whole-list rule: every point whose path contains `[]` (a list item or a
+leaf under one) carries whole-list payloads in `good`, and the walker
+applies the parent field. Scalar leaves under a struct (`repo.url`) carry
+the leaf value.
+
 Deferred rows, with the reason:
 
-- `repo` / `repo.url` / `repo.ref` / `repo.secretRef.name` — a repo change
-  clones through the session-clone init container on the agent pod
-  (`agentsession_apply.go:504+`); an uncloneable URL hangs the pod and kills
-  the world, so repo rows need a real git fixture and belong in a scenario.
-- `credentials[]` — needs a Secret fixture plus the payload channel
-  (scenario territory).
-- `access.roles[]` / `access.rules[]` beyond the first binding — the test
-  cluster posture is `grantAny=false`, `grantableRoles=[view]`
-  (`access.go:126-148`, `:190`); a second role/rule is refused. The granted
-  `ClusterRole/view` binding entry is proven in J601-06.
+- `repo` clone-content legs beyond the first value — the clone happens
+  once (`[ -e "$SESSION_DIR/.git" ] && exit 0`, orchestrator.go
+  `buildSessionCloneInit`); the rows assert the env-moves/content-stays
+  semantics instead. No doc promises a re-clone.
+- `credentials` refresh-when-the-Secret-changes (doc:
+  `skills-mcp-credentials.md` "refreshes it when the Secret changes without
+  restarting the pod") — provable only via the file mtime or by reading the
+  secret value; deferred with a reason (the delivery facts are the rows).
+- `credentials[].fileMode` with group/other bits — DEFECT CANDIDATE: both
+  the operator (`effectiveCredFileMode`, `run_creds.go:197-205`) and the
+  daemon (`owner_only_mode`, `run_creds.rs:370-377`) mask the requested
+  mode with `& 0o700`, so `0644` silently materializes as `0600`; the row
+  proves the owner-bit values (0600/0400), the clamp is reported.
+- `contexts[].git.secretRef` / `.git.secretRef.name` — a session Git
+  context may only use credentials of its Agent on the same host
+  (`agentUsesGitSecret`, `job_contexts.go:268-276`); the row needs an
+  agent-level Git context fixture (scenario territory).
+- `contexts[].git.path` / `.git.recurseSubmodules` — no subdirectory /
+  submodule fixture in the gitea seeding.
+- `contexts[].git.sync.interval` / `.sync.policy` — deprecated semantics
+  (`GitSync` doc: only interval is used, policy like HotReload via the
+  repo-sync sidecar); sync cycles are long-wait observations and the
+  repo-sync sidecar belongs to the Agent area.
+- `contexts[].url.*` (6 points) — the URL fetch happens at execution with
+  an HTTP fixture the daemon pod can reach; separate batch.
+- `contexts[].skill.*` (10 points) — needs a SKILL.md repository fixture
+  and the engine skill materialization; separate batch.
+- `contexts[].runtime` — the Runtime context injects a system prompt; the
+  prompt is not observable per-value in-pod.
+- `access.roles[].namespace` — the test cluster posture has no grantable
+  Role (only the `ClusterRole/view`); a namespace-qualified binding needs a
+  Role fixture plus a changed operator posture.
+- `access.rules[].apiGroups`/`resourceNames` value-distinction — the
+  refusal reason does not name apiGroups or resourceNames; the rows prove
+  the refused state and the stable reason text (posture-bound
+  invisibility, documented).
 - `hindsight.tag` / `autoRetain` / `turnSync` — need a memory service in the
   walker world; J601-05 proves the path on the cluster with an in-pod mock.
-- `contexts[]` / `skills[]` / `mcpServers[]` sub-fields and other list-item
-  points — the walker's list mechanics; the whole-list rows above already
-  prove the payload re-delivery effect.
 - `acceptTerms=false` — the refusal renders at start and would gate the
   world's health (journey posture, J601-01 proves the defaulted create).
 - `sessionId` value-level continuation (resume of a real prior conversation)
