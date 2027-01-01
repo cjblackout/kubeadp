@@ -1,7 +1,8 @@
 {
- "routes": 38,
- "routesWithControls": 37,
- "controlsTotal": 79,
+ "routes": 39,
+ "routesWithControls": 39,
+ "totalControls": 236,
+ "reached": 108,
  "controls": {
   "src/components/Layout.tsx button#2": {
    "routes": [
@@ -41,19 +42,13 @@
     "/templates",
     "/templates/create",
     "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/templates/default/standard-base/edit",
+    "/this-does-not-exist-xyz"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Collapse sidebar"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/components/Layout.tsx button#2"
   },
   "src/components/DropdownMenu.tsx button#1": {
    "routes": [
@@ -93,19 +88,13 @@
     "/templates",
     "/templates/create",
     "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/templates/default/standard-base/edit",
+    "/this-does-not-exist-xyz"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Create"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/components/DropdownMenu.tsx button#1"
   },
   "src/components/Layout.tsx button#1": {
    "routes": [
@@ -145,19 +134,13 @@
     "/templates",
     "/templates/create",
     "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/templates/default/standard-base/edit",
+    "/this-does-not-exist-xyz"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Work"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/components/Layout.tsx button#1"
   },
   "src/components/Layout.tsx div#1": {
    "routes": [
@@ -197,19 +180,13 @@
     "/templates",
     "/templates/create",
     "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/templates/default/standard-base/edit",
+    "/this-does-not-exist-xyz"
    ],
    "roles": [
-    "group"
+    "div"
    ],
-   "names": [
-    "Theme"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/components/Layout.tsx div#1"
   },
   "src/components/Layout.tsx button#3": {
    "routes": [
@@ -249,19 +226,13 @@
     "/templates",
     "/templates/create",
     "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/templates/default/standard-base/edit",
+    "/this-does-not-exist-xyz"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "System"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/components/Layout.tsx button#3"
   },
   "src/components/Layout.tsx button#6": {
    "routes": [
@@ -301,19 +272,13 @@
     "/templates",
     "/templates/create",
     "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/templates/default/standard-base/edit",
+    "/this-does-not-exist-xyz"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Open navigation menu"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/components/Layout.tsx button#6"
   },
   "src/components/NamespaceSelector.tsx button#1": {
    "routes": [
@@ -353,19 +318,13 @@
     "/templates",
     "/templates/create",
     "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/templates/default/standard-base/edit",
+    "/this-does-not-exist-xyz"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "All Namespaces"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/components/NamespaceSelector.tsx button#1"
   },
   "src/components/SearchDialog.tsx button#1": {
    "routes": [
@@ -405,906 +364,108 @@
     "/templates",
     "/templates/create",
     "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/templates/default/standard-base/edit",
+    "/this-does-not-exist-xyz"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Search"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/components/SearchDialog.tsx button#1"
   },
   "src/pages/DashboardPage.tsx div#1": {
    "routes": [
     "/"
    ],
    "roles": [
-    "img"
+    "div"
    ],
-   "names": [
-    "Total tokens: 521.4k (Input 57%, Cached 17%, Output 27%)"
-   ],
-   "steps": [
-    [
-     "/"
-    ]
-   ]
+   "name": "src/pages/DashboardPage.tsx div#1"
   },
-  "src/components/DropdownMenu.tsx div#1": {
+  "src/components/Layout.tsx button#5": {
    "routes": [
     "/",
-    "/agents",
-    "/agents/create",
     "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
     "/cronjobs",
-    "/cronjobs/create",
     "/cronjobs/default/daily-vuln-scan",
     "/cronjobs/default/daily-vuln-scan/edit",
     "/jobs",
     "/jobs/create",
     "/jobs/default/fix-auth-bug",
-    "/logs",
     "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "menu"
-   ],
-   "names": [
-    "Create resource"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/DropdownMenu.tsx button#2": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "menuitem"
-   ],
-   "names": [
-    "Job"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/FormShell.tsx button#1": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Expand All",
-    "Collapse All"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
+   "name": "src/components/Layout.tsx button#5"
   },
-  "src/components/FormShell.tsx button#2": {
+  "src/components/NamespaceSelector.tsx button#2": {
    "routes": [
     "/",
-    "/agents",
-    "/agents/create",
     "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
     "/cronjobs",
-    "/cronjobs/create",
     "/cronjobs/default/daily-vuln-scan",
     "/cronjobs/default/daily-vuln-scan/edit",
     "/jobs",
     "/jobs/create",
     "/jobs/default/fix-auth-bug",
-    "/logs",
     "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Task",
-    "Agent",
-    "Project",
-    "Template"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
+   "name": "src/components/NamespaceSelector.tsx button#2"
   },
-  "src/components/NameField.tsx button#2": {
+  "src/components/NamespaceSelector.tsx button#3": {
    "routes": [
     "/",
-    "/agents",
     "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
     "/cronjobs",
-    "/cronjobs/create",
     "/cronjobs/default/daily-vuln-scan",
     "/cronjobs/default/daily-vuln-scan/edit",
     "/jobs",
     "/jobs/create",
     "/jobs/default/fix-auth-bug",
-    "/logs",
     "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Set Name"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
+   "name": "src/components/NamespaceSelector.tsx button#3"
   },
-  "src/components/Select.tsx button#1": {
+  "src/components/SearchDialog.tsx div#1": {
    "routes": [
     "/",
-    "/agents",
-    "/agents/create",
     "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
     "/cronjobs/default/daily-vuln-scan",
     "/cronjobs/default/daily-vuln-scan/edit",
     "/jobs",
     "/jobs/create",
     "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/messaging"
    ],
    "roles": [
-    "button"
+    "div"
    ],
-   "names": [
-    "Select an agent",
-    "Page size",
-    "UTC",
-    "Asia/Shanghai"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
+   "name": "src/components/SearchDialog.tsx div#1"
   },
-  "src/components/FormShell.tsx div#1": {
+  "src/components/SearchDialog.tsx ul#1": {
    "routes": [
     "/",
-    "/agents",
-    "/agents/create",
     "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
     "/cronjobs/default/daily-vuln-scan",
     "/cronjobs/default/daily-vuln-scan/edit",
     "/jobs",
     "/jobs/create",
     "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
+    "/messaging"
    ],
    "roles": [
-    "group"
+    "ul"
    ],
-   "names": [
-    "Optional Input",
-    "Optional Settings",
-    "Jobs and Sessions"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
-  },
-  "src/components/CollapsibleSection.tsx button#1": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Initial StateInitial state from a patch or the worktree of another job.",
-    "Concurrency and HistoryConcurrent, delayed and rejected runs, and job retention.",
-    "Concurrency and History1 SetConcurrent, delayed and rejected runs, and job reten",
-    "JobsParallel jobs, limits and retries on this agent."
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
-  },
-  "src/components/FormShell.tsx button#3": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Prompt",
-    "Name",
-    "Display Name",
-    "Project"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
-  },
-  "src/components/FormShell.tsx button#5": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Cancel"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
-  },
-  "src/components/FormShell.tsx button#6": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Create",
-    "Save Changes"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/DropdownMenu.tsx button#2"
-    ]
-   ]
-  },
-  "src/components/Select.tsx div#1": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "listbox"
-   ],
-   "names": [
-    "defaultaudit-agentkubeadp-agentopencode-agentplatformplatform-agentproductionpro",
-    "102050",
-    "UTCAfrica/AbidjanAfrica/AccraAfrica/Addis_AbabaAfrica/AlgiersAfrica/AsmeraAfrica",
-    "UTCAsia/ShanghaiAfrica/AbidjanAfrica/AccraAfrica/Addis_AbabaAfrica/AlgiersAfrica"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/Select.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/Select.tsx button#2": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "option"
-   ],
-   "names": [
-    "audit-agent",
-    "10",
-    "UTC",
-    "default"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/Select.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/ItemEditorTable.tsx button#5": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "+ Add Context",
-    "+ Add Role",
-    "+ Add Credential",
-    "+ Add Rule"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/CollapsibleSection.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/ListEditor.tsx button#1": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/create",
-    "/cronjobs/default/daily-vuln-scan",
-    "/cronjobs/default/daily-vuln-scan/edit",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/create",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Add",
-    "Add Group ID",
-    "Add Read-Only Path",
-    "Add Option"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/CollapsibleSection.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/QuotaCreateWarning.tsx div#1": {
-   "routes": [
-    "/",
-    "/agents",
-    "/agents/default/opencode-agent",
-    "/agents/default/opencode-agent/edit",
-    "/config",
-    "/cronjobs",
-    "/cronjobs/default/daily-vuln-scan",
-    "/jobs",
-    "/jobs/create",
-    "/jobs/default/fix-auth-bug",
-    "/logs",
-    "/messaging",
-    "/projects",
-    "/projects/create",
-    "/projects/default/web",
-    "/projects/default/web/edit",
-    "/roles",
-    "/roles/cluster/view",
-    "/roles/cluster/view/edit",
-    "/roles/create",
-    "/roles/default/configmap-reader",
-    "/roles/default/configmap-reader/edit",
-    "/sessions",
-    "/sessions/test/s1",
-    "/sessions/test/s1/edit",
-    "/teams",
-    "/teams/create",
-    "/teams/default/platform",
-    "/teams/default/platform/edit",
-    "/templates",
-    "/templates/create",
-    "/templates/default/standard-base",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "status"
-   ],
-   "names": [
-    "audit-agent: This Agent has audit provider quota enforcement. A job submitted no"
-   ],
-   "steps": [
-    [
-     "/",
-     "src/components/Select.tsx button#2"
-    ]
-   ]
+   "name": "src/components/SearchDialog.tsx ul#1"
   },
   "src/components/ActionIconButtons.tsx button#1": {
    "routes": [
@@ -1320,6 +481,7 @@
     "/roles/default/configmap-reader/edit",
     "/sessions",
     "/sessions/test/s1",
+    "/sessions/test/s1/edit",
     "/teams",
     "/teams/default/platform",
     "/templates/default/standard-base"
@@ -1327,24 +489,13 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Select",
-    "Stop",
-    "Run Now",
-    "Suspend"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/ActionIconButtons.tsx button#1"
   },
   "src/components/ResourceFilter.tsx button#1": {
    "routes": [
     "/agents",
     "/cronjobs",
     "/jobs",
-    "/logs",
     "/messaging",
     "/projects",
     "/roles",
@@ -1355,21 +506,13 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Apply"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/ResourceFilter.tsx button#1"
   },
   "src/components/ResourceFilter.tsx button#2": {
    "routes": [
     "/agents",
     "/cronjobs",
     "/jobs",
-    "/logs",
     "/messaging",
     "/projects",
     "/roles",
@@ -1380,14 +523,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Clear"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/ResourceFilter.tsx button#2"
   },
   "src/components/MultiSelect.tsx button#1": {
    "routes": [
@@ -1396,24 +532,13 @@
     "/agents/default/opencode-agent/edit",
     "/cronjobs",
     "/jobs",
-    "/logs",
     "/roles",
     "/sessions"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "State:All",
-    "Select projects",
-    "Web App",
-    "Source:Default"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/MultiSelect.tsx button#1"
   },
   "src/components/ResourceTable.tsx button#2": {
    "routes": [
@@ -1429,14 +554,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Name"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/ResourceTable.tsx button#2"
   },
   "src/components/ResourceTable.tsx button#9": {
    "routes": [
@@ -1453,17 +571,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Delete migrate-database",
-    "Suspend daily-vuln-scan",
-    "Suspend audit-agent",
-    "Delete dev-team"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/ResourceTable.tsx button#9"
   },
   "src/components/ResourceTable.tsx button#5": {
    "routes": [
@@ -1480,14 +588,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Previous"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/ResourceTable.tsx button#5"
   },
   "src/components/ResourceTable.tsx button#6": {
    "routes": [
@@ -1504,14 +605,43 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Next"
+   "name": "src/components/ResourceTable.tsx button#6"
+  },
+  "src/components/Select.tsx button#1": {
+   "routes": [
+    "/agents",
+    "/agents/create",
+    "/agents/default/opencode-agent",
+    "/agents/default/opencode-agent/edit",
+    "/cronjobs",
+    "/cronjobs/create",
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/messaging",
+    "/projects",
+    "/projects/create",
+    "/projects/default/web",
+    "/projects/default/web/edit",
+    "/roles",
+    "/roles/cluster/view/edit",
+    "/roles/create",
+    "/roles/default/configmap-reader/edit",
+    "/sessions",
+    "/sessions/create",
+    "/sessions/test/s1/edit",
+    "/teams",
+    "/teams/create",
+    "/teams/default/platform/edit",
+    "/templates",
+    "/templates/create",
+    "/templates/default/standard-base/edit"
    ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/Select.tsx button#1"
   },
   "src/components/ResourceTable.tsx button#7": {
    "routes": [
@@ -1528,14 +658,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Previous"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/ResourceTable.tsx button#7"
   },
   "src/components/ResourceTable.tsx button#8": {
    "routes": [
@@ -1552,41 +675,284 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Next"
-   ],
-   "steps": [
-    [
-     "/jobs"
-    ]
-   ]
+   "name": "src/components/ResourceTable.tsx button#8"
   },
   "src/components/MultiSelect.tsx button#2": {
    "routes": [
-    "/agents",
-    "/agents/create",
-    "/agents/default/opencode-agent/edit",
     "/cronjobs",
-    "/jobs",
-    "/logs",
-    "/roles",
-    "/sessions"
+    "/jobs"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Pending",
-    "Enabled",
-    "Live",
-    "Backend Services"
+   "name": "src/components/MultiSelect.tsx button#2"
+  },
+  "src/components/MultiSelect.tsx button#3": {
+   "routes": [
+    "/jobs"
    ],
-   "steps": [
-    [
-     "/jobs",
-     "src/components/MultiSelect.tsx button#1"
-    ]
-   ]
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/MultiSelect.tsx button#3"
+  },
+  "src/components/FormShell.tsx button#1": {
+   "routes": [
+    "/agents/create",
+    "/agents/default/opencode-agent/edit",
+    "/cronjobs/create",
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/messaging",
+    "/projects/create",
+    "/projects/default/web/edit",
+    "/sessions/create",
+    "/sessions/test/s1/edit",
+    "/templates/create",
+    "/templates/default/standard-base/edit"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/FormShell.tsx button#1"
+  },
+  "src/components/FormShell.tsx button#2": {
+   "routes": [
+    "/agents/create",
+    "/agents/default/opencode-agent/edit",
+    "/cronjobs/create",
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/projects/create",
+    "/projects/default/web/edit",
+    "/roles/cluster/view/edit",
+    "/roles/create",
+    "/roles/default/configmap-reader/edit",
+    "/sessions/create",
+    "/sessions/test/s1/edit",
+    "/templates/create",
+    "/templates/default/standard-base/edit"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/FormShell.tsx button#2"
+  },
+  "src/components/NameField.tsx button#2": {
+   "routes": [
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/sessions/create"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/NameField.tsx button#2"
+  },
+  "src/components/FormShell.tsx div#1": {
+   "routes": [
+    "/agents/create",
+    "/agents/default/opencode-agent/edit",
+    "/cronjobs/create",
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/messaging",
+    "/projects/create",
+    "/projects/default/web/edit",
+    "/sessions/create",
+    "/sessions/test/s1/edit",
+    "/templates/create",
+    "/templates/default/standard-base/edit"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/FormShell.tsx div#1"
+  },
+  "src/components/CollapsibleSection.tsx button#1": {
+   "routes": [
+    "/agents/create",
+    "/agents/default/opencode-agent/edit",
+    "/cronjobs/create",
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/messaging",
+    "/projects/create",
+    "/projects/default/web/edit",
+    "/sessions/create",
+    "/sessions/test/s1/edit",
+    "/templates/create",
+    "/templates/default/standard-base/edit"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/CollapsibleSection.tsx button#1"
+  },
+  "src/components/FormShell.tsx button#3": {
+   "routes": [
+    "/agents/create",
+    "/cronjobs/create",
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/messaging",
+    "/projects/create",
+    "/roles/create",
+    "/sessions/create",
+    "/sessions/test/s1/edit",
+    "/teams/create",
+    "/templates/create"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/FormShell.tsx button#3"
+  },
+  "src/components/FormShell.tsx button#5": {
+   "routes": [
+    "/agents/create",
+    "/agents/default/opencode-agent/edit",
+    "/cronjobs/create",
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/messaging",
+    "/projects/create",
+    "/projects/default/web/edit",
+    "/roles/cluster/view/edit",
+    "/roles/create",
+    "/roles/default/configmap-reader/edit",
+    "/sessions/create",
+    "/sessions/test/s1/edit",
+    "/teams/create",
+    "/teams/default/platform/edit",
+    "/templates/create",
+    "/templates/default/standard-base/edit"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/FormShell.tsx button#5"
+  },
+  "src/components/FormShell.tsx button#6": {
+   "routes": [
+    "/agents/create",
+    "/agents/default/opencode-agent/edit",
+    "/cronjobs/create",
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/messaging",
+    "/projects/create",
+    "/projects/default/web/edit",
+    "/roles/cluster/view/edit",
+    "/roles/create",
+    "/roles/default/configmap-reader/edit",
+    "/sessions/create",
+    "/sessions/test/s1/edit",
+    "/teams/create",
+    "/teams/default/platform/edit",
+    "/templates/create",
+    "/templates/default/standard-base/edit"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/FormShell.tsx button#6"
+  },
+  "src/components/ItemEditorTable.tsx button#5": {
+   "routes": [
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug",
+    "/projects/create",
+    "/projects/default/web/edit",
+    "/roles/cluster/view/edit",
+    "/roles/create",
+    "/roles/default/configmap-reader/edit"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/ItemEditorTable.tsx button#5"
+  },
+  "src/components/ListEditor.tsx button#1": {
+   "routes": [
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/ListEditor.tsx button#1"
+  },
+  "src/components/NameField.tsx button#1": {
+   "routes": [
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/NameField.tsx button#1"
+  },
+  "src/components/Select.tsx div#1": {
+   "routes": [
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/Select.tsx div#1"
+  },
+  "src/components/Select.tsx button#2": {
+   "routes": [
+    "/cronjobs/default/daily-vuln-scan/edit",
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/Select.tsx button#2"
+  },
+  "src/components/ItemEditorTable.tsx div#1": {
+   "routes": [
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/ItemEditorTable.tsx div#1"
+  },
+  "src/components/ItemEditorTable.tsx button#3": {
+   "routes": [
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/ItemEditorTable.tsx button#3"
+  },
+  "src/components/ItemEditorTable.tsx button#4": {
+   "routes": [
+    "/jobs/create",
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/ItemEditorTable.tsx button#4"
   },
   "src/components/RawButton.tsx button#1": {
    "routes": [
@@ -1594,25 +960,18 @@
     "/config",
     "/cronjobs/default/daily-vuln-scan",
     "/jobs/default/fix-auth-bug",
-    "/messaging",
     "/projects/default/web",
     "/roles/cluster/view",
     "/roles/default/configmap-reader",
     "/sessions/test/s1",
+    "/sessions/test/s1/edit",
     "/teams/default/platform",
     "/templates/default/standard-base"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Raw"
-   ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug"
-    ]
-   ]
+   "name": "src/components/RawButton.tsx button#1"
   },
   "src/components/EditIconButton.tsx button#1": {
    "routes": [
@@ -1623,15 +982,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Edit Display Name",
-    "Edit"
-   ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug"
-    ]
-   ]
+   "name": "src/components/EditIconButton.tsx button#1"
   },
   "src/pages/JobDetailPage.tsx button#1": {
    "routes": [
@@ -1640,144 +991,116 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Overview"
-   ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug"
-    ]
-   ]
+   "name": "src/pages/JobDetailPage.tsx button#1"
   },
   "src/components/OriginChip.tsx span#1": {
    "routes": [
     "/jobs/default/fix-auth-bug"
    ],
    "roles": [
-    "tooltip"
+    "span"
    ],
-   "names": [
-    "Submitted as a kubeadp Job by a user or by the controller."
-   ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug"
-    ]
-   ]
+   "name": "src/components/OriginChip.tsx span#1"
   },
   "src/components/ConditionsSection.tsx button#1": {
    "routes": [
-    "/jobs/default/fix-auth-bug"
+    "/agents/default/opencode-agent",
+    "/jobs/default/fix-auth-bug",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Conditions(1)HealthyShow"
-   ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug"
-    ]
-   ]
+   "name": "src/components/ConditionsSection.tsx button#1"
   },
-  "src/components/RawButton.tsx div#1": {
+  "src/components/ConfirmDialog.tsx dialog#1": {
    "routes": [
     "/agents/default/opencode-agent",
-    "/config",
-    "/cronjobs/default/daily-vuln-scan",
     "/jobs/default/fix-auth-bug",
-    "/messaging",
-    "/projects/default/web",
-    "/roles/cluster/view",
-    "/roles/default/configmap-reader",
-    "/sessions/test/s1",
-    "/teams/default/platform",
-    "/templates/default/standard-base"
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "dialog"
    ],
-   "names": [
-    "Raw"
-   ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug",
-     "src/components/RawButton.tsx button#1"
-    ]
-   ]
+   "name": "src/components/ConfirmDialog.tsx dialog#1"
   },
-  "src/components/RawButton.tsx button#2": {
+  "src/components/ConfirmDialog.tsx button#1": {
    "routes": [
     "/agents/default/opencode-agent",
-    "/config",
-    "/cronjobs/default/daily-vuln-scan",
     "/jobs/default/fix-auth-bug",
-    "/messaging",
-    "/projects/default/web",
-    "/roles/cluster/view",
-    "/roles/default/configmap-reader",
-    "/sessions/test/s1",
-    "/teams/default/platform",
-    "/templates/default/standard-base"
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Copy"
-   ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug",
-     "src/components/RawButton.tsx button#1"
-    ]
-   ]
+   "name": "src/components/ConfirmDialog.tsx button#1"
   },
-  "src/components/RawButton.tsx button#3": {
+  "src/components/ConfirmDialog.tsx button#2": {
    "routes": [
     "/agents/default/opencode-agent",
-    "/config",
-    "/cronjobs/default/daily-vuln-scan",
     "/jobs/default/fix-auth-bug",
-    "/messaging",
-    "/projects/default/web",
-    "/roles/cluster/view",
-    "/roles/default/configmap-reader",
-    "/sessions/test/s1",
-    "/teams/default/platform",
-    "/templates/default/standard-base"
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Close"
-   ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug",
-     "src/components/RawButton.tsx button#1"
-    ]
-   ]
+   "name": "src/components/ConfirmDialog.tsx button#2"
   },
-  "src/components/ConditionsSection.tsx button#2": {
+  "src/components/QuotaCreateWarning.tsx div#1": {
+   "routes": [
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/QuotaCreateWarning.tsx div#1"
+  },
+  "src/components/RulesEditor.tsx button#1": {
    "routes": [
     "/jobs/default/fix-auth-bug"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Pod ReadyTrue+"
+   "name": "src/components/RulesEditor.tsx button#1"
+  },
+  "src/components/ItemEditorTable.tsx div#2": {
+   "routes": [
+    "/jobs/default/fix-auth-bug"
    ],
-   "steps": [
-    [
-     "/jobs/default/fix-auth-bug",
-     "src/components/ConditionsSection.tsx button#1"
-    ]
-   ]
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/ItemEditorTable.tsx div#2"
+  },
+  "src/components/FormShell.tsx div#2": {
+   "routes": [
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/FormShell.tsx div#2"
+  },
+  "src/components/ToastContainer.tsx div#1": {
+   "routes": [
+    "/cronjobs",
+    "/cronjobs/default/daily-vuln-scan"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/ToastContainer.tsx div#1"
+  },
+  "src/components/ToastContainer.tsx button#1": {
+   "routes": [
+    "/cronjobs",
+    "/cronjobs/default/daily-vuln-scan"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/ToastContainer.tsx button#1"
   },
   "src/components/CronScheduleEditor.tsx div#1": {
    "routes": [
@@ -1785,16 +1108,9 @@
     "/cronjobs/default/daily-vuln-scan/edit"
    ],
    "roles": [
-    "group"
+    "div"
    ],
-   "names": [
-    "Schedule Presets"
-   ],
-   "steps": [
-    [
-     "/cronjobs/create"
-    ]
-   ]
+   "name": "src/components/CronScheduleEditor.tsx div#1"
   },
   "src/components/CronScheduleEditor.tsx button#1": {
    "routes": [
@@ -1804,14 +1120,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Every 30 min"
-   ],
-   "steps": [
-    [
-     "/cronjobs/create"
-    ]
-   ]
+   "name": "src/components/CronScheduleEditor.tsx button#1"
   },
   "src/pages/CronJobDetailPage.tsx button#1": {
    "routes": [
@@ -1820,184 +1129,145 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Overview"
-   ],
-   "steps": [
-    [
-     "/cronjobs/default/daily-vuln-scan"
-    ]
-   ]
+   "name": "src/pages/CronJobDetailPage.tsx button#1"
   },
-  "src/components/pod/StructuredField.tsx button#1": {
+  "src/components/RawButton.tsx div#1": {
    "routes": [
-    "/agents/create",
-    "/agents/default/opencode-agent/edit",
-    "/templates/create",
-    "/templates/default/standard-base/edit"
+    "/agents/default/opencode-agent",
+    "/cronjobs/default/daily-vuln-scan",
+    "/sessions/test/s1/edit"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/RawButton.tsx div#1"
+  },
+  "src/components/RawButton.tsx button#2": {
+   "routes": [
+    "/agents/default/opencode-agent",
+    "/cronjobs/default/daily-vuln-scan",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Show Example"
-   ],
-   "steps": [
-    [
-     "/agents/create",
-     "src/components/CollapsibleSection.tsx button#1"
-    ]
-   ]
+   "name": "src/components/RawButton.tsx button#2"
   },
-  "src/components/pod/EnvVarsSection.tsx button#1": {
+  "src/components/RawButton.tsx button#3": {
    "routes": [
-    "/agents/create",
-    "/agents/default/opencode-agent/edit",
-    "/templates/create",
-    "/templates/default/standard-base/edit"
+    "/agents/default/opencode-agent",
+    "/cronjobs/default/daily-vuln-scan",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Add Variable"
-   ],
-   "steps": [
-    [
-     "/agents/create",
-     "src/components/CollapsibleSection.tsx button#1"
-    ]
-   ]
+   "name": "src/components/RawButton.tsx button#3"
   },
-  "src/components/pod/VolumesSection.tsx button#2": {
+  "src/components/FormShell.tsx button#4": {
    "routes": [
-    "/agents/create",
-    "/agents/default/opencode-agent/edit",
-    "/templates/create",
-    "/templates/default/standard-base/edit"
+    "/cronjobs/default/daily-vuln-scan/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Add Volume"
-   ],
-   "steps": [
-    [
-     "/agents/create",
-     "src/components/CollapsibleSection.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/pod/VolumesSection.tsx button#1": {
-   "routes": [
-    "/agents/create",
-    "/agents/default/opencode-agent/edit",
-    "/templates/create",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Add Mount"
-   ],
-   "steps": [
-    [
-     "/agents/create",
-     "src/components/CollapsibleSection.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/pod/KeyValueRows.tsx button#1": {
-   "routes": [
-    "/agents/create",
-    "/agents/default/opencode-agent/edit",
-    "/templates/create",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Add Label"
-   ],
-   "steps": [
-    [
-     "/agents/create",
-     "src/components/CollapsibleSection.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/pod/SchedulingSection.tsx button#1": {
-   "routes": [
-    "/agents/create",
-    "/agents/default/opencode-agent/edit",
-    "/templates/create",
-    "/templates/default/standard-base/edit"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Add Toleration"
-   ],
-   "steps": [
-    [
-     "/agents/create",
-     "src/components/CollapsibleSection.tsx button#1"
-    ]
-   ]
+   "name": "src/components/FormShell.tsx button#4"
   },
   "src/pages/AgentDetailPage.tsx button#2": {
    "routes": [
     "/agents/default/opencode-agent",
-    "/sessions/test/s1"
+    "/sessions/test/s1",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Overview"
-   ],
-   "steps": [
-    [
-     "/agents/default/opencode-agent"
-    ]
-   ]
+   "name": "src/pages/AgentDetailPage.tsx button#2"
   },
   "src/components/CopyButton.tsx button#1": {
+   "routes": [
+    "/agents/default/opencode-agent",
+    "/messaging",
+    "/sessions/test/s1/edit"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/CopyButton.tsx button#1"
+  },
+  "src/pages/AgentDetailPage.tsx button#3": {
    "routes": [
     "/agents/default/opencode-agent"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Copy to clipboard"
-   ],
-   "steps": [
-    [
-     "/agents/default/opencode-agent"
-    ]
-   ]
+   "name": "src/pages/AgentDetailPage.tsx button#3"
   },
-  "src/components/MultiSelect.tsx button#3": {
+  "src/components/AgentWorkerTabs.tsx button#3": {
    "routes": [
-    "/agents/default/opencode-agent/edit"
+    "/agents/default/opencode-agent"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Clear all"
+   "name": "src/components/AgentWorkerTabs.tsx button#3"
+  },
+  "src/components/AgentWorkerTabs.tsx div#1": {
+   "routes": [
+    "/agents/default/opencode-agent"
    ],
-   "steps": [
-    [
-     "/agents/default/opencode-agent/edit",
-     "src/components/MultiSelect.tsx button#1"
-    ]
-   ]
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/AgentWorkerTabs.tsx div#1"
+  },
+  "src/components/AgentWorkerTabs.tsx button#1": {
+   "routes": [
+    "/agents/default/opencode-agent"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/AgentWorkerTabs.tsx button#1"
+  },
+  "src/components/TerminalPanel.tsx button#1": {
+   "routes": [
+    "/agents/default/opencode-agent"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/TerminalPanel.tsx button#1"
+  },
+  "src/components/TerminalPanel.tsx button#2": {
+   "routes": [
+    "/agents/default/opencode-agent"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/TerminalPanel.tsx button#2"
+  },
+  "src/components/PageErrorBoundary.tsx div#1": {
+   "routes": [
+    "/agents/default/opencode-agent",
+    "/logs"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/PageErrorBoundary.tsx div#1"
+  },
+  "src/components/ErrorState.tsx button#1": {
+   "routes": [
+    "/agents/default/opencode-agent",
+    "/logs"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/ErrorState.tsx button#1"
   },
   "src/pages/TeamDetailPage.tsx button#1": {
    "routes": [
@@ -2006,14 +1276,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Refresh"
-   ],
-   "steps": [
-    [
-     "/teams/default/platform"
-    ]
-   ]
+   "name": "src/pages/TeamDetailPage.tsx button#1"
   },
   "src/components/ResourceTable.tsx button#3": {
    "routes": [
@@ -2023,14 +1286,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Expand row"
-   ],
-   "steps": [
-    [
-     "/projects/default/web"
-    ]
-   ]
+   "name": "src/components/ResourceTable.tsx button#3"
   },
   "src/pages/ProjectDetailPage.tsx button#1": {
    "routes": [
@@ -2039,14 +1295,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Add Agent"
-   ],
-   "steps": [
-    [
-     "/projects/default/web"
-    ]
-   ]
+   "name": "src/pages/ProjectDetailPage.tsx button#1"
   },
   "src/pages/AgentTemplateDetailPage.tsx button#1": {
    "routes": [
@@ -2055,130 +1304,68 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Overview"
-   ],
-   "steps": [
-    [
-     "/templates/default/standard-base"
-    ]
-   ]
+   "name": "src/pages/AgentTemplateDetailPage.tsx button#1"
   },
   "src/components/CreateButton.tsx button#1": {
    "routes": [
     "/messaging",
-    "/sessions/test/s1"
+    "/sessions/test/s1",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "New Session",
-    "New Rule"
-   ],
-   "steps": [
-    [
-     "/sessions/test/s1"
-    ]
-   ]
+   "name": "src/components/CreateButton.tsx button#1"
   },
   "src/components/SessionDrawer.tsx button#1": {
    "routes": [
-    "/sessions/test/s1"
+    "/sessions/test/s1",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Running session s1"
-   ],
-   "steps": [
-    [
-     "/sessions/test/s1"
-    ]
-   ]
+   "name": "src/components/SessionDrawer.tsx button#1"
   },
   "src/components/SessionDrawer.tsx button#2": {
    "routes": [
-    "/sessions/test/s1"
+    "/sessions/test/s1",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Terminal"
-   ],
-   "steps": [
-    [
-     "/sessions/test/s1"
-    ]
-   ]
+   "name": "src/components/SessionDrawer.tsx button#2"
   },
   "src/components/SessionTerminal.tsx button#3": {
    "routes": [
-    "/sessions/test/s1"
+    "/sessions/test/s1",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Acquire write access to this session terminal"
-   ],
-   "steps": [
-    [
-     "/sessions/test/s1"
-    ]
-   ]
+   "name": "src/components/SessionTerminal.tsx button#3"
   },
   "src/components/SessionTerminal.tsx button#5": {
    "routes": [
-    "/sessions/test/s1"
+    "/sessions/test/s1",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Maximize"
-   ],
-   "steps": [
-    [
-     "/sessions/test/s1"
-    ]
-   ]
+   "name": "src/components/SessionTerminal.tsx button#5"
   },
-  "src/components/SessionTerminal.tsx button#1": {
+  "src/components/ConditionsSection.tsx button#2": {
    "routes": [
-    "/sessions/test/s1"
+    "/jobs/default/fix-auth-bug",
+    "/sessions/test/s1/edit"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "Retry"
-   ],
-   "steps": [
-    [
-     "/sessions/test/s1",
-     "src/components/SessionDrawer.tsx button#1"
-    ]
-   ]
-  },
-  "src/components/SessionTerminal.tsx button#2": {
-   "routes": [
-    "/sessions/test/s1"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "View Log"
-   ],
-   "steps": [
-    [
-     "/sessions/test/s1",
-     "src/components/SessionDrawer.tsx button#1"
-    ]
-   ]
+   "name": "src/components/ConditionsSection.tsx button#2"
   },
   "src/pages/ConfigPage.tsx button#1": {
    "routes": [
@@ -2187,126 +1374,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Overview"
-   ],
-   "steps": [
-    [
-     "/config"
-    ]
-   ]
-  },
-  "src/components/LogFilterBar.tsx button#1": {
-   "routes": [
-    "/logs"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Filters"
-   ],
-   "steps": [
-    [
-     "/logs"
-    ]
-   ]
-  },
-  "src/components/LogScreen.tsx button#4": {
-   "routes": [
-    "/logs"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Search"
-   ],
-   "steps": [
-    [
-     "/logs"
-    ]
-   ]
-  },
-  "src/components/LogScreen.tsx button#6": {
-   "routes": [
-    "/logs"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Follow"
-   ],
-   "steps": [
-    [
-     "/logs"
-    ]
-   ]
-  },
-  "src/components/LogScreen.tsx button#7": {
-   "routes": [
-    "/logs"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Clear Screen"
-   ],
-   "steps": [
-    [
-     "/logs"
-    ]
-   ]
-  },
-  "src/components/LogScreen.tsx button#8": {
-   "routes": [
-    "/logs"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Copy"
-   ],
-   "steps": [
-    [
-     "/logs"
-    ]
-   ]
-  },
-  "src/components/LogScreen.tsx button#9": {
-   "routes": [
-    "/logs"
-   ],
-   "roles": [
-    "button"
-   ],
-   "names": [
-    "Download"
-   ],
-   "steps": [
-    [
-     "/logs"
-    ]
-   ]
-  },
-  "src/components/LogScreen.tsx p#1": {
-   "routes": [
-    "/logs"
-   ],
-   "roles": [
-    "status"
-   ],
-   "names": [
-    "Waiting for log lines..."
-   ],
-   "steps": [
-    [
-     "/logs"
-    ]
-   ]
+   "name": "src/pages/ConfigPage.tsx button#1"
   },
   "src/pages/AgentMessagingPage.tsx button#1": {
    "routes": [
@@ -2315,14 +1383,7 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Test Access"
-   ],
-   "steps": [
-    [
-     "/messaging"
-    ]
-   ]
+   "name": "src/pages/AgentMessagingPage.tsx button#1"
   },
   "src/pages/AgentMessagingPage.tsx button#2": {
    "routes": [
@@ -2331,31 +1392,197 @@
    "roles": [
     "button"
    ],
-   "names": [
-    "Rules"
-   ],
-   "steps": [
-    [
-     "/messaging"
-    ]
-   ]
+   "name": "src/pages/AgentMessagingPage.tsx button#2"
   },
-  "src/components/messaging/RuleDetail.tsx button#1": {
+  "src/components/messaging/RuleForm.tsx div#2": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/messaging/RuleForm.tsx div#2"
+  },
+  "src/components/messaging/RuleForm.tsx div#3": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/messaging/RuleForm.tsx div#3"
+  },
+  "src/components/messaging/RuleForm.tsx div#1": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/messaging/RuleForm.tsx div#1"
+  },
+  "src/components/messaging/RuleForm.tsx button#2": {
    "routes": [
     "/messaging"
    ],
    "roles": [
     "button"
    ],
-   "names": [
-    "View Matches"
+   "name": "src/components/messaging/RuleForm.tsx button#2"
+  },
+  "src/components/messaging/RuleForm.tsx button#1": {
+   "routes": [
+    "/messaging"
    ],
-   "steps": [
-    [
-     "/messaging",
-     "src/components/ResourceTable.tsx button#3"
-    ]
-   ]
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/messaging/RuleForm.tsx button#1"
+  },
+  "src/components/messaging/TestAccessPanel.tsx div#1": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/messaging/TestAccessPanel.tsx div#1"
+  },
+  "src/components/messaging/TestAccessPanel.tsx div#2": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/messaging/TestAccessPanel.tsx div#2"
+  },
+  "src/components/messaging/TestAccessPanel.tsx button#2": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/messaging/TestAccessPanel.tsx button#2"
+  },
+  "src/components/messaging/TestAccessPanel.tsx ul#1": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "ul"
+   ],
+   "name": "src/components/messaging/TestAccessPanel.tsx ul#1"
+  },
+  "src/components/messaging/TestAccessPanel.tsx li#1": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "li"
+   ],
+   "name": "src/components/messaging/TestAccessPanel.tsx li#1"
+  },
+  "src/components/messaging/TestAccessPanel.tsx button#1": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/messaging/TestAccessPanel.tsx button#1"
+  },
+  "src/components/messaging/TestAccessPanel.tsx button#3": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/messaging/TestAccessPanel.tsx button#3"
+  },
+  "src/components/messaging/RuleForm.tsx button#3": {
+   "routes": [
+    "/messaging"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/messaging/RuleForm.tsx button#3"
+  },
+  "src/pages/LoginPage.tsx button#4": {
+   "routes": [
+    "/"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/pages/LoginPage.tsx button#4"
+  },
+  "src/components/ResourceTable.tsx button#1": {
+   "routes": [
+    "/agents",
+    "/jobs"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/ResourceTable.tsx button#1"
+  },
+  "src/pages/JobDetailPage.tsx div#1": {
+   "routes": [
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/pages/JobDetailPage.tsx div#1"
+  },
+  "src/pages/JobDetailPage.tsx a#1": {
+   "routes": [
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "a"
+   ],
+   "name": "src/pages/JobDetailPage.tsx a#1"
+  },
+  "src/components/DropdownMenu.tsx div#1": {
+   "routes": [
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/components/DropdownMenu.tsx div#1"
+  },
+  "src/components/DropdownMenu.tsx button#2": {
+   "routes": [
+    "/jobs/default/fix-auth-bug"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/components/DropdownMenu.tsx button#2"
+  },
+  "src/pages/AgentDetailPage.tsx div#2": {
+   "routes": [
+    "/agents/default/opencode-agent"
+   ],
+   "roles": [
+    "div"
+   ],
+   "name": "src/pages/AgentDetailPage.tsx div#2"
+  },
+  "src/pages/AgentDetailPage.tsx button#1": {
+   "routes": [
+    "/agents/default/opencode-agent"
+   ],
+   "roles": [
+    "button"
+   ],
+   "name": "src/pages/AgentDetailPage.tsx button#1"
   }
  }
 }

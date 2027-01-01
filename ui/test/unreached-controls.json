@@ -1,162 +1,650 @@
 {
- "count": 157,
+ "count": 128,
+ "reachedOrDead": 150,
+ "classes": {
+  "not a control": 42,
+  "needs the real cluster": 86
+ },
  "controls": [
-  "src/pages/LoginPage.tsx p#1",
-  "src/pages/LoginPage.tsx div#1",
-  "src/pages/LoginPage.tsx button#1",
-  "src/pages/LoginPage.tsx button#2",
-  "src/pages/LoginPage.tsx button#3",
-  "src/pages/LoginPage.tsx button#4",
-  "src/components/Layout.tsx button#4",
-  "src/components/Layout.tsx button#5",
-  "src/components/Layout.tsx div#2",
-  "src/components/SearchDialog.tsx div#1",
-  "src/components/SearchDialog.tsx ul#1",
-  "src/components/SearchDialog.tsx li#1",
-  "src/components/SearchDialog.tsx p#1",
-  "src/components/PageErrorBoundary.tsx div#1",
-  "src/components/ErrorState.tsx button#1",
-  "src/components/ErrorState.tsx div#1",
-  "src/components/ErrorState.tsx button#2",
-  "src/components/NamespaceSelector.tsx button#2",
-  "src/components/NamespaceSelector.tsx button#3",
-  "src/components/NamespaceSelector.tsx button#4",
-  "src/components/ConnectionBanner.tsx div#1",
-  "src/components/ProviderDownBanner.tsx div#1",
-  "src/components/ProviderDownBanner.tsx button#1",
-  "src/components/ToastContainer.tsx div#1",
-  "src/components/ToastContainer.tsx button#1",
-  "src/components/SessionPanel.tsx a#1",
-  "src/components/ResourceFilter.tsx p#1",
-  "src/components/ConfirmDialog.tsx dialog#1",
-  "src/components/ConfirmDialog.tsx p#1",
-  "src/components/ConfirmDialog.tsx button#1",
-  "src/components/ConfirmDialog.tsx button#2",
-  "src/components/ResourceTable.tsx button#1",
-  "src/components/ResourceTable.tsx button#4",
-  "src/pages/JobDetailPage.tsx div#1",
-  "src/pages/JobDetailPage.tsx div#2",
-  "src/pages/JobDetailPage.tsx button#2",
-  "src/pages/JobDetailPage.tsx a#1",
-  "src/components/LogViewer.tsx button#1",
-  "src/components/LogViewer.tsx button#2",
-  "src/components/LogViewer.tsx button#3",
-  "src/components/LogViewer.tsx button#4",
-  "src/components/LogViewer.tsx button#5",
-  "src/components/LogViewer.tsx button#6",
-  "src/components/RawButton.tsx div#2",
-  "src/components/Dialog.tsx p#1",
-  "src/components/Dialog.tsx button#1",
-  "src/components/Dialog.tsx button#2",
-  "src/components/JobWorkerPanel.tsx span#1",
-  "src/components/JobWorkerPanel.tsx div#1",
-  "src/components/JobWorkerPanel.tsx div#2",
-  "src/components/FilesViewer.tsx button#1",
-  "src/components/FilesViewer.tsx button#2",
-  "src/components/FilesViewer.tsx button#3",
-  "src/components/JobDiffViewer.tsx button#1",
-  "src/components/JobTodoViewer.tsx button#1",
-  "src/components/JobTranscriptViewer.tsx button#1",
-  "src/components/JobTranscriptViewer.tsx button#2",
-  "src/components/JobTranscriptViewer.tsx button#3",
-  "src/components/AccessTab.tsx button#1",
-  "src/components/AccessTab.tsx div#1",
-  "src/components/AccessTab.tsx div#2",
-  "src/components/AccessTab.tsx button#2",
-  "src/components/AccessTab.tsx div#3",
-  "src/components/AccessTab.tsx button#3",
-  "src/components/AccessTab.tsx button#4",
-  "src/components/ItemEditorTable.tsx button#1",
-  "src/components/ItemEditorTable.tsx button#2",
-  "src/components/ItemEditorTable.tsx div#1",
-  "src/components/ItemEditorTable.tsx div#2",
-  "src/components/ItemEditorTable.tsx button#3",
-  "src/components/ItemEditorTable.tsx button#4",
-  "src/components/RulesEditor.tsx button#1",
-  "src/components/RulesEditor.tsx div#1",
-  "src/components/RulesEditor.tsx button#2",
-  "src/components/RulesEditor.tsx button#3",
-  "src/components/ListEditor.tsx p#1",
-  "src/components/ListEditor.tsx button#2",
-  "src/components/ListEditor.tsx button#3",
-  "src/components/FormShell.tsx div#2",
-  "src/components/FormShell.tsx div#3",
-  "src/components/FormShell.tsx div#4",
-  "src/components/FormShell.tsx button#4",
-  "src/components/NameField.tsx button#1",
-  "src/pages/AgentDetailPage.tsx div#1",
-  "src/pages/AgentDetailPage.tsx div#2",
-  "src/pages/AgentDetailPage.tsx button#1",
-  "src/pages/AgentDetailPage.tsx button#3",
-  "src/pages/AgentDetailPage.tsx button#4",
-  "src/pages/AgentDetailPage.tsx button#5",
-  "src/pages/AgentDetailPage.tsx p#1",
-  "src/components/TerminalPanel.tsx div#1",
-  "src/components/TerminalPanel.tsx button#1",
-  "src/components/TerminalPanel.tsx button#2",
-  "src/components/AgentWorkerTabs.tsx div#1",
-  "src/components/AgentWorkerTabs.tsx button#1",
-  "src/components/AgentWorkerTabs.tsx div#2",
-  "src/components/AgentWorkerTabs.tsx div#3",
-  "src/components/AgentWorkerTabs.tsx button#2",
-  "src/components/AgentWorkerTabs.tsx button#3",
-  "src/components/AgentWorkerTabs.tsx button#4",
-  "src/components/AgentWorkerTabs.tsx button#5",
-  "src/components/AgentWorkerTabs.tsx button#6",
-  "src/components/AgentWorkerTabs.tsx a#1",
-  "src/components/AgentWorkerTabs.tsx button#7",
-  "src/components/AgentWorkerTabs.tsx button#8",
-  "src/components/AgentWorkerTabs.tsx button#9",
-  "src/components/AgentWorkerTabs.tsx button#10",
-  "src/components/AgentWorkerTabs.tsx button#11",
-  "src/components/AgentWorkerTabs.tsx button#12",
-  "src/components/AgentWorkerTabs.tsx button#13",
-  "src/components/QuotaPanel.tsx div#1",
-  "src/components/QuotaPanel.tsx button#1",
-  "src/components/QuotaPanel.tsx div#2",
-  "src/components/QuotaPanel.tsx div#3",
-  "src/components/QuotaPanel.tsx div#4",
-  "src/components/SessionDrawer.tsx div#1",
-  "src/components/SessionDrawer.tsx button#3",
-  "src/components/SessionTerminal.tsx button#4",
-  "src/components/SessionShareDialog.tsx button#1",
-  "src/components/SessionShareDialog.tsx button#2",
-  "src/components/SessionForm.tsx p#1",
-  "src/components/EngineTermsFields.tsx a#1",
-  "src/components/LogScreen.tsx span#1",
-  "src/components/LogScreen.tsx button#1",
-  "src/components/LogScreen.tsx button#2",
-  "src/components/LogScreen.tsx button#3",
-  "src/components/LogScreen.tsx button#5",
-  "src/components/AgentTemplateCard.tsx p#1",
-  "src/components/LogFilterBar.tsx button#2",
-  "src/components/AgentForm.tsx p#1",
-  "src/components/pod/StructuredField.tsx button#2",
-  "src/components/pod/StructuredField.tsx button#3",
-  "src/components/pod/StructuredField.tsx ul#1",
-  "src/components/messaging/RuleForm.tsx button#1",
-  "src/components/messaging/RuleForm.tsx div#1",
-  "src/components/messaging/RuleForm.tsx button#2",
-  "src/components/messaging/RuleForm.tsx p#1",
-  "src/components/messaging/RuleForm.tsx button#3",
-  "src/components/messaging/RuleForm.tsx div#2",
-  "src/components/messaging/RuleForm.tsx div#3",
-  "src/components/messaging/TestAccessPanel.tsx ul#1",
-  "src/components/messaging/TestAccessPanel.tsx li#1",
-  "src/components/messaging/TestAccessPanel.tsx button#1",
-  "src/components/messaging/TestAccessPanel.tsx div#1",
-  "src/components/messaging/TestAccessPanel.tsx div#2",
-  "src/components/messaging/TestAccessPanel.tsx button#2",
-  "src/components/messaging/TestAccessPanel.tsx button#3",
-  "src/components/ContextList.tsx button#1",
-  "src/components/ContextList.tsx button#2",
-  "src/components/ContextList.tsx a#1",
-  "src/components/ContextList.tsx a#2",
-  "src/components/ContextList.tsx button#3",
-  "src/components/RoleForm.tsx p#1",
-  "src/pages/RoleEditPage.tsx div#1",
-  "src/pages/RoleEditPage.tsx button#1",
-  "src/pages/ShareTerminalPage.tsx button#1",
-  "src/pages/ShareTerminalPage.tsx button#2"
+  {
+   "id": "src/components/AccessTab.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "job/agent access roles from live REST"
+  },
+  {
+   "id": "src/components/AccessTab.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "job/agent access roles from live REST"
+  },
+  {
+   "id": "src/components/AccessTab.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "job/agent access roles from live REST"
+  },
+  {
+   "id": "src/components/AccessTab.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "job/agent access roles from live REST"
+  },
+  {
+   "id": "src/components/AccessTab.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/AccessTab.tsx div#2",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/AccessTab.tsx div#3",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/AgentForm.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/AgentTemplateCard.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx a#1",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#10",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#11",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#12",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#13",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#5",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#6",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#7",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#8",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx button#9",
+   "class": "needs the real cluster",
+   "reason": "agent worker tabs (Models/Quota/Jobs/Auth/Maintenance) need a live agent runtime + hosts"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx div#2",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/AgentWorkerTabs.tsx div#3",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/ConfirmDialog.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/ConnectionBanner.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/ContextList.tsx a#1",
+   "class": "needs the real cluster",
+   "reason": "project with contexts/workerProjects rows"
+  },
+  {
+   "id": "src/components/ContextList.tsx a#2",
+   "class": "needs the real cluster",
+   "reason": "project with contexts/workerProjects rows"
+  },
+  {
+   "id": "src/components/ContextList.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "project with contexts/workerProjects rows"
+  },
+  {
+   "id": "src/components/ContextList.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "project with contexts/workerProjects rows"
+  },
+  {
+   "id": "src/components/ContextList.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "project with contexts/workerProjects rows"
+  },
+  {
+   "id": "src/components/Dialog.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "generic form modal (dialog trigger)"
+  },
+  {
+   "id": "src/components/Dialog.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "generic form modal (dialog trigger)"
+  },
+  {
+   "id": "src/components/Dialog.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/EngineTermsFields.tsx a#1",
+   "class": "needs the real cluster",
+   "reason": "antigravity engine terms section"
+  },
+  {
+   "id": "src/components/ErrorState.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "API error/refetch state"
+  },
+  {
+   "id": "src/components/ErrorState.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/FilesViewer.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live job/agent worker files listing"
+  },
+  {
+   "id": "src/components/FilesViewer.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "live job/agent worker files listing"
+  },
+  {
+   "id": "src/components/FilesViewer.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "live job/agent worker files listing"
+  },
+  {
+   "id": "src/components/FormShell.tsx div#3",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/FormShell.tsx div#4",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/ItemEditorTable.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "collection add/edit draft fields"
+  },
+  {
+   "id": "src/components/ItemEditorTable.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "collection add/edit draft fields"
+  },
+  {
+   "id": "src/components/JobDiffViewer.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live job with a worked diff from the worker"
+  },
+  {
+   "id": "src/components/JobTodoViewer.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live job todo produced by the worker"
+  },
+  {
+   "id": "src/components/JobTranscriptViewer.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live job transcript log from the worker"
+  },
+  {
+   "id": "src/components/JobTranscriptViewer.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "live job transcript log from the worker"
+  },
+  {
+   "id": "src/components/JobTranscriptViewer.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "live job transcript log from the worker"
+  },
+  {
+   "id": "src/components/JobWorkerPanel.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/JobWorkerPanel.tsx div#2",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/JobWorkerPanel.tsx span#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/Layout.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "mobile nav / theme menu in collapsed viewport"
+  },
+  {
+   "id": "src/components/Layout.tsx div#2",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/ListEditor.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "list value add/remove"
+  },
+  {
+   "id": "src/components/ListEditor.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "list value add/remove"
+  },
+  {
+   "id": "src/components/ListEditor.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/LogFilterBar.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live log filter sources on /logs"
+  },
+  {
+   "id": "src/components/LogFilterBar.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "live log filter sources on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#5",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#6",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#7",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#8",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx button#9",
+   "class": "needs the real cluster",
+   "reason": "live session/system log stream on /logs"
+  },
+  {
+   "id": "src/components/LogScreen.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/LogScreen.tsx span#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/LogViewer.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "job log stream (SSE) from a live worker"
+  },
+  {
+   "id": "src/components/LogViewer.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "job log stream (SSE) from a live worker"
+  },
+  {
+   "id": "src/components/LogViewer.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "job log stream (SSE) from a live worker"
+  },
+  {
+   "id": "src/components/LogViewer.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "job log stream (SSE) from a live worker"
+  },
+  {
+   "id": "src/components/LogViewer.tsx button#5",
+   "class": "needs the real cluster",
+   "reason": "job log stream (SSE) from a live worker"
+  },
+  {
+   "id": "src/components/LogViewer.tsx button#6",
+   "class": "needs the real cluster",
+   "reason": "job log stream (SSE) from a live worker"
+  },
+  {
+   "id": "src/components/NamespaceSelector.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "namespace menu item behind the popup"
+  },
+  {
+   "id": "src/components/ProviderDownBanner.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "identity provider down event"
+  },
+  {
+   "id": "src/components/ProviderDownBanner.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/QuotaPanel.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live agent quota snapshot"
+  },
+  {
+   "id": "src/components/QuotaPanel.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/QuotaPanel.tsx div#2",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/QuotaPanel.tsx div#3",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/QuotaPanel.tsx div#4",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/RawButton.tsx div#2",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/ResourceFilter.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/ResourceTable.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "bulk/pagination control on a populated table"
+  },
+  {
+   "id": "src/components/RoleForm.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/RulesEditor.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "rule add/chip controls"
+  },
+  {
+   "id": "src/components/RulesEditor.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "rule add/chip controls"
+  },
+  {
+   "id": "src/components/RulesEditor.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/SearchDialog.tsx li#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/SearchDialog.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/SessionDrawer.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "running session row with live action buttons"
+  },
+  {
+   "id": "src/components/SessionDrawer.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/SessionForm.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/SessionPanel.tsx a#1",
+   "class": "needs the real cluster",
+   "reason": "job.session remote-control link (rc state On + https url)"
+  },
+  {
+   "id": "src/components/SessionShareDialog.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live share-link create/copy"
+  },
+  {
+   "id": "src/components/SessionShareDialog.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "live share-link create/copy"
+  },
+  {
+   "id": "src/components/SessionTerminal.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "live session attach terminal"
+  },
+  {
+   "id": "src/components/SessionTerminal.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "live session attach terminal"
+  },
+  {
+   "id": "src/components/SessionTerminal.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "live session attach terminal"
+  },
+  {
+   "id": "src/components/TerminalPanel.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/messaging/RuleDetail.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "messaging rule row expanded on /messaging"
+  },
+  {
+   "id": "src/components/messaging/RuleForm.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/pod/EnvVarsSection.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "form advanced pod env section"
+  },
+  {
+   "id": "src/components/pod/KeyValueRows.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "form key/value rows"
+  },
+  {
+   "id": "src/components/pod/SchedulingSection.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "form advanced scheduling section"
+  },
+  {
+   "id": "src/components/pod/StructuredField.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "form yaml structured field"
+  },
+  {
+   "id": "src/components/pod/StructuredField.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "form yaml structured field"
+  },
+  {
+   "id": "src/components/pod/StructuredField.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "form yaml structured field"
+  },
+  {
+   "id": "src/components/pod/StructuredField.tsx ul#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/components/pod/VolumesSection.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "form advanced pod volumes"
+  },
+  {
+   "id": "src/components/pod/VolumesSection.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "form advanced pod volumes"
+  },
+  {
+   "id": "src/pages/AgentDetailPage.tsx button#4",
+   "class": "needs the real cluster",
+   "reason": "agent header actions needing live serverStatus/hosts"
+  },
+  {
+   "id": "src/pages/AgentDetailPage.tsx button#5",
+   "class": "needs the real cluster",
+   "reason": "agent header actions needing live serverStatus/hosts"
+  },
+  {
+   "id": "src/pages/AgentDetailPage.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/pages/AgentDetailPage.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/pages/JobDetailPage.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "job action dropdown / agent link on the live job"
+  },
+  {
+   "id": "src/pages/JobDetailPage.tsx div#2",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/pages/LoginPage.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "OIDC SSO login flow / bearer-token flow"
+  },
+  {
+   "id": "src/pages/LoginPage.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "OIDC SSO login flow / bearer-token flow"
+  },
+  {
+   "id": "src/pages/LoginPage.tsx button#3",
+   "class": "needs the real cluster",
+   "reason": "OIDC SSO login flow / bearer-token flow"
+  },
+  {
+   "id": "src/pages/LoginPage.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/pages/LoginPage.tsx p#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/pages/RoleEditPage.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "409 role-edit conflict banner (Reload)"
+  },
+  {
+   "id": "src/pages/RoleEditPage.tsx div#1",
+   "class": "not a control",
+   "reason": "role-carrying structural container, not a control"
+  },
+  {
+   "id": "src/pages/ShareTerminalPage.tsx button#1",
+   "class": "needs the real cluster",
+   "reason": "share-link terminal: needs a live share token + websocket"
+  },
+  {
+   "id": "src/pages/ShareTerminalPage.tsx button#2",
+   "class": "needs the real cluster",
+   "reason": "share-link terminal: needs a live share token + websocket"
+  }
  ]
 }
