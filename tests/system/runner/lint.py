@@ -1,4 +1,4 @@
-"""Lint for the system-test rules 1 and 4 (see tests/system/README.md).
+"""Lint for the system-test rules 1, 2, 3 and 4 (see tests/system/README.md).
 
 Scope: the journey case code (tests/system/journeys/*.py). The runner, truth
 helpers and the mock engines are test harness, not cases, so the case rules
@@ -41,6 +41,14 @@ Rule 2 -- a case proves the product, not the simulation:
   R2-4 no proof that cannot fail: a value compared with itself or two constants
   R2-6 no proof of a comparison with a status code (`code == 200, True`)
   R2-5 no recording of a surface without an assertion (`ctx.surfaces.prove`)
+
+Rule 3 -- a case that changes the whole cluster declares it:
+  R3-1 a case whose run function applies a KubeadpConfig,
+       CustomResourceDefinition, ClusterRole or ClusterRoleBinding manifest
+       (cluster.apply / apply_as) or restarts the controller must declare
+       shared=True on its CaseSpec: the runner (--lanes) runs such cases
+       alone, after the parallel lanes, because the change affects every
+       other case at the same time
 
 Only stdlib. Run: python3 tests/system/runner/lint.py
 """
@@ -393,6 +401,7 @@ def lint_python(path: str) -> None:
                 "subprocess.run(check=False) result %r is never inspected" % var)
     _check_status_code_only(tree, path)
     _check_simulation(tree, path)
+    _check_shared(tree, path)
     podfs_vars = _realfit_podfs_vars(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -495,6 +504,91 @@ def _check_status_code_only(tree: ast.AST, path: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Rule 3: a case that changes the whole cluster declares shared=True.
+# ---------------------------------------------------------------------------
+# Applying one of these kinds (or restarting the controller) affects every
+# other case running at the same time, so --lanes runs such a case alone.
+SHARED_CLUSTER_KINDS = frozenset({
+    "KubeadpConfig", "CustomResourceDefinition", "ClusterRole",
+    "ClusterRoleBinding",
+})
+
+
+def _manifest_kind(node: ast.AST) -> str:
+    """The `kind` of a manifest dict literal, else ''."""
+    if not isinstance(node, ast.Dict):
+        return ""
+    keys = {k.value: v for k, v in zip(node.keys, node.values)
+            if isinstance(k, ast.Constant)}
+    if "kind" not in keys or not ("apiVersion" in keys or "metadata" in keys):
+        return ""
+    k = keys["kind"]
+    return k.value if isinstance(k, ast.Constant) and isinstance(k.value, str) else ""
+
+
+def _check_shared(tree: ast.AST, path: str) -> None:
+    # CaseSpec(run=<fn>, ...): remember the spec call and its shared value.
+    specs: dict = {}
+    for node in ast.walk(tree):
+        func = node.func if isinstance(node, ast.Call) else None
+        if func is None:
+            continue
+        if isinstance(func, ast.Name):
+            is_spec = func.id == "CaseSpec"
+        elif isinstance(func, ast.Attribute):
+            is_spec = func.attr == "CaseSpec"
+        else:
+            is_spec = False
+        if not is_spec:
+            continue
+        run = None
+        shared = None
+        for kw in node.keywords:
+            if kw.arg == "run" and isinstance(kw.value, ast.Name):
+                run = kw.value.id
+            elif kw.arg == "shared":
+                shared = kw.value
+        if run is not None:
+            specs[run] = (node, shared)
+    if not specs:
+        return
+    # Names bound to a manifest dict literal (apply(manifest) by reference).
+    bound: dict = {}
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)):
+            bound[node.targets[0].id] = _manifest_kind(node.value)
+    for func_name, (spec_node, shared) in specs.items():
+        if isinstance(shared, ast.Constant) and shared.value is True:
+            continue
+        hit = ""
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.FunctionDef) and node.name == func_name):
+                continue
+            for call in ast.walk(node):
+                if not (isinstance(call, ast.Call)
+                        and isinstance(call.func, ast.Attribute)):
+                    continue
+                if call.func.attr == "restart_controller":
+                    hit = "controller restart"
+                    break
+                if call.func.attr in ("apply", "apply_as") and call.args:
+                    first = call.args[0]
+                    kind = _manifest_kind(first)
+                    if not kind and isinstance(first, ast.Name):
+                        kind = bound.get(first.id, "")
+                    if kind in SHARED_CLUSTER_KINDS:
+                        hit = kind
+                        break
+            if hit:
+                break
+        if hit:
+            add(path, spec_node.lineno, "R3-1",
+                "case changes the whole cluster (%s) but does not declare "
+                "shared=True; --lanes runs such cases alone" % hit)
+
+
+# ---------------------------------------------------------------------------
 # Rule 4
 # ---------------------------------------------------------------------------
 def lint_rule4(path: str, text: str) -> None:
@@ -528,7 +622,7 @@ def main() -> int:
             lint_rule4(p, f.read())
 
     if not VIOLATIONS:
-        print("lint: no violations (rules 1, 2 and 4, %d journey files)" % len(py_files))
+        print("lint: no violations (rules 1, 2, 3 and 4, %d journey files)" % len(py_files))
         return 0
     for path, line, code, msg in sorted(VIOLATIONS, key=lambda x: (x[0], x[1])):
         rel = path[len(ROOT) + 1:] if path.startswith(ROOT) else path

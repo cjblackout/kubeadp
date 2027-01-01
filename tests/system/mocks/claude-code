@@ -120,6 +120,37 @@ def _run(sc, workdir, session_id):
             }
         )
 
+    if status == "cut":
+        # J602 stream cut mid-turn: die with a nonzero exit, no clean result.
+        return 1
+    if status == "broken-json":
+        # J602 broken JSON: emit a malformed line then die.
+        common.emit_raw("this is not valid json {{{")
+        return 1
+
+    # J602: a very large answer (answer_mb megabytes of text).
+    answer_mb = float(sc.get("answer_mb") or 0)
+    if answer_mb > 0:
+        payload = "A" * (64 * 1024)
+        emitted = 0
+        counter = 0
+        while emitted < answer_mb * 1024 * 1024:
+            counter += 1
+            common.emit(
+                {
+                    "type": "assistant",
+                    "session_id": sid,
+                    "message": {"role": "assistant",
+                                "content": [{"type": "text", "text": "%06d:%s" % (counter, payload)}]},
+                }
+            )
+            emitted += 64 * 1024 + 12
+
+    # J602: a slow model (a real delay before the turn ends), held at Running.
+    delay_s = float(sc.get("delay_s") or 0)
+    if delay_s > 0:
+        time.sleep(delay_s)
+
     if status == "quota":
         # Real claude signals a quota/rate-limit rejection with a stream-json
         # `rate_limit_event` line carrying `rate_limit_info.status` (the worker
@@ -188,6 +219,10 @@ def _run(sc, workdir, session_id):
                 "total_cost_usd": 0.0,
             }
         )
+        return 0
+    if status == "empty":
+        # J602 empty answer: exit cleanly with NO result event, so the run is
+        # classified `incomplete` (fake and real agree) — never "done".
         return 0
 
     common.emit(
@@ -331,6 +366,13 @@ def main():
         if sub == "status":
             if "--json" in argv:
                 common.invocation_log("claude-code", argv, "auth-status", None, 0)
+                # A session can ask the suite for a signed-out engine (the
+                # expired-sign-in scenario sets MOCK_ENGINE_AUTH_STATUS on
+                # its agent; the default answer stays signed-in).
+                if (os.environ.get("MOCK_ENGINE_AUTH_STATUS") or "") == "signed-out":
+                    sys.stdout.write('{"loggedIn": false}\n')
+                    sys.stdout.flush()
+                    sys.exit(1)
                 sys.stdout.write('{"loggedIn": true}\n')
                 sys.stdout.flush()
                 sys.exit(0)

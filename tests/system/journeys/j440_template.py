@@ -68,10 +68,11 @@ def _wait_worker_val(ctx, agent, section, key, want, timeout_s=240.0):
 
 
 def _wait_deploy(ctx, agent, want_port, timeout_s=240.0):
-    """Poll the deployment until its container has/lacks the named port."""
+    """Poll the deployment until its executor container has (want_port=True)
+    or lacks (want_port=False) the template's 'metrics' extra port; return
+    True once that state is reached, False on timeout."""
     if getattr(ctx.env, "mode", "") == "stub":
         timeout_s = min(timeout_s, 1.0)
-    last = [None]
 
     def _check():
         d = ctx.env.cluster.get("deployment", agent + "-server", ctx.env.namespace) or {}
@@ -79,14 +80,14 @@ def _wait_deploy(ctx, agent, want_port, timeout_s=240.0):
         cont = next((c for c in (tpl.get("spec") or {}).get("containers") or []
                      if c.get("name") == EXECUTOR), {})
         names = [p.get("name") for p in (cont.get("ports") or [])]
-        last[0] = (want_port in names)
-        return d if last[0] == want_port else None
+        present = "metrics" in names
+        return d if (present == want_port) else None
 
     try:
         poll_until(_check, timeout=timeout_s, interval=2.0, desc="deploy %s" % agent)
     except TimeoutError:
-        return last[0]
-    return last[0]
+        return False
+    return True
 
 
 def _create_tpl(ctx, esuf):

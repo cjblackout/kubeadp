@@ -33,6 +33,9 @@ import uuid
 
 # Scenario names are embedded in the prompt as: scenario:<name>
 SCENARIO_RE = re.compile(r"scenario:([a-z0-9_\-]+)")
+# A prompt without a scenario may name one shell command, as in the model mock
+# of tests/stress: RUN: <command, up to the end of the line>
+RUN_RE = re.compile(r"RUN: (.+)")
 
 MOCK_VERSIONS = {"antigravity": "0.0.0-mock-1", "opencode": "2.5.1", "claude-code": "1.0.52"}
 
@@ -178,7 +181,10 @@ def scenario_from(text):
     if not text:
         return None
     m = SCENARIO_RE.search(text)
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    m = RUN_RE.search(text)
+    return "run:" + m.group(1).strip() if m else None
 
 
 def usage_obj(kind, u):

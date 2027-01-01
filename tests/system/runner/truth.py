@@ -135,6 +135,30 @@ def mock_agent_resources() -> Dict[str, Any]:
 DEFAULT_PROJECT = "mock-project"
 # Every job and session names its model; the mock programs accept any.
 DEFAULT_MODEL = "mock-model-a"
+# The pod runtime of the gvisor pass: with --runtime gvisor the runner sets
+# Cluster.runtime to this and every object with a podSpec that the runner
+# applies then runs on it, so the pass proves the product on the second
+# runtime production uses.
+RUNTIME_CLASS_NAME = "gvisor"
+
+
+def with_runtime(obj: Dict[str, Any], runtime: str) -> Dict[str, Any]:
+    """Set spec.podSpec.runtimeClassName on `obj` unless the object already
+    carries an explicit value.
+
+    This is the ONE place a non-default pass puts its runtime onto the
+    cluster: the runner's shared agents and every object a case applies
+    itself go through Cluster.apply, so they all run on the pass's runtime.
+    A value the object (or the case, through it) chose always wins --
+    setdefault, never overwrite -- and a case that manages the runtime
+    itself (template or cluster-default propagation) pins it off entirely
+    (SurfaceRecorder.pin_runtime)."""
+    spec = (obj or {}).get("spec")
+    if isinstance(spec, dict):
+        pod_spec = spec.get("podSpec")
+        if isinstance(pod_spec, dict):
+            pod_spec.setdefault("runtimeClassName", runtime)
+    return obj
 
 
 class Cluster:
@@ -148,6 +172,9 @@ class Cluster:
         # pod quota; an Agent owns a server Deployment pod).
         self._agents: Dict[str, List[str]] = {}
         self._projects: Dict[str, List[str]] = {}
+        # The pod runtime this pass runs on: "default" (never injected) or a
+        # RuntimeClass name; the runner sets it per pass before cases run.
+        self.runtime = "default"
 
     def get(self, kind: str, name: str, namespace: str) -> Optional[Dict[str, Any]]:
         try:
@@ -168,6 +195,20 @@ class Cluster:
         except json.JSONDecodeError as e:
             raise ClusterError("kubectl get %s/%s returned non-JSON: %s" % (kind, name, e))
 
+    def runtime_class(self, name: str) -> Optional[Dict[str, Any]]:
+        """A cluster-scoped RuntimeClass by name, None when it is absent.
+
+        The runner calls this before a non-default pass: a pass whose
+        RuntimeClass the cluster does not have must end with an error,
+        never with a silent pass of cases that never ran on that runtime."""
+        try:
+            out = self._run("kubectl", "get", "runtimeclass", name, "-o", "json")
+        except ClusterError as e:
+            if "NotFound" in str(e):
+                return None
+            raise
+        return json.loads(out or "null")
+
     def list(self, kind: str, namespace: str) -> List[Dict[str, Any]]:
         out = self._run("kubectl", "get", resource(kind), "-n", namespace, "-o", "json")
         data = json.loads(out or "null")
@@ -176,12 +217,18 @@ class Cluster:
         return data.get("items", [])
 
     def apply(self, obj: Dict[str, Any], server_side: bool = False) -> Dict[str, Any]:
+        # The non-default pass: every applied object with a podSpec runs on
+        # the pass's runtime (one place, so runner agents and case objects
+        # share it), unless the case manages the runtime itself.
+        rec = getattr(self, "surface_recorder", None)
+        if (getattr(self, "runtime", "default") or "default") != "default" \
+                and not (rec is not None and rec.runtime_pinned):
+            with_runtime(obj, self.runtime)
         rendered = json.dumps(obj)
         extra = ["--server-side"] if server_side else []
         out = self._run("kubectl", "apply", *extra, "-f", "-", input_text=rendered)
         # Record only AFTER the API server accepted the object: what a case
         # merely applied lands in the 'applied' bucket, not in 'covered'.
-        rec = getattr(self, "surface_recorder", None)
         if rec is not None:
             rec.manifest(obj)
         return {"stdout": out or ""}
@@ -1235,13 +1282,13 @@ class Cluster:
             stderr = (e.stderr or "").strip()
             if "NotFound" in stderr and allow_fail:
                 return None
-            raise ClusterError("kubectl %s failed: %s" % (" ".join(args[1:4]), stderr[:500]))
+            raise ClusterError("kubectl %s failed: %s" % (" ".join(args[1:4]), stderr))
         except (OSError, subprocess.TimeoutExpired) as e:
             raise ClusterError("kubectl %s unavailable: %s" % (" ".join(args[1:4]), e))
         if proc.returncode != 0:
             if allow_fail:
                 return None
-            raise ClusterError("kubectl %s exited %d: %s" % (" ".join(args[1:4]), proc.returncode, (proc.stderr or "")[:500]))
+            raise ClusterError("kubectl %s exited %d: %s" % (" ".join(args[1:4]), proc.returncode, (proc.stderr or "").strip()))
         return proc.stdout
 
 

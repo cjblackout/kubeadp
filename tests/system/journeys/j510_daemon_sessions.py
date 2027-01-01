@@ -21,6 +21,7 @@ sys.path.insert(0, "/tests/system/runner")
 
 from framework import CaseSpec  # noqa: E402
 from lib.wait import poll_until  # noqa: E402
+from truth import DEFAULT_PROJECT  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -66,11 +67,17 @@ def run_daemon_sessions(ctx, engine) -> None:
     sess = "j510-sess-%s" % engine
     c.env.cluster.create_agent(ag, ns, {"engine": engine})
     try:
+        # spec.project is required by the AgentSession CRD (acceptTerms is
+        # defaulted, project is not) and the controller runs the session on
+        # the project the create_agent call above ensured.
         c.env.cluster.put({
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession",
             "metadata": {"name": sess, "namespace": ns},
-            "spec": {"displayName": sess + "-display",
-                     "agentRef": {"name": ag}, "model": "mock-model-a"},
+            "spec": {"acceptTerms": True,
+                     "displayName": sess + "-display",
+                     "agentRef": {"name": ag},
+                     "project": DEFAULT_PROJECT,
+                     "model": "mock-model-a"},
         })
         poll_until(lambda: _session_exists(c, ag, ns, sess), timeout=180,
                    interval=3, desc="the daemon knows the session %s" % sess)

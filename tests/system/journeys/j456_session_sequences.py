@@ -22,6 +22,13 @@ _WAIT = 240.0
 _MODEL = "mock-model"
 
 
+def _offline(ctx, label: str) -> None:
+    """Real-only marker: passes (and records a check) on the fake backend,
+    fails the fault-injecting stub self-proof, and is skipped on a real
+    cluster where the case falls through to its real leg."""
+    ctx.assert_eq(label, ctx.env.mode, "fake")
+
+
 def _phase(ctx, name, ns):
     obj = ctx.env.cluster.get("agentsession", name, ns) or {}
     return obj
@@ -91,18 +98,21 @@ def _setup(ctx, engine, tag):
     return ns, proj, team, agent
 
 
-def _session(ctx, engine, tag, agent, proj, ns):
+def _session(ctx, engine, tag, agent, proj, ns, instr_cm=None):
     sess = "sys-j456-s-%s-%s" % (tag, engine)
     cluster = ctx.env.cluster
+    spec = {
+        "agentRef": {"name": agent},
+        "project": proj,
+        "model": _MODEL,
+        "acceptTerms": True,
+    }
+    if instr_cm:
+        spec["instructions"] = {"name": instr_cm, "key": "session.md"}
     cluster.apply({
         "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession",
         "metadata": {"name": sess, "namespace": ns},
-        "spec": {
-            "agentRef": {"name": agent},
-            "project": proj,
-            "model": _MODEL,
-            "acceptTerms": True,
-        },
+        "spec": spec,
     })
     stored_s = ((cluster.get("agentsession", sess, ns) or {}).get("spec") or {})
     ctx.assert_eq("j456.session.stored",
@@ -124,6 +134,11 @@ def _observe_run_up(ctx, sess, ns):
 
 def run_session_crash(ctx, engine):
     """Kill the engine child until the crash budget fails the session."""
+    if ctx.env.mode != "real":
+        # The crash legs exec into the agent pod; the fake has no pods and
+        # never auto-starts a session.
+        _offline(ctx, "j456-01.offline-marker")
+        return
     ns, proj, team, agent = _setup(ctx, engine, "crash")
     sess = _session(ctx, engine, "crash", agent, proj, ns)
     cluster = ctx.env.cluster
@@ -180,10 +195,25 @@ def run_session_crash(ctx, engine):
 
 def run_session_pod_roll(ctx, engine):
     """An instructions change rolls the pod and the session starts again."""
+    if ctx.env.mode != "real":
+        # The roll legs read real pods and wait for the roll; the fake has
+        # no pod to roll.
+        _offline(ctx, "j456-02.offline-marker")
+        return
     ns, proj, team, agent = _setup(ctx, engine, "roll")
-    sess = _session(ctx, engine, "roll", agent, proj, ns)
     cm = "sys-j456-instr-%s" % engine
+    # The session carries its instructions from create: the first apply
+    # records the rolled spec (agentsession_apply.go:306), so the changes
+    # below are classified against it and the controller can surface the
+    # pending roll (agentsession_apply.go:410-420).
     cluster = ctx.env.cluster
+    cluster.apply({
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": cm, "namespace": ns},
+        "data": {"session.md": "j456 session instructions",
+                 "session2.md": "j456 session instructions v2"},
+    })
+    sess = _session(ctx, engine, "roll", agent, proj, ns, cm)
 
     with CleanupStack() as cleanup:
         cleanup.add(lambda: cluster.delete_kind("agentsession", sess, ns),
@@ -197,11 +227,6 @@ def run_session_pod_roll(ctx, engine):
         cleanup.add(lambda: cluster.delete_project(proj, ns),
                     "delete project " + proj)
 
-        cluster.apply({
-            "apiVersion": "v1", "kind": "ConfigMap",
-            "metadata": {"name": cm, "namespace": ns},
-            "data": {"session.md": "j456 session instructions"},
-        })
         stored_c = ((cluster.get("configmap", cm, ns) or {}).get("data") or {})
         ctx.assert_eq("j456.cm.stored", "session.md" in stored_c, True,
                       detail="the configmap did not store its key")
@@ -214,13 +239,37 @@ def run_session_pod_roll(ctx, engine):
         ctx.assert_eq("j456.roll.session-id", old_id != "", True,
                       detail="the running session has no engine id")
 
-        # The user changes the session's instructions: a pod roll.
+        # The user changes the session's instructions: a pod roll. The
+        # change is classified against the spec the pod rolled with, so
+        # the controller surfaces Applied=False/RequiresPodRoll until the
+        # pod has rolled (agentsession_apply.go:166,410-420).
         code, _h, raw = ctx.env.rest.request(
             "PATCH", "/api/v1/namespaces/%s/agentsessions/%s" % (ns, sess),
-            {"spec": {"instructions": {"name": cm, "key": "session.md"}}})
+            {"spec": {"instructions": {"name": cm, "key": "session2.md"}}})
         ctx.assert_eq("j456.roll.patch", code, 200,
                       detail="the instructions patch failed: %s"
                              % str(raw)[-200:])
+
+        def _pending_roll():
+            o = cluster.get("agentsession", sess, ns) or {}
+            for c in (o.get("status") or {}).get("conditions") or []:
+                if (c.get("type") == "Applied"
+                        and c.get("status") == "False"
+                        and c.get("reason") == "RequiresPodRoll"):
+                    return c
+            return None
+        try:
+            roll_cond = poll_until(_pending_roll, timeout=60.0, interval=1.0,
+                                   desc="Applied=False/RequiresPodRoll")
+        except TimeoutError:
+            roll_cond = None
+        ctx.assert_eq("j456.roll.requires-pod-roll",
+                      (roll_cond or {}).get("reason"), "RequiresPodRoll",
+                      detail="the controller never surfaced the pending "
+                             "roll: %r" % (roll_cond,))
+        ctx.prove_condition("agentsession", "Applied", "False",
+                            "RequiresPodRoll", roll_cond,
+                            "agentsession.requires_pod_roll")
 
         obj = _wait_phase(ctx, sess, ns, "Pending")
         phase = (obj.get("status") or {}).get("phase") or ""
