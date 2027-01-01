@@ -3,7 +3,8 @@ import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import CronJobDetailPage from '../CronJobDetailPage';
+import ResourceDetailPage from '../ResourceDetailPage';
+import { cronjobsKind } from '../kinds/cronjobs';
 import { Route, Routes } from 'react-router-dom';
 import { mockCronJobs, mockCronJobHistory } from '../../mocks/data';
 
@@ -20,7 +21,7 @@ vi.mock('../../components/RawYamlPanel', () => ({
 function renderCronJobDetailPage(namespace: string, name: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/cronjobs/:namespace/:name" element={<CronJobDetailPage />} />
+      <Route path="/cronjobs/:namespace/:name" element={<ResourceDetailPage spec={cronjobsKind} />} />
     </Routes>,
     { initialEntries: [`/cronjobs/${namespace}/${name}`] }
   );

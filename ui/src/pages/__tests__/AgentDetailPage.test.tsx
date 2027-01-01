@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import AgentDetailPage from '../AgentDetailPage';
+import ResourceDetailPage from '../ResourceDetailPage';
+import { agentsKind } from '../kinds/agents';
 import ToastContainer from '../../components/ToastContainer';
 import { Route, Routes } from 'react-router-dom';
 
@@ -32,7 +33,7 @@ function renderAgentDetailPage(namespace: string, name: string, query = '') {
   return renderWithProviders(
     <>
       <Routes>
-        <Route path="/agents/:namespace/:name" element={<AgentDetailPage />} />
+        <Route path="/agents/:namespace/:name" element={<ResourceDetailPage spec={agentsKind} />} />
       </Routes>
       <ToastContainer />
     </>,

@@ -4,9 +4,8 @@ import { resolve } from 'node:path';
 
 const UI_FILES = [
   'src/pages/kinds/agents.tsx',
-  'src/pages/AgentDetailPage.tsx',
   'src/pages/kinds/teams.tsx',
-  'src/pages/TeamDetailPage.tsx',
+  'src/pages/ResourceDetailPage.tsx',
   'src/components/AgentForm.tsx',
   'src/components/AgentTemplateForm.tsx',
   'src/components/messaging/RuleForm.tsx',

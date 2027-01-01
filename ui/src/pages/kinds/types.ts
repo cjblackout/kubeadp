@@ -3,6 +3,7 @@
 import type React from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 import type { BatchAction } from '../../components/BatchSelection';
+import type { ConditionItem } from '../../components/ConditionsSection';
 import type { FilterSelect } from '../../components/ResourceFilter';
 import type { ResourceColumn } from '../../components/ResourceTable';
 import type { FilterState, SortState } from '../../hooks/useFilterState';
@@ -61,6 +62,91 @@ export interface KindFormEditSpec<T> {
   retryOnError?: boolean;
   stickyConflict?: boolean;
   conflictMessage?: string;
+}
+
+/** Context handed from the generic detail page to a kind's detail renderers. */
+export interface DetailContext<T, E = any> {
+  item: T;
+  namespace?: string;
+  name: string;
+  isCluster: boolean;
+  activeTab: string;
+  extras: E;
+  navigate: NavigateFunction;
+  addToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+  refetch: () => void;
+  invalidate: () => void;
+  openDelete: () => void;
+  setActiveTab: (tab: string) => void;
+}
+
+export interface DetailSummaryEntry<T> {
+  label: string;
+  span?: number;
+  value: (ctx: DetailContext<T>) => React.ReactNode;
+}
+
+export interface DetailTab<T> {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  count?: (ctx: DetailContext<T>) => number | undefined;
+  hidden?: (ctx: DetailContext<T>) => boolean;
+  render: (ctx: DetailContext<T>) => React.ReactNode;
+}
+
+export interface ResourceDetailSpec<T> {
+  /** Cluster-scoped kinds have no namespace param on their route. */
+  isCluster?: boolean;
+  /** Singleton kinds (no :namespace/:name route segments), e.g. config. */
+  fixed?: boolean;
+  queryKey: (ns: string | undefined, name: string, isCluster: boolean) => unknown[];
+  load: (ns: string | undefined, name: string, isCluster: boolean, globalNs: string) => Promise<T>;
+  /** Always called by the page (rules-of-hooks safe); lets a kind run its own
+   *  secondary queries (history, referencing agents, team jobs) and hand the
+   *  results to tabs/counts via `ctx.extras`. Return undefined when none. */
+  useExtras?: <E>(ns: string | undefined, name: string, isCluster: boolean) => E;
+  /** Choose the initial tab from the address (e.g. an agent opened with ?session=). */
+  initialTab?: (search: URLSearchParams) => string | undefined;
+  enabled?: (ns: string | undefined, name: string, isCluster: boolean) => boolean;
+  refetchInterval?: number | ((q: { state: { data?: T } }) => number | false);
+  getName: (item: T) => string;
+  getDisplayName?: (item: T) => string | undefined;
+  status?: (ctx: DetailContext<T>) => React.ReactNode;
+  badges?: (ctx: DetailContext<T>) => React.ReactNode[];
+  namespaceChip?: (ctx: DetailContext<T>) => string | undefined;
+  breadcrumbs: (label: string) => { label: string; to?: string }[];
+  backTo: string;
+  backLabel: string;
+  notFoundResource: string;
+  notFoundDetail: (name: string, ns: string | undefined, isCluster: boolean) => string;
+  /** Show a custom panel instead of ErrorState when the object is not found (404). */
+  renderNotFound?: (ctx: DetailContext<T>, error: unknown) => React.ReactNode;
+  deleteOne?: (ns: string | undefined, name: string, isCluster: boolean) => Promise<unknown>;
+  deleteTitle?: string;
+  deleteMessage?: (ctx: DetailContext<T>) => React.ReactNode;
+  deleteToastMessage?: (item: T) => string;
+  deleteErrorPrefix?: string;
+  deleteNavigate?: string;
+  deleteInvalidate?: string[];
+  /** Extra header action buttons (before Raw/Edit/Delete), in order. */
+  actionButtons?: (ctx: DetailContext<T>) => React.ReactNode[];
+  raw: {
+    queryKey: (ns: string | undefined, name: string, isCluster: boolean) => unknown[];
+    loadYaml: (ns: string | undefined, name: string, item: T) => Promise<string>;
+    resource: string;
+    subtitle: (ns: string | undefined, name: string) => string;
+  };
+  editPath?: (ctx: DetailContext<T>) => string;
+  hideEdit?: (ctx: DetailContext<T>) => boolean;
+  hideDelete?: (ctx: DetailContext<T>) => boolean;
+  tabs?: DetailTab<T>[];
+  summary?: (ctx: DetailContext<T>) => DetailSummaryEntry<T>[];
+  renderOverview?: (ctx: DetailContext<T>) => React.ReactNode;
+  conditions?: (ctx: DetailContext<T>) => ConditionItem[] | undefined;
+  events?: (ctx: DetailContext<T>) => React.ReactNode;
+  blocking?: (ctx: DetailContext<T>) => React.ReactNode;
+  dialogs?: (ctx: DetailContext<T>) => React.ReactNode;
 }
 
 export interface ResourceKindSpec<T> {
@@ -128,4 +214,6 @@ export interface ResourceKindSpec<T> {
     ) => React.ReactNode;
     edit?: KindFormEditSpec<T>;
   };
+  /** Description of the detail page: tabs, summary, actions, delete. */
+  detail?: ResourceDetailSpec<T>;
 }

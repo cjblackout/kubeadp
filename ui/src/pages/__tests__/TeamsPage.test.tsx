@@ -9,7 +9,7 @@ import api from '../../api/client';
 import ResourceListPage from '../ResourceListPage';
 import { teamsKind } from '../kinds/teams';
 const TeamsPage = () => <ResourceListPage spec={teamsKind} />;
-import TeamDetailPage from '../TeamDetailPage';
+import ResourceDetailPage from '../ResourceDetailPage';
 
 function setNs(ns: string) {
   document.cookie = `kubeadp_namespace=${encodeURIComponent(ns)};path=/`;
@@ -18,7 +18,7 @@ function setNs(ns: string) {
 function renderTeamDetail(namespace: string, group: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/teams/:namespace/:group" element={<TeamDetailPage />} />
+      <Route path="/teams/:namespace/:group" element={<ResourceDetailPage spec={teamsKind} />} />
     </Routes>,
     { initialEntries: [`/teams/${namespace}/${group}`] }
   );

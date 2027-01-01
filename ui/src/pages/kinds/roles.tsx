@@ -1,15 +1,18 @@
 // Copyright Contributors to the kubeadp project
 
 import { useMemo } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import api, { isForbiddenError, type RoleItem } from '../../api/client';
 import RoleForm from '../../components/RoleForm';
-import { describeRoleDeletion } from '../../components/RoleRuleRows';
+import { RoleRuleRows, describeRoleDeletion } from '../../components/RoleRuleRows';
+import { ActionIconButton, RestartIcon } from '../../components/ActionIconButtons';
+import { resourceToYaml } from '../../lib/yaml';
 import { DetailSkeleton } from '../../components/Skeleton';
 import TimeAgo from '../../components/TimeAgo';
 import { useListParam } from '../../hooks/useFilterState';
-import { KUBEADP_ROLE_LABEL_SELECTOR, roleDetailPath, roleEditPath } from '../../utils/roleRoutes';
+import { KUBEADP_ROLE_LABEL_SELECTOR, roleDetailPath, roleEditPath, roleUserPath } from '../../utils/roleRoutes';
 import type { ResourceKindSpec } from './types';
 
 function ShieldIcon() {
@@ -35,6 +38,60 @@ function usedByText(item: RoleItem): string {
   return (item.usedBy ?? [])
     .map((u) => `${u.kind.toLowerCase()}/${u.name} (${u.namespace})`)
     .join(', ');
+}
+
+function RoleOverview({ item }: { item: RoleItem }) {
+  const users = item.usedBy ?? [];
+  const avail =
+    item.availableForAccess === null
+      ? { text: 'Unknown', cls: 'text-amber-600' }
+      : item.availableForAccess
+        ? { text: 'Available', cls: 'text-emerald-700' }
+        : { text: 'Not Available', cls: 'text-stone-500' };
+  return (
+    <>
+      <section className="bg-white border border-stone-200 rounded-xl p-5">
+        <h3 className="text-sm font-medium text-stone-500 mb-2">Available for Access</h3>
+        <p className={`text-lg font-semibold ${avail.cls}`}>{avail.text}</p>
+        {item.availableError && (
+          <p className="mt-1 text-sm text-stone-500">{item.availableError}</p>
+        )}
+      </section>
+      <section className="bg-white border border-stone-200 rounded-xl p-5">
+        <h3 className="text-sm font-medium text-stone-500 mb-3">Rules</h3>
+        <RoleRuleRows rules={item.rules} />
+        <p className="mt-2 text-xs text-stone-400">{item.rules?.length ?? 0} rule(s)</p>
+      </section>
+      <section className="bg-white border border-stone-200 rounded-xl p-5">
+        <h3 className="text-sm font-medium text-stone-500 mb-3">
+          {users.length}
+          {item.usedByIncomplete ? '+' : ''} user(s)
+        </h3>
+        {item.usedByIncomplete && (
+          <p className="mb-2 text-sm text-amber-700">
+            The list of users of this role is incomplete; more may reference it.
+          </p>
+        )}
+        {users.length === 0 ? (
+          <p className="text-sm text-stone-500">No session, job or cron job references this role.</p>
+        ) : (
+          <ul className="space-y-2">
+            {users.map((u) => (
+              <li key={`${u.kind}/${u.name}`} className="flex items-center gap-2 text-sm">
+                <span className="rounded bg-stone-100 px-1.5 py-0.5 text-xs text-stone-600">
+                  {u.kind}
+                </span>
+                <Link to={roleUserPath(u)} className="text-primary-700 hover:underline truncate">
+                  {u.name}
+                </Link>
+                <span className="text-stone-400">Namespace: {u.namespace}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
 }
 
 export const rolesKind: ResourceKindSpec<RoleItem> = {
@@ -237,5 +294,73 @@ export const rolesKind: ResourceKindSpec<RoleItem> = {
         </div>
       ),
     },
+  },
+  detail: {
+    isCluster: true,
+    queryKey: (ns, name, isCluster) => ['role', isCluster ? 'cluster' : ns, name],
+    load: (ns, name, isCluster, globalNs) =>
+      isCluster ? api.getClusterRole(name, globalNs) : api.getRole(ns!, name),
+    enabled: (ns, name, isCluster) => Boolean(name) && (isCluster || Boolean(ns)),
+    refetchInterval: 5000,
+    getName: (it) => it.name,
+    status: ({ item }) => (
+      <span className="rounded bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">
+        {item.kind === 'ClusterRole' ? 'Cluster Role' : 'Role'}
+      </span>
+    ),
+    badges: ({ item }) =>
+      item.system
+        ? [
+            <span
+              key="system"
+              title="System role, read only"
+              className="text-xs text-amber-700"
+            >
+              System
+            </span>,
+          ]
+        : [],
+    namespaceChip: ({ item, isCluster }) =>
+      isCluster ? undefined : item.namespace || undefined,
+    breadcrumbs: (label) => [
+      { label: 'Roles', to: '/roles' },
+      { label },
+    ],
+    backTo: '/roles',
+    backLabel: 'Roles',
+    notFoundResource: 'Role',
+    notFoundDetail: (name) => `Role "${name}" not found.`,
+    deleteOne: (ns, name, isCluster) =>
+      isCluster ? api.deleteClusterRole(name) : api.deleteRole(ns!, name),
+    deleteTitle: 'Delete Role',
+    deleteMessage: ({ item }) => describeRoleDeletion(item),
+    deleteToastMessage: (it) => `Role "${it.name}" deleted`,
+    deleteErrorPrefix: 'Could not delete role: ',
+    deleteNavigate: '/roles',
+    deleteInvalidate: ['roles', 'clusterroles'],
+    actionButtons: ({ refetch }) => [
+      <ActionIconButton key="refresh" label="Refresh" onClick={() => refetch()}>
+        <RestartIcon />
+      </ActionIconButton>,
+    ],
+    raw: {
+      queryKey: (ns, name, isCluster) => ['role', isCluster ? 'cluster' : ns, name],
+      loadYaml: (ns, name, item) =>
+        resourceToYaml(
+          item.object ?? {
+            apiVersion: 'rbac.authorization.k8s.io/v1',
+            kind: item.kind,
+            metadata: { name, ...(ns ? { namespace: ns } : {}) },
+            rules: item.rules,
+          },
+        ),
+      resource: 'Role',
+      subtitle: (ns, name) => `${ns ? ns : 'Cluster'}/${name}`,
+    },
+    editPath: ({ isCluster, namespace, name }) =>
+      isCluster ? `/roles/cluster/${name}/edit` : `/roles/${namespace}/${name}/edit`,
+    hideEdit: ({ item }) => Boolean(item.system),
+    hideDelete: ({ item }) => Boolean(item.system),
+    renderOverview: ({ item }) => <RoleOverview item={item} />,
   },
 };

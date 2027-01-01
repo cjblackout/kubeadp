@@ -13,12 +13,13 @@ import api from '../api/client';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import JobActionBar from '../components/JobActionBar';
 import SessionShareDialog from '../components/SessionShareDialog';
-import ProjectDetailPage from '../pages/ProjectDetailPage';
-import TeamDetailPage from '../pages/TeamDetailPage';
-import AgentDetailPage from '../pages/AgentDetailPage';
-import JobDetailPage from '../pages/JobDetailPage';
-import CronJobDetailPage from '../pages/CronJobDetailPage';
-import AgentTemplateDetailPage from '../pages/AgentTemplateDetailPage';
+import ResourceDetailPage from '../pages/ResourceDetailPage';
+import { projectsKind } from '../pages/kinds/projects';
+import { teamsKind } from '../pages/kinds/teams';
+import { agentsKind } from '../pages/kinds/agents';
+import { jobsKind } from '../pages/kinds/jobs';
+import { cronjobsKind } from '../pages/kinds/cronjobs';
+import { templatesKind } from '../pages/kinds/templates';
 import { mockAgents } from '../mocks/data';
 import { renderWithProviders } from '../test/utils';
 
@@ -64,7 +65,7 @@ describe('deletion confirmations', () => {
     const spy = vi.spyOn(api, 'deleteProject').mockResolvedValue(undefined as any);
     renderWithProviders(
       <Routes>
-        <Route path="/projects/:namespace/:name" element={<ProjectDetailPage />} />
+        <Route path="/projects/:namespace/:name" element={<ResourceDetailPage spec={projectsKind} />} />
       </Routes>,
       { initialEntries: [`/projects/${NS}/backend`] },
     );
@@ -81,7 +82,7 @@ describe('deletion confirmations', () => {
     const spy = vi.spyOn(api, 'deleteTeam').mockResolvedValue(undefined as any);
     renderWithProviders(
       <Routes>
-        <Route path="/teams/:namespace/:group" element={<TeamDetailPage />} />
+        <Route path="/teams/:namespace/:group" element={<ResourceDetailPage spec={teamsKind} />} />
       </Routes>,
       { initialEntries: [`/teams/${NS}/platform`] },
     );
@@ -173,7 +174,7 @@ describe('deletion confirmations', () => {
     const spy = vi.spyOn(api, 'deleteAgent').mockResolvedValue(undefined as any);
     renderWithProviders(
       <Routes>
-        <Route path="/agents/:namespace/:name" element={<AgentDetailPage />} />
+        <Route path="/agents/:namespace/:name" element={<ResourceDetailPage spec={agentsKind} />} />
       </Routes>,
       { initialEntries: [`/agents/${NS}/opencode-agent`] },
     );
@@ -185,7 +186,7 @@ describe('deletion confirmations', () => {
     const spy = vi.spyOn(api, 'deleteJob').mockResolvedValue(undefined as any);
     renderWithProviders(
       <Routes>
-        <Route path="/jobs/:namespace/:name" element={<JobDetailPage />} />
+        <Route path="/jobs/:namespace/:name" element={<ResourceDetailPage spec={jobsKind} />} />
       </Routes>,
       { initialEntries: [`/jobs/${NS}/fix-auth-bug`] },
     );
@@ -197,7 +198,7 @@ describe('deletion confirmations', () => {
     const spy = vi.spyOn(api, 'deleteCronJob').mockResolvedValue(undefined as any);
     renderWithProviders(
       <Routes>
-        <Route path="/cronjobs/:namespace/:name" element={<CronJobDetailPage />} />
+        <Route path="/cronjobs/:namespace/:name" element={<ResourceDetailPage spec={cronjobsKind} />} />
       </Routes>,
       { initialEntries: [`/cronjobs/${NS}/daily-vuln-scan`] },
     );
@@ -214,7 +215,7 @@ describe('deletion confirmations', () => {
     const spy = vi.spyOn(api, 'deleteAgentTemplate').mockResolvedValue(undefined as any);
     renderWithProviders(
       <Routes>
-        <Route path="/templates/:namespace/:name" element={<AgentTemplateDetailPage />} />
+        <Route path="/templates/:namespace/:name" element={<ResourceDetailPage spec={templatesKind} />} />
       </Routes>,
       { initialEntries: [`/templates/${NS}/standard-base`] },
     );

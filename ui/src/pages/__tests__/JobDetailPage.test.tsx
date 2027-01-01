@@ -6,7 +6,8 @@ import api from '../../api/client';
 import { server } from '../../mocks/server';
 import { columnTexts } from '../../test/forms';
 import { renderWithProviders } from '../../test/utils';
-import JobDetailPage from '../JobDetailPage';
+import ResourceDetailPage from '../ResourceDetailPage';
+import { jobsKind } from '../kinds/jobs';
 import { Route, Routes } from 'react-router-dom';
 
 // Mock TimeAgo to avoid timing issues
@@ -29,7 +30,7 @@ vi.mock('../../components/RawYamlPanel', () => ({
 function renderJobDetailPage(namespace: string, name: string) {
   return renderWithProviders(
     <Routes>
-      <Route path="/jobs/:namespace/:name" element={<JobDetailPage />} />
+      <Route path="/jobs/:namespace/:name" element={<ResourceDetailPage spec={jobsKind} />} />
     </Routes>,
     { initialEntries: [`/jobs/${namespace}/${name}`] }
   );
