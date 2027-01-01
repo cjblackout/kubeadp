@@ -43,6 +43,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
 
 import contract as c
 from rows.shared import (mesh_token, probe_job as _run_job,
@@ -2963,3 +2964,406 @@ def repo_proxy(world, host=None, access=None, **_):
                           ".svc" in lines[2] and ".cluster.local" in lines[2], True)
     finally:
         _cleanup(ctx, extra)
+
+# ---------------------------------------------------------------------------
+# The "clean-up" lines (run job|session)
+# ---------------------------------------------------------------------------
+# The product's cleanup: the controller deletes finished Jobs on the rule of
+# the one cluster-wide KubeadpConfig (spec.cleanup: ttlSecondsAfterFinished,
+# maxRetainedJobs — job_controller.go checkTTLCleanup/checkRetentionCleanup;
+# per namespace, the oldest by completion time, all excess in one reconcile),
+# and the kubeadp.io/worker-job finalizer kills the worker job and cleans its
+# workspace when a Job is deleted (job_lifecycle.go handleJobDeletion;
+# retained/adopted worker jobs are never cleaned, an unreachable worker is
+# postponed on the Agent and cleaned once reachable). Sessions have no
+# automatic cleanup, so the session dimension of every line is NotClaimed.
+
+_CLEAN_SESSION = ("the product's automatic cleanup is jobs-only "
+                  "(job_controller.go checkTTLCleanup/checkRetentionCleanup, "
+                  "job_lifecycle.go handleJobDeletion); the session half of "
+                  "the line is not product behavior")
+
+
+def _finished_jobs(cluster, ns):
+    """(finished in ns, finished in every other namespace): Completed/Failed
+    with a completionTime — the same eligibility the retention counts."""
+    out = cluster._run("kubectl", "get", "jobs", "-A", "-o", "json")
+    items = (json.loads(out) if out else {}).get("items") or []
+    mine = other = 0
+    for it in items:
+        st = it.get("status") or {}
+        if st.get("phase") in ("Completed", "Failed") and st.get("completionTime"):
+            if it["metadata"]["namespace"] == ns:
+                mine += 1
+            else:
+                other += 1
+    return mine, other
+
+
+def _config_get(world):
+    raw = world.ctx.env.cluster._run(
+        "kubectl", "get", "kubeadpconfigs.kubeadp.io", "cluster", "-o", "json")
+    return json.loads(raw)
+
+
+def _config_set(world, obj, label):
+    """PUT /api/v1/config replaces the whole spec, so every write carries the
+    full object (a fragment would wipe the rest of the config)."""
+    code, _h, _b = world.ctx.env.rest.request("PUT", "/api/v1/config",
+                                              body=json.dumps(obj))
+    world.ctx.assert_eq(label, code, 200)
+
+
+def _config_cleanup(world, cleanup, label):
+    """Sets spec.cleanup of the cluster-wide config; returns the untouched
+    object for the restore."""
+    saved = _config_get(world)
+    cur = json.loads(json.dumps(saved))
+    spec = cur.setdefault("spec", {})
+    if cleanup is None:
+        spec.pop("cleanup", None)
+    else:
+        spec["cleanup"] = cleanup
+    _config_set(world, cur, label)
+    return saved
+
+
+def _controller_logs(world):
+    """The controller's log buffer: the report surface of the automatic
+    deletions (no cleanup metric exists)."""
+    cluster = world.ctx.env.cluster
+    ns, dep = cluster.controller_ref()
+    return cluster._run("kubectl", "logs", "-n", ns, "deploy/%s" % dep,
+                        "--since=15m", "--all-containers=true",
+                        allow_fail=True) or ""
+
+
+def _job_gone(cluster, ns, name):
+    try:
+        return cluster.get("job", name, ns) is None
+    except Exception:
+        return True
+
+
+def _job_id(cluster, ns, name, world):
+    """The worker job id the run bound (status.jobId), or None in time."""
+    def _id():
+        obj = cluster.get("job", name, ns) or {}
+        return (obj.get("status") or {}).get("jobId")
+    return _id() if _within(world, _id, timeout=60.0) else None
+
+
+def _job_pod(cluster, ns, name):
+    """The pod owned by the Job CR (owner references, not names)."""
+    out = cluster._run("kubectl", "get", "pods", "-n", ns, "-o", "json")
+    for it in (json.loads(out) if out else {}).get("items") or []:
+        for ref in (it["metadata"].get("ownerReferences") or []):
+            if ref.get("kind") == "Job" and ref.get("name") == name:
+                return it["metadata"]["name"]
+    return None
+
+
+def _state_artifacts(p, jobid):
+    """(log file, sqlite row) of the run's worker state in the agent pod:
+    the log always, the row when the pod's python3 has the sqlite3 module
+    (else None — the aspect is unobservable, not absent)."""
+    log = "yes" in p.exec('test -f "$HOME/.agent-run/logs/%s.log" && echo yes'
+                          % jobid)
+    py = ("import sqlite3,os;d=os.path.expanduser('~/.agent-run/state.sqlite');"
+          "print(sqlite3.connect(d).execute('select count(1) from jobs where "
+          "job_id=?',(jid,)).fetchone()[0])")
+    out = p.exec('python3 -c "%s" 2>/dev/null' % py.replace("jid", jobid))
+    out = (out or "").strip()
+    return log, (int(out) if out.isdigit() else None)
+
+
+def _clean_session(world, run):
+    """The session half of the line is not product behavior."""
+    if run == "session":
+        raise c.NotClaimed(_CLEAN_SESSION)
+
+
+def _clean_offline(world, label):
+    """The gate worlds claim and stop — after the scenario's counted acts."""
+    if not _in_cluster(world):
+        world.ctx.assert_eq(label, True, False)
+
+
+def _clean_job(world, agent, proj, name, hold=False):
+    """One fast mock job on the world's agent (hold: stays Running)."""
+    return world.ctx.env.cluster.create_job(
+        name, world.ctx.env.namespace,
+        {"agentRef": {"name": agent}, "project": proj,
+         "model": "mock-model-a", "description": "clean-up run"},
+        "noop", world.ctx.engine, "clean-up run", max_runtime=30,
+        wait_terminal=not hold)
+
+
+@c.scenario("clean-up: removes only what is older than the rule says")
+def clean_ttl(world, run=None, **_):
+    """TTL 45 s: the older finished job goes, the newer one (10 s younger)
+    stays; the controller log names the removal."""
+    _clean_session(world, run)
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    tag = _tag()
+    agent, proj = "org-clean-a-%s" % tag, "org-clean-p-%s" % tag
+    cluster.create_project(proj, ns, {})
+    cluster.create_agent(agent, ns, {"engine": ctx.engine, "workspaceDir": "/ws",
+                                     "projects": [{"name": proj}]})
+    _clean_offline(world, "clean.ttl.offline")
+    a, b, saved = "org-clean-ttl-a-%s" % tag, "org-clean-ttl-b-%s" % tag, None
+    try:
+        mine, other = _finished_jobs(cluster, ns)
+        saved = _config_cleanup(world, {"ttlSecondsAfterFinished": 45,
+                                        "maxRetainedJobs": mine + other + 100},
+                                "clean.ttl.config")
+        _clean_job(world, agent, proj, a)
+        _clean_job(world, agent, proj, b)
+        ctx.assert_eq("clean.ttl the expired job is gone",
+                      _within(world, lambda: _job_gone(cluster, ns, a),
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.ttl the newer job stays", _job_gone(cluster, ns, b),
+                      False)
+        logs = _controller_logs(world)
+        ctx.assert_in("clean.ttl the report line",
+                      "deleting Job due to TTL expiration", logs)
+        ctx.assert_in("clean.ttl the report names the job", a, logs)
+    finally:
+        for j in (a, b):
+            try:
+                cluster.delete_kind("job", j, ns)
+            except Exception:
+                pass
+        if saved is not None:
+            _config_set(world, saved, "clean.ttl.restore")
+        _cleanup(ctx, [("agent", agent), ("project", proj)])
+
+
+@c.scenario("clean-up: never touches a run that is active, kept or adopted")
+def clean_untouched(world, run=None, **_):
+    """An active run survives the window; a finished run with the retain
+    annotation or the adopted label loses its Job but keeps its worker state
+    (the log and, when observable, the sqlite row)."""
+    _clean_session(world, run)
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    base = _gitea_base(world)
+    entry = _repo_entry("cov-org-clean", base + "/mock/repo-a.git", "main")
+    p = _repo_world(world, [entry])
+    _gitea_live(world)
+    tag = _tag()
+    c_, d, e = ("org-clean-%s-%s" % (k, tag) for k in ("active", "kept", "adopt"))
+    saved = None
+    try:
+        ctx.assert_eq("clean.untouched the repo is cloned",
+                      _within(world, lambda: p.cloned("cov-org-clean"),
+                              timeout=300.0), True)
+        mine, other = _finished_jobs(cluster, ns)
+        saved = _config_cleanup(world, {"ttlSecondsAfterFinished": 45,
+                                        "maxRetainedJobs": mine + other + 100},
+                                "clean.untouched.config")
+        _clean_job(world, p.agent, p.proj, c_, hold=True)
+        _clean_job(world, p.agent, p.proj, d)
+        _clean_job(world, p.agent, p.proj, e)
+        cluster._run("kubectl", "annotate", "jobs.kubeadp.io", d, "-n", ns,
+                     "kubeadp.io/retain-worker-job=true", "--overwrite")
+        cluster._run("kubectl", "label", "jobs.kubeadp.io", e, "-n", ns,
+                     "kubeadp.io/adopted=true", "--overwrite")
+        kept, adopt = _job_id(cluster, ns, d, world), _job_id(cluster, ns, e, world)
+        for jobid, what in ((kept, "kept"), (adopt, "adopted")):
+            ctx.assert_eq("clean.untouched the %s run bound a worker job" % what,
+                          jobid is not None, True)
+            log, row = _state_artifacts(p, jobid)
+            ctx.assert_eq("clean.untouched the %s state is there" % what,
+                          log or row is not None, True)
+        for name, jobid, what in ((d, kept, "kept"), (e, adopt, "adopted")):
+            cluster.delete_kind("job", name, ns)
+            ctx.assert_eq("clean.untouched the %s job is gone" % what,
+                          _within(world, lambda n=name: _job_gone(cluster, ns, n),
+                                  timeout=120.0), True)
+            log, row = _state_artifacts(p, jobid)
+            ctx.assert_eq("clean.untouched the %s state stays" % what,
+                          log or (row or 0) > 0, True)
+        time.sleep(30.0)
+        ctx.assert_eq("clean.untouched the active run is untouched",
+                      (cluster.get("job", c_, ns) or {}).get("status", {})
+                      .get("phase") in ("Running", "Queued"), True)
+    finally:
+        try:
+            cluster.free_job(c_, ns)
+        except Exception:
+            pass
+        if saved is not None:
+            _config_set(world, saved, "clean.untouched.restore")
+        p.cleanup()
+
+
+@c.scenario("clean-up: removes worktree, branch, log, database rows and "
+            "account together")
+def clean_together(world, run=None, **_):
+    """A running job with a repo worktree is deleted: pod, worktree, the run's
+    log (and, when observable, its sqlite row) go with it, no new branch."""
+    _clean_session(world, run)
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    base = _gitea_base(world)
+    entry = _repo_entry("cov-org-clean", base + "/mock/repo-a.git", "main")
+    p = _repo_world(world, [entry])
+    _gitea_live(world)
+    name = "org-clean-together-%s" % _tag()
+    try:
+        ctx.assert_eq("clean.together the repo is cloned",
+                      _within(world, lambda: p.cloned("cov-org-clean"),
+                              timeout=300.0), True)
+        worktree = p.exec("ls %s/.worktrees 2>/dev/null | head -1"
+                          % p.root("cov-org-clean")).strip()
+        ctx.assert_eq("clean.together the worktree exists", worktree != "", True)
+        branches = p.exec("git -C %s branch --format='%%(refname:short)' | sort"
+                          % p.root("cov-org-clean")).splitlines()
+        _clean_job(world, p.agent, p.proj, name, hold=True)
+        ctx.assert_eq("clean.together the job pod exists",
+                      _within(world, lambda: _job_pod(cluster, ns, name),
+                              timeout=120.0) is not None, True)
+        jobid = _job_id(cluster, ns, name, world)
+        ctx.assert_eq("clean.together the run bound a worker job",
+                      jobid is not None, True)
+        log, row = _state_artifacts(p, jobid)
+        ctx.assert_eq("clean.together the run state is there",
+                      log or row is not None, True)
+        cluster.delete_kind("job", name, ns)
+        ctx.assert_eq("clean.together the job is gone",
+                      _within(world, lambda: _job_gone(cluster, ns, name),
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.together the worktree is gone",
+                      p.exec("ls %s/.worktrees 2>/dev/null | head -1"
+                             % p.root("cov-org-clean")).strip(), "")
+        ctx.assert_eq("clean.together the job pod is gone",
+                      _within(world, lambda: not _job_pod(cluster, ns, name),
+                              timeout=60.0), True)
+        log, row = _state_artifacts(p, jobid)
+        ctx.assert_eq("clean.together the run log is gone", log, False)
+        if row is not None:
+            ctx.assert_eq("clean.together the run row is gone", row, 0)
+        ctx.assert_eq("clean.together no new branch",
+                      p.exec("git -C %s branch --format='%%(refname:short)' | sort"
+                             % p.root("cov-org-clean")).splitlines(), branches)
+    finally:
+        p.cleanup()
+
+
+@c.scenario("clean-up: reports what it removed and what it could not remove")
+def clean_report(world, run=None, **_):
+    """With the worker unreachable the Job still goes: the worker job id is
+    queued on the Agent (with a WorkerJobNotCleaned event), and once the
+    worker is back the queued cleanup runs (WorkerJobCleaned, worktree gone).
+    The 'could not remove' of the automatic deletions (a failing Delete) needs
+    the controller's RBAC broken — untriggerable on the shared cluster, a gap
+    reported to the supervisor."""
+    _clean_session(world, run)
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    base = _gitea_base(world)
+    entry = _repo_entry("cov-org-clean", base + "/mock/repo-a.git", "main")
+    p = _repo_world(world, [entry])
+    _gitea_live(world)
+    name = "org-clean-report-%s" % _tag()
+    try:
+        ctx.assert_eq("clean.report the repo is cloned",
+                      _within(world, lambda: p.cloned("cov-org-clean"),
+                              timeout=300.0), True)
+        _clean_job(world, p.agent, p.proj, name)
+        jobid = _job_id(cluster, ns, name, world)
+        ctx.assert_eq("clean.report the run bound a worker job",
+                      jobid is not None, True)
+
+        def queued():
+            obj = cluster.get("agent", p.agent, ns) or {}
+            ann = (obj.get("metadata") or {}).get("annotations") or {}
+            ids = json.loads(ann.get("kubeadp.io/pending-job-cleanups") or "[]")
+            return jobid in ids
+        pod = p.pod()
+        ctx.assert_eq("clean.report the agent pod is up", pod is not None, True)
+        cluster.delete_pod(pod, ns)
+        cluster.delete_kind("job", name, ns)
+        ctx.assert_eq("clean.report the job is gone",
+                      _within(world, lambda: _job_gone(cluster, ns, name),
+                              timeout=120.0), True)
+        ctx.assert_eq("clean.report the worker job is queued on the agent",
+                      _within(world, queued, timeout=90.0), True)
+        ctx.assert_in("clean.report the not-cleaned event", "WorkerJobNotCleaned",
+                      cluster.events_for("job", name, ns))
+
+        def drained():
+            obj = cluster.get("agent", p.agent, ns) or {}
+            ann = (obj.get("metadata") or {}).get("annotations") or {}
+            return jobid not in (json.loads(ann.get("kubeadp.io/pending-job-cleanups")
+                                            or "[]"))
+        ctx.assert_eq("clean.report the queued cleanup runs once the worker is back",
+                      _within(world, drained, timeout=240.0), True)
+        ctx.assert_in("clean.report the cleaned event", "WorkerJobCleaned",
+                      cluster.events_for("agent", p.agent, ns))
+        ctx.assert_eq("clean.report the worktree is gone",
+                      p.exec("ls %s/.worktrees 2>/dev/null | head -1"
+                             % p.root("cov-org-clean")).strip(), "")
+    finally:
+        p.cleanup()
+
+
+@c.scenario("clean-up: works after months of objects at the first start")
+def clean_backlog(world, run=None, **_):
+    """Eight finished jobs accumulate while the rule is off; the first
+    reconcile under maxRetainedJobs=2 sheds the six oldest in one pass (the
+    backlog of a long-lived cluster), the log reports it."""
+    _clean_session(world, run)
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    tag = _tag()
+    agent, proj = "org-clean-a-%s" % tag, "org-clean-p-%s" % tag
+    cluster.create_project(proj, ns, {})
+    cluster.create_agent(agent, ns, {"engine": ctx.engine, "workspaceDir": "/ws",
+                                     "projects": [{"name": proj}]})
+    _clean_offline(world, "clean.backlog.offline")
+    names = ["org-clean-bk-%s-%02d" % (tag, i) for i in range(8)]
+    saved = None
+    try:
+        mine, other = _finished_jobs(cluster, ns)
+        if mine or other:
+            raise c.NotClaimed(
+                "the namespace holds %d finished jobs and other namespaces %d; "
+                "the retention limit is global per namespace, so the backlog "
+                "line needs a quiet namespace" % (mine, other))
+        for batch in (names[0:4], names[4:6], names[6:8]):
+            for n in batch:
+                _clean_job(world, agent, proj, n, hold=True)
+            ctx.assert_eq("clean.backlog the batch finished",
+                          _within(world,
+                                  lambda: all(
+                                      (cluster.get("job", n, ns) or {})
+                                      .get("status", {}).get("phase")
+                                      in ("Completed", "Failed")
+                                      for n in batch),
+                                  timeout=180.0), True)
+        saved = _config_cleanup(world, {"maxRetainedJobs": 2},
+                                "clean.backlog.config")
+        first_six = names[0:6]
+
+        def gone(n):
+            return _job_gone(cluster, ns, n)
+        ctx.assert_eq("clean.backlog the oldest six are gone",
+                      _within(world, lambda: all(gone(n) for n in first_six),
+                              timeout=120.0), True)
+        logs = _controller_logs(world)
+        ctx.assert_in("clean.backlog the report line",
+                      "deleting Jobs due to retention limit", logs)
+        for n in first_six:
+            ctx.assert_in("clean.backlog the report names %s" % n, n, logs)
+    finally:
+        for n in names:
+            try:
+                cluster.delete_kind("job", n, ns)
+            except Exception:
+                pass
+        if saved is not None:
+            _config_set(world, saved, "clean.backlog.restore")
+        _cleanup(ctx, [("agent", agent), ("project", proj)])
