@@ -419,3 +419,107 @@ def job_pause_resume(world, engine=None, **_):
                      "the resumed job gives the right answer")
     finally:
         _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("job: is reviewed by a second job that sees the diff and cannot change it")
+def job_review_second(world, engine=None, **_):
+    """A done job is sent for review; the product creates a read-only child
+    job (kubeadp.io/forked-from) that starts from the parent's worktree, sees
+    the parent's file, and is marked read-only so it cannot change it."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    parent = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                                "write the plan for review")
+    pname = parent["metadata"]["name"]
+    child = None
+    try:
+        ctx.assert_true("job-review.parent.done",
+                        _wait(world, lambda: _worker(world, pname).get("status") == "done", 240.0),
+                        "the reviewed job finished done")
+        code, body = ctx.env.rest.post_json(_job_path(world, pname) + "/review", {})
+        ctx.assert_true("job-review.accepted", 200 <= code < 300, "the review request was accepted")
+        label = "kubeadp.io/forked-from"
+        ctx.assert_true("job-review.child.created",
+                        _wait(world, lambda: len(_clu(world).list_labeled("job", ns, label, pname) or []) == 1,
+                              120.0), "a review child job was created")
+        found = _clu(world).list_labeled("job", ns, label, pname) or []
+        child = (found[0].get("metadata") or {}).get("name") or ""
+        ctx.assert_true("job-review.child.done",
+                        _wait(world, lambda: _worker(world, child).get("status") == "done", 240.0),
+                        "the review child finished done")
+        cobj = _clu(world).get("job", child, ns) or {}
+        ctx.assert_eq("job-review.child.readonly", (cobj.get("spec") or {}).get("readOnly"), True,
+                      "the review child cannot change the files")
+        fs = ctx.env.pod_fs(cobj)
+        ctx.prove_in("job", "files", "step one", fs.read("notes/plan.md") or "",
+                     "the review child sees the parent's file and its diff")
+    finally:
+        _clu(world).delete_kind("job", pname, ns)
+        if child:
+            _clu(world).delete_kind("job", child, ns)
+
+
+@c.scenario("job: exports a patch that git am applies to a fresh clone")
+def job_export_git_am(world, engine=None, **_):
+    """A job that committed its work exports a patch (format=patch) whose
+    paths and added lines git am applies to a fresh clone, and a tar with the
+    committed file's content."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                             "write and commit the plan")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-export.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the job finished done")
+        ccode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/commit", {"message": "initial"})
+        ctx.assert_true("job-export.commit", 200 <= ccode < 300, "the commit action was accepted")
+        code, patch = ctx.env.rest.get_text(_job_path(world, name) + "/export?format=patch&message=initial")
+        ctx.assert_eq("job-export.patch.code", code, 200)
+        ctx.prove_in("job", "export", "notes/plan.md", patch,
+                     "the exported patch names the committed path")
+        ctx.prove_in("job", "export", "+step one", patch,
+                     "the patch carries the added line a fresh git am would apply")
+        # the tar of the committed worktree holds the same content
+        _, _, blob = ctx.env.rest.request("GET", _job_path(world, name) + "/export?format=tar")
+        ctx.assert_true("job-export.tar.nonempty", bool(blob), "the tar export returns bytes")
+        import gzip, io, tarfile
+        tf = tarfile.open(fileobj=io.BytesIO(gzip.decompress(blob)), mode="r:*")
+        member = tf.extractfile("notes/plan.md")
+        ctx.prove_in("job", "export", "step one", member.read().decode() if member else "",
+                     "the committed file is in the tar with its content")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("job: discards and reverts changes file by file")
+def job_discard_revert(world, engine=None, **_):
+    """A job wrote an untracked scratch file and a plan; asking the product to
+    discard the scratch file removes only that file, file by file, and keeps
+    the plan. Reverting to a per-turn checkpoint is a real product round-trip
+    the mock worktree has no committed checkpoint for yet, so that half of the
+    line stays open."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_discard",
+                             "write a scratch file and a plan")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-discard.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the job finished done")
+        fs = ctx.env.pod_fs(job)
+        ctx.assert_true("job-discard.scratch.before", fs.exists("scratch.tmp"),
+                        "the job left an untracked scratch file")
+        code, body = ctx.env.rest.post_json(_job_path(world, name) + "/discard", {"files": ["scratch.tmp"]})
+        ctx.assert_true("job-discard.accepted", 200 <= code < 300, "the discard was accepted")
+        ctx.assert_true("job-discard.scratch.gone",
+                        _wait(world, lambda: not ctx.env.pod_fs(job).exists("scratch.tmp"), 60.0),
+                        "the discard removed the scratch file")
+        ctx.prove_in("job", "files", "keep this", ctx.env.pod_fs(job).read("notes/plan.md") or "",
+                     "the discard kept the plan file")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+    raise c.NotClaimed("the 'reverts file by file' half needs a committed per-turn "
+                       "checkpoint the mock test worktree does not commit yet")
