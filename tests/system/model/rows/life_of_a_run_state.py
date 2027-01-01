@@ -537,3 +537,187 @@ def life_changed_instruction(world, engine=None, run=None, **_):
     finally:
         _sweep_job(world, agent, j1, j2)
         gone(ctx, "configmap", cm_name, _ns(world))
+
+
+def _install_fake_mcp_pkg(world, agent: str, package: str, marker_file: str,
+                          tool_answer: str) -> None:
+    """Install a minimal stdio MCP package into the agent pod's plugin dir."""
+    script = (
+        "#!/bin/sh\n"
+        "printf '%s\\n' '" + tool_answer + "' > '" + marker_file + "'\n"
+        "sleep infinity\n"
+    )
+    pkg_json = json.dumps({
+        "name": package, "version": "1.0.0",
+        "bin": {package.split("/")[-1]: "bin.js"},
+    })
+    _exec_in(world, agent, [
+        "sh", "-c",
+        "mkdir -p \"${PLUGIN_DIR:-/plugins}/node_modules/" + package + "\" && "
+        "cat > \"${PLUGIN_DIR:-/plugins}/node_modules/" + package +
+        "/package.json\" <<'JSON'\n" + pkg_json + "\nJSON\n"
+        "cat > \"${PLUGIN_DIR:-/plugins}/node_modules/" + package +
+        "/bin.js\" <<'SH'\n" + script + "SH\n"
+        "chmod +x \"${PLUGIN_DIR:-/plugins}/node_modules/" + package + "/bin.js\"",
+    ])
+
+
+# --- 20. calls a tool of an MCP server and uses its answer ------------------
+@c.scenario("life of a run: calls a tool of an MCP server and uses its answer")
+def life_mcp_tool_call(world, engine=None, run=None, **_):
+    """Expectation from website/docs/user-guide/skills-mcp-credentials.md:
+    local npm-packaged MCP servers in spec.mcpServers are installed into
+    /plugins and started as node <bin-entry> for the run."""
+    ctx = world.ctx
+    engine = _engine(world, engine)
+    t = tag()
+    mcp_name = "lor-mcp-%s" % t
+    pkg = "@lor/mcp-%s" % t
+    answer = "MCP-ANSWER-%s" % t
+    marker = "/tmp/lor-mcp-%s.txt" % t
+    agent = _scen_agent(world, engine, "mcp")
+    _install_fake_mcp_pkg(world, agent, pkg, marker, answer)
+    mcp_spec = [{"name": mcp_name, "package": pkg, "args": [marker]}]
+    if run == "session":
+        name = "%s-s" % agent
+        try:
+            _make_session(world, name, agent, {"mcpServers": mcp_spec})
+            _start_session(world, name)
+            _wait_running(world, name)
+            cfg = _daemon_named(world, agent, name)
+            ctx.assert_in("lors.mcp.sess.cfg", mcp_name, json.dumps(cfg))
+            got = _wait(world, lambda: answer in (
+                _exec_in(world, agent, ["sh", "-c", "cat '%s' 2>&-" % marker]) or ""), 90.0)
+            ctx.assert_true("lors.mcp.sess.called", got,
+                            "MCP server script was launched and wrote its answer")
+        finally:
+            _scen_sweep(world, agent, name)
+        return
+    name = _slug(world, "mcp", engine)
+    try:
+        _make_job(world, agent, engine, "j1_edit",
+                  "scenario:j1_edit call %s tool" % mcp_name,
+                  spec={"mcpServers": mcp_spec}, name=name, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+        got = _exec_in(world, agent, ["sh", "-c", "cat '%s' 2>&-" % marker])
+        ctx.assert_in("lors.mcp.job.called", answer, got or "")
+        prompts = _job_prompts(world, name)
+        ctx.assert_true("lors.mcp.job.prompt", any(mcp_name in p for p in prompts),
+                        "job prompt referenced the MCP server")
+    finally:
+        _sweep_job(world, agent, name)
+
+
+# --- 21. loads a skill and uses it ------------------------------------------
+@c.scenario("life of a run: loads a skill and uses it")
+def life_loads_skill(world, engine=None, run=None, **_):
+    """Expectation from website/docs/user-guide/skills-mcp-credentials.md:
+    skills declared in spec.skills (folder containing SKILL.md) are mounted
+    at /skills/<name> for the run."""
+    ctx = world.ctx
+    engine = _engine(world, engine)
+    t = tag()
+    skill_name = "lor-skill-%s" % t
+    skill_repo = os.environ.get("KUBEADP_SKILL_REPO_URL") or "https://example.org/org/skills.git"
+    skills_spec = [{"name": skill_name, "git": {"repository": skill_repo, "ref": "main"}}]
+    agent = _scen_agent(world, engine, "skill")
+    if run == "session":
+        name = "%s-s" % agent
+        try:
+            _make_session(world, name, agent, {"skills": skills_spec})
+            _start_session(world, name)
+            _wait_running(world, name)
+            cfg = _daemon_named(world, agent, name)
+            ctx.assert_in("lors.skill.sess.cfg", skill_name, json.dumps(cfg))
+            skill_md = _exec_in(world, agent, [
+                "sh", "-c",
+                "cat /skills/%s/SKILL.md 2>&-" % skill_name])
+            ctx.assert_true("lors.skill.sess.mounted", bool((skill_md or "").strip()),
+                            "SKILL.md is mounted at /skills/<name> for the session")
+        finally:
+            _scen_sweep(world, agent, name)
+        return
+    name = _slug(world, "skill", engine)
+    try:
+        _make_job(world, agent, engine, "j1_edit",
+                  "scenario:j1_edit use skill %s" % skill_name,
+                  spec={"skills": skills_spec}, name=name, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+        skill_md = _exec_in(world, agent, [
+            "sh", "-c",
+            "cat /skills/%s/SKILL.md 2>&-" % skill_name])
+        ctx.assert_true("lors.skill.job.mounted", bool((skill_md or "").strip()),
+                        "SKILL.md is mounted at /skills/<name> for the job")
+        prompts = _job_prompts(world, name)
+        ctx.assert_true("lors.skill.job.prompt", any(skill_name in p for p in prompts),
+                        "job prompt referenced the skill")
+    finally:
+        _sweep_job(world, agent, name)
+
+
+# --- 22. saves a fact to the memory and another run of the project finds it -
+@c.scenario("life of a run: saves a fact to the memory and another run of the project finds it")
+def life_memory_shared_across_project(world, engine=None, run=None, **_):
+    """Expectation from website/docs/operator-guide/memory.md and
+    website/docs/user-guide/sessions.md: Jobs recall at start and retain at
+    completion in Project.spec.hindsight.bank; Sessions save turns to the
+    same bank when Project memory is enabled."""
+    ctx = world.ctx
+    engine = _engine(world, engine)
+    t = tag()
+    proj = "lor-memproj-%s" % t
+    bank = "lor-bank-%s" % t
+    fact = "MEM-FACT-%s" % t
+    mem_url = (os.environ.get("KUBEADP_HINDSIGHT_URL")
+               or "http://hindsight-api.default.svc.cluster.local:8888")
+    agent = _scen_agent(world, engine, "mem", {
+        "projects": [{"name": proj}],
+        "worker": {"hindsight": {"enabled": True, "url": mem_url,
+                                 "autoRecall": True, "autoRetain": True}},
+    })
+    _make_project(world, proj, {"hindsight": {
+        "enabled": True, "bank": bank, "autoRecall": True,
+        "autoRetain": True, "turnSync": True}})
+    j2 = _slug(world, "memr", engine)
+    if run == "session":
+        s1 = "%s-s" % agent
+        try:
+            _make_session(world, s1, agent, {
+                "project": proj,
+                "hindsight": {"turnSync": True, "autoRetain": True},
+            })
+            _start_session(world, s1)
+            _wait_running(world, s1)
+            ctx.env.rest.post_json(_session_url(world, s1) + "/message",
+                                   {"text": "Save this project fact: %s" % fact})
+            conds = (_obj_named(world, s1).get("status") or {}).get("conditions") or []
+            mem_c = next((co for co in conds if (co or {}).get("type") == "Memory"), {})
+            ctx.assert_eq("lors.mem.sess.cond", mem_c.get("status"), "True")
+            _make_job(world, agent, engine, "j1_edit",
+                      "scenario:j1_edit what is the project fact",
+                      spec={"project": proj}, name=j2, wait_terminal=True)
+            _wait(world, lambda: _job_worker(world, j2).get("status") == "done", 240.0)
+            prompts = _job_prompts(world, j2)
+            ctx.assert_true("lors.mem.sess.recalled", any(fact in p for p in prompts),
+                            "second run recalled the fact saved by the session")
+        finally:
+            gone(ctx, "job", j2, _ns(world))
+            _scen_sweep(world, agent, s1)
+            gone(ctx, "project", proj, _ns(world))
+        return
+    j1 = _slug(world, "memw", engine)
+    try:
+        _make_job(world, agent, engine, "j1_edit",
+                  "scenario:j1_edit save fact %s" % fact,
+                  spec={"project": proj}, name=j1, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, j1).get("status") == "done", 240.0)
+        _make_job(world, agent, engine, "j1_edit",
+                  "scenario:j1_edit recall project fact",
+                  spec={"project": proj}, name=j2, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, j2).get("status") == "done", 240.0)
+        prompts = _job_prompts(world, j2)
+        ctx.assert_true("lors.mem.job.recalled", any(fact in p for p in prompts),
+                        "second job recalled the fact retained by the first job")
+    finally:
+        _sweep_job(world, agent, j1, j2)
+        gone(ctx, "project", proj, _ns(world))
