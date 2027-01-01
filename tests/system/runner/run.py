@@ -282,36 +282,50 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     return args
 
 
+def skip_waiting() -> None:
+    """Waiting takes no time from here on: a sleep only moves the clock.
+
+    The stub never changes its answers, so a wait there always runs to its
+    limit, and hundreds of cases with limits of minutes add up to hours."""
+    real_monotonic, real_time, skipped = time.monotonic, time.time, [0.0]
+
+    def sleep(seconds: float) -> None:
+        skipped[0] += max(0.0, seconds)
+
+    time.sleep = sleep
+    time.monotonic = lambda: real_monotonic() + skipped[0]
+    time.time = lambda: real_time() + skipped[0]
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv if argv is not None else sys.argv[1:])
     os.makedirs(args.workdir, exist_ok=True)
     os.makedirs(args.report_dir, exist_ok=True)
 
-    # The pair plan: the still-open dimension pairs of the LAST run's
-    # coverage records, drawn into run settings for the sweep journeys.
-    # Deterministic for one seed. On a fresh checkout (no records yet)
-    # the plan draws from the FULL settable pair space with more slots,
-    # so the documented procedure -- run the offline suite twice -- makes
-    # the pair figure reproducible from a fresh checkout.
-    from plan import covered_pairs as covered_plan_pairs
-    from plan import draw as draw_plan
+    # The world plan: the still-open pairs and triples of settings of the
+    # LAST run's coverage records, drawn into run settings for the sweep
+    # journey (J19 walks one world per plan entry through its life).
+    # Deterministic for one seed. On a fresh checkout (no records yet) the
+    # plan draws from the FULL sweep universe, so the documented procedure
+    # -- run the offline suite twice -- makes the figure reproducible.
+    from plan import draw_worlds as draw_plan_worlds
+    from plan import plan_stats as plan_world_stats
     record_dir = os.path.join(ROOT, "tests", "system", "reports", "surfaces")
-    plan_slots: list = []
+    plan_worlds: list = []
     if not args.no_plan:
         seed = int(os.environ.get("KUBEADP_PLAN_SEED", "42"))
-        covered = covered_plan_pairs([record_dir])
-        # Fresh checkout (no records): draw from the FULL settable pair
-        # space with more slots, so the documented procedure -- run the
-        # offline suite twice -- makes the pair figure reproducible.
-        max_slots = 48 if covered else 96
-        plan_slots = draw_plan(seed, [record_dir], max_slots=max_slots)
+        plan_worlds = draw_plan_worlds(seed, [record_dir], max_worlds=96)
+        total_open, carried = plan_world_stats(plan_worlds, [record_dir])
         with open(os.path.join(args.report_dir, "plan.json"), "w") as fh:
-            json.dump({"seed": seed, "slots": plan_slots}, fh, indent=1)
-        print("pair plan: %d slot(s) from the open pairs" % len(plan_slots))
-    # The sweep journeys apply plan slots to objects. The runtime is not an
-    # object field here: the pass itself carries it (the harness injects it
-    # into every Agent it applies), so it is stripped from the slots.
-    plan_slots = [{k: v for k, v in slot.items() if k != "runtime"} for slot in plan_slots]
+            json.dump({"seed": seed, "worlds": plan_worlds}, fh, indent=1)
+        print("world plan: %d world(s), seed %d, carrying %d of %d open "
+              "pair+triple points" % (len(plan_worlds), seed, carried,
+                                      total_open))
+    # The sweep applies plan worlds to objects. The runtime is not an object
+    # field here: the pass itself carries it (the harness injects it into
+    # every Agent it applies), so it is stripped from the worlds.
+    plan_worlds = [{k: v for k, v in world.items() if k != "runtime"}
+                   for world in plan_worlds]
 
     journey_modules = load_journeys()
     all_cases = discover_cases(journey_modules)
@@ -320,8 +334,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         selected = all_cases
     selected_ids = {c.case_id for c in selected}
+    if not selected:
+        # A run that proves nothing has to say so and fail: an --only value
+        # that matches nothing used to end with exit 0 and "cases=0".
+        if args.only:
+            print("refusing to run: --only %s matches no case"
+                  % ", ".join(args.only))
+        else:
+            print("refusing to run: no case is available")
+        return 2
 
     results: List[CaseResult] = []
+    if args.self_proof:
+        skip_waiting()
     mode = "self-proof" if args.self_proof else ("fake" if args.fake else "real")
     if args.lanes:
         return run_lanes(args)
@@ -364,7 +389,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     # runtime cannot affect it: it runs once, on the default.
                     continue
                 env = make_env(args)
-                env.plan = plan_slots
+                env.plan = plan_worlds
                 if mode == "real":
                     env.cluster.engine = engine
                     env.cluster.runtime = runtime

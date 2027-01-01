@@ -13,8 +13,11 @@ existing suites are started through small adapters:
 
 One selection (--only, --area, --kind, --engine, --console), one report
 (summary + report.json + junit.xml) with one line per case whatever its
-origin, and one surface conversion: the bash suite's surfaces-covered.json
-is turned into per-case 'used' records the coverage gate counts.
+origin, and the surface counting: the bash suite's surfaces-covered.json
+is turned into per-case covered records of its PASSING cases, and the
+console suite's surface records (written by its Playwright fixture into
+SURFACE_RECORD_DIR) are flattened into the frame's surfaces dir — the
+coverage gate counts both.
 
 While the old suites still own their set-up, each adapter keeps its own
 namespace/log-in (bash: kubeadp-stress via run.sh; journeys: its runner;
@@ -216,7 +219,9 @@ def run_bash(selected, report_dir, dry):
             data = json.loads(report.read_text())
             for r in data.get("results", []):
                 results[r["id"]] = r
-    used_from_bash(out_dir / "surfaces-covered.json", report_dir, dry)
+    covered_from_bash(out_dir / "surfaces-covered.json", report_dir, dry,
+                      {cid for cid, r in results.items()
+                       if r.get("status") == "pass"})
     for row in selected:
         r = results.get(row["id"])
         if r is None:
@@ -228,12 +233,13 @@ def run_bash(selected, report_dir, dry):
         row["msg"] = (r.get("msg") or "")[:300]
 
 
-def used_from_bash(surfaces_file, report_dir, dry):
+def covered_from_bash(surfaces_file, report_dir, dry, passed_ids):
     """Convert the bash suite's surfaces-covered.json into per-case records.
 
     Shape in:  {kind: {surface_id: [case_ids]}} (tests/lib/surface.sh).
-    Shape out: one {case, engine, mode, used} record per case in the frame's
-    surfaces dir — the coverage gate counts them in its 'used' column.
+    Shape out: one {case, engine, mode, covered} record per PASSING case in
+    the frame's surfaces dir. A point counts only for a case that passed,
+    so the coverage gate counts these in its covered column.
     """
     if dry or not surfaces_file.exists():
         return
@@ -242,11 +248,12 @@ def used_from_bash(surfaces_file, report_dir, dry):
     for kind, surfaces in (data or {}).items():
         for sid, cids in (surfaces or {}).items():
             for cid in cids or []:
-                per_case.setdefault(cid, {}).setdefault(kind, []).append(sid)
+                if cid in passed_ids:
+                    per_case.setdefault(cid, {}).setdefault(kind, []).append(sid)
     out = report_dir / "surfaces"
     out.mkdir(parents=True, exist_ok=True)
-    for cid, used in sorted(per_case.items()):
-        rec = {"case": cid, "engine": "bash", "mode": "real", "used": used}
+    for cid, covered in sorted(per_case.items()):
+        rec = {"case": cid, "engine": "bash", "mode": "real", "covered": covered}
         (out / ("%s.bash.json" % cid)).write_text(json.dumps(rec, indent=1))
 
 
@@ -298,7 +305,19 @@ def run_console(selected, report_dir, dry):
             print("dry-run:", "cd", base, "&&", " ".join(cmd))
             continue
         out.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(cmd, cwd=str(base), capture_output=True, text=True)
+        # The console suite's Playwright fixture writes one surface record
+        # per PASSING test into SURFACE_RECORD_DIR/console/; the frame then
+        # flattens them into its surfaces dir (the gate globs that dir).
+        env = {**os.environ,
+               "SURFACE_RECORD_DIR": str(out),
+               "SURFACE_MODE": "real"}
+        proc = subprocess.run(cmd, cwd=str(base), env=env,
+                              capture_output=True, text=True)
+        surfaces = report_dir / "surfaces"
+        surfaces.mkdir(parents=True, exist_ok=True)
+        for rec in sorted((out / "console").glob("*.json")) \
+                if (out / "console").exists() else []:
+            (surfaces / ("console-" + rec.name)).write_bytes(rec.read_bytes())
         parse_playwright(proc.stdout, selected)
     for row in selected:
         if row["status"] == "pending":

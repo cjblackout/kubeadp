@@ -151,12 +151,16 @@ def _assert_failed_with_cause(ctx, engine, scenario, needle):
     # CRD has no status.reason).
     cond = _succeeded_cond(ctx, name)
     ctx.assert_eq("fault.succeeded.status", cond.get("status"), "False")
-    # The provider message survives in the job LOG (the worker job record is
-    # served by the REST session-messages endpoint).
-    code, log = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
-    ctx.assert_eq("fault.log.code", code, 200)
-    ctx.prove_in("rest", "GET " + _job_path(ctx, name) + "/session/messages",
-                 needle, log or "", "fault.cause.rest")
+    # The provider cause is recorded in the worker's job record and surfaced
+    # on the Job object as status.worker.reason from branch job/fixes-2027.1.1
+    # on (job_types.go: the worker-reported termination reason for a terminal
+    # job). On 2026.12.4 and in fake the field is absent, so this needle
+    # assertion fails there -- expected, noted in the coverage ledger; it is
+    # the object, an independent source, not the REST log.
+    reason = (status.get("worker") or {}).get("reason") or ""
+    ctx.assert_true("fault.cause.recorded", needle in reason,
+                    "status.worker.reason %r lacks the cause needle %r"
+                    % (reason, needle))
 
 
 def run_model_503(ctx, engine):
@@ -190,11 +194,14 @@ def _assert_quota(ctx, engine, scenario, needle):
                   "quota-exhausted")
     cond = _succeeded_cond(ctx, name)
     ctx.assert_eq("quota.succeeded.status", cond.get("status"), "False")
-    # The cause is in the job log the REST API serves.
-    code, log = ctx.env.rest.get_text(_job_path(ctx, name) + "/session/messages")
-    ctx.assert_eq("quota.log.code", code, 200)
-    ctx.prove_in("rest", "GET " + _job_path(ctx, name) + "/session/messages",
-                 needle, log or "", "quota.cause.rest")
+    # The provider 429 cause is recorded on the Job object as
+    # status.worker.reason from branch job/fixes-2027.1.1 on; on 2026.12.4 and
+    # in fake the field is absent, so this assertion fails there -- expected,
+    # noted in the coverage ledger.
+    reason = (status.get("worker") or {}).get("reason") or ""
+    ctx.assert_true("quota.cause.recorded", needle in reason,
+                    "status.worker.reason %r lacks the cause needle %r"
+                    % (reason, needle))
 
 
 def run_model_429(ctx, engine):

@@ -150,17 +150,47 @@ def _case_oom(ctx, engine):
 
     The pod template uses container resources verbatim (server_builder.go
     applies podSpec.resources without merging defaults); the product sizes
-    agents to a 1Gi request / 4Gi limit, so a 256Mi limit did not OOM at
-    boot. 64Mi is small enough that the daemon+orchestrator exceeds it on
-    startup, which kubelet reports as OOMKilled (exit 137).
+    agents to a 1Gi request / 4Gi limit. 24Mi is small enough that the
+    daemon+orchestrator exceeds it on startup, which kubelet reports as
+    OOMKilled (exit 137); the case first proves that kubelet really killed
+    the container before expecting the OOMKilled event and kill count.
     """
     ns = _ns(ctx)
     agent = "j590-oom-%s" % engine
     with CleanupStack() as cleanup:
         ctx.env.cluster.create_agent(agent, ns, {
             "engine": engine,
-            "podSpec": {"resources": {"limits": {"memory": "64Mi"}}}})
+            "podSpec": {"resources": {"limits": {"memory": "24Mi"}}}})
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns), "agent " + agent)
+        # Confirm kubelet really OOM-killed the server container (the
+        # supervisor's decision rule): if lastState.terminated.reason is not
+        # OOMKilled the case used too little memory pressure; if it is
+        # OOMKilled but the event is absent, that is a product gap.
+        reason = [None]
+
+        def _term():
+            fresh, container = ctx.env.cluster.agent_server_pod(agent, ns)
+            for cs in ((fresh or {}).get("status") or {}).get("containerStatuses") or []:
+                if cs.get("name") == container:
+                    reason[0] = ((cs.get("lastState") or {}).get("terminated") or {}).get("reason")
+                    if reason[0]:
+                        return reason[0]
+            return None
+
+        try:
+            poll_until(_term, timeout=240, interval=5.0,
+                       desc="j590-02 server container termination reason")
+        except Exception:
+            ctx.assert_true(
+                "j590-02 terminated reason", False,
+                "the server container was not killed by kubelet; "
+                "lastState.terminated.reason=%r - if OOMKilled the event is a "
+                "product gap, otherwise the case needs more memory pressure"
+                % (reason[0],))
+        ctx.prove("agent", "J590-02 server container OOMKilled by kubelet",
+                  reason[0], "OOMKilled",
+                  "kubelet reports lastState.terminated.reason=OOMKilled on the "
+                  "server container")
         _wait_event(ctx, "agent", agent, "OOMKilled", 240, "j590-02 server OOM")
         last = [None]
 

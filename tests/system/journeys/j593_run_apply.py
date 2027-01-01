@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 _SYSTEM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SYSTEM_DIR not in sys.path:
@@ -58,8 +59,14 @@ def _cond(obj, ctype):
 
 
 def _agent_boot_id(ctx, agent, ns):
-    agent = ctx.env.cluster.get("agent", agent, ns) or {}
-    return (((agent.get("status") or {}).get("worker") or {}).get("bootId")) or ""
+    # The worker reports its boot id a few seconds after the Agent is
+    # Ready, so wait for it instead of reading it once.
+    def _boot():
+        agent = ctx.env.cluster.get("agent", agent, ns) or {}
+        return (((agent.get("status") or {}).get("worker") or {}).get("bootId")) or ""
+
+    return poll_until(_boot, timeout=120.0, interval=2.0,
+                      desc="the worker boot id of %s" % agent)
 
 
 def _cred_status(job, name):
@@ -100,8 +107,20 @@ def run_apply(ctx, engine) -> None:
         "teamRef": {"name": team}, "projects": [{"name": proj}],
         "hosts": ["jobs", "sessions"],
     })
-    boot_id = _agent_boot_id(ctx, ag, ns)
-    assert boot_id, "the agent must report its worker boot id before a run"
+    # The worker boot id appears once the server pod is Ready and the
+    # controller has synced the worker info (worker_sync.go reads info.BootID);
+    # it is not set by create_agent(wait_ready). Wait for it before the run and
+    # prove it as an observable, not a bare assert.
+    boot_id = ""
+    _deadline = time.time() + 180.0
+    while time.time() < _deadline:
+        boot_id = _agent_boot_id(ctx, ag, ns)
+        if boot_id:
+            break
+        time.sleep(2.0)
+    c.prove("object", "the agent reports its worker boot id before a run",
+            bool(boot_id), True,
+            "status.worker.bootId is set once the server pod reports its info")
     # The Secret the run's credential references.
     c.env.cluster.apply({
         "apiVersion": "v1", "kind": "Secret",

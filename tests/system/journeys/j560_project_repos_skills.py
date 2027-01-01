@@ -97,14 +97,14 @@ def run_project_repos_and_skills(ctx, engine) -> None:
             "engine": engine, "workspaceDir": "/workspace",
             "projects": [{"name": proj}],
         })
-        # The project's repository is checked out into the shared workspace by
-        # the agent's repo-sync (server_builder.go). Agent Ready does not
-        # guarantee the checkout is in place: the init container exits
-        # successfully when another instance holds the root lock of a root
-        # (src/kubeadp-agent, run_once: "another instance is running for root;
-        # exiting"), so the catch-up sync can lag behind a job that starts
-        # right away. Wait for the documented precondition (the checkout)
-        # before the run that reads it.
+        # The documented promise (SPEC.md:262, private-repositories.md:56) is
+        # that the checkout is in place by the time the Agent is Ready. It is
+        # not always kept: the init container exits successfully when another
+        # instance holds the root lock (src/kubeadp-agent run_once: "another
+        # instance is running for root; exiting", reposync.rs:1918-1925) and
+        # the sidecar loop exits the same way (reposync.rs:2064-2071). This
+        # case waits for the documented state so the field proofs below stay
+        # valid; J560-02 asserts the promise itself without any wait.
         def _checked_out():
             pod, container = c.env.cluster.agent_server_pod(ag, ns)
             out = c.env.cluster.exec_in_pod(
@@ -171,6 +171,70 @@ def run_project_repos_and_skills(ctx, engine) -> None:
             _del_secret(c, secret)
 
 
+def run_project_repo_ready_promise(ctx, engine) -> None:
+    """The documented promise, proven without any wait: the repo-sync init
+    container clones the project's repository before the worker becomes ready
+    (SPEC.md:262; private-repositories.md:56 "clones the repository before
+    the worker becomes ready"), so a Job started at once after the Agent is
+    Ready must find the checkout. A missing checkout is a product defect,
+    not a precondition to wait out: run_once exits 0 when another instance
+    holds the root lock (reposync.rs:1918-1925) and the sidecar loop exits
+    the same way (reposync.rs:2064-2071), so nothing in the pod retries."""
+    if ctx.env.mode != "real":
+        _offline_marker(ctx)
+        return
+    c = ctx
+    ns = c.env.namespace
+    proj = "j560b-%s-proj" % engine
+    ag = "j560b-%s-agent" % engine
+    job = "j560b-%s-job" % engine
+    secret = "j560b-%s-git-secret" % engine
+    base, creds = ensure_gitea()
+    if creds is not None:
+        ensure_git_secret(ns, secret, creds)
+    src = "%s/mock/repo-a.git" % base
+    try:
+        c.env.cluster.create_project(proj, ns, {
+            "displayName": "j560b ready promise",
+            "repos": [{
+                "name": "j560b-repo",
+                "description": "the documented repository of the project",
+                "git": {
+                    "repository": src, "ref": "HEAD", "depth": 1,
+                    "path": "", "recurseSubmodules": False,
+                    "secretRef": {"name": secret} if creds is not None else None,
+                    "sync": {"enabled": True, "interval": "60s",
+                             "policy": "HotReload"},
+                },
+            }],
+        })
+        c.env.cluster.create_agent(ag, ns, {
+            "engine": engine, "workspaceDir": "/workspace",
+            "projects": [{"name": proj}],
+        })
+        # No wait: the init container has run before the worker became
+        # ready, so the run that starts now must find the checkout.
+        jo = c.env.cluster.create_job(
+            job, ns, {
+                "agentRef": {"name": ag},
+                "project": proj,
+                "model": "mock-model-a",
+                "description": ("RUN: cat /workspace/%s/contexts/j560b-repo/README.md "
+                                "> .rp; echo ok > .done" % proj),
+            },
+            "noop", engine, "read the project repo at once after Ready",
+            max_runtime=30, wait_terminal=True)
+        pfs = c.env.pod_fs(jo)
+        seen = pfs.read(".rp").strip()
+        c.prove("crd_field", "Project.spec.repos[].git.repository",
+                seen, "repo repo-a @ HEAD",
+                "the repository is in the workspace by the time the Agent is "
+                "Ready (SPEC.md:262, private-repositories.md:56)")
+    finally:
+        if creds is not None:
+            _del_secret(c, secret)
+
+
 CASES: list[CaseSpec] = [
     CaseSpec(
         case_id="J560-01",
@@ -185,5 +249,18 @@ CASES: list[CaseSpec] = [
             "contexts/; every Project.spec.repos[] and Project.spec.skills[] "
             "field is proven by that effect read through the pod. Real only."),
         run=run_project_repos_and_skills,
+    ),
+    CaseSpec(
+        case_id="J560-02",
+        title="the project repository is in the workspace by the time the Agent is Ready",
+        journey="J560",
+        description=(
+            "a Project with one repository attached to a new Agent; a Job "
+            "started at once after the Agent is Ready (no wait) reads the "
+            "checkout under contexts/; the documented promise is that the "
+            "repo-sync init container cloned the repository before the "
+            "worker became ready (SPEC.md:262, private-repositories.md:56). "
+            "Real only."),
+        run=run_project_repo_ready_promise,
     ),
 ]

@@ -28,7 +28,10 @@ def server_replicas(world, row, value):
         seen[0] = ((d.get("spec") or {}).get("replicas"), (d.get("status") or {}).get("readyReplicas") or 0)
         return seen[0] == (want, want)
     try:
-        poll_until(ready, timeout=240, interval=3, desc="replicas of the agent's server")
+        # The walker sets probe_timeout for its offline self-proof, where a
+        # broken product must be given up quickly, not after the real budget.
+        poll_until(ready, timeout=world.notes.get("probe_timeout", 240.0),
+                   interval=3, desc="replicas of the agent's server")
     except TimeoutError:
         world.notes["late"] = row.point
     return seen[0], (want, want)
@@ -37,7 +40,7 @@ def server_replicas(world, row, value):
 @c.probe("same_in_rest")
 def same_in_rest(world, row, value):
     """What the console and the command line show: the answer of the REST API."""
-    answer = world.ctx.env.rest.get_json(world.url(row.kind))
+    answer = world.shown(row.kind)
     return answer.get(row.path.split(".")[-1]), value
 
 
@@ -91,10 +94,12 @@ def rest_shows_the_state_of_the_cluster(world):
 
         def same():
             phases[0] = (world.get(kind).get("status") or {}).get("phase")
-            phases[1] = world.ctx.env.rest.get_json(world.url(kind)).get("phase")
+            phases[1] = world.shown(kind).get("phase")
             return phases[0] == phases[1]
         try:
-            poll_until(same, timeout=10, interval=1, desc="the same phase")
+            # The walker sets invariant_timeout for its offline self-proof.
+            poll_until(same, timeout=world.notes.get("invariant_timeout", 10.0),
+                       interval=1, desc="the same phase")
         except TimeoutError:
             out.append("%s: cluster %r, REST %r" % (kind, phases[0], phases[1]))
     return out

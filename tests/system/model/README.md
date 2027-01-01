@@ -32,8 +32,8 @@ effect in the product, never the field that was just written.
 `areas/<area>.md` maps one area's points (from `tests/system/catalogue.py`)
 to the case that proves each: present journeys first, then the open items
 with their planned case and assertion, then the quirks and defects the
-mapping found. Written per area as the workflow work starts; the first is
-`areas/sessions.md`.
+mapping found. Written per area as the workflow work starts; the first are
+`areas/sessions.md` and `areas/platform.md`.
 
 ## The workflow journeys (proposal, not yet written)
 

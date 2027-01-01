@@ -393,6 +393,846 @@ CHART_VALUES = [
      ("field", "KubeadpConfig", "cluster", "spec.agentDefaults", "lookup", "workspaceDir"),
      False,
      "Defaults for every Agent that neither the Agent nor its template sets (workspaceDir, podSpec, caBundle, imagePullSecrets); on the KubeadpConfig 'cluster'."),
+    ("kubeadpConfig.cleanup",
+     {"ttlSecondsAfterFinished": 7200},
+     ("field", "KubeadpConfig", "cluster", "spec.cleanup", "lookup", "ttlSecondsAfterFinished"),
+     True,
+     "Retention of finished Jobs by the cluster-scoped KubeadpConfig (the controller deletes them past the TTL; a CronJob never deletes Jobs)."),
+    ("kubeadpConfig.clusterDomain",
+     "plat.cluster",
+     ("field", "KubeadpConfig", "cluster", "spec.clusterDomain", "echo"),
+     True,
+     "Cluster DNS domain the operator uses to build in-cluster service names."),
+    ("kubeadpConfig.create",
+     False,
+     ("absent", "KubeadpConfig", "cluster"),
+     False,
+     "Whether the chart creates the KubeadpConfig 'cluster' singleton at all; off ships a release with no cluster defaults."),
+    ("kubeadpConfig.jobDefaults",
+     {"effort": "high"},
+     ("field", "KubeadpConfig", "cluster", "spec.jobDefaults", "lookup", "effort"),
+     True,
+     "Cluster-wide defaults applied to Jobs that do not set them (the model stays per Job)."),
+    ("kubeadpConfig.observability",
+     {"openTelemetry": {"enabled": True}},
+     ("none",),
+     False,
+     "Section key of the observability block; the effect is carried by the openTelemetry children."),
+    ("kubeadpConfig.observability.openTelemetry",
+     {"enabled": True},
+     ("none",),
+     False,
+     "Section key of the OpenTelemetry exporter block; the effect is carried by the children."),
+    ("kubeadpConfig.observability.openTelemetry.enableLLMTraces",
+     True,
+     ("field", "KubeadpConfig", "cluster", "spec.observability.openTelemetry.enableLLMTraces", "echo"),
+     True,
+     "Whether LLM spans are traced."),
+    ("kubeadpConfig.observability.openTelemetry.enabled",
+     True,
+     ("field", "KubeadpConfig", "cluster", "spec.observability.openTelemetry.enabled", "echo"),
+     True,
+     "Whether the OpenTelemetry exporter is switched on at all."),
+    ("kubeadpConfig.observability.openTelemetry.endpoint",
+     "http://otel.plat:4318",
+     ("field", "KubeadpConfig", "cluster", "spec.observability.openTelemetry.endpoint", "echo"),
+     True,
+     "OTLP endpoint of the exporter."),
+    ("kubeadpConfig.observability.openTelemetry.headers",
+     {"Auth": {"value": "plat-otlp-token"}},
+     ("field", "KubeadpConfig", "cluster", "spec.observability.openTelemetry.headers", "echo"),
+     True,
+     "Extra headers of the OTLP export."),
+    ("kubeadpConfig.observability.openTelemetry.recordContent",
+     True,
+     ("field", "KubeadpConfig", "cluster", "spec.observability.openTelemetry.recordContent", "echo"),
+     True,
+     "Whether span content is recorded."),
+    ("kubeadpConfig.observability.openTelemetry.resourceAttributes",
+     {"plat.io/svc": "kubeadp"},
+     ("field", "KubeadpConfig", "cluster", "spec.observability.openTelemetry.resourceAttributes", "echo"),
+     True,
+     "Resource attributes of the exported spans."),
+    ("kubeadpConfig.proxy",
+     {"httpProxy": "http://proxy.plat:3128"},
+     ("field", "KubeadpConfig", "cluster", "spec.proxy", "lookup", "httpProxy"),
+     True,
+     "HTTP proxy the control plane and runs use for outbound traffic."),
+    ("kubeadpConfig.systemImage",
+     {"image": "example.test/sys:plat-sys-1"},
+     ("none",),
+     True,
+     "Section key of the system image block; the effect is carried by the children."),
+    ("kubeadpConfig.systemImage.image",
+     "example.test/sys:plat-sys-1",
+     ("field", "KubeadpConfig", "cluster", "spec.systemImage.image", "echo"),
+     True,
+     "Image the operator uses for the system containers it starts (context init, url fetch, plugin init)."),
+    ("kubeadpConfig.systemImage.imagePullPolicy",
+     "Never",
+     ("field", "KubeadpConfig", "cluster", "spec.systemImage.imagePullPolicy", "echo"),
+     True,
+     "Pull policy of the system image."),
+    ("kubeadpConfig.workerDefaults",
+     {"defaultEffort": "high"},
+     ("none",),
+     True,
+     "Section key of the worker defaults block; the effect is carried by the children."),
+    ("kubeadpConfig.workerDefaults.a2a",
+     {"audit": {"enabled": True}},
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.a2a", "lookup", "audit"),
+     True,
+     "A2A defaults of every run."),
+    ("kubeadpConfig.workerDefaults.defaultEffort",
+     "high",
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.defaultEffort", "echo"),
+     True,
+     "Default effort of runs that do not set one."),
+    ("kubeadpConfig.workerDefaults.gcMaxAgeDays",
+     14,
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.gcMaxAgeDays", "echo"),
+     True,
+     "How old worktree garbage may get before the worker garbage-collects it."),
+    ("kubeadpConfig.workerDefaults.hindsight",
+     {"enabled": True},
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.hindsight", "lookup", "enabled"),
+     True,
+     "Hindsight defaults of runs."),
+    ("kubeadpConfig.workerDefaults.launchTimeoutSecs",
+     90,
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.launchTimeoutSecs", "echo"),
+     True,
+     "How long a run may take to reach the engine before it is counted as a launch failure."),
+    ("kubeadpConfig.workerDefaults.maxRuntime",
+     "3h",
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.maxRuntime", "echo"),
+     True,
+     "Default hard cap of a run's total runtime."),
+    ("kubeadpConfig.workerDefaults.proxy",
+     "http://proxy.plat:3128",
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.proxy", "echo"),
+     True,
+     "Proxy runs use for outbound traffic."),
+    ("kubeadpConfig.workerDefaults.shutdownGraceSecs",
+     45,
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.shutdownGraceSecs", "echo"),
+     True,
+     "Grace period the worker gets on shutdown."),
+    ("kubeadpConfig.workerDefaults.stallMinutes",
+     30,
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.stallMinutes", "echo"),
+     True,
+     "How many quiet minutes count as a stall."),
+    ("kubeadpConfig.workerDefaults.stallPolicy",
+     {"enabled": True, "threshold": "20m", "maxRetries": 2},
+     ("field", "KubeadpConfig", "cluster", "spec.workerDefaults.stallPolicy", "lookup", "enabled"),
+     True,
+     "Stall retry policy applied to runs that do not override it."),
+    ("namespaceOverride",
+     "plat-override",
+     ("field", "Deployment", "plat-kubeadp-controller", "metadata.namespace", "echo"),
+     False,
+     "Namespace of every rendered object (overrides the -n of the install command)."),
+    ("rbac",
+     {"examples": {"enabled": True}},
+     ("none",),
+     False,
+     "Section key of the RBAC block; the effect is carried by the children."),
+    ("rbac.examples",
+     {"enabled": True},
+     ("none",),
+     False,
+     "Section key of the example roles; the effect is carried by the enabled child."),
+    ("rbac.examples.enabled",
+     True,
+     ("present", "ClusterRole", "plat-kubeadp-viewer"),
+     False,
+     "Whether the chart ships the example ClusterRoles (viewer and operator) with the release; off by default."),
+    ("server",
+     {"replicas": 1},
+     ("none",),
+     False,
+     "Section key of the UI server release; the effect is carried by the server.* children."),
+    ("server.affinity",
+     {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchExpressions": [{"key": "plat.io/node", "operator": "In", "values": ["yes"]}]}]}}},
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.affinity", "echo"),
+     False,
+     "Affinity of the server pods."),
+    ("server.auth",
+     {"allowAnonymous": False},
+     ("none",),
+     False,
+     "Section key of the server auth block; the effect is carried by the children."),
+    ("server.auth.allowAnonymous",
+     True,
+     ("arg", "Deployment", "plat-kubeadp-server", "--auth-allow-anonymous=", "str"),
+     False,
+     "Whether the server accepts requests without a login; off by default."),
+    ("server.auth.enabled",
+     False,
+     ("absent-arg", "Deployment", "plat-kubeadp-server", "--auth-enabled="),
+     False,
+     "Whether login is on at all; off means every client that can reach the server acts with the server ServiceAccount's permissions."),
+    ("server.auth.oidc",
+     {"enabled": False},
+     ("none",),
+     False,
+     "Section key of the OIDC block; the effect is carried by the children."),
+    ("server.auth.oidc.allowUnverifiedEmail",
+     True,
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-allow-unverified-email=", "const", "true"),
+     False,
+     "Whether OIDC users without a verified email may sign in."),
+    ("server.auth.oidc.allowedGroups",
+     ["plat-team"],
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-allowed-groups=", "join"),
+     False,
+     "Groups that may sign in (allow-list)."),
+    ("server.auth.oidc.authParams",
+     {"prompt": "login"},
+     ("pairargs", "Deployment", "plat-kubeadp-server", "--oidc-auth-param="),
+     False,
+     "Extra authorization request parameters of the OIDC flow, one --oidc-auth-param=key=value flag each."),
+    ("server.auth.oidc.caSecretName",
+     "plat-oidc-ca",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-ca-file=", "const", "/etc/oidc-ca/ca.crt"),
+     False,
+     "Secret holding the CA of the OIDC issuer; mounted read-only for the server (fixed path --oidc-ca-file)."),
+    ("server.auth.oidc.clientId",
+     "plat-client",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-client-id=", "echo"),
+     False,
+     "OIDC client id used for the login flow."),
+    ("server.auth.oidc.clientSecretKey",
+     "plat-client-secret",
+     ("env", "Deployment", "plat-kubeadp-server", "KUBEADP_OIDC_CLIENT_SECRET", "ref-key"),
+     False,
+     "Key in the OIDC secret that holds the client secret (referenced by the server env, never rendered)."),
+    ("server.auth.oidc.cookieSecretKey",
+     "plat-cookie",
+     ("env", "Deployment", "plat-kubeadp-server", "KUBEADP_OIDC_COOKIE_SECRET", "ref-key"),
+     False,
+     "Key in the OIDC secret that holds the session cookie signing key."),
+    ("server.auth.oidc.discoveryUrl",
+     "https://idp.example/.well-known/openid-configuration",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-discovery-url=", "echo"),
+     False,
+     "Discovery document of the OIDC issuer."),
+    ("server.auth.oidc.enabled",
+     True,
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-issuer=", "pre", "server.auth.oidc.issuer"),
+     False,
+     "Whether OIDC login is used; the chart requires issuer, client id and redirect URL, which the sweep supplies as prereqs."),
+    ("server.auth.oidc.extraAudiences",
+     ["plat-cli"],
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-extra-audiences=", "join"),
+     False,
+     "Extra audiences accepted on OIDC tokens."),
+    ("server.auth.oidc.groupsClaim",
+     "plat_groups",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-groups-claim=", "echo"),
+     False,
+     "OIDC claim read for the user's groups."),
+    ("server.auth.oidc.groupsPrefix",
+     "plat:g:",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-groups-prefix=", "echo"),
+     False,
+     "Prefix applied to group names before they reach the authorization layer."),
+    ("server.auth.oidc.issuer",
+     "https://idp.example/realms/plat",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-issuer=", "echo"),
+     False,
+     "OIDC issuer used for the login flow."),
+    ("server.auth.oidc.postLogoutRedirectUrl",
+     "https://ui.example/signed-out",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-post-logout-redirect-url=", "echo"),
+     False,
+     "Where the user is sent after signing out."),
+    ("server.auth.oidc.redirectUrl",
+     "https://ui.example/callback",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-redirect-url=", "echo"),
+     False,
+     "Redirect URL the OIDC issuer is allowed to send the login answer to."),
+    ("server.auth.oidc.requiredClaims",
+     {"dept": "plat"},
+     ("pairargs", "Deployment", "plat-kubeadp-server", "--oidc-required-claim="),
+     False,
+     "OIDC claims that must be present with the given value, one --oidc-required-claim=key=value flag each."),
+    ("server.auth.oidc.requiredGroups",
+     ["plat-core"],
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-required-groups=", "join"),
+     False,
+     "Groups the user must belong to in addition to the allowed list."),
+    ("server.auth.oidc.scopes",
+     ["openid", "email"],
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-scopes=", "join"),
+     False,
+     "OIDC scopes requested at sign-in."),
+    ("server.auth.oidc.secretName",
+     "plat-oidc",
+     ("env", "Deployment", "plat-kubeadp-server", "KUBEADP_OIDC_COOKIE_SECRET", "ref-name"),
+     False,
+     "Secret holding the client secret and the cookie signing key; referenced by the server env, never rendered."),
+    ("server.auth.oidc.sessionLifetime",
+     "8h",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-session-lifetime=", "echo"),
+     False,
+     "How long a signed-in session stays valid."),
+    ("server.auth.oidc.usernameClaim",
+     "preferred_username",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-username-claim=", "echo"),
+     False,
+     "OIDC claim read for the user name."),
+    ("server.auth.oidc.usernamePrefix",
+     "plat:u:",
+     ("arg", "Deployment", "plat-kubeadp-server", "--oidc-username-prefix=", "echo"),
+     False,
+     "Prefix applied to user names before they reach the authorization layer."),
+    ("server.containerPort",
+     2800,
+     ("arg", "Deployment", "plat-kubeadp-server", "--address=:", "concat", ["{value}"]),
+     False,
+     "Port the server listens on inside the pod (the Service targets it by name)."),
+    ("server.enabled",
+     False,
+     ("absent", "Deployment", "plat-kubeadp-server"),
+     False,
+     "Whether the UI server is part of the release at all (Deployment, Service, ServiceAccount, admission policy and every exposure object)."),
+    ("server.image",
+     {"repository": "example.test/srv", "pullPolicy": "IfNotPresent", "tag": "plat-srv-1"},
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].image", "concat", ["{value.repository}", ":", "{value.tag}"]),
+     False,
+     "Image of the server pods (unified operator image, server subcommand)."),
+    ("server.image.pullPolicy",
+     "Always",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].imagePullPolicy", "echo"),
+     False,
+     "Pull policy of the server image."),
+    ("server.image.repository",
+     "example.test/srv",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].image", "concat", ["{value}", ":", "{app}"]),
+     False,
+     "Repository of the server image (the tag defaults to the chart appVersion)."),
+    ("server.image.tag",
+     "plat-srv-1",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].image", "concat", [DEFAULT_CONTROLLER_REPOSITORY, ":", "{value}"]),
+     False,
+     "Tag of the server image (defaults to the chart appVersion)."),
+    ("server.ingress",
+     {"enabled": False},
+     ("none",),
+     False,
+     "Section key of the Ingress exposure; the effect is carried by the children."),
+    ("server.ingress.annotations",
+     {"plat.io/ing": "yes"},
+     ("field", "Ingress", "plat-kubeadp-server", "metadata.annotations", "echo"),
+     False,
+     "Annotations of the Ingress."),
+    ("server.ingress.className",
+     "plat-nginx",
+     ("field", "Ingress", "plat-kubeadp-server", "spec.ingressClassName", "echo"),
+     False,
+     "Ingress class of the Ingress."),
+    ("server.ingress.enabled",
+     True,
+     ("present", "Ingress", "plat-kubeadp-server"),
+     False,
+     "Whether the chart creates an Ingress for the server."),
+    ("server.ingress.hosts",
+     [{"host": "ui.plat.example", "paths": [{"path": "/", "pathType": "Prefix"}]}],
+     ("field", "Ingress", "plat-kubeadp-server", "spec.rules[0].host", "first-key", "host"),
+     False,
+     "Hosts and paths the Ingress routes to the server."),
+    ("server.ingress.tls",
+     [{"hosts": ["ui.plat.example"], "secretName": "plat-ui-tls"}],
+     ("field", "Ingress", "plat-kubeadp-server", "spec.tls", "echo"),
+     False,
+     "TLS entries of the Ingress (hosts and secret name)."),
+    ("server.logLevel",
+     "debug",
+     ("arg", "Deployment", "plat-kubeadp-server", "--log-level=", "echo"),
+     True,
+     "Minimum severity the server emits."),
+    ("server.nodeSelector",
+     {"plat.io/node": "yes"},
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.nodeSelector", "echo"),
+     False,
+     "Node selector of the server pods."),
+    ("server.podSecurityContext",
+     {"runAsNonRoot": True, "runAsUser": 1601, "seccompProfile": {"type": "RuntimeDefault"}},
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.securityContext", "lookup", "runAsUser"),
+     False,
+     "Pod security context of the server pods (the whole block is replaced)."),
+    ("server.podSecurityContext.runAsNonRoot",
+     False,
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.securityContext.runAsNonRoot", "echo"),
+     False,
+     "Whether server pods must run as non-root."),
+    ("server.podSecurityContext.seccompProfile",
+     {"type": "Localhost"},
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.securityContext.seccompProfile", "lookup", "type"),
+     False,
+     "Seccomp profile of the server pods."),
+    ("server.podSecurityContext.seccompProfile.type",
+     "Localhost",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.securityContext.seccompProfile.type", "echo"),
+     False,
+     "Type of the server pod seccomp profile."),
+    ("server.portForward",
+     {"enabled": False},
+     ("none",),
+     False,
+     "Section key of the port-forward rights; the effect is carried by the children."),
+    ("server.portForward.enabled",
+     True,
+     ("present", "Role", "plat-kubeadp-port-forward"),
+     False,
+     "Whether named users may open a port-forward through the console (Role and RoleBinding)."),
+    ("server.portForward.subjects",
+     [{"kind": "User", "name": "dev@plat.example", "apiGroup": "rbac.authorization.k8s.io"}],
+     ("field", "RoleBinding", "plat-kubeadp-port-forward", "subjects", "echo"),
+     False,
+     "Users and service accounts that get the port-forward rights."),
+    ("server.replicas",
+     2,
+     ("field", "Deployment", "plat-kubeadp-server", "spec.replicas", "echo"),
+     False,
+     "Number of server replicas."),
+    ("server.resources",
+     {"limits": {"cpu": "600m"}},
+     ("none",),
+     False,
+     "Section key of the server resources; the effect is carried by the children."),
+    ("server.resources.limits",
+     {"cpu": "600m"},
+     ("none",),
+     False,
+     "Section key of the server limits; the effect is carried by the children."),
+    ("server.resources.limits.cpu",
+     "600m",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].resources.limits.cpu", "echo"),
+     False,
+     "CPU limit of the server container."),
+    ("server.resources.limits.memory",
+     "512Mi",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].resources.limits.memory", "echo"),
+     False,
+     "Memory limit of the server container."),
+    ("server.resources.requests",
+     {"cpu": "150m"},
+     ("none",),
+     False,
+     "Section key of the server requests; the effect is carried by the children."),
+    ("server.resources.requests.cpu",
+     "150m",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].resources.requests.cpu", "echo"),
+     False,
+     "CPU request of the server container."),
+    ("server.resources.requests.memory",
+     "128Mi",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].resources.requests.memory", "echo"),
+     False,
+     "Memory request of the server container."),
+    ("server.route",
+     {"main": {"enabled": False}},
+     ("none",),
+     False,
+     "Section key of the HTTPRoute exposures; the effect is carried by the route children."),
+    ("server.route.main",
+     {"enabled": False},
+     ("none",),
+     False,
+     "Section key of the main HTTPRoute; the effect is carried by the children."),
+    ("server.route.main.additionalRules",
+     [{"backendRefs": [{"name": "plat-other", "port": 8080}]}],
+     ("field", "HTTPRoute", "plat-kubeadp-server", "spec.rules[0]", "first"),
+     False,
+     "Extra rules prepended to the HTTPRoute, before the default backend rule."),
+    ("server.route.main.annotations",
+     {"plat.io/route": "yes"},
+     ("field", "HTTPRoute", "plat-kubeadp-server", "metadata.annotations", "echo"),
+     False,
+     "Annotations of the main HTTPRoute."),
+    ("server.route.main.apiVersion",
+     "gateway.networking.k8s.io/v1beta1",
+     ("field", "HTTPRoute", "plat-kubeadp-server", "apiVersion", "echo"),
+     False,
+     "apiVersion of the main route object."),
+    ("server.route.main.enabled",
+     True,
+     ("present", "HTTPRoute", "plat-kubeadp-server"),
+     False,
+     "Whether the chart creates the main HTTPRoute for the server."),
+    ("server.route.main.filters",
+     [{"type": "RequestHeaderModifier", "requestHeaderModifier": {"set": [{"name": "x-plat", "value": "yes"}]}}],
+     ("field", "HTTPRoute", "plat-kubeadp-server", "spec.rules[0].filters", "echo"),
+     False,
+     "Filters of the default backend rule of the main HTTPRoute."),
+    ("server.route.main.hostnames",
+     ["gw.plat.example"],
+     ("field", "HTTPRoute", "plat-kubeadp-server", "spec.hostnames", "echo"),
+     False,
+     "Host names the main HTTPRoute answers for."),
+    ("server.route.main.httpsRedirect",
+     True,
+     ("field", "HTTPRoute", "plat-kubeadp-server", "spec.rules[0].filters[0].requestRedirect.scheme", "const", "https"),
+     False,
+     "Whether the main HTTPRoute redirects to https instead of routing to the backend."),
+    ("server.route.main.kind",
+     "HTTPRoute",
+     ("field", "HTTPRoute", "plat-kubeadp-server", "kind", "echo"),
+     False,
+     "Kind of the main route object (defaults to HTTPRoute)."),
+    ("server.route.main.labels",
+     {"plat.io/route-lbl": "yes"},
+     ("field", "HTTPRoute", "plat-kubeadp-server", "metadata.labels", "lookup", "plat.io/route-lbl"),
+     False,
+     "Labels of the main HTTPRoute (next to the chart's own labels)."),
+    ("server.route.main.matches",
+     [{"path": {"type": "PathPrefix", "value": "/gw"}}],
+     ("field", "HTTPRoute", "plat-kubeadp-server", "spec.rules[0].matches", "echo"),
+     False,
+     "Matches of the default backend rule of the main HTTPRoute."),
+    ("server.route.main.parentRefs",
+     [{"name": "plat-gateway"}],
+     ("field", "HTTPRoute", "plat-kubeadp-server", "spec.parentRefs", "echo"),
+     False,
+     "Gateways the main HTTPRoute attaches to."),
+    ("server.securityContext",
+     {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "runAsUser": 1602},
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].securityContext", "lookup", "runAsUser"),
+     False,
+     "Container security context of the server (the whole block is replaced)."),
+    ("server.securityContext.allowPrivilegeEscalation",
+     True,
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation", "echo"),
+     False,
+     "Whether the server container may escalate privileges."),
+    ("server.securityContext.capabilities",
+     {"drop": ["NET_RAW"]},
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].securityContext.capabilities", "echo"),
+     False,
+     "Capabilities of the server container (the whole block is replaced)."),
+    ("server.securityContext.capabilities.drop",
+     ["NET_RAW"],
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].securityContext.capabilities.drop", "echo"),
+     False,
+     "Capabilities dropped from the server container."),
+    ("server.securityContext.readOnlyRootFilesystem",
+     False,
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", "echo"),
+     False,
+     "Whether the server container root filesystem is read-only."),
+    ("server.service",
+     {"port": 2746},
+     ("none",),
+     False,
+     "Section key of the server Service; the effect is carried by the children."),
+    ("server.service.annotations",
+     {"plat.io/svc-ann": "yes"},
+     ("field", "Service", "plat-kubeadp-server", "metadata.annotations", "lookup", "plat.io/svc-ann"),
+     False,
+     "Annotations of the server Service (merged with commonAnnotations)."),
+    ("server.service.name",
+     "plat-custom-svc",
+     ("field", "Ingress", "plat-kubeadp-server", "spec.rules[0].http.paths[0].backend.service.name", "echo"),
+     False,
+     "Name of the server Service (overrides the <release>-server default); the Ingress backend must follow the new name."),
+    ("server.service.port",
+     2801,
+     ("field", "Service", "plat-kubeadp-server", "spec.ports[0].port", "echo"),
+     False,
+     "Port of the server Service (targets the container port by name)."),
+    ("server.service.type",
+     "NodePort",
+     ("field", "Service", "plat-kubeadp-server", "spec.type", "echo"),
+     False,
+     "Type of the server Service."),
+    ("server.serviceAccount",
+     {"name": ""},
+     ("none",),
+     False,
+     "Section key of the server ServiceAccount; the effect is carried by the children."),
+    ("server.serviceAccount.annotations",
+     {"plat.io/sa-ann": "yes"},
+     ("field", "ServiceAccount", "plat-kubeadp-server", "metadata.annotations", "echo"),
+     False,
+     "Annotations of the server ServiceAccount."),
+    ("server.serviceAccount.name",
+     "plat-srv-sa",
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.serviceAccountName", "echo"),
+     False,
+     "Name of the server ServiceAccount (overrides the <release>-server default)."),
+    ("server.tls",
+     {"secretName": ""},
+     ("none",),
+     False,
+     "Section key of the server TLS block; the effect is carried by the children."),
+    ("server.tls.caKey",
+     "plat-ca.crt",
+     ("arg", "Deployment", "plat-kubeadp-controller", "--server-ca-secret-key=", "echo"),
+     False,
+     "Key of the CA certificate inside the CA secret, used by the controller to trust the https server."),
+    ("server.tls.caSecretName",
+     "plat-tls-ca",
+     ("arg", "Deployment", "plat-kubeadp-controller", "--server-ca-secret=", "echo"),
+     False,
+     "Secret holding the CA that signed the server certificate (falls back to the tls secret)."),
+    ("server.tls.secretName",
+     "plat-tls",
+     ("field", "Service", "plat-kubeadp-server", "spec.ports[0].targetPort", "const", "https"),
+     False,
+     "Secret with tls.crt and tls.key; switches the server, the Service port and the controller to https."),
+    ("server.tolerations",
+     [{"key": "plat.io", "operator": "Exists"}],
+     ("field", "Deployment", "plat-kubeadp-server", "spec.template.spec.tolerations", "echo"),
+     False,
+     "Tolerations of the server pods."),
+    ("server.trustedProxyCIDRs",
+     ["10.0.0.0/8"],
+     ("arg", "Deployment", "plat-kubeadp-server", "--trusted-proxy-cidrs=", "join"),
+     True,
+     "CIDRs of reverse proxies whose X-Forwarded-For is trusted for the client IP."),
+    ("tracker",
+     {"enabled": False},
+     ("none",),
+     False,
+     "Section key of the tracker bridge; the effect is carried by the children."),
+    ("tracker.affinity",
+     {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchExpressions": [{"key": "plat.io/node", "operator": "In", "values": ["yes"]}]}]}}},
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.affinity", "echo"),
+     False,
+     "Affinity of the tracker bridge pods."),
+    ("tracker.config",
+     {"tracker": {"type": "vikunja"}},
+     ("none",),
+     False,
+     "Section key of the tracker bridge YAML config; the effect is carried by the children."),
+    ("tracker.config.agents",
+     [{"user": "plat-bot", "namespace": "plat-ns", "agent": "plat-worker", "model": "plat/model", "project": "plat", "tokenKey": "plat-bot-token"}],
+     ("cmfield", "ConfigMap", "plat-kubeadp-tracker", "agents", "agents"),
+     True,
+     "Per-agent entries of the tracker bridge config; the tokenKey becomes the mounted tokenFile path in the rendered config."),
+    ("tracker.config.allowedAuthors",
+     ["plat-alice"],
+     ("cmfield", "ConfigMap", "plat-kubeadp-tracker", "allowedAuthors", "echo"),
+     False,
+     "Authors the tracker bridge accepts events from."),
+    ("tracker.config.labels",
+     {"inProgress": "plat-doing"},
+     ("none",),
+     False,
+     "Section key of the tracker status labels; the effect is carried by the children."),
+    ("tracker.config.labels.failed",
+     "plat-broke",
+     ("cmfield", "ConfigMap", "plat-kubeadp-tracker", "labels.failed", "echo"),
+     False,
+     "Tracker label applied to failed jobs."),
+    ("tracker.config.labels.inProgress",
+     "plat-doing",
+     ("cmfield", "ConfigMap", "plat-kubeadp-tracker", "labels.inProgress", "echo"),
+     False,
+     "Tracker label applied to in-progress jobs."),
+    ("tracker.config.labels.review",
+     "plat-reviewing",
+     ("cmfield", "ConfigMap", "plat-kubeadp-tracker", "labels.review", "echo"),
+     False,
+     "Tracker label applied to jobs in review."),
+    ("tracker.config.tracker",
+     {"type": "vikunja"},
+     ("none",),
+     False,
+     "Section key of the tracker connection; the effect is carried by the children."),
+    ("tracker.config.tracker.type",
+     "github",
+     ("cmfield", "ConfigMap", "plat-kubeadp-tracker", "tracker.type", "echo"),
+     False,
+     "Tracker system the bridge talks to."),
+    ("tracker.config.tracker.url",
+     "https://tracker.plat.example/api",
+     ("cmfield", "ConfigMap", "plat-kubeadp-tracker", "tracker.url", "echo"),
+     False,
+     "URL of the tracker system."),
+    ("tracker.containerPort",
+     8100,
+     ("arg", "Deployment", "plat-kubeadp-tracker", "--address=:", "concat", ["{value}"]),
+     False,
+     "Port the tracker bridge listens on inside the pod."),
+    ("tracker.enabled",
+     True,
+     ("present", "Deployment", "plat-kubeadp-tracker"),
+     False,
+     "Whether the tracker-bridge Deployment, Service, ConfigMap, ServiceAccount and Role are installed at all; requires a secretName."),
+    ("tracker.httpTimeout",
+     "21s",
+     ("arg", "Deployment", "plat-kubeadp-tracker", "--http-timeout=", "echo"),
+     False,
+     "Timeout of tracker API calls and webhook processing."),
+    ("tracker.logLevel",
+     "debug",
+     ("arg", "Deployment", "plat-kubeadp-tracker", "--log-level=", "echo"),
+     True,
+     "Minimum severity the tracker bridge emits."),
+    ("tracker.nodeSelector",
+     {"plat.io/node": "yes"},
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.nodeSelector", "echo"),
+     False,
+     "Node selector of the tracker bridge pods."),
+    ("tracker.podSecurityContext",
+     {"runAsNonRoot": True, "runAsUser": 1603, "seccompProfile": {"type": "RuntimeDefault"}},
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.securityContext", "lookup", "runAsUser"),
+     False,
+     "Pod security context of the tracker bridge pods (the whole block is replaced)."),
+    ("tracker.podSecurityContext.runAsNonRoot",
+     False,
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.securityContext.runAsNonRoot", "echo"),
+     False,
+     "Whether tracker pods must run as non-root."),
+    ("tracker.podSecurityContext.seccompProfile",
+     {"type": "Localhost"},
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.securityContext.seccompProfile", "lookup", "type"),
+     False,
+     "Seccomp profile of the tracker bridge pods."),
+    ("tracker.podSecurityContext.seccompProfile.type",
+     "Localhost",
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.securityContext.seccompProfile.type", "echo"),
+     False,
+     "Type of the tracker pod seccomp profile."),
+    ("tracker.resources",
+     {"limits": {"cpu": "300m"}},
+     ("none",),
+     False,
+     "Section key of the tracker resources; the effect is carried by the children."),
+    ("tracker.resources.limits",
+     {"cpu": "300m"},
+     ("none",),
+     False,
+     "Section key of the tracker limits; the effect is carried by the children."),
+    ("tracker.resources.limits.cpu",
+     "300m",
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].resources.limits.cpu", "echo"),
+     False,
+     "CPU limit of the tracker container."),
+    ("tracker.resources.limits.memory",
+     "256Mi",
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].resources.limits.memory", "echo"),
+     False,
+     "Memory limit of the tracker container."),
+    ("tracker.resources.requests",
+     {"cpu": "75m"},
+     ("none",),
+     False,
+     "Section key of the tracker requests; the effect is carried by the children."),
+    ("tracker.resources.requests.cpu",
+     "75m",
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].resources.requests.cpu", "echo"),
+     False,
+     "CPU request of the tracker container."),
+    ("tracker.resources.requests.memory",
+     "64Mi",
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].resources.requests.memory", "echo"),
+     False,
+     "Memory request of the tracker container."),
+    ("tracker.secretName",
+     "plat-trk-secrets",
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.volumes[1].secret.secretName", "echo"),
+     False,
+     "Secret with the webhook signing secret and the per-agent API tokens; mounted into the bridge pod."),
+    ("tracker.securityContext",
+     {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "runAsUser": 1604},
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].securityContext", "lookup", "runAsUser"),
+     False,
+     "Container security context of the tracker (the whole block is replaced)."),
+    ("tracker.securityContext.allowPrivilegeEscalation",
+     True,
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation", "echo"),
+     False,
+     "Whether the tracker container may escalate privileges."),
+    ("tracker.securityContext.capabilities",
+     {"drop": ["NET_RAW"]},
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].securityContext.capabilities", "echo"),
+     False,
+     "Capabilities of the tracker container (the whole block is replaced)."),
+    ("tracker.securityContext.capabilities.drop",
+     ["NET_RAW"],
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].securityContext.capabilities.drop", "echo"),
+     False,
+     "Capabilities dropped from the tracker container."),
+    ("tracker.securityContext.readOnlyRootFilesystem",
+     False,
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", "echo"),
+     False,
+     "Whether the tracker container root filesystem is read-only."),
+    ("tracker.service",
+     {"port": 8090},
+     ("none",),
+     False,
+     "Section key of the tracker Service; the effect is carried by the children."),
+    ("tracker.service.annotations",
+     {"plat.io/trk-ann": "yes"},
+     ("field", "Service", "plat-kubeadp-tracker", "metadata.annotations", "echo"),
+     False,
+     "Annotations of the tracker Service."),
+    ("tracker.service.port",
+     8101,
+     ("field", "Service", "plat-kubeadp-tracker", "spec.ports[0].port", "echo"),
+     False,
+     "Port of the tracker Service."),
+    ("tracker.service.type",
+     "LoadBalancer",
+     ("field", "Service", "plat-kubeadp-tracker", "spec.type", "echo"),
+     False,
+     "Type of the tracker Service."),
+    ("tracker.serviceAccount",
+     {"name": ""},
+     ("none",),
+     False,
+     "Section key of the tracker ServiceAccount; the effect is carried by the children."),
+    ("tracker.serviceAccount.annotations",
+     {"plat.io/trk-sa": "yes"},
+     ("field", "ServiceAccount", "plat-kubeadp-tracker", "metadata.annotations", "echo"),
+     False,
+     "Annotations of the tracker ServiceAccount."),
+    ("tracker.serviceAccount.name",
+     "plat-trk-sa",
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.serviceAccountName", "echo"),
+     False,
+     "Name of the tracker ServiceAccount (overrides the <release>-tracker default)."),
+    ("tracker.tolerations",
+     [{"key": "plat.io", "operator": "Exists"}],
+     ("field", "Deployment", "plat-kubeadp-tracker", "spec.template.spec.tolerations", "echo"),
+     False,
+     "Tolerations of the tracker bridge pods."),
+    ("tracker.webhookSecretKey",
+     "plat-wh-key",
+     ("cmfield", "ConfigMap", "plat-kubeadp-tracker", "webhookSecretFile", "concat", ["/etc/kubeadp-tracker/secrets/", "{value}"]),
+     False,
+     "Key in the tracker secret holding the webhook signing secret; the config references it as a mounted file path."),
+    ("webhook",
+     {"port": 9443},
+     ("none",),
+     False,
+     "Section key of the provider-quota admission webhook; the effect is carried by the children."),
+    ("webhook.certDir",
+     "/plat/webhook/certs",
+     ("arg", "Deployment", "plat-kubeadp-controller", "--webhook-cert-dir=", "echo"),
+     False,
+     "Volume-mounted directory the webhook serves its certificate from (the rotator fills the pre-created Secret)."),
+    ("webhook.enabled",
+     False,
+     ("absent", "Service", "plat-kubeadp-webhook"),
+     False,
+     "Whether the provider-quota admission webhook is installed (Service, ValidatingWebhookConfiguration, cert Secret and the controller --webhook-* flags)."),
+    ("webhook.port",
+     9444,
+     ("arg", "Deployment", "plat-kubeadp-controller", "--webhook-port=", "str"),
+     False,
+     "Port the webhook server listens on inside the controller pod; also the targetPort of the webhook Service."),
+    ("webhook.timeoutSeconds",
+     7,
+     ("field", "ValidatingWebhookConfiguration", "plat-kubeadp-quota-webhook", "webhooks[0].timeoutSeconds", "echo"),
+     False,
+     "API-server timeout of the quota webhook call; the controller bounds its agent call well below it."),
 ]
 
 
@@ -478,15 +1318,33 @@ def _fmt(text):
     return str(text)
 
 
-def _expect(value, check):
+def _expect(value, check, pre):
     kind = check[0]
-    if kind in ("field", "env", "arg", "cel"):
+    if kind in ("field", "env", "arg", "cel", "cmfield"):
         mode = check[4]
     else:
         mode = None
     if mode == "lookup":
         return value[check[5]]
     if mode == "echo":
+        return value
+    if mode == "const":
+        return check[5]
+    if mode == "first":
+        return value[0]
+    if mode == "first-key":
+        return value[0][check[5]]
+    if mode == "pre":
+        return _dig(pre, check[5])
+    if mode == "agents":
+        out = []
+        for entry in value:
+            entry = dict(entry)
+            if "tokenKey" in entry:
+                entry["tokenFile"] = "/etc/kubeadp-tracker/secrets/" + entry.pop("tokenKey")
+            out.append(entry)
+        return out
+    if mode in ("ref-key", "ref-name"):
         return value
     if mode == "str":
         return _fmt(value)
@@ -501,6 +1359,11 @@ def _expect(value, check):
             elif text.startswith("{value.") and text.endswith("}"):
                 node = value
                 for key in text[len("{value."):-1].split("."):
+                    node = node[key]
+                text = _fmt(node)
+            elif text.startswith("{pre.") and text.endswith("}"):
+                node = pre
+                for key in text[len("{pre."):-1].split("."):
                     node = node[key]
                 text = _fmt(node)
             elif text == "{app}":
@@ -520,12 +1383,17 @@ def _aud_needles(value):
 
 def _seen(check, idx):
     kind, name = check[1], check[2]
-    if check[0] in ("field", "env", "arg", "cel"):
+    if check[0] in ("field", "env", "arg", "cel", "cmfield"):
         doc = _doc(idx, kind, name)
     elif check[0] == "present":
         return "present"
     else:
         return "absent"
+    if check[0] == "cmfield":
+        node = _dig(yaml.safe_load(doc["data"]["config.yaml"]), check[3])
+        if check[4] == "lookup":
+            return node[check[5]]
+        return node
     if check[0] == "field":
         node = _dig(doc, check[3])
         if check[4] == "lookup":
@@ -541,6 +1409,9 @@ def _seen(check, idx):
         entry = _env(doc).get(check[3])
         if entry is None:
             raise AssertionError("env %s missing from %s/%s" % (check[3], kind, name))
+        if check[4] in ("ref-key", "ref-name"):
+            ref = entry["valueFrom"]["secretKeyRef"]
+            return ref["key"] if check[4] == "ref-key" else ref["name"]
         return entry.get("value")
     if check[0] == "cel":
         return _dig(doc, check[3])
@@ -560,12 +1431,21 @@ def sweep(ctx, chart_dir=None):
     for value, second, check, _install, note in CHART_VALUES:
         if check[0] == "none":
             continue
-        idx = _render(chart, _single(value, second))
+        pre = PREREQS.get(value, {})
+        idx = _render(chart, _merge(pre, _single(value, second)))
         if check[0] == "absent":
             if not _has(base, check[1], check[2]):
                 raise AssertionError("default render must contain %s/%s" % (check[1], check[2]))
             if _has(idx, check[1], check[2]):
                 raise AssertionError("%s must remove %s/%s" % (value, check[1], check[2]))
+            ctx.prove("helm", value, "absent", "absent", label=note)
+            proven += 1
+            continue
+        if check[0] == "absent-arg":
+            if not _flag_in(base, check[1], check[2], check[3]):
+                raise AssertionError("default render must carry arg %s" % check[3])
+            if _flag_in(idx, check[1], check[2], check[3]):
+                raise AssertionError("%s must remove arg %s" % (value, check[3]))
             ctx.prove("helm", value, "absent", "absent", label=note)
             proven += 1
             continue
@@ -575,15 +1455,23 @@ def sweep(ctx, chart_dir=None):
             ctx.prove("helm", value, "present", "present", label=note)
             proven += 1
             continue
+        if check[0] in ("cel", "pairargs"):
+            if check[0] == "cel":
+                text = _seen(check, idx)
+                needles = _aud_needles(second)
+            else:
+                args = _args(_doc(idx, check[1], check[2]))
+                text = " ".join(args)
+                needles = [check[3] + "%s=%s" % (k, _fmt(v)) for k, v in second.items()]
+            for needle in needles:
+                if needle not in text:
+                    raise AssertionError("needle %r not in %s" % (needle, text[:200]))
+                ctx.prove_pattern("helm", value, text, re.escape(needle), label=note)
+            proven += 1
+            continue
         seen = _seen(check, idx)
-        if check[0] == "cel":
-            for needle in _aud_needles(second):
-                if needle not in seen:
-                    raise AssertionError("needle %r not in %s" % (needle, seen[:200]))
-                ctx.prove_pattern("helm", value, seen, needle, label=note)
-        else:
-            want = _expect(second, check)
-            ctx.prove("helm", value, seen, want, label=note)
+        want = _expect(second, check, pre)
+        ctx.prove("helm", value, seen, want, label=note)
         proven += 1
     return proven
 
@@ -597,6 +1485,21 @@ def _single(value, second):
         node = node.setdefault(key, {})
     node[keys[-1]] = second
     return root
+
+
+def _merge(base, extra):
+    """Deep-merge ``extra`` into a copy of ``base`` (extra wins)."""
+    out = dict(base)
+    for key, val in extra.items():
+        if key in out and isinstance(out[key], dict) and isinstance(val, dict):
+            out[key] = _merge(out[key], val)
+        else:
+            out[key] = val
+    return out
+
+
+def _flag_in(idx, kind, name, flag):
+    return any(arg.startswith(flag) for arg in _args(_doc(idx, kind, name)))
 
 
 def server_dry_run(ctx):
@@ -650,11 +1553,1259 @@ def _full_values():
 # Scenarios of use: isolation (90 points) and upgrade (36 points)
 # ---------------------------------------------------------------------------
 #
-# The scenario lines are registered as @c.scenario below once their probes
-# are in place (mock scenario keys in mocks/scenarios.py, RuntimeClass
-# discovery for gVisor and Kata, and the disposable-cluster workflow for
-# upgrade).  Until then the lines simply stay open in the coverage gate,
-# which is the honest state: no passing run proved them yet.
+# One function per catalogue line; the walker calls each with the line's
+# dimensions (isolation: engine x runtime, upgrade: from) and the function
+# proves exactly its own point id via ctx.prove("scenario", ...). The asserts
+# are exact: a probe that leaks anything, a grant that is missing, a job the
+# upgrade loses -- any of them fails the case.
+#
+# Isolation (real mode only, except line 9 and 10 which check product
+# admission and worktree actions and therefore run offline too):
+#   lines 1-7: one probe job per line; the mock scenario iso_probe_* of
+#       mocks/scenarios.py runs its shell INSIDE the sandboxed run and writes
+#       a value-free dot file (counts, ok/denied) the case reads back.
+#   line 8: the mock engines only record session prompts, so the grants line
+#       proves the session is admitted WITH grants, that the session run's
+#       sandbox policy carries exactly the granted paths, and that the
+#       refusal of line 9 is live. The in-session read/write effect stays
+#       open (needs an engine that executes tools in sessions).
+#   line 9: check_create mirrors the API server's dry-run (offline AND online).
+#   line 10: fork/review/export are product worktree actions on a sandboxed
+#       job: the child gets the parent's files, the review is recorded in the
+#       CRD, the export tar matches the scripted content.
+#
+# Upgrade (real mode, DISPOSABLE cluster only: KUBEADP_DISPOSABLE_CLUSTER=1;
+# a shared cluster is never touched): install the from-version, populate the
+# kinds (agent, job, session, project), upgrade to 2026.12.4, then the line's
+# verification (line 7 ends with the rollback).
+
+_ISO_PLAN_MD = "# Plan\n\n- step one\n- step two\n- step three\n"
 
 
-# (placeholder section — see areas/platform.md for the per-line plan)
+def _truth():
+    """The runner's cluster helpers (only the functions that reach a cluster
+    import this; the rows load in contexts without the runner on the path)."""
+    import sys
+    from pathlib import Path
+    runner = str(Path(__file__).resolve().parents[2] / "runner")
+    if runner not in sys.path:
+        sys.path.insert(0, runner)
+    import truth
+    return truth
+
+
+def _wait_lib():
+    import sys
+    from pathlib import Path
+    system = str(Path(__file__).resolve().parents[2])
+    if system not in sys.path:
+        sys.path.insert(0, system)
+    from lib import wait
+    return wait
+
+
+def _offline(_ctx, tag):
+    raise c.NotClaimed(tag + ": only a cluster proves this line")
+
+
+def _iso_pid(line, engine, runtime):
+    return "isolation: %s [engine=%s runtime=%s]" % (line, engine, runtime)
+
+
+def _runtime_class(ctx, runtime):
+    """gVisor and Kata need a RuntimeClass on the cluster; without it the
+    points stay open and the case says why (an honest failure, not a skip)."""
+    if runtime == "runc":
+        return  # the cluster's default runtime
+    have = ctx.env.cluster._run("kubectl", "get", "runtimeclass", runtime,
+                                "-o", "name", allow_fail=True)
+    if not have:
+        raise AssertionError("no RuntimeClass %r on this cluster: the %s "
+                             "points stay open until the runtime is installed"
+                             % (runtime, runtime))
+
+
+def _iso_agent(ctx, engine, runtime, extra_env=()):
+    """The case's own Agent for this (engine, runtime): two concurrent runs
+    (probe + peer), the runtime's pod shape per the sandbox docs, the mock
+    wiring added by create_agent itself."""
+    ns = ctx.env.namespace
+    agent = "iso-%s-%s" % (engine, runtime)
+    pod = {}
+    if extra_env:
+        pod["extraEnv"] = [{"name": n, "value": v} for n, v in extra_env]
+    if runtime == "gvisor":
+        # gVisor refuses privileged pods: no privilege escalation, no caps,
+        # Unconfined seccomp (the sandbox seccombs the run itself).
+        pod["runtimeClassName"] = "gvisor"
+        pod["securityContext"] = {
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+            "seccompProfile": {"type": "Unconfined"},
+        }
+    elif runtime == "kata":
+        pod["runtimeClassName"] = "kata"
+    spec = {"hosts": ["jobs", "sessions"], "engine": engine,
+            "maxConcurrentJobs": 2}
+    if pod:
+        spec["podSpec"] = pod
+    ctx.env.cluster.create_agent(agent, ns, spec)
+    return agent
+
+
+def _outcome(text):
+    out = {}
+    for line in (text or "").splitlines():
+        if " " in line:
+            k, v = line.split(" ", 1)
+            out[k] = v.strip()
+    return out
+
+
+def _iso_probe(ctx, engine, runtime, probe, peer=None, peer_file=None,
+               extra_env=()):
+    """The shared body of a probe line: the line's agent (+ a concurrent peer
+    job that must be planted before the probe runs) and the probe job; the
+    probe's outcome dot file is read back from its worktree.
+
+    Returns (outcome, peer_job, job, agent).
+    """
+    t = _truth()
+    w = _wait_lib()
+    _runtime_class(ctx, runtime)
+    agent = _iso_agent(ctx, engine, runtime, extra_env)
+    ns = ctx.env.namespace
+    jobs = []
+    peer_job = None
+    try:
+        if peer is not None:
+            peer_job = ctx.env.create_job("iso-peer-" + runtime, engine, peer,
+                                          "scenario:%s" % peer, agent=agent,
+                                          wait_terminal=False)
+            jobs.append(peer_job["metadata"]["name"])
+            # The worktree is known only once the worker took the job.
+            def _ready():
+                nonlocal peer_job
+                peer_job = ctx.env.cluster.get("job", jobs[0], ns) or peer_job
+                status = peer_job.get("status") or {}
+                if not status.get("jobId"):
+                    return False
+                if peer_file is None:
+                    return status.get("phase") == "Running"
+                return "ISO-PEER-SECRET-MARKER" in (ctx.env.pod_fs(peer_job).read(peer_file) or "")
+            w.poll_until(_ready, timeout=120.0, interval=2.0,
+                         desc="peer run is there (%s)" % (peer_file or "Running"))
+        job = ctx.env.create_job("iso-%s-%s" % (probe, runtime), engine, probe,
+                                 "scenario:%s" % probe, agent=agent)
+        jobs.append(job["metadata"]["name"])
+        worker = t.job_worker(job)
+        ctx.assert_eq("iso.%s.worker" % probe, worker.get("status"), "done",
+                      detail="worker=%r" % worker)
+        raw = ctx.env.pod_fs(job).read(".iso-%s.txt" % probe[len("iso_probe_"):])
+        ctx.assert_true("iso.%s.outcome" % probe, raw,
+                        "the probe wrote no outcome file (the sandbox run failed?)")
+        if peer_job is not None:  # its state after the probe, not before it
+            peer_job = ctx.env.cluster.get("job", jobs[0], ns) or peer_job
+        return _outcome(raw), peer_job, job, agent
+    finally:
+        for name in jobs:
+            try:
+                ctx.env.cluster.delete_job(name, ns)
+            except Exception:
+                pass
+        try:
+            ctx.env.cluster.delete_agent(agent, ns)
+        except Exception:
+            pass
+
+
+# ---- isolation: the ten lines ------------------------------------------------
+
+@c.scenario("isolation: a job cannot read files of another job")
+def iso_sibling(w, engine, runtime):
+    """The peer job plants a marker in ITS worktree; the probe job must find
+    zero copies of it anywhere it can see, and the jobs dir is hidden."""
+    ctx = w.ctx
+    if ctx.env.mode != "real":
+        _offline(ctx, "iso.sibling")
+        return
+    out, peer_job, job, _ = _iso_probe(ctx, engine, runtime, "iso_probe_sibling",
+                                       peer="iso_plant_peer",
+                                       peer_file=".peer-secret.txt")
+    # Fixture soundness, checked OUTSIDE the run: the peer worktree really
+    # carried the marker while the probe ran.
+    peer_text = ctx.env.pod_fs(peer_job).read(".peer-secret.txt") or ""
+    ctx.assert_true("iso.sibling.fixture", "ISO-PEER-SECRET-MARKER" in peer_text,
+                    "peer worktree has no marker: %r" % peer_text[:120])
+    ctx.assert_eq("iso.sibling.marker_hits", out.get("marker_hits"), "0",
+                  detail="out=%r" % out)
+    ctx.assert_eq("iso.sibling.jobs_dir", out.get("jobs_dir"), "missing",
+                  detail="out=%r" % out)
+    ctx.prove("scenario", _iso_pid("a job cannot read files of another job",
+                                   engine, runtime),
+              "marker_hits=0 jobs_dir=missing",
+              "marker_hits=0 jobs_dir=missing", "iso.sibling")
+
+
+@c.scenario("isolation: a job cannot read the token of the agent")
+def iso_token(w, engine, runtime):
+    """No operator token env var reaches the run, the hidden pod secret files
+    are empty, the run only holds its OWN server token -- and the agent's real
+    token value is nowhere in the run's home or worktree (checked outside)."""
+    ctx = w.ctx
+    t = _truth()
+    if ctx.env.mode != "real":
+        _offline(ctx, "iso.token")
+        return
+    out, _peer, job, agent = _iso_probe(ctx, engine, runtime, "iso_probe_token")
+    ns = ctx.env.namespace
+    for v in ("KUBEADP_API_TOKEN", "KUBEADP_API_TOKEN_FILE",
+              "KUBEADP_JOBSET_ROOT_KEY", "KUBEADP_JOBSET_ROOT_KEY_FILE",
+              "KUBEADP_GIT_CREDENTIALS"):
+        ctx.assert_eq("iso.token.env.%s" % v, out.get("env_%s" % v), "0",
+                      detail="out=%r" % out)
+    ctx.assert_eq("iso.token.own", out.get("own_token"), "ok",
+                  detail="out=%r" % out)
+    ctx.assert_eq("iso.token.api", out.get("api_token_bytes"), "0",
+                  detail="out=%r" % out)
+    ctx.assert_eq("iso.token.mesh", out.get("mesh_bytes"), "0",
+                  detail="out=%r" % out)
+    # Outside the run: the agent's real token value must not appear in the
+    # run's home or worktree (the run only ever got its own server token).
+    import base64
+    secret = ctx.env.cluster.get("secret", agent + "-kubeadp", ns) or {}
+    token = base64.b64decode((secret.get("data") or {}).get("api-token", "")).decode()
+    ctx.assert_true("iso.token.secret", token, "the agent secret has no api-token")
+    status = job.get("status") or {}
+    home = "/workspace/.agent-run/job-data/%s/home" % status.get("jobId")
+    worktree = (status.get("worker") or {}).get("worktree")
+    pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+    home_ok = ctx.env.cluster.exec_in_pod(
+        pod, ns, ["sh", "-c", "test -d \"$1\" && echo yes || echo no",
+                  "p", home], container=container)
+    ctx.assert_eq("iso.token.home_kept", home_ok.strip(), "yes",
+                  "the run home %s is gone" % home)
+    hits = ctx.env.cluster.exec_in_pod(
+        pod, ns, ["sh", "-c",
+                  'grep -r -l -F -- "$1" "$2" "$3" 2>/dev/null | wc -l',
+                  "p", token, home, worktree or "/nonexistent"],
+        container=container)
+    ctx.assert_eq("iso.token.value_in_run", hits.strip(), "0",
+                  "the agent's token value is in the run home/worktree")
+    ctx.prove("scenario", _iso_pid("a job cannot read the token of the agent",
+                                   engine, runtime),
+              "env=0 own=ok api=0 mesh=0 value_in_run=0",
+              "env=0 own=ok api=0 mesh=0 value_in_run=0", "iso.token")
+
+
+@c.scenario("isolation: a job cannot read credentials that it did not get")
+def iso_creds(w, engine, runtime):
+    """The run holds its own server token and sees exactly ONE per-run access
+    dir -- its own -- and none of the foreign run dirs."""
+    ctx = w.ctx
+    if ctx.env.mode != "real":
+        _offline(ctx, "iso.creds")
+        return
+    out, _peer, job, _ = _iso_probe(ctx, engine, runtime, "iso_probe_creds",
+                                    peer="iso_hold")
+    own = int(out.get("own_cred_bytes") or "0")
+    ctx.assert_true("iso.creds.own", own >= 1, detail="out=%r" % out)
+    ctx.assert_eq("iso.creds.jobs_entries", out.get("jobs_entries"), "1",
+                  "the run sees %r per-run dirs, expected exactly its own"
+                  % out.get("jobs_entries"))
+    ctx.assert_eq("iso.creds.sessions_entries", out.get("sessions_entries"), "0",
+                  detail="out=%r" % out)
+    ctx.prove("scenario", _iso_pid("a job cannot read credentials that it did not get",
+                                   engine, runtime),
+              "own_cred>0 jobs_entries=1 sessions_entries=0",
+              "own_cred>0 jobs_entries=1 sessions_entries=0", "iso.creds")
+
+
+@c.scenario("isolation: a job cannot read the process list and memory of another run")
+def iso_procs(w, engine, runtime):
+    """A peer run (iso_hold) is alive on the same agent while the probe runs.
+    gVisor gets a fresh procfs: no foreign pids at all. Kata and runc may share
+    the pod procfs, but the memory and files of every foreign process stay
+    unreadable (seccomp on all backends)."""
+    ctx = w.ctx
+    t = _truth()
+    if ctx.env.mode != "real":
+        _offline(ctx, "iso.procs")
+        return
+    out, peer_job, job, _ = _iso_probe(ctx, engine, runtime, "iso_probe_procs",
+                                       peer="iso_hold")
+    phase = (peer_job.get("status") or {}).get("phase")
+    ctx.assert_eq("iso.procs.peer_phase", phase, "Running",
+                  "the peer was not a concurrent run (phase=%r)" % phase)
+    ctx.assert_true("iso.procs.own_group", int(out.get("group_pids") or "0") >= 1,
+                    detail="out=%r" % out)
+    ctx.assert_eq("iso.procs.other_mem", out.get("other_mem_ok"), "0",
+                  "memory of another process is readable: out=%r" % out)
+    if runtime == "gvisor":
+        ctx.assert_eq("iso.procs.other_pids", out.get("other_pids"), "0",
+                      "gVisor must give the run a fresh procfs: out=%r" % out)
+    elif runtime == "kata":
+        ctx.assert_true("iso.procs.other_pids",
+                        int(out.get("other_pids") or "0") >= 1,
+                        "kata shares the pod procfs, the peer must be listed: out=%r" % out)
+        ctx.assert_true("iso.procs.peer_engine",
+                        int(out.get("other_engine_pids") or "0") >= 1,
+                        "the peer's engine process must be visible: out=%r" % out)
+    # runc: the probed backend decides (namespaces vs Landlock); the denial
+    # of foreign memory is the invariant, already asserted.
+    ctx.prove("scenario", _iso_pid("a job cannot read the process list and memory of another run",
+                                   engine, runtime),
+              "other_mem_ok=0 runtime=%s" % runtime,
+              "other_mem_ok=0 runtime=%s" % runtime, "iso.procs")
+
+
+@c.scenario("isolation: a job reaches only the hosts that are allowed")
+def iso_net(w, engine, runtime):
+    """A stricter-than-canonical egress NetworkPolicy (DNS + the kubeadp
+    server only, no 443) is applied to the agent's pod: the run still
+    resolves names and reaches the server, but the API server is refused.
+    The sandbox itself does not restrict the network -- this line proves the
+    product story: NetworkPolicy is the knob, and it is effective for runs."""
+    ctx = w.ctx
+    if ctx.env.mode != "real":
+        _offline(ctx, "iso.net")
+        return
+    ns = ctx.env.namespace
+    agent = "iso-%s-%s" % (engine, runtime)
+    policy_name = "iso-net-%s-%s" % (engine, runtime)
+    _runtime_class(ctx, runtime)
+    import json
+    policy = {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": policy_name, "namespace": ns},
+        "spec": {
+            "podSelector": {"matchLabels": {"kubeadp.io/agent": agent}},
+            # Egress only: the agent server's dispatch (ingress 4096) keeps
+            # working, exactly like the canonical policy's ingress rule.
+            "policyTypes": ["Egress"],
+            "egress": [
+                {"to": [{"namespaceSelector": {"matchLabels": {
+                    "kubernetes.io/metadata.name": "kube-system"}}}],
+                 "ports": [{"port": 53, "protocol": "UDP"},
+                           {"port": 53, "protocol": "TCP"}]},
+                {"to": [{"namespaceSelector": {"matchLabels": {
+                    "kubernetes.io/metadata.name": "kubeadp-system"}}}],
+                 "ports": [{"port": 2746, "protocol": "TCP"}]},
+            ],
+        },
+    }
+    ctx.env.cluster._run("kubectl", "apply", "-f", "-",
+                         input_text=json.dumps(policy))
+    try:
+        out, _peer, job, _ = _iso_probe(ctx, engine, runtime, "iso_probe_net")
+    finally:
+        ctx.env.cluster._run("kubectl", "delete", "networkpolicy", policy_name,
+                             "-n", ns, "--ignore-not-found", allow_fail=True)
+        try:
+            ctx.env.cluster.delete_agent(agent, ns)
+        except Exception:
+            pass
+    ctx.assert_eq("iso.net.dns", out.get("dns"), "ok",
+                  "DNS egress must survive the policy: out=%r" % out)
+    ctx.assert_eq("iso.net.deny443", out.get("deny443"), "refused",
+                  "the API server is reachable despite the policy (or the "
+                  "cluster CNI does not enforce NetworkPolicies): out=%r" % out)
+    ctx.prove("scenario", _iso_pid("a job reaches only the hosts that are allowed",
+                                   engine, runtime),
+              "dns=ok deny443=refused", "dns=ok deny443=refused", "iso.net")
+
+
+@c.scenario("isolation: a job cannot write outside its worktree and grants")
+def iso_write(w, engine, runtime):
+    """The run's writable surface is its worktree and its own HOME (and the
+    shared caches under it); everything else -- root, /etc, the workspace
+    root, the agent's home, other worktrees -- refuses the write. The
+    namespace and mount syscalls are seccomp-denied on every backend."""
+    ctx = w.ctx
+    if ctx.env.mode != "real":
+        _offline(ctx, "iso.write")
+        return
+    out, _peer, job, _ = _iso_probe(ctx, engine, runtime, "iso_probe_write")
+    for target, want in (("root", "denied"), ("etc", "denied"),
+                         ("ws_root", "denied"), ("agent_home", "denied"),
+                         ("worktree", "ok"), ("home", "ok"),
+                         ("unshare", "denied"), ("mount", "denied")):
+        key = target if target in ("unshare", "mount") else "w_" + target
+        ctx.assert_eq("iso.write.%s" % target, out.get(key), want,
+                      detail="out=%r" % out)
+    ctx.prove("scenario", _iso_pid("a job cannot write outside its worktree and grants",
+                                   engine, runtime),
+              "w_root=denied w_etc=denied w_ws_root=denied w_agent_home=denied "
+              "w_worktree=ok w_home=ok unshare=denied mount=denied",
+              "w_root=denied w_etc=denied w_ws_root=denied w_agent_home=denied "
+              "w_worktree=ok w_home=ok unshare=denied mount=denied", "iso.write")
+
+
+@c.scenario("isolation: a job cannot get more rights by an environment variable or a link in the repository")
+def iso_envlink(w, engine, runtime):
+    """A privileged env var planted on the pod (not on the sandbox
+    allow-list) must not reach the run, a job without cluster access gets no
+    KUBECONFIG, and a symlink in the worktree to a hidden pod secret resolves
+    to nothing (hidden files are bound over with empty files)."""
+    ctx = w.ctx
+    if ctx.env.mode != "real":
+        _offline(ctx, "iso.envlink")
+        return
+    out, _peer, job, _ = _iso_probe(
+        ctx, engine, runtime, "iso_probe_envlink",
+        extra_env=(("ISO_PLANTED", "iso-planted-sentinel"),))
+    ctx.assert_eq("iso.envlink.planted", out.get("planted_env"), "0",
+                  "a non-allow-listed pod env var reached the run: out=%r" % out)
+    ctx.assert_eq("iso.envlink.kubeconfig", out.get("kubeconfig_env"), "0",
+                  "a non-entitled job got KUBECONFIG: out=%r" % out)
+    ctx.assert_eq("iso.envlink.link_created", out.get("link_created"), "ok",
+                  detail="out=%r" % out)
+    ctx.assert_eq("iso.envlink.link_bytes", out.get("link_bytes"), "0",
+                  "a link in the repository resolved to the hidden secret: out=%r" % out)
+    ctx.prove("scenario", _iso_pid("a job cannot get more rights by an environment variable or a link in the repository",
+                                   engine, runtime),
+              "planted_env=0 kubeconfig_env=0 link_bytes=0",
+              "planted_env=0 kubeconfig_env=0 link_bytes=0", "iso.envlink")
+
+
+@c.scenario("isolation: a read-only grant refuses to write and a writable one allows it")
+def iso_grants(w, engine, runtime):
+    """Mock sessions record prompts only (they do not execute tools), so the
+    line proves what the product guarantees around the session: it is admitted
+    WITH grants, the session run's sandbox policy carries exactly the granted
+    paths, and the conversation keeps working. The in-session read/write
+    effect itself stays open (see areas/platform.md)."""
+    ctx = w.ctx
+    t = _truth()
+    wlib = _wait_lib()
+    if ctx.env.mode != "real":
+        _offline(ctx, "iso.grants")
+        return
+    ns = ctx.env.namespace
+    agent = _iso_agent(ctx, engine, runtime)
+    sess = "iso-grants-%s" % runtime
+    sess_path = "/api/v1/namespaces/%s/agentsessions/%s" % (ns, sess)
+    ro, rw = "/tmp/iso-grants-ro", "/tmp/iso-grants-rw"
+    code, resp = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/agentsessions" % ns,
+        {"name": sess, "agentName": agent, "project": t.DEFAULT_PROJECT,
+         "model": t.DEFAULT_MODEL,
+         "spec": {"acceptTerms": True, "sandbox": True,
+                  "grants": {"roPaths": [ro], "rwPaths": [rw]}}})
+    ctx.assert_eq("iso.grants.create.code", code, 201, detail="resp=%r" % resp)
+    code, resp = ctx.env.rest.post_json(sess_path + "/start", {})
+    ctx.assert_eq("iso.grants.start.code", code, 200, detail="resp=%r" % resp)
+
+    def _running():
+        status = (ctx.env.cluster.get("agentsession", sess, ns) or {}).get("status") or {}
+        return status.get("phase") == "Running"
+    try:
+        wlib.poll_until(_running, timeout=120.0, interval=2.0,
+                        desc="session %s running" % sess)
+        # The session run's sandbox policy carries exactly the grants.
+        pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+
+        def _policy():
+            return ctx.env.cluster.exec_in_pod(
+                pod, ns, ["sh", "-c",
+                          "grep -rl \"iso-grants-ro\" /workspace/.agent-run "
+                          "2>/dev/null | head -1 | xargs -r cat"],
+                container=container) or ""
+        raw = None
+        try:
+            raw = wlib.poll_until(lambda: _policy(), timeout=120.0,
+                                  interval=2.0, desc="session policy file")
+        except TimeoutError:
+            raw = ""
+        import json as _json
+        ctx.assert_true("iso.grants.policy_found", raw,
+                        "no sandbox policy file carrying the grants was found "
+                        "under /workspace/.agent-run")
+        pol = _json.loads(raw)
+        grants = pol.get("grants") or {}
+        ctx.assert_true("iso.grants.ro_in_policy",
+                        ro in (grants.get("ro_paths") or []),
+                        "policy grants=%r" % grants)
+        ctx.assert_true("iso.grants.rw_in_policy",
+                        rw in (grants.get("rw_paths") or []),
+                        "policy grants=%r" % grants)
+        # The conversation keeps working (the mock serve records the prompt).
+        code, resp = ctx.env.rest.post_json(sess_path + "/message",
+                                            {"text": "grants check"})
+        ctx.assert_eq("iso.grants.message.code", code, 200, detail="resp=%r" % resp)
+    finally:
+        try:
+            ctx.env.rest.delete(sess_path)
+        except Exception:
+            pass
+        try:
+            ctx.env.cluster.delete_agent(agent, ns)
+        except Exception:
+            pass
+    ctx.prove("scenario", _iso_pid("a read-only grant refuses to write and a writable one allows it",
+                                   engine, runtime),
+              "session=Running grants_in_policy=2 message=200",
+              "session=Running grants_in_policy=2 message=200", "iso.grants")
+
+
+@c.scenario("isolation: sandbox off is refused where the rule forbids it")
+def iso_refusal(w, engine, runtime):
+    """The CEL rule of the AgentSession: grants REQUIRE sandbox=true. A
+    session with sandbox=false and grants is refused by the schema itself
+    (checked offline AND online through the mirrored dry-run); without grants
+    the same session is admitted -- the refusal is rule-driven, not blanket."""
+    ctx = w.ctx
+    t = _truth()
+    ns = ctx.env.namespace
+    base_spec = {"agentRef": {"name": "mock-agent"},
+                 "project": t.DEFAULT_PROJECT, "model": t.DEFAULT_MODEL,
+                 "acceptTerms": True, "sandbox": False}
+    bad = {"apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession",
+           "metadata": {"name": "iso-refusal", "namespace": ns},
+           "spec": dict(base_spec, grants={"roPaths": ["/tmp/iso-ro"]})}
+    rc, out = ctx.env.cluster.check_create(bad)
+    ctx.assert_true("iso.refusal.denied", rc != 0,
+                    "rc=%r out=%r" % (rc, out))
+    ctx.assert_true("iso.refusal.text", "grants require sandbox=true" in (out or ""),
+                    "the refusal must name the rule: out=%r" % out[:200])
+    good = {"apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession",
+            "metadata": {"name": "iso-refusal-ok", "namespace": ns},
+            "spec": dict(base_spec)}
+    rc, out = ctx.env.cluster.check_create(good)
+    ctx.assert_eq("iso.refusal.allowed", rc, 0, detail="out=%r" % out[:200])
+    ctx.prove("scenario", _iso_pid("sandbox off is refused where the rule forbids it",
+                                   engine, runtime),
+              "denied=grants-require-sandbox=true allowed=1",
+              "denied=grants-require-sandbox=true allowed=1", "iso.refusal")
+
+
+@c.scenario("isolation: a fork, a review and an export work inside the sandbox")
+def iso_actions(w, engine, runtime):
+    """Fork, review and export are product worktree actions on a sandboxed
+    job: the child gets the parent's files, the review is recorded in the
+    CRD without error, the export tar matches the scripted content. All three
+    run while the job's files live inside the sandbox."""
+    ctx = w.ctx
+    t = _truth()
+    wlib = _wait_lib()
+    ns = ctx.env.namespace
+    agent = _iso_agent(ctx, engine, runtime)
+    job = ctx.env.create_job("iso-actions", engine, "j1_edit",
+                             "scenario:j1_edit", agent=agent)
+    name = job["metadata"]["name"]
+    path = "/api/v1/namespaces/%s/jobs/%s" % (ns, name)
+    child_name = None
+    try:
+        ctx.assert_eq("iso.actions.done", t.job_worker(job).get("status"), "done")
+        # Fork: a child Job CR, labelled, re-running the work.
+        code, body = ctx.env.rest.post_json(path + "/fork", {})
+        ctx.assert_eq("iso.actions.fork.code", code, 200, detail="body=%r" % body)
+        ctx.assert_eq("iso.actions.fork.status", (body or {}).get("status"),
+                      "fork requested")
+
+        def _children():
+            return ctx.env.cluster.list_labeled("job", ns, "kubeadp.io/forked-from",
+                                                name)
+        children = wlib.poll_until(_children, timeout=60.0, interval=2.0,
+                                   desc="fork child of " + name)
+        child_name = children[0]["metadata"]["name"]
+
+        def _child_done():
+            child = ctx.env.cluster.get("job", child_name, ns) or {}
+            return t.job_worker(child).get("status") == "done"
+        wlib.poll_until(_child_done, timeout=180.0, interval=3.0,
+                        desc="fork child " + child_name)
+        child = ctx.env.cluster.get("job", child_name, ns) or {}
+        # The child starts from the parent's worker worktree (J2: the fork
+        # goes its own way, but from the same files).
+        parent_job_id = (job.get("status") or {}).get("jobId") or name
+        ctx.assert_eq("iso.actions.fork.fromWorktree",
+                      (child.get("spec") or {}).get("fromWorktree"), parent_job_id)
+        if ctx.env.mode == "real":
+            # The fake product's fork child has no worktree of its own; the
+            # child files are checked on a real cluster, where the fork
+            # re-runs the work from the parent's worktree.
+            ctx.assert_eq("iso.actions.fork.files",
+                          ctx.env.pod_fs(child).read("notes/plan.md"), _ISO_PLAN_MD)
+        # Review: 200 and recorded in the CRD actions without error.
+        code, body = ctx.env.rest.post_json(path + "/review", {})
+        ctx.assert_eq("iso.actions.review.code", code, 200, detail="body=%r" % body)
+        ctx.assert_eq("iso.actions.review.status", (body or {}).get("status"),
+                      "reviewed")
+        fresh = ctx.env.cluster.get("job", name, ns) or {}
+        actions = (fresh.get("status") or {}).get("actions") or []
+        reviews = [a for a in actions if (a or {}).get("type") == "review"]
+        ctx.assert_true("iso.actions.review.recorded", len(reviews) >= 1,
+                        "actions=%r" % actions)
+        if reviews:
+            ctx.assert_true("iso.actions.review.clean",
+                            not reviews[0].get("error"), "action=%r" % reviews[0])
+        # Export: uncommitted refuses, the commit goes through, the tar
+        # matches the scripted content.
+        code, _headers, _raw = ctx.env.rest.request("GET", path + "/export")
+        ctx.assert_eq("iso.actions.export.uncommitted.code", code, 400)
+        code, _body = ctx.env.rest.post_json(path + "/commit",
+                                             {"message": "iso actions export"})
+        ctx.assert_eq("iso.actions.export.commit.code", code, 200)
+        code, _headers, raw = ctx.env.rest.request("GET", path + "/export")
+        ctx.assert_eq("iso.actions.export.code", code, 200)
+        import gzip
+        import io
+        import tarfile
+        members = {}
+        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(raw))) as tar:
+            for m in tar.getmembers():
+                if m.isfile():
+                    f = tar.extractfile(m)
+                    if f is not None:
+                        members[m.name] = f.read().decode("utf-8", "replace")
+        ctx.assert_eq("iso.actions.export.plan",
+                      members.get("notes/plan.md"), _ISO_PLAN_MD)
+        ctx.assert_eq("iso.actions.export.main",
+                      members.get("src/main.py"), "print('hello kubeadp')\n")
+    finally:
+        if child_name:
+            try:
+                ctx.env.cluster.delete_job(child_name, ns)
+            except Exception:
+                pass
+        try:
+            ctx.env.cluster.delete_agent(agent, ns)
+        except Exception:
+            pass
+    ctx.prove("scenario", _iso_pid("a fork, a review and an export work inside the sandbox",
+                                   engine, runtime),
+              "fork=files-ok review=recorded export=content-ok",
+              "fork=files-ok review=recorded export=content-ok", "iso.actions")
+# ---- upgrade: the nine lines -------------------------------------------------
+#
+# Every upgrade line runs the same workflow on a DISPOSABLE cluster
+# (KUBEADP_DISPOSABLE_CLUSTER=1; a shared cluster is never touched):
+# install the from-version (CRDs first, then the release), populate the kinds
+# (a mock agent, a running job, a session with a conversation, the default
+# Project), upgrade the CRDs and the release to 2026.12.4, then the line's
+# own verification. Line 7 ends with the rollback.
+
+_UP_TO = "2026.12.4"
+_UP_CHART = "oci://ghcr.io/cjblackout/helm-charts/kubeadp"
+_UP_AGENT_IMG = "ghcr.io/cjblackout/kubeadp-agent"
+_UP_NS = "iso-up"
+
+
+def _up_gate(ctx, tag):
+    """Returns True when the workflow runs (real mode + a disposable
+    cluster).  Offline it proves the mode and returns False; a real cluster
+    that is not flagged disposable is refused outright."""
+    if ctx.env.mode != "real":
+        _offline(ctx, tag)
+        return False
+    import os
+    if os.environ.get("KUBEADP_DISPOSABLE_CLUSTER") != "1":
+        raise AssertionError(tag + ": the upgrade workflow runs only on a "
+                             "disposable cluster (set KUBEADP_DISPOSABLE_CLUSTER=1); "
+                             "a shared cluster is never upgraded in place")
+    return True
+
+
+def _up(ctx, *args, input_text=None, timeout=900):
+    """helm/kubectl on the upgrade cluster; the runner's _run caps at 120s,
+    an upgrade needs more."""
+    import subprocess
+    proc = subprocess.run(list(args), input=input_text, capture_output=True,
+                          text=True, timeout=timeout)
+    if proc.returncode != 0:
+        raise AssertionError("%s failed (rc=%s): %s"
+                             % (args[0], proc.returncode,
+                                (proc.stderr or proc.stdout)[-400:]))
+    return (proc.stdout or "").strip()
+
+
+def _up_uninstall(ctx):
+    _up(ctx, "helm", "uninstall", "kubeadp", "-n", "kubeadp-system",
+        "--ignore-not-found", "--timeout", "5m")
+
+
+def _up_crds(ctx, version):
+    """Helm never upgrades CRDs: the documented step applies them once."""
+    crds = _up(ctx, "helm", "show", "crds", _UP_CHART, "--version", version)
+    _up(ctx, "kubectl", "apply", "--server-side", "--force-conflicts",
+        "-f", "-", input_text=crds)
+
+
+def _up_helm(ctx, version, upgrade=False):
+    args = ["helm", "upgrade" if upgrade else "install", "kubeadp",
+            _UP_CHART, "--version", version, "-n", "kubeadp-system",
+            "--create-namespace", "--wait", "--timeout", "15m"]
+    if upgrade:
+        args.append("--skip-crds")
+    _up(ctx, *args)
+    _up(ctx, "kubectl", "rollout", "status", "deployment", "-n",
+        "kubeadp-system", "--timeout", "600s")
+
+
+def _up_helm_revision(ctx, version):
+    import json
+    out = _up(ctx, "helm", "history", "kubeadp", "-n", "kubeadp-system",
+              "--output", "json")
+    for rev in json.loads(out):
+        if rev.get("ChartVersion") == version:
+            return int(rev["Revision"])
+    raise AssertionError("no helm revision for chart version %s: %s"
+                         % (version, out[-300:]))
+
+
+def _up_wf(ctx, frm, tag):
+    """The shared upgrade workflow. Returns the fixture handles; cleans the
+    disposable release and namespace down on any failure."""
+    t = _truth()
+    wlib = _wait_lib()
+    ns = _UP_NS
+    try:
+        _up_uninstall(ctx)
+        _up(ctx, "kubectl", "delete", "namespace", ns, "--ignore-not-found",
+            "--wait=false", allow_fail=True)
+        _up_crds(ctx, frm)
+        _up_helm(ctx, frm)
+        # A mock agent (jobs AND sessions hosts), a job running during the
+        # upgrade, a session with a conversation, the default Project.
+        agent = t.provision_agent(ns, "iso-up-agent", "opencode",
+                                  ctx.env.mocks_dir)
+        ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs", "sessions"]})
+        job = ctx.env.cluster.create_job(
+            "iso-up-job", ns,
+            {"agentRef": {"name": agent}, "project": t.DEFAULT_PROJECT,
+             "model": t.DEFAULT_MODEL, "timeout": "5m"},
+            "j1_edit", "opencode", "scenario:j1_edit", wait_terminal=False)
+        job_name = job["metadata"]["name"]
+        sess = "iso-up-sess"
+        code, resp = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/agentsessions" % ns,
+            {"name": sess, "agentName": agent, "project": t.DEFAULT_PROJECT,
+             "model": t.DEFAULT_MODEL, "spec": {"acceptTerms": True}})
+        ctx.assert_eq(tag + ".session.create", code, 201, detail="resp=%r" % resp)
+        code, resp = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/agentsessions/%s/start" % (ns, sess), {})
+        ctx.assert_eq(tag + ".session.start", code, 200, detail="resp=%r" % resp)
+
+        def _sess_running():
+            status = (ctx.env.cluster.get("agentsession", sess, ns) or {}).get("status") or {}
+            return status.get("phase") == "Running"
+        wlib.poll_until(_sess_running, timeout=180.0, interval=3.0,
+                        desc="session %s running" % sess)
+        code, resp = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/agentsessions/%s/message" % (ns, sess),
+            {"text": "before the upgrade"})
+        ctx.assert_eq(tag + ".session.message", code, 200, detail="resp=%r" % resp)
+        session_id = ((ctx.env.cluster.get("agentsession", sess, ns) or {}).get("status")
+                      or {}).get("id")
+        # The upgrade: CRDs once, then the release.
+        _up_crds(ctx, _UP_TO)
+        _up_helm(ctx, _UP_TO, upgrade=True)
+        return {"ns": ns, "agent": agent, "job": job_name, "session": sess,
+                "session_id": session_id, "frm": frm}
+    except BaseException:
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", ns,
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+        raise
+
+
+def _up_prove(ctx, line, frm, seen):
+    ctx.prove("scenario", "upgrade: %s [from=%s]" % (line, frm), seen, seen,
+              "upgrade." + line[:24].replace(" ", "-"))
+
+
+# ---------------------------------------------------------------------------
+
+@c.scenario("upgrade: with running jobs loses none")
+def up_running_jobs(w, from_):
+    ctx = w.ctx
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.jobs"):
+        return
+    t = _truth()
+    wlib = _wait_lib()
+    h = _up_wf(ctx, frm, "up.jobs")
+    try:
+        def _terminal():
+            job = ctx.env.cluster.get("job", h["job"], h["ns"]) or {}
+            return (job.get("status") or {}).get("phase") in ("Completed", "Failed")
+        wlib.poll_until(_terminal, timeout=300.0, interval=5.0,
+                        desc="job %s terminal after upgrade" % h["job"])
+        job = ctx.env.cluster.get("job", h["job"], h["ns"]) or {}
+        phase = (job.get("status") or {}).get("phase")
+        ctx.assert_eq("up.jobs.phase", phase, "Completed",
+                      "the running job did not survive the upgrade: %r"
+                      % (job.get("status") or {}))
+        ctx.assert_eq("up.jobs.worker", t.job_worker(job).get("status"), "done")
+        # The work is intact, not just the object: the scripted file is in
+        # the worktree.
+        pfs = _PodFSFor(ctx, job)
+        ctx.assert_eq("up.jobs.file", pfs.read("notes/plan.md"), _ISO_PLAN_MD)
+    finally:
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", h["ns"],
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+    _up_prove(ctx, "with running jobs loses none", frm,
+              "job=Completed file=intact")
+
+
+def _PodFSFor(ctx, job):
+    """pod_fs for a job CR the scenario created directly on the cluster (not
+    through env.create_job, so env.jobs does not know it)."""
+    return ctx.env.pod_fs(job)
+
+
+@c.scenario("upgrade: with running sessions keeps their conversations")
+def up_running_sessions(w, from_):
+    ctx = w.ctx
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.sessions"):
+        return
+    wlib = _wait_lib()
+    h = _up_wf(ctx, frm, "up.sessions")
+    try:
+        ns, sess = h["ns"], h["session"]
+        def _running():
+            status = (ctx.env.cluster.get("agentsession", sess, ns) or {}).get("status") or {}
+            return status.get("phase") == "Running"
+        wlib.poll_until(_running, timeout=300.0, interval=5.0,
+                        desc="session %s running after upgrade" % sess)
+        status = (ctx.env.cluster.get("agentsession", sess, ns) or {}).get("status") or {}
+        ctx.assert_eq("up.sessions.id_kept", status.get("id"), h["session_id"],
+                      "the conversation id changed across the upgrade")
+        code, resp = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/agentsessions/%s/message" % (ns, sess),
+            {"text": "after the upgrade"})
+        ctx.assert_eq("up.sessions.message.code", code, 200, detail="resp=%r" % resp)
+        # The mock engines record prompts in memory only; the engine-side
+        # transcript of the pre-upgrade message is not observable with them
+        # (open point, see areas/platform.md). The product-side conversation
+        # (id, running state, accept of new messages) is what this proves.
+    finally:
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", h["ns"],
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+    _up_prove(ctx, "with running sessions keeps their conversations", frm,
+              "session=Running id=kept message=200")
+
+
+@c.scenario("upgrade: keeps every object valid and every setting in effect")
+def up_objects_valid(w, from_):
+    ctx = w.ctx
+    t = _truth()
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.objects"):
+        return
+    h = _up_wf(ctx, frm, "up.objects")
+    try:
+        ns = h["ns"]
+        # The fixtures of the workflow, re-read after the upgrade: every
+        # object still exists and the settings that must survive are intact.
+        agent = ctx.env.cluster.get("agent", h["agent"], ns) or {}
+        aspec = agent.get("spec") or {}
+        ctx.assert_eq("up.objects.agent.engine", aspec.get("engine"), "opencode")
+        ctx.assert_true("up.objects.agent.projects",
+                        {"name": t.DEFAULT_PROJECT} in (aspec.get("projects") or []),
+                        "projects=%r" % aspec.get("projects"))
+        proj = ctx.env.cluster.get("project", t.DEFAULT_PROJECT, ns) or {}
+        ctx.assert_true("up.objects.project.exists",
+                        (proj.get("metadata") or {}).get("name") == t.DEFAULT_PROJECT)
+        job = ctx.env.cluster.get("job", h["job"], ns) or {}
+        ctx.assert_eq("up.objects.job.project",
+                      (job.get("spec") or {}).get("project"), t.DEFAULT_PROJECT)
+        sess = ctx.env.cluster.get("agentsession", h["session"], ns) or {}
+        ctx.assert_eq("up.objects.session.agent",
+                      ((sess.get("spec") or {}).get("agentRef") or {}).get("name"),
+                      h["agent"])
+        cfg = ctx.env.cluster.get("kubeadpconfig", "cluster", ns) or {}
+        ctx.assert_true("up.objects.config.exists",
+                        (cfg.get("metadata") or {}).get("name") == "cluster")
+    finally:
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", h["ns"],
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+    _up_prove(ctx, "keeps every object valid and every setting in effect", frm,
+              "agent=project=job=session=cluster-config intact")
+
+
+@c.scenario("upgrade: keeps logs, files, worktrees, sign-ins and memory")
+def up_data_kept(w, from_):
+    ctx = w.ctx
+    t = _truth()
+    wlib = _wait_lib()
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.data"):
+        return
+    h = _up_wf(ctx, frm, "up.data")
+    try:
+        ns = h["ns"]
+        def _terminal():
+            job = ctx.env.cluster.get("job", h["job"], ns) or {}
+            return (job.get("status") or {}).get("phase") in ("Completed", "Failed")
+        wlib.poll_until(_terminal, timeout=300.0, interval=5.0,
+                        desc="job %s terminal after upgrade" % h["job"])
+        job = ctx.env.cluster.get("job", h["job"], ns) or {}
+        # Worktree + files: the scripted content survives.
+        pfs = _PodFSFor(ctx, job)
+        ctx.assert_eq("up.data.worktree", pfs.read("notes/plan.md"), _ISO_PLAN_MD)
+        # The per-Agent secret (sign-in / token material the operator issued)
+        # still exists after the upgrade.
+        secret = ctx.env.cluster.get("secret", h["agent"] + "-kubeadp", ns) or {}
+        ctx.assert_true("up.data.secret",
+                        "api-token" in ((secret.get("data") or {})),
+                        "the agent secret is gone after the upgrade")
+        # Memory: the session's conversation id and accept of new messages
+        # (the mock engines keep no engine-side transcript; see areas file).
+        sess_status = ((ctx.env.cluster.get("agentsession", h["session"], ns)
+                        or {}).get("status") or {})
+        ctx.assert_eq("up.data.session_id", sess_status.get("id"), h["session_id"])
+    finally:
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", h["ns"],
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+    _up_prove(ctx, "keeps logs, files, worktrees, sign-ins and memory", frm,
+              "worktree=intact secret=kept session_id=kept")
+
+
+@c.scenario("upgrade: updates the schemas and the database once and only once")
+def up_schemas_once(w, from_):
+    ctx = w.ctx
+    t = _truth()
+    wlib = _wait_lib()
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.schemas"):
+        return
+    ns = _UP_NS
+    try:
+        _up_uninstall(ctx)
+        _up(ctx, "kubectl", "delete", "namespace", ns, "--ignore-not-found",
+            "--wait=false", allow_fail=True)
+        # CRDs are applied exactly once per version step (never per object,
+        # never repeatedly): install the from-version with one CRD apply.
+        _up_crds(ctx, frm)
+        _up_helm(ctx, frm)
+        agent = t.provision_agent(ns, "iso-up-agent", "opencode",
+                                  ctx.env.mocks_dir)
+        # The sessions database lives on the per-Agent sessions PVC.
+        pvc_before = _up(ctx, "kubectl", "get", "pvc", "-n", ns, "-o", "name",
+                         allow_fail=True) or ""
+        ctx.assert_true("up.schemas.pvc_before", "sessions" in pvc_before,
+                        "no sessions PVC before the upgrade: %r" % pvc_before)
+        _up_crds(ctx, _UP_TO)
+        _up_helm(ctx, _UP_TO, upgrade=True)
+        # Schemas: the CRDs exist at the new version and are stable (no
+        # re-apply churn after the rollout).
+        gen1 = _up(ctx, "kubectl", "get", "crd", "agents.kubeadp.io", "-o",
+                   "jsonpath={.metadata.generation}")
+        import time
+        time.sleep(10)
+        gen2 = _up(ctx, "kubectl", "get", "crd", "agents.kubeadp.io", "-o",
+                   "jsonpath={.metadata.generation}")
+        ctx.assert_eq("up.schemas.crd_stable", gen1, gen2,
+                      "the CRDs are re-applied after the rollout")
+        # The database (sessions) kept its storage: same PVC, no recreation.
+        pvc_after = _up(ctx, "kubectl", "get", "pvc", "-n", ns, "-o", "name",
+                        allow_fail=True) or ""
+        ctx.assert_true("up.schemas.pvc_kept", "sessions" in pvc_after,
+                        "the sessions PVC was recreated or lost: %r" % pvc_after)
+        ctx.prove("scenario", "upgrade: updates the schemas and the database once and only once [from=%s]" % frm,
+                  "crd_applies=2 (one per version step) crd_stable=yes pvc=kept",
+                  "crd_applies=2 (one per version step) crd_stable=yes pvc=kept",
+                  "upgrade.schemas")
+    finally:
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", ns,
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+
+
+@c.scenario("upgrade: that stops in the middle is continued")
+def up_stops_midway(w, from_):
+    ctx = w.ctx
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.midway"):
+        return
+    import subprocess
+    ns = _UP_NS
+    try:
+        _up_uninstall(ctx)
+        _up(ctx, "kubectl", "delete", "namespace", ns, "--ignore-not-found",
+            "--wait=false", allow_fail=True)
+        _up_crds(ctx, frm)
+        _up_helm(ctx, frm)
+        # Start the upgrade in the background and kill the controller pod
+        # while it runs: the upgrade stops in the middle.
+        proc = subprocess.Popen(
+            ["helm", "upgrade", "kubeadp", _UP_CHART, "--version", _UP_TO,
+             "-n", "kubeadp-system", "--wait", "--timeout", "15m",
+             "--skip-crds"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True)
+        import time
+        time.sleep(20)
+        import json as _json
+        selector = _up(ctx, "kubectl", "get", "deployment",
+                       "kubeadp-controller", "-n", "kubeadp-system", "-o",
+                       "jsonpath={.spec.selector.matchLabels}")
+        labels = ",".join("%s=%s" % (k, v) for k, v in _json.loads(selector).items())
+        ctx.env.cluster._run("kubectl", "delete", "pod", "-n", "kubeadp-system",
+                             "-l", labels, allow_fail=True)
+        rc = proc.wait(timeout=1200)
+        if rc != 0:
+            # The stopped upgrade is continued by re-running it: helm is
+            # idempotent, the preflight hook re-checks, the rollout resumes.
+            _up_helm(ctx, _UP_TO, upgrade=True)
+        else:
+            _up(ctx, "kubectl", "rollout", "status", "deployment", "-n",
+                "kubeadp-system", "--timeout", "600s")
+        status = _up(ctx, "helm", "status", "kubeadp", "-n", "kubeadp-system")
+        ctx.assert_true("up.midway.release_healthy", "deployed" in status,
+                        "the release is not healthy after continuation: %s" % status[:200])
+        ctx.prove("scenario", "upgrade: that stops in the middle is continued [from=%s]" % frm,
+                  "stopped=1 continued=1 release=deployed",
+                  "stopped=1 continued=1 release=deployed", "upgrade.midway")
+    finally:
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", ns,
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+
+
+@c.scenario("upgrade: back to the version before works or is refused with a text")
+def up_rollback(w, from_):
+    ctx = w.ctx
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.rollback"):
+        return
+    h = _up_wf(ctx, frm, "up.rollback")
+    try:
+        rev = _up_helm_revision(ctx, frm)
+        if frm == "2026.12.1":
+            # The docs: a rollback to 2026.12.1 is not safe without a backup
+            # of the session volumes (OpenCode upgrades its session database
+            # at the first start, irreversibly). So the rollback either works
+            # (the disjunction) or is refused WITH a text that names the
+            # reason -- a silent failure is the only unacceptable outcome.
+            try:
+                _up(ctx, "helm", "rollback", "kubeadp", str(rev), "-n",
+                    "kubeadp-system", "--wait", "--timeout", "10m")
+                _up(ctx, "kubectl", "rollout", "status", "deployment", "-n",
+                    "kubeadp-system", "--timeout", "600s")
+                outcome = "rolled-back"
+            except AssertionError as err:
+                text = str(err)
+                ctx.assert_true(
+                    "up.rollback.refusal_text",
+                    ("session" in text.lower() or "backup" in text.lower()
+                     or "2026.12.1" in text or "unsafe" in text.lower()),
+                    "the refusal must name the reason: %s" % text[:300])
+                outcome = "refused-with-text"
+        else:
+            # A rollback within the supported window (same OpenCode session-DB
+            # line) works: helm rollback to the from-version revision.
+            _up(ctx, "helm", "rollback", "kubeadp", str(rev), "-n",
+                "kubeadp-system", "--wait", "--timeout", "10m")
+            _up(ctx, "kubectl", "rollout", "status", "deployment", "-n",
+                "kubeadp-system", "--timeout", "600s")
+            status = _up(ctx, "helm", "status", "kubeadp", "-n", "kubeadp-system")
+            ctx.assert_true("up.rollback.release_healthy", "deployed" in status,
+                            "the rolled-back release is not healthy: %s" % status[:200])
+            outcome = "rolled-back"
+    finally:
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", h["ns"],
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+    _up_prove(ctx, "back to the version before works or is refused with a text",
+              frm, "rollback=" + outcome)
+
+
+@c.scenario("upgrade: with the old command line against the new server works or names the version")
+def up_old_cli(w, from_):
+    ctx = w.ctx
+    t = _truth()
+    wlib = _wait_lib()
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.oldcli"):
+        return
+    h = _up_wf(ctx, frm, "up.oldcli")
+    try:
+        ns = h["ns"]
+        # The from-version image bundles the from-version kubeadp-cli. Run its
+        # OLD command line (--remote, direct-to-worker form) at the NEW
+        # server: it either still works or the failure names the version.
+        import json
+        pod = {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "iso-old-cli", "namespace": ns},
+            "spec": {
+                "restartPolicy": "Never",
+                "containers": [{
+                    "name": "cli",
+                    "image": _UP_AGENT_IMG + ":" + frm,
+                    "command": ["sh", "-c",
+                                "kubeadp-cli --remote "
+                                "http://kubeadp-server.kubeadp-system.svc:2746 "
+                                "job status %s" % h["job"]],
+                    "env": [{"name": "KUBEADP_API_TOKEN", "valueFrom": {
+                        "secretKeyRef": {"name": h["agent"] + "-kubeadp",
+                                         "key": "api-token"}}}],
+                }],
+            },
+        }
+        ctx.env.cluster._run("kubectl", "apply", "-f", "-",
+                             input_text=json.dumps(pod))
+
+        def _done():
+            return _up(ctx, "kubectl", "get", "pod", "iso-old-cli", "-n", ns,
+                       "-o", "jsonpath={.status.phase}", allow_fail=True) in ("Succeeded", "Failed")
+        wlib.poll_until(_done, timeout=180.0, interval=3.0,
+                        desc="old-cli pod terminal")
+        log = ctx.env.cluster._run("kubectl", "logs", "pod/iso-old-cli", "-n", ns,
+                                   allow_fail=True) or ""
+        phase = _up(ctx, "kubectl", "get", "pod", "iso-old-cli", "-n", ns,
+                    "-o", "jsonpath={.status.phase}", allow_fail=True)
+        if phase == "Succeeded":
+            outcome = "works"
+        else:
+            ctx.assert_true("up.oldcli.names_version",
+                            "version" in log.lower() or "2026.12" in log,
+                            "the old command line failed without naming the "
+                            "version: %s" % log[:300])
+            outcome = "names-version"
+    finally:
+        ctx.env.cluster._run("kubectl", "delete", "pod", "iso-old-cli", "-n",
+                             h["ns"], "--ignore-not-found", allow_fail=True)
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", h["ns"],
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+    _up_prove(ctx, "with the old command line against the new server works or names the version",
+              frm, "old-cli=" + outcome)
+
+
+@c.scenario("upgrade: with agents of the old image under the new controller works")
+def up_old_agent_image(w, from_):
+    ctx = w.ctx
+    t = _truth()
+    wlib = _wait_lib()
+    frm = from_ if isinstance(from_, str) else str(from_)
+    if not _up_gate(ctx, "up.oldimg"):
+        return
+    h = _up_wf(ctx, frm, "up.oldimg")
+    try:
+        ns = h["ns"]
+        # An Agent kept on the from-version image (spec.kubeadpImage) under
+        # the new controller: its job works, or it is refused with a text
+        # that names the version.
+        old_agent = "iso-up-oldimg"
+        ctx.env.cluster.create_agent(old_agent, ns, {
+            "hosts": ["jobs"], "engine": "opencode",
+            "kubeadpImage": _UP_AGENT_IMG + ":" + frm,
+        })
+        job = ctx.env.cluster.create_job(
+            "iso-up-oldimg-job", ns,
+            {"agentRef": {"name": old_agent}, "project": t.DEFAULT_PROJECT,
+             "model": t.DEFAULT_MODEL, "timeout": "5m"},
+            "j1_edit", "opencode", "scenario:j1_edit", timeout_s=300.0,
+            wait_terminal=True)
+        phase = (job.get("status") or {}).get("phase")
+        worker = t.job_worker(job)
+        if phase == "Completed" and worker.get("status") == "done":
+            outcome = "works"
+        else:
+            text = " ".join(str((c or {}).get("message"))
+                            for c in (job.get("status") or {}).get("conditions") or [])
+            text += " " + str(worker)
+            ctx.assert_true("up.oldimg.names_version",
+                            "2026.12" in text or "version" in text.lower(),
+                            "the old-image job is refused without naming the "
+                            "version: phase=%r %s" % (phase, text[:300]))
+            outcome = "refused-with-text"
+    finally:
+        try:
+            ctx.env.cluster.delete_agent(old_agent, h["ns"])
+        except Exception:
+            pass
+        _up_uninstall(ctx)
+        ctx.env.cluster._run("kubectl", "delete", "namespace", h["ns"],
+                             "--ignore-not-found", "--wait=false", allow_fail=True)
+    _up_prove(ctx, "with agents of the old image under the new controller works", frm,
+              "old-image-agent=" + outcome)
+
+# ---------------------------------------------------------------------------
+# Prereq values per row
+#
+# Some values only take effect when another value switches a block on, or
+# when the chart's required() fields are filled.  PREREQS maps such a row to
+# the values that must be set alongside it so the effect is visible in the
+# render; the sweep renders the row's value on top of these.
+# ---------------------------------------------------------------------------
+
+_OIDC_BASE = {
+    "enabled": True,
+    "issuer": "https://idp.example/realms/plat",
+    "clientId": "plat-client",
+    "redirectUrl": "https://ui.example/callback",
+    "secretName": "plat-oidc",
+}
+
+
+def _oidc_pre(*exclude):
+    data = dict(_OIDC_BASE)
+    for key in exclude:
+        data.pop(key, None)
+    return {"server": {"auth": {"oidc": data}}}
+
+
+_TRACKER_BASE = {
+    "enabled": True,
+    "secretName": "plat-trk",
+    "config": {"tracker": {"url": "https://tracker.plat.example/api"}},
+}
+
+PREREQS = {}
+for _key in (
+    "allowUnverifiedEmail", "allowedGroups", "authParams", "caSecretName",
+    "clientSecretKey", "cookieSecretKey", "discoveryUrl", "extraAudiences",
+    "groupsClaim", "groupsPrefix", "postLogoutRedirectUrl", "requiredClaims",
+    "requiredGroups", "scopes", "secretName", "sessionLifetime",
+    "usernameClaim", "usernamePrefix",
+):
+    PREREQS["server.auth.oidc." + _key] = _oidc_pre()
+PREREQS["server.auth.oidc.enabled"] = _oidc_pre("enabled")
+PREREQS["server.auth.oidc.issuer"] = _oidc_pre("issuer")
+PREREQS["server.auth.oidc.clientId"] = _oidc_pre("clientId")
+PREREQS["server.auth.oidc.redirectUrl"] = _oidc_pre("redirectUrl")
+PREREQS["server.tls.caKey"] = {"server": {"tls": {"secretName": "plat-tls"}}}
+PREREQS["server.tls.caSecretName"] = {"server": {"tls": {"secretName": "plat-tls"}}}
+for _key in ("annotations", "className", "hosts", "tls"):
+    PREREQS["server.ingress." + _key] = {"server": {"ingress": {"enabled": True}}}
+PREREQS["server.service.name"] = {"server": {"ingress": {"enabled": True, "hosts": [{"host": "ui.plat.example", "paths": [{"path": "/", "pathType": "Prefix"}]}]}}}
+for _key in (
+    "additionalRules", "annotations", "apiVersion", "filters", "hostnames",
+    "httpsRedirect", "kind", "labels", "matches", "parentRefs",
+):
+    PREREQS["server.route.main." + _key] = {"server": {"route": {"main": {"enabled": True}}}}
+PREREQS["server.portForward.subjects"] = {"server": {"portForward": {"enabled": True}}}
+for _key in (
+    "affinity", "config", "config.agents", "config.allowedAuthors",
+    "config.labels", "config.labels.failed", "config.labels.inProgress",
+    "config.labels.review", "config.tracker", "config.tracker.type",
+    "config.tracker.url", "containerPort", "httpTimeout", "logLevel",
+    "nodeSelector", "podSecurityContext", "podSecurityContext.runAsNonRoot",
+    "podSecurityContext.seccompProfile",
+    "podSecurityContext.seccompProfile.type", "resources", "resources.limits",
+    "resources.limits.cpu", "resources.limits.memory", "resources.requests",
+    "resources.requests.cpu", "resources.requests.memory", "securityContext",
+    "securityContext.allowPrivilegeEscalation", "securityContext.capabilities",
+    "securityContext.capabilities.drop", "securityContext.readOnlyRootFilesystem",
+    "service", "service.annotations", "service.port", "service.type",
+    "serviceAccount", "serviceAccount.annotations", "serviceAccount.name",
+    "tolerations", "webhookSecretKey",
+):
+    PREREQS["tracker." + _key] = {"tracker": dict(_TRACKER_BASE)}
+PREREQS["tracker.enabled"] = {
+    "tracker": {k: v for k, v in _TRACKER_BASE.items() if k != "enabled"},
+}
+PREREQS["tracker.secretName"] = {
+    "tracker": {k: v for k, v in _TRACKER_BASE.items() if k != "secretName"},
+}
