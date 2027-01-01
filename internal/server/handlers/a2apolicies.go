@@ -180,7 +180,9 @@ func (h *A2APoliciesHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	var req A2APolicyCreateRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}
@@ -216,7 +218,9 @@ func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	var req A2APolicyUpdateRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
 		return
 	}

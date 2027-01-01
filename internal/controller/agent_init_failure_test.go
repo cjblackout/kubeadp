@@ -280,3 +280,65 @@ func findAgentCondition(agent *kubeadpv1alpha1.Agent, condType string) *metav1.C
 	}
 	return nil
 }
+
+func TestInitContainerTerminationPolicyAndMissingSecretMessage(t *testing.T) {
+	c := buildRepoSyncContainer("--once", "/usr/local/bin/kubeadp-agent", "img:1", &repoSyncPlan{}, "/workspace", nil, agentConfig{})
+	if c.TerminationMessagePolicy != corev1.TerminationMessageFallbackToLogsOnError {
+		t.Fatalf("repo-sync-init TerminationMessagePolicy = %q, want %q", c.TerminationMessagePolicy, corev1.TerminationMessageFallbackToLogsOnError)
+	}
+
+	opt := true
+	pod := &corev1.Pod{
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{
+				{
+					Name: "repo-sync-init",
+					Env: []corev1.EnvVar{
+						{
+							Name: "GIT_TOKEN_GITHUB_COM",
+							ValueFrom: &corev1.EnvVarSource{
+								SecretKeyRef: &corev1.SecretKeySelector{
+									LocalObjectReference: corev1.LocalObjectReference{Name: "missing-git-secret"},
+									Key:                  "password",
+									Optional:             &opt,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{
+				{
+					Name: "repo-sync-init",
+					State: corev1.ContainerState{
+						Terminated: &corev1.ContainerStateTerminated{
+							ExitCode:   1,
+							FinishedAt: metav1.Now(),
+							Message:    "repo-sync: repo 'app' token_env names environment variable 'GIT_TOKEN_GITHUB_COM' which is not set",
+						},
+					},
+				},
+			},
+		},
+	}
+
+	obs := observeInitContainerFailure(pod)
+	for _, want := range []string{"missing-git-secret", "password"} {
+		if !strings.Contains(obs.Message, want) {
+			t.Fatalf("expected %q in init failure message %q", want, obs.Message)
+		}
+	}
+
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "ns"}}
+	reportInitFailure(context.Background(), agent, initFailureObservation{
+		ContainerName: "repo-sync-init",
+		ExitCode:      1,
+		Message:       "",
+	})
+	cond := findAgentCondition(agent, AgentConditionReady)
+	if cond == nil || strings.HasSuffix(cond.Message, ": ") {
+		t.Fatalf("empty termination message must not leave a trailing colon: %+v", cond)
+	}
+}

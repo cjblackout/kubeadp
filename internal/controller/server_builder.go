@@ -1119,7 +1119,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	container := corev1.Container{
 		Name:            ServerContainerName,
 		Image:           containerImage,
-		ImagePullPolicy: inferImagePullPolicy(containerImage),
+		ImagePullPolicy: kubeadpImagePullPolicy(containerImage),
 		WorkingDir:      agentCfg.workspaceDir,
 		Command:         command,
 		Env:             envVars,
@@ -1224,6 +1224,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	// Add extra volumes from PodSpec
 	if agentCfg.podSpec != nil && len(agentCfg.podSpec.ExtraVolumes) > 0 {
 		volumes = append(volumes, agentCfg.podSpec.ExtraVolumes...)
+	}
+
+	// Ensure every init container surfaces its last error in the termination
+	// message so InitFailed conditions never have an empty cause.
+	for i := range initContainers {
+		if initContainers[i].TerminationMessagePolicy == "" {
+			initContainers[i].TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
+		}
 	}
 
 	// Build pod template spec

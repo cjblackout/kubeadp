@@ -45,15 +45,54 @@ func observeInitContainerFailure(pod *corev1.Pod) initFailureObservation {
 			continue
 		}
 		if term.FinishedAt.After(obs.FinishedAt.Time) {
+			msg := term.Message
+			if ref := missingSecretRefFromInitMessage(pod, cs.Name, msg); ref != "" {
+				msg = strings.TrimSpace(msg) + " (" + ref + ")"
+			}
 			obs = initFailureObservation{
 				ContainerName: cs.Name,
-				Message:       term.Message,
+				Message:       msg,
 				ExitCode:      term.ExitCode,
 				FinishedAt:    term.FinishedAt,
 			}
 		}
 	}
 	return obs
+}
+
+// missingSecretRefFromInitMessage inspects the init container's env vars when
+// a termination message reports a missing or empty token_env variable, and
+// returns the backing Secret name and key (for example: secret "git-tok" key "password").
+func missingSecretRefFromInitMessage(pod *corev1.Pod, containerName, msg string) string {
+	var envName string
+	for _, marker := range []string{
+		"token_env names environment variable '",
+		"token_env '",
+	} {
+		if idx := strings.Index(msg, marker); idx != -1 {
+			rest := msg[idx+len(marker):]
+			if end := strings.IndexByte(rest, '\''); end > 0 {
+				envName = rest[:end]
+				break
+			}
+		}
+	}
+	if envName == "" {
+		return ""
+	}
+	for i := range pod.Spec.InitContainers {
+		ic := &pod.Spec.InitContainers[i]
+		if ic.Name != containerName {
+			continue
+		}
+		for _, ev := range ic.Env {
+			if ev.Name == envName && ev.ValueFrom != nil && ev.ValueFrom.SecretKeyRef != nil {
+				ref := ev.ValueFrom.SecretKeyRef
+				return fmt.Sprintf("secret %q key %q", ref.Name, ref.Key)
+			}
+		}
+	}
+	return ""
 }
 
 // observeServerInitFailure finds the newest failed init container of the
@@ -105,11 +144,16 @@ func reportInitFailure(ctx context.Context, agent *kubeadpv1alpha1.Agent, obs in
 	if obs.ContainerName == "" {
 		return
 	}
-	text := strings.ReplaceAll(obs.Message, "\n", "; ")
+	text := strings.TrimSpace(strings.ReplaceAll(obs.Message, "\n", "; "))
 	if len(text) > maxInitFailureMessage {
 		text = text[:maxInitFailureMessage] + " ...[truncated]"
 	}
-	message := fmt.Sprintf("init container %s failed (exit code %d): %s", obs.ContainerName, obs.ExitCode, text)
+	var message string
+	if text == "" {
+		message = fmt.Sprintf("init container %s failed (exit code %d) (no termination message reported)", obs.ContainerName, obs.ExitCode)
+	} else {
+		message = fmt.Sprintf("init container %s failed (exit code %d): %s", obs.ContainerName, obs.ExitCode, text)
+	}
 	setAgentCondition(agent, AgentConditionReady, metav1.ConditionFalse, "InitFailed", message)
 	agent.Status.Ready = false
 	logging.Fail(logf.FromContext(ctx), logging.LevelWarn,

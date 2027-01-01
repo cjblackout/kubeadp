@@ -254,14 +254,15 @@ func buildRepoSyncContainer(args, bin, image string, plan *repoSyncPlan, workspa
 	c := corev1.Container{
 		Name:            RepoSyncContainerName,
 		Image:           image,
-		ImagePullPolicy: inferImagePullPolicy(image),
+		ImagePullPolicy: kubeadpImagePullPolicy(image),
 		Command:         []string{bin, "repo-sync", args},
 		Env:             []corev1.EnvVar{{Name: "HOME", Value: DefaultHomeDir}},
 		VolumeMounts: append([]corev1.VolumeMount{
 			{Name: WorkspaceVolumeName, MountPath: workspaceDir},
 			{Name: RepoSyncConfigVolumeName, MountPath: RepoSyncConfigPath, SubPath: RepoSyncConfigKey, ReadOnly: true},
 		}, mounts...),
-		SecurityContext: defaultSecurityContext(),
+		SecurityContext:          defaultSecurityContext(),
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	}
 	c.Env = append(c.Env, tokenEnvVars(plan.creds)...)
 	if args == "--loop" {

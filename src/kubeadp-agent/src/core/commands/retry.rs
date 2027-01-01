@@ -1022,6 +1022,29 @@ fn finalize_and_launch(
     // other retry is guaranteed a conversation id by the bail! in the caller.
     output.push_out(retry_headline(args, meta, plan));
 
+    // If an opencode conversation last worked in a folder that is gone (e.g. a
+    // clone inside the previous run's private /tmp), rewrite its recorded
+    // directory to the job worktree so `opencode run --session` does not fail
+    // with `Location not found`.
+    if meta.engine.as_deref() == Some("opencode") {
+        if let Some(conv_id) = meta.conversation_id.as_deref() {
+            if let Err(e) = crate::core::job_data::repair_opencode_session_directory(
+                &config.state_root,
+                &config.sandbox_home,
+                meta,
+                conv_id,
+            ) {
+                tracing::warn!(
+                    component = "worker",
+                    job_id = %meta.job_id,
+                    session_id = conv_id,
+                    error = %e,
+                    "failed to repair opencode session directory before retry"
+                );
+            }
+        }
+    }
+
     let pid =
         launch_background_job(config, meta).context("Failed to launch background retry process")?;
 
