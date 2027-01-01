@@ -50,8 +50,10 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def _obj(kind, name):
-    return json.loads(_GC._build_manifest(kind, name, []))
+def _obj(ctx, kind, name):
+    # The manifests of the generator carry a shell placeholder as namespace.
+    return json.loads(_GC._build_manifest(kind, name, [])
+                      .replace("${STRESS_NS}", _ns(ctx)))
 
 
 def _git_ctx(name):
@@ -117,7 +119,7 @@ def _case_job(ctx, engine) -> None:
         #    skill depth/ref
         n1 = "j566-job-git-%s" % engine
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", n1, ns), "job " + n1)
-        man = _obj("Job", n1)
+        man = _obj(ctx, "Job", n1)
         man["spec"]["contexts"] = [_git_ctx("j566-git")]
         man["spec"]["skills"] = [_skill_src("j566-skill-src")]
         ctx.env.cluster.apply(man)
@@ -138,7 +140,7 @@ def _case_job(ctx, engine) -> None:
         # 2. one Skill context: depth/ref omitted
         n2 = "j566-job-skill-%s" % engine
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", n2, ns), "job " + n2)
-        man = _obj("Job", n2)
+        man = _obj(ctx, "Job", n2)
         man["spec"]["contexts"] = [_skill_ctx("j566-skill")]
         ctx.env.cluster.apply(man)
         stored = _stored(ctx, ns, "job", n2)
@@ -150,7 +152,7 @@ def _case_job(ctx, engine) -> None:
         # 3. one URL context: timeout omitted
         n3 = "j566-job-url-%s" % engine
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", n3, ns), "job " + n3)
-        man = _obj("Job", n3)
+        man = _obj(ctx, "Job", n3)
         man["spec"]["contexts"] = [_url_ctx("j566-url")]
         ctx.env.cluster.apply(man)
         stored = _stored(ctx, ns, "job", n3)
@@ -164,7 +166,7 @@ def _case_cronjob(ctx, engine) -> None:
     name = "j566-cron-%s" % engine
     with CleanupStack() as cleanup:
         cleanup.add(lambda: ctx.env.cluster.delete_kind("cronjob", name, ns), "cronjob " + name)
-        man = _obj("CronJob", name)
+        man = _obj(ctx, "CronJob", name)
         # the jobTemplate reuses the Job spec: one Git context, sync block
         # present without policy, depth/ref omitted
         man["spec"]["jobTemplate"]["spec"]["contexts"] = [_git_ctx("j566-cron-git")]

@@ -51,8 +51,10 @@ def _ns(ctx) -> str:
     return ctx.env.namespace
 
 
-def _obj(kind, name):
-    return json.loads(_GC._build_manifest(kind, name, []))
+def _obj(ctx, kind, name):
+    # The manifests of the generator carry a shell placeholder as namespace.
+    return json.loads(_GC._build_manifest(kind, name, [])
+                      .replace("${STRESS_NS}", _ns(ctx)))
 
 
 def _split_path(path):
@@ -92,7 +94,7 @@ def _case_agent(ctx, engine) -> None:
     plug = "j564-plug-%s" % engine
     with CleanupStack() as cleanup:
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", name, ns), "agent " + name)
-        man = _obj("Agent", name)
+        man = _obj(ctx, "Agent", name)
         man["spec"]["plugins"] = [{"name": plug}]  # target omitted: the default must fill it
         man["spec"]["updatePolicy"] = {}  # maxWait omitted: the default must fill it
         ctx.env.cluster.apply(man)

@@ -16,7 +16,10 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import yaml
 
 _SYSTEM_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 if _SYSTEM_DIR not in sys.path:
@@ -1204,33 +1207,15 @@ class Cluster:
     # one admin token, so to exercise the viewer/operator RBAC surface the
     # journey mints a short-lived token for a ServiceAccount bound to the
     # chart's example ClusterRole and sends it as the Authorization header.
-    _RBAC_GROUPS = ["kubeadp.io"]
-
     def _j10_role_rules(self, role: str):
-        # Mirrors charts/kubeadp/templates/rbac/example-clusterroles.yaml.
-        if role == "viewer":
-            return [
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["jobs", "cronjobs", "agents", "agenttemplates",
-                               "projects", "agentsessions", "kubeadpconfigs"],
-                 "verbs": ["get", "list", "watch"]},
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["agents/teams"], "verbs": ["get", "list"]},
-                {"apiGroups": [""], "resources": ["pods", "pods/log"], "verbs": ["get", "list"]},
-            ]
-        if role == "operator":
-            rules = self._j10_role_rules("viewer")
-            rules = rules + [
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["jobs", "agentsessions"],
-                 "verbs": ["create", "update", "patch", "delete"]},
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["cronjobs/trigger"], "verbs": ["create"]},
-                {"apiGroups": self._RBAC_GROUPS,
-                 "resources": ["agents/terminal"], "verbs": ["create"]},
-                {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]},
-            ]
-            return rules
+        """The rules of an example role as the chart ships it."""
+        text = (Path(__file__).resolve().parents[3] /
+                "charts/kubeadp/templates/rbac/example-clusterroles.yaml").read_text()
+        text = re.sub(r"\{\{ include .*?\}\}", "chart", text)
+        text = "\n".join(l for l in text.splitlines() if "{{" not in l)
+        for doc in yaml.safe_load_all(text):
+            if doc and doc["metadata"]["name"] == "chart-" + role:
+                return doc["rules"]
         raise ValueError("unknown role: %s" % role)
 
     def role_token(self, role: str, namespace: str) -> str:
