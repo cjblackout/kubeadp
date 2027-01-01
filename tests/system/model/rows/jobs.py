@@ -18,7 +18,8 @@ import json
 import re
 
 import contract as c
-from rows.support import _stays, _within
+from rows.shared import within as _wait
+from rows.support import _stays
 
 
 def _plain(text) -> str:
@@ -55,10 +56,6 @@ def _worker(world, name: str) -> dict:
 def _phase(world, name: str) -> str:
     return ((_clu(world).get("job", name, world.ctx.env.namespace) or {})
             .get("status", {}).get("phase") or "")
-
-
-def _wait(world, pred, timeout: float) -> bool:
-    return _within(world, pred, timeout)
 
 
 # --- 'job': changes files, commits and gives the diff that git shows --------

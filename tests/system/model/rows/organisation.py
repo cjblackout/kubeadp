@@ -43,11 +43,12 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import time
-from contextlib import contextmanager
 
 import contract as c
-from lib.wait import poll_until
+from rows.shared import (mesh_token, probe_job as _run_job,
+                         probe_timeout as _timeout, tag as _tag,
+                         within as _within)
+from rows.support import _ensure_configmap, _ensure_secret, _in_cluster
 
 _PREFIX = "cov-org"
 _MESH_TEAM = _PREFIX + "-mesh"
@@ -58,18 +59,6 @@ _MESH_AGENTS = (_PREFIX + "-agent-a", _PREFIX + "-agent-b")
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
-
-def _timeout(world) -> float:
-    return world.notes.get("probe_timeout", 240.0)
-
-
-def _within(world, fn, timeout=None) -> bool:
-    timeout = timeout if timeout is not None else _timeout(world)
-    try:
-        return bool(poll_until(fn, timeout=timeout, interval=2.0, desc="org row effect"))
-    except TimeoutError:
-        return False
-
 
 def _first(value):
     """Unwrap the whole-list payload of a row to its single element."""
@@ -150,25 +139,6 @@ def _agent_pod_uids(world):
     return set(p.get("metadata", {}).get("uid", "") for p in pods)
 
 
-def _ensure_secret(world, name, string_data):
-    world.ctx.env.cluster.apply({
-        "apiVersion": "v1",
-        "kind": "Secret",
-        "metadata": {"name": name, "namespace": world.ctx.env.namespace},
-        "type": "Opaque",
-        "stringData": string_data,
-    })
-
-
-def _ensure_configmap(world, name, data):
-    world.ctx.env.cluster.apply({
-        "apiVersion": "v1",
-        "kind": "ConfigMap",
-        "metadata": {"name": name, "namespace": world.ctx.env.namespace},
-        "data": data,
-    })
-
-
 # ---------------------------------------------------------------------------
 # fixtures
 #
@@ -176,10 +146,6 @@ def _ensure_configmap(world, name, data):
 # prepares the world the row points at and RETURNS the values this world
 # materializes (or None to keep row.good); it never writes the row, works
 # offline (computing from world.notes only) and idempotently.
-
-def _in_cluster(world) -> bool:
-    return getattr(world.ctx.env, "mode", "real") == "real"
-
 
 _GITEA_FAKE_BASE = "http://gitea.fake.svc:3000"
 
@@ -634,28 +600,7 @@ def org_project_secret(world, row, value):
     return ((entry() or {}).get("secretName"), "%s-%s" % (proj, name))
 
 
-@contextmanager
-def _run_job(world, prompt, agent=None, project=None):
-    """A throwaway job on the named agent (default: the world agent); yields
-    (job_obj, fs) and deletes the job after the probe has read the run."""
-    ctx = world.ctx
-    ns = ctx.env.namespace
-    job = "%s-run-%d" % (_PREFIX, int(time.time() * 1000) % 100000000)
-    job_obj = ctx.env.cluster.create_job(
-        job, ns,
-        {"agentRef": {"name": agent or world.names["Agent"]},
-         "project": project or world.names["Project"],
-         "model": "mock-model-a",
-         "description": prompt},
-        "noop", ctx.engine, "org row run probe", max_runtime=30, wait_terminal=True)
-    try:
-        yield job_obj, (ctx.env.pod_fs(job_obj) if job_obj is not None else None)
-    finally:
-        if job_obj is not None:
-            try:
-                ctx.env.cluster.delete_kind("job", job, ns)
-            except Exception:
-                pass
+
 
 
 @c.probe("org_run_credentials")
@@ -1422,10 +1367,6 @@ c.rows(
 # to other areas: for those dimensions the scenarios say NotClaimed, and
 # model/areas/organisation.md records the split.
 
-def _tag() -> str:
-    return "x%d" % (int(time.time() * 1000) % 100000000)
-
-
 def _text(v) -> str:
     if v is None:
         return ""
@@ -1658,18 +1599,10 @@ def loop_limits(world, **_):
                                          "workspaceDir": "/workspace",
                                          "projects": [{"name": proj}]})
 
-        def token():
-            pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent) or []
-            if not pods:
-                return None
-            pod = pods[0]["metadata"]["name"]
-            tok = cluster.exec_in_pod(
-                pod, ns, ["sh", "-c", 'cat "$KUBEADP_A2A_SA_TOKEN_FILE"']) or ""
-            return tok.strip() or None
-        if not _within(world, token, timeout=300.0):
+        if not _within(world, lambda: mesh_token(world, agent), timeout=300.0):
             ctx.assert_eq("org.loop-limit.mesh-token", True, False)
             return
-        headers = {"Authorization": "Bearer " + token()}
+        headers = {"Authorization": "Bearer " + mesh_token(world, agent)}
         url = "/api/v1/a2a/v1/messages"
 
         def body(mid, hop):
@@ -2304,21 +2237,14 @@ def _mesh_pair(world, engine):
                                      "model": "mock-model-a"},
                            "noop", engine, "org msg", wait_terminal=False)
 
-    def token(agent):
-        pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent) or []
-        if not pods:
-            return None
-        pod = pods[0]["metadata"]["name"]
-        tok = cluster.exec_in_pod(
-            pod, ns, ["sh", "-c", 'cat "$KUBEADP_A2A_SA_TOKEN_FILE"']) or ""
-        return tok.strip() or None
     try:
-        if not _within(world, lambda: token(a) and token(b), timeout=300.0):
+        if not _within(world, lambda: mesh_token(world, a) and mesh_token(world, b),
+                       timeout=300.0):
             ctx.assert_eq("org.messages.mesh-token", True, False)
     except BaseException:
         _cleanup(ctx, p.extra)
         raise
-    p.token = token
+    p.token = lambda agent: mesh_token(world, agent)
     p.cleanup = lambda: _cleanup(ctx, p.extra)
     return p
 

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import contract as c
 from lib.wait import poll_until
+from rows.shared import within as _within  # the shared poll helper
 
 _TUNING = (
     ("readinessPollSecs", (30, 45)),
@@ -336,15 +337,6 @@ _SESSION_LIST_SRC = (
     "data = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())\n"
     "items = data if isinstance(data, list) else (data.get('sessions') or [])\n"
     "print(json.dumps([e.get('name') for e in items if isinstance(e, dict)]))\n")
-
-def _within(world, fn, timeout, interval=2.0):
-    """True once fn() is truthy inside the timeout, else False (the caller
-    asserts, so a timeout is a plain False and never an error)."""
-    try:
-        poll_until(fn, timeout=timeout, interval=interval, desc="the scenario")
-        return True
-    except TimeoutError:
-        return False
 
 def _stays(fn, timeout, interval=2.0) -> bool:
     """True while fn() holds for the WHOLE window (a quiet leg: the first
