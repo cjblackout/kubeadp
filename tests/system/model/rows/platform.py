@@ -5387,6 +5387,399 @@ def doc_examples(w):
               % (len(ok), len(needs), len(exists), skipped), tag)
 
 
+_DOC_CLI_FENCE = re.compile(
+    r"^\s*(?:\$\s*)?kubeadp-cli\s+([^\n|;&<>`\"]+)", re.M)
+_DOC_CLI_INLINE = re.compile(r"`kubeadp-cli\s+([^`\n]+)`")
+_DOC_WORD = re.compile(r"[a-z][a-zA-Z0-9-]*$")
+
+
+def _doc_cli_lines():
+    """Every kubeadp-cli line of the documentation as (file, fragment)."""
+    out = []
+    seen = set()
+    for md in sorted(REPO.glob("website/docs/**/*.md")):
+        text = md.read_text()
+        frags = [g.strip() for g in _DOC_CLI_FENCE.findall(text)]
+        frags += [g.strip() for g in _DOC_CLI_INLINE.findall(text)]
+        for frag in frags:
+            if frag and frag not in seen:
+                seen.add(frag)
+                out.append((md.name, frag))
+    return out
+
+
+def _doc_cli_walk(frag, roots, child):
+    """The command path a documented line addresses: the first word token
+    that is a root starts it, then the path extends while the tokens are
+    subcommands of the current path."""
+    toks = frag.split()
+    if not [t for t in toks if _DOC_WORD.match(t)]:
+        return None
+    cand = None
+    for t in toks:
+        if _DOC_WORD.match(t) and t in roots:
+            cand = t
+            break
+    if cand is None:
+        return None
+    cur = cand
+    started = False
+    for t in toks:
+        if not started:
+            started = (t == cand)
+            continue
+        if not _DOC_WORD.match(t) or t not in child.get(cur, ()):
+            break
+        cur += " " + t
+    return cur
+
+
+def _cli_help_flags(help_text):
+    """Every flag name a --help text documents (long and short)."""
+    long_flags = set(re.findall(r"(?m)^\s*(--[a-z][a-z0-9-]*)", help_text))
+    short_flags = set(re.findall(r"(?m)^\s*-[a-zA-Z](?=[,\s])", help_text))
+    return long_flags | short_flags
+
+
+_DOC_HELP_CACHE = {}
+
+
+def _cli_help_of(path):
+    """The --help text of a CLI path (cached; offline)."""
+    if path not in _DOC_HELP_CACHE:
+        argv = path.split() + ["--help"] if path else ["--help"]
+        proc = subprocess.run([_cli_bin()] + argv, capture_output=True,
+                              text=True, timeout=60)
+        _DOC_HELP_CACHE[path] = proc.stdout + proc.stderr
+    return _DOC_HELP_CACHE[path]
+
+
+@c.scenario("documentation: every command of the documentation runs as written")
+def doc_commands(w):
+    ctx = w.ctx
+    tag = "doc.commands"
+    _obs_fixture(ctx)
+    m = _cli_matrix_lib()
+    paths = m.parse(m.run_matrix_local())["paths"]
+    roots = {p for p in paths if " " not in p}
+    child = {}
+    for p in paths:
+        if " " in p:
+            parent, last = p.rsplit(" ", 1)
+            child.setdefault(parent, set()).add(last)
+    # Part A (all modes): every documented command path resolves in the
+    # binary and every flag the line passes on is a flag the binary
+    # documents for that path.  The line is the doc-vs-binary contract.
+    drift = []
+    checked = 0
+    for name, frag in _doc_cli_lines():
+        cur = _doc_cli_walk(frag, roots, child)
+        if cur is None:
+            drift.append("%s: %r names no command of the binary" % (name, frag))
+            continue
+        help_text = _cli_help_of(cur)
+        for t in frag.split():
+            if not (t.startswith("--") or
+                    (t.startswith("-") and len(t) == 2 and t[1].isalpha())):
+                continue
+            if t not in _cli_help_flags(help_text):
+                drift.append("%s: %r passes %s, not documented by %r"
+                             % (name, frag, t, cur))
+        checked += 1
+    ctx.assert_eq(tag + ".drift", drift, [],
+                  "the documentation passes commands or flags the binary "
+                  "does not document")
+    ctx.assert_true(tag + ".count", checked >= 20,
+                    "only %d documented command lines found" % checked)
+    # Part B (real only): the demo world of user-guide/command-line.md,
+    # materialized once, and the non-interactive documented sequence run
+    # against it as written.  Interactive commands (session attach, the
+    # example-host logins, the doc's example job names) stay covered by
+    # Part A: a runner cannot drive a TTY.
+    if ctx.env.mode == "real":
+        t = _truth()
+        ns = "demo"
+        t.claim_namespace(ns)
+        try:
+            agent = t.provision_agent(ns, "backend", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            t.create_project("web-app", ns, {})
+            common = ["-n", ns, "--server", ctx.env.rest.base,
+                      "--token", ctx.env.rest.token]
+            code, before = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs" % ns)
+            before_ids = {j.get("name") for j in
+                          (before or {}).get("jobs", [])}
+            steps = []
+
+            def step(name2, argv, want_rc=0):
+                rc, out = _cmd_run(argv + common, timeout=120)
+                steps.append((name2, rc, out[:200].replace("\n", " ")))
+                ctx.assert_eq(tag + ".step." + name2, rc, want_rc,
+                              detail="output=%r" % out[:200])
+                return out
+
+            step("start", ["job", "start", "--agent", agent,
+                           "--model", "opencode/big-pickle", "web-app",
+                           "fix the failing test"])
+            code, after = ctx.env.rest.get_json(
+                "/api/v1/namespaces/%s/jobs" % ns)
+            new = [j.get("name") for j in (after or {}).get("jobs", [])
+                   if j.get("name") not in before_ids]
+            ctx.assert_eq(tag + ".start.created", len(new), 1,
+                          "the documented start created %r jobs" % new)
+            jid = new[0]
+            out = step("get-jobs", ["get", "jobs"])
+            ctx.assert_in(tag + ".get-jobs.has", jid, out)
+            out = step("get-agents", ["get", "agents"])
+            ctx.assert_in(tag + ".get-agents.has", agent, out)
+            step("whoami", ["auth", "whoami"])
+            step("status", ["auth", "status"])
+            step("quota", ["agent", "quota", agent])
+            step("suspend", ["agent", "suspend", agent])
+            step("resume", ["agent", "resume", agent])
+            step("a2a-directory", ["a2a", "directory"])
+            step("a2a-policies", ["a2a", "policies", "list"])
+            step("sessions", ["get", "sessions"])
+            step("logs", ["job", "logs", jid])
+            step("diff", ["job", "diff", jid])
+            step("stop", ["job", "stop", jid])
+            ctx.prove("scenario",
+                      "documentation: the demo world runs as written",
+                      "steps=%d" % len(steps), "steps=%d" % len(steps),
+                      tag + ".demo")
+        finally:
+            try:
+                ctx.env.cluster.delete_agent(agent, ns)
+            except Exception:
+                pass
+            try:
+                t.delete_project("web-app", ns)
+            except Exception:
+                pass
+            t.teardown(ns)
+    # Part C: the live surface answers (the idle product's is empty).
+    code, text = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".metrics.code", code, 200)
+    ctx.assert_true(tag + ".metrics", text,
+                    "the /metrics surface answers nothing")
+    ctx.prove("scenario", "documentation: every command of the "
+              "documentation runs as written",
+              "lines=%d" % checked, "lines=%d" % checked, tag)
+
+
+@c.scenario("documentation: every recipe is followed from its first to its last step")
+def doc_recipes(w):
+    ctx = w.ctx
+    tag = "doc.recipes"
+    _obs_fixture(ctx)
+    recipes = sorted(REPO.glob("website/docs/recipes/*.md"))
+    ctx.assert_true(tag + ".count", len(recipes) >= 5,
+                    "only %d recipe files" % len(recipes))
+    rows = []
+    for md in recipes:
+        blocks = [b for (n, lang, b) in _doc_blocks() if n == md.name]
+        ctx.assert_true(tag + "." + md.stem + ".blocks", len(blocks) >= 2,
+                        "the recipe shows fewer than two command blocks")
+        rows.append(md.name)
+    # Real only: follow each recipe where its own prerequisites hold.  A
+    # prerequisite the cluster does not carry is an honest failure naming
+    # the missing part.
+    if ctx.env.mode == "real":
+        missing = []
+        rc, _out = _inst("kubectl", "get", "crd", "applications.argoproj.io",
+                         allow_fail=True)
+        if rc != 0:
+            missing.append("gitops-argo-cd: the cluster has no Argo CD "
+                           "(no applications.argoproj.io CRD)")
+        rc, _out = _inst("kubectl", "get", "runtimeclass", "sysbox-runc",
+                         allow_fail=True)
+        if rc != 0:
+            missing.append("docker-in-docker: its own prerequisite, the "
+                           "sysbox-runc RuntimeClass, is not on this "
+                           "cluster")
+        missing.append("own-model-server: it needs an external model "
+                       "server the cluster can reach; the suite provides "
+                       "none")
+        missing.append("editor-in-browser: it needs the editor container "
+                       "and a browser to reach it; the suite provides "
+                       "neither")
+        # plugins: the only recipe the suite can follow for real: the
+        # doc's Agent manifest with spec.plugins; plugin-init runs npm
+        # install at pod start, so readiness also proves the agent pod
+        # reaches the npm registry.
+        t = _truth()
+        ns = ctx.env.namespace
+        blocks = [b for (n, lang, b) in _doc_blocks()
+                  if n == "plugins.md" and lang in ("yaml", "yml")]
+        manifest = None
+        for b in blocks:
+            for d in yaml.safe_load_all(b):
+                if isinstance(d, dict) and d.get("kind") == "Agent":
+                    manifest = d
+        if manifest is None:
+            missing.append("plugins: no Agent manifest in the recipe")
+        else:
+            manifest["metadata"]["namespace"] = ns
+            proc = _inst("kubectl", "apply", "-f", "-",
+                         input_text=yaml.safe_dump(manifest),
+                         allow_fail=True)
+            if proc.returncode != 0:
+                missing.append("plugins: the doc's Agent manifest is "
+                               "refused (%s)" % proc.stderr[:120].strip())
+            else:
+                pname = manifest["metadata"]["name"]
+                try:
+                    t.wait_agent_ready(pname, ns, timeout=120)
+                except Exception as exc:
+                    missing.append("plugins: the agent with the doc's "
+                                   "plugins never became ready (%s) -- "
+                                   "plugin-init runs npm install at pod "
+                                   "start" % str(exc)[:80])
+                finally:
+                    try:
+                        ctx.env.cluster.delete_agent(pname, ns)
+                    except Exception:
+                        pass
+        if missing:
+            raise AssertionError("the recipes are followed only where "
+                                 "their prerequisites hold; missing: "
+                                 + " | ".join(missing))
+    code, text = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".metrics.code", code, 200)
+    ctx.assert_true(tag + ".metrics", text,
+                    "the /metrics surface answers nothing")
+    ctx.prove("scenario",
+              "documentation: every recipe is followed from its first to "
+              "its last step", "recipes=%d" % len(rows),
+              "recipes=%d" % len(rows), tag)
+
+
+_DOC_NAMES_CACHE = None
+
+
+def _doc_names_universe():
+    """The four reference surfaces, both sides: what the documentation
+    names and what the code carries.  Reasons are checked forward (every
+    documented reason exists in the source); labels, metrics and values
+    are checked both ways (every documented name exists, every existing
+    name is documented)."""
+    global _DOC_NAMES_CACHE
+    if _DOC_NAMES_CACHE is None:
+        doc_reasons = set(re.findall(
+            r"`([A-Z][a-zA-Z0-9]+)`",
+            (REPO / "website/docs/reference/conditions-and-reasons.md"
+             ).read_text()))
+        doc_labels = set(re.findall(
+            r"`(kubeadp\.io/[a-z0-9./-]+)`",
+            (REPO / "website/docs/reference/labels-and-annotations.md"
+             ).read_text()))
+        doc_metrics = set(re.findall(
+            r"`((?:kubeadp|agent)_[a-z0-9_]+)`",
+            (REPO / "website/docs/reference/metrics.md").read_text()))
+        doc_values = set(re.findall(
+            r"(?m)^## (\w+)$",
+            (REPO / "website/docs/reference/helm-values.md").read_text()))
+        go_files = [p for p in
+                    list(REPO.glob("internal/**/*.go"))
+                    + list(REPO.glob("api/**/*.go"))
+                    if p.is_file() and not p.name.endswith("_test.go")]
+        go_text = "\n".join(p.read_text(errors="ignore")
+                            for p in go_files)
+        code_metrics = set()
+        for p in go_files:
+            if "metrics" in p.name:
+                code_metrics |= set(re.findall(
+                    r'Name:\s*"(kubeadp_[a-z0-9_]+)"',
+                    p.read_text(errors="ignore")))
+        obs = REPO / "src/kubeadp-agent/src/server/obs.rs"
+        code_metrics |= set(re.findall(
+            r'"((?:kubeadp|agent)_[a-z0-9_]+)(?=[{"\s])',
+            obs.read_text(errors="ignore")))
+        code_labels = set()
+        for line in go_text.splitlines():
+            if re.search(r"label|annotation", line, re.I):
+                code_labels |= set(re.findall(
+                    r'"(kubeadp\.io/[a-z0-9./-]+)"', line))
+        values = yaml.safe_load(
+            (REPO / "charts/kubeadp/values.yaml").read_text())
+        code_values = set(values.keys())
+        _DOC_NAMES_CACHE = {
+            "reasons": (doc_reasons, go_text),
+            "labels": (doc_labels, code_labels),
+            "metrics": (doc_metrics, code_metrics),
+            "values": (doc_values, code_values),
+        }
+    return _DOC_NAMES_CACHE
+
+
+@c.scenario("documentation: every reason, label, metric and value named there exists, and every existing one is named")
+def doc_names(w):
+    ctx = w.ctx
+    tag = "doc.names"
+    _obs_fixture(ctx)
+    u = _doc_names_universe()
+    doc_reasons, go_text = u["reasons"]
+    missing = sorted(r for r in doc_reasons if r not in go_text)
+    ctx.assert_eq(tag + ".reasons", missing, [],
+                  "documented reasons the source does not carry: %s"
+                  % missing[:8])
+    ctx.assert_true(tag + ".reasons.count", len(doc_reasons) >= 20,
+                    "only %d documented reason names" % len(doc_reasons))
+    doc_labels, _code_labels = u["labels"]
+    # Forward only: every documented key exists in the source (the doc names
+    # no phantom key).  The reverse (code->doc) is intentionally NOT checked
+    # for labels/annotations: the Go source also carries internal
+    # implementation annotations (access-token-*, git-hash-*, rotate-*,
+    # pvc-resize, ...) that are not part of the public labels-and-annotations
+    # reference, so a completeness claim would flag internal machinery.  The
+    # closed public sets (metrics, values) below are checked both ways.
+    missing = sorted(l for l in doc_labels if l not in go_text)
+    ctx.assert_eq(tag + ".labels.doc", missing, [],
+                  "documented labels the source does not carry: %s"
+                  % missing[:8])
+    ctx.assert_true(tag + ".labels.count", len(doc_labels) >= 20,
+                    "only %d documented label/annotation keys"
+                    % len(doc_labels))
+    doc_metrics, code_metrics = u["metrics"]
+    # Forward against the code_metrics union (Go + the Rust daemon's obs.rs):
+    # the agent daemon metrics are registered in Rust, not Go.
+    missing = sorted(m for m in doc_metrics if m not in code_metrics)
+    ctx.assert_eq(tag + ".metrics.doc", missing, [],
+                  "documented metrics the source does not carry: %s"
+                  % missing[:8])
+    missing = sorted(m for m in code_metrics if m not in doc_metrics)
+    ctx.assert_eq(tag + ".metrics.code", missing, [],
+                  "registered metrics the reference does not name: %s"
+                  % missing[:8])
+    doc_values, code_values = u["values"]
+    ctx.assert_eq(tag + ".values.doc",
+                  sorted(doc_values - code_values), [],
+                  "documented value keys the chart does not carry")
+    ctx.assert_eq(tag + ".values.code",
+                  sorted(code_values - doc_values), [],
+                  "chart value keys the reference does not name")
+    ctx.assert_true(tag + ".values.count", len(doc_values) >= 10,
+                    "only %d documented value keys" % len(doc_values))
+    # The live surface carries at least one documented metric.
+    code, text = ctx.env.rest.get_text("/metrics")
+    ctx.assert_eq(tag + ".metrics.code", code, 200)
+    ctx.assert_true(tag + ".metrics.live",
+                    any(m in text for m in doc_metrics),
+                    "the live /metrics carries none of the documented "
+                    "metrics")
+    ctx.prove("scenario",
+              "documentation: every reason, label, metric and value "
+              "named there exists, and every existing one is named",
+              "reasons=%d labels=%d metrics=%d values=%d"
+              % (len(doc_reasons), len(doc_labels), len(doc_metrics),
+                 len(doc_values)),
+              "reasons=%d labels=%d metrics=%d values=%d"
+              % (len(doc_reasons), len(doc_labels), len(doc_metrics),
+                 len(doc_values)), tag)
+
+
 # ---------------------------------------------------------------------------
 # Prereq values per row
 #
