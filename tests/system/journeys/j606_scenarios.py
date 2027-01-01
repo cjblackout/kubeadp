@@ -43,6 +43,9 @@ def _run(line, dims):
             # Offline this case only shows that the cluster is asked for.
             ctx.assert_eq("scenario.cluster-only", ctx.env.mode, "fake")
             return
+        if line.startswith("fault of") and not world.notes.get("faults_seen"):
+            ctx._fail("fault", "the scenario made no fault (world.fault)")
+            return
         if line in c.UNPROVEN:
             return
         names = [name for name, _ in _dimensions(line)]

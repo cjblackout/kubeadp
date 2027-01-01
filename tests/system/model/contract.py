@@ -28,6 +28,8 @@ import functools
 import inspect
 import keyword
 import importlib.util
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
@@ -120,6 +122,39 @@ class World:
         self.last_way = way  # kept when the driver's check fails and raises
         DRIVERS[action][way](self, **args)
         return way
+
+    @contextmanager
+    def fault(self, name: str, make: Callable, undo: Callable, in_effect: Callable,
+              seconds: float = 120.0):
+        """Break something, for the time of the with-block.
+
+        in_effect() asks the cluster, not the code that broke it, whether the
+        fault is there (the pod is gone, the volume is full, the service does
+        not answer). Without that the case fails: a fault nobody saw proves
+        nothing. undo() runs in every case, and the fault must be over after it."""
+        self.ctx.assert_true("fault.%s.not-before" % name, not in_effect(),
+                             "the fault is there before it was made")
+        try:
+            make()
+            self.ctx.assert_true("fault.%s.in-effect" % name,
+                                 self._becomes(in_effect, True, seconds),
+                                 "the fault was made but never seen")
+            self.notes.setdefault("faults_seen", []).append(name)
+            yield
+        finally:
+            undo()
+        self.ctx.assert_true("fault.%s.over" % name,
+                             self._becomes(in_effect, False, seconds),
+                             "the fault is still there after it was undone")
+
+    @staticmethod
+    def _becomes(ask: Callable, wanted: bool, seconds: float) -> bool:
+        end = time.monotonic() + seconds
+        while bool(ask()) is not wanted:
+            if time.monotonic() > end:
+                return False
+            time.sleep(2.0)
+        return True
 
 
 ROWS: Dict[str, Row] = {}
