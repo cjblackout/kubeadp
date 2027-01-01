@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from framework import Context
 
+# Calls of the cluster helper that change something, by the start of their name.
+_ACTS = ("apply", "create", "delete", "patch", "provision", "exec", "scale", "restart", "drain", "kill", "annotate")
 _OBJECT = re.compile(r"/api/v1/namespaces/[^/]+/(\w+?)s/([^/?]+)$")
 
 
@@ -57,6 +59,7 @@ class IdleProduct(Silent):
 
     def __init__(self) -> None:
         super().__init__(mode="fake", namespace="ns", plan=[])
+        self.acts = 0  # how often a case changed something
         self.objects: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self.cluster = Silent(get=self._get, apply=self._apply, create_job=self._create_job,
                               exec_in_pod=lambda *a, **k: "", events_for=lambda *a, **k: [],
@@ -68,8 +71,24 @@ class IdleProduct(Silent):
                            post_json=lambda path, body=None, *a, **k: self._answer("POST", path, body),
                            patch_json=lambda path, body=None, *a, **k: self._answer("PATCH", path, body),
                            put_json=lambda path, body=None, *a, **k: self._answer("PUT", path, body),
-                           delete=lambda path, *a, **k: (200, {}))
+                           delete=self._counted(lambda path, *a, **k: (200, {})))
         self.create_job = self._create_job
+        for name, call in list(vars(self.cluster).items()):
+            if name.startswith(_ACTS):
+                setattr(self.cluster, name, self._counted(call))
+
+        class Cluster(Silent):
+            def __getattr__(_self, name: str) -> Any:  # noqa: N805
+                call = super().__getattr__(name)
+                return self._counted(call) if name.lstrip("_").startswith(_ACTS + ("run",)) else call
+
+        self.cluster = Cluster(**vars(self.cluster))
+
+    def _counted(self, call: Any) -> Any:
+        def act(*a: Any, **k: Any) -> Any:
+            self.acts += 1
+            return call(*a, **k)
+        return act
 
     def pod_fs(self, *_a: Any, **_k: Any) -> Silent:
         return Silent(read=lambda *a: "", exists=lambda *a: False, list_dir=lambda *a: [])
@@ -88,12 +107,14 @@ class IdleProduct(Silent):
         return self.store(obj.get("kind", ""), obj["metadata"]["name"], obj)
 
     def _create_job(self, *a: Any, **_k: Any) -> Dict[str, Any]:
+        self.acts += 1
         name = "idle-job-%d" % len(self.objects)
         return self.store("Job", name, {"status": {
             "phase": "Completed", "jobId": "idle", "worker": {"status": "done", "result": "done"},
             "conditions": [{"type": "Succeeded", "status": "True", "reason": "Completed", "message": "done"}]}})
 
     def _answer(self, method: str, path: str, body: Any = None) -> Tuple[int, Any]:
+        self.acts += method != "GET"
         found = _OBJECT.search(path.split("?")[0])
         if not found:
             return (201 if method == "POST" else 200), dict(body or {})
