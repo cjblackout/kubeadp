@@ -1109,7 +1109,12 @@ fn run_job_command(
                 );
                 return Ok(());
             }
-            let v = client.post_json(&format!("/api/v1/namespaces/{}/jobs", ns), Some(&body))?;
+            let v = start_job_with_idempotency(
+                client,
+                ns,
+                &body,
+                args.start.idempotency_key.as_deref(),
+            )?;
             let created_name = v
                 .get("name")
                 .or_else(|| v.get("metadata").and_then(|m| m.get("name")))
@@ -2549,6 +2554,116 @@ fn print_file(
     Ok(())
 }
 
+/// Derive a deterministic DNS-1123 Job object name from an idempotency key.
+fn idempotency_job_name(key: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
+    let mut hex = String::with_capacity(32);
+    for byte in &digest.as_ref()[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    format!("job-idem-{hex}")
+}
+
+fn job_field_str<'a>(val: &'a Value, key: &str) -> Option<&'a str> {
+    val.get(key)
+        .or_else(|| val.get("spec").and_then(|s| s.get(key)))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+fn job_agent_name(val: &Value) -> Option<&str> {
+    val.get("agentRef")
+        .or_else(|| val.get("spec").and_then(|s| s.get("agentRef")))
+        .and_then(|a| a.get("name"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+/// Compare the request body of `job start` against an existing Job response
+/// returned by the server for the same derived idempotency object name.
+fn start_job_matches_existing(req: &Value, existing: &Value) -> bool {
+    if job_agent_name(req) != job_agent_name(existing) {
+        return false;
+    }
+    if job_field_str(req, "project") != job_field_str(existing, "project") {
+        return false;
+    }
+    if job_field_str(req, "description") != job_field_str(existing, "description") {
+        return false;
+    }
+    if job_field_str(req, "model") != job_field_str(existing, "model") {
+        return false;
+    }
+    // Repository may be omitted in the request when the Project has a single
+    // repository (the server fills it in on the object). Only mismatch when
+    // the caller specified one explicitly.
+    if let Some(req_repo) = job_field_str(req, "repository") {
+        if job_field_str(existing, "repository") != Some(req_repo) {
+            return false;
+        }
+    }
+    // Compare optional fields whenever the server response exposes them.
+    for key in ["gitRef", "effort"] {
+        if existing.get(key).is_some() || existing.get("spec").and_then(|s| s.get(key)).is_some() {
+            if job_field_str(req, key) != job_field_str(existing, key) {
+                return false;
+            }
+        }
+    }
+    for key in ["sandbox", "plan"] {
+        let existing_bool = existing
+            .get(key)
+            .or_else(|| existing.get("spec").and_then(|s| s.get(key)))
+            .and_then(Value::as_bool);
+        if let Some(eb) = existing_bool {
+            let rb = req.get(key).and_then(Value::as_bool).unwrap_or(false);
+            if rb != eb {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn start_job_with_idempotency(
+    client: &ClusterClient,
+    ns: &str,
+    body: &Value,
+    idempotency_key: Option<&str>,
+) -> anyhow::Result<Value> {
+    let post_path = format!("/api/v1/namespaces/{}/jobs", ns);
+    match client.post_json(&post_path, Some(body)) {
+        Ok(v) => Ok(v),
+        Err(err) => {
+            let key = idempotency_key.map(str::trim).filter(|k| !k.is_empty());
+            let is_conflict = err
+                .downcast_ref::<crate::cli::cluster::HttpStatusError>()
+                .is_some_and(|e| e.status == 409);
+            if let (Some(key), true) = (key, is_conflict) {
+                let name = body
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow::anyhow!("missing derived Job name for idempotency"))?;
+                let existing = client.get_json(&format!(
+                    "/api/v1/namespaces/{}/jobs/{}",
+                    ns,
+                    urlencode(name)
+                ))?;
+                if start_job_matches_existing(body, &existing) {
+                    return Ok(existing);
+                }
+                anyhow::bail!(
+                    "HTTP 409 Conflict: idempotency key {:?} is already used by job {:?} with different arguments",
+                    key,
+                    name
+                );
+            }
+            Err(err)
+        }
+    }
+}
+
 /// Converts CLI `StartArgs` (resolved against `caller_cwd`) into the kubeadp
 /// server's `CreateJobRequest` JSON for `POST /api/v1/namespaces/{ns}/jobs`.
 fn operator_start_job_body(
@@ -2565,6 +2680,14 @@ fn operator_start_job_body(
         "description": prompt,
     });
     let dst = out.as_object_mut().expect("object literal");
+    if let Some(key) = args
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        dst.insert("name".to_string(), json!(idempotency_job_name(key)));
+    }
     if args.sandbox {
         dst.insert("sandbox".to_string(), json!(true));
     }
@@ -4086,5 +4209,117 @@ mod tests {
         assert!(msg.contains("token-file"));
         assert!(!msg.contains(secret));
         assert!(reject_context_add_token(false).is_ok());
+    }
+
+    #[test]
+    fn operator_start_job_body_derives_deterministic_name_from_idempotency_key() {
+        let parse = |key: &str| {
+            let parsed = KubeadpCli::try_parse_from([
+                "kubeadp-cli",
+                "--agent",
+                "worker-a",
+                "job",
+                "start",
+                "my-proj",
+                "do the task",
+                "--model",
+                "m1",
+                "--idempotency-key",
+                key,
+            ])
+            .unwrap();
+            let TopCommand::Job { command } = parsed.command else {
+                panic!("expected Job");
+            };
+            let JobCommand::Start(args) = *command else {
+                panic!("expected Start");
+            };
+            operator_start_job_body("worker-a", &args.start, None, Path::new(".")).unwrap()
+        };
+
+        let b1 = parse("req-123");
+        let b2 = parse("req-123");
+        let b3 = parse("req-456");
+        let n1 = b1["name"].as_str().expect("name must be set");
+        assert_eq!(n1, b2["name"].as_str().unwrap());
+        assert_ne!(n1, b3["name"].as_str().unwrap());
+        assert!(n1.starts_with("job-idem-"));
+        assert!(n1.len() <= 63);
+        assert!(n1
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+    }
+
+    #[test]
+    fn start_job_with_idempotency_returns_existing_or_409_on_mismatch() {
+        use std::io::Read;
+        use std::net::TcpListener;
+
+        fn spawn_conflict_server(existing_body: &str) -> (String, std::thread::JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            let existing = existing_body.to_string();
+            let handle = std::thread::spawn(move || {
+                for stream in listener.incoming().take(2).flatten() {
+                    let mut stream = stream;
+                    let mut buf = [0u8; 2048];
+                    let _ = stream.read(&mut buf);
+                    let req = String::from_utf8_lossy(&buf);
+                    let (status, body) = if req.starts_with("POST ") {
+                        ("409 Conflict", r#"{"error":"already exists"}"#.to_string())
+                    } else {
+                        ("200 OK", existing.clone())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            });
+            (format!("http://{addr}"), handle)
+        }
+
+        let name = idempotency_job_name("k-1");
+        let existing_json = serde_json::to_string(&json!({
+            "name": name,
+            "namespace": "default",
+            "agentRef": { "name": "worker-a" },
+            "project": "my-proj",
+            "description": "do the task",
+            "model": "m1",
+            "repository": "web",
+        }))
+        .unwrap();
+
+        let same_body = json!({
+            "name": name,
+            "agentRef": { "name": "worker-a" },
+            "project": "my-proj",
+            "description": "do the task",
+            "model": "m1",
+            "repository": "web",
+        });
+        let (url, h) = spawn_conflict_server(&existing_json);
+        let client = ClusterClient::new(url, None, None).unwrap();
+        let got = start_job_with_idempotency(&client, "default", &same_body, Some("k-1"))
+            .expect("same args must return existing job");
+        h.join().unwrap();
+        assert_eq!(got["name"], name);
+
+        let diff_body = json!({
+            "name": name,
+            "agentRef": { "name": "worker-a" },
+            "project": "my-proj",
+            "description": "DIFFERENT task",
+            "model": "m1",
+            "repository": "web",
+        });
+        let (url2, h2) = spawn_conflict_server(&existing_json);
+        let client2 = ClusterClient::new(url2, None, None).unwrap();
+        let err = start_job_with_idempotency(&client2, "default", &diff_body, Some("k-1"))
+            .expect_err("different args must fail with 409");
+        h2.join().unwrap();
+        assert!(err.to_string().contains("409"));
     }
 }
