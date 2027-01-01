@@ -49,16 +49,18 @@ pub fn queue_path(run: &Run) -> PathBuf {
     run.workdir.join(QUEUE_FILE_NAME)
 }
 
+/// The enqueue callback (see [`ENQUEUE_HOOK`]).
+pub(crate) type EnqueueHook = Box<dyn Fn(&str) + Send + Sync>;
+
 /// Callback invoked with the run id once a message has been stored in the
 /// queue's state database (the sqlite path only). The queue supervisor
 /// registers this to immediately try to store the message in a live engine
 /// conversation or resume an interrupted job, instead of waiting for the
 /// next scheduled tick.
-static ENQUEUE_HOOK: std::sync::Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>> =
-    std::sync::Mutex::new(None);
+static ENQUEUE_HOOK: std::sync::Mutex<Option<EnqueueHook>> = std::sync::Mutex::new(None);
 
 /// Registers the enqueue callback (see [`ENQUEUE_HOOK`]).
-pub fn set_enqueue_hook(f: Box<dyn Fn(&str) + Send + Sync>) {
+pub fn set_enqueue_hook(f: EnqueueHook) {
     *ENQUEUE_HOOK.lock().unwrap() = Some(f);
 }
 

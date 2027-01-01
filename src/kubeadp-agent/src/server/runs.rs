@@ -505,7 +505,7 @@ pub async fn message_job(
             Json(output).into_response()
         }
         MessageOutcome::Send(run, engine) => {
-            let result = engine.send_message(&run, &message).await;
+            let result = engine.send_message(&*run, &message).await;
             match result {
                 Ok(delivery) => {
                     let mut payload = serde_json::Map::new();
@@ -544,7 +544,7 @@ pub async fn message_job(
 /// interrupted) resume the job with the message already.
 enum MessageOutcome {
     /// The normal path: the engine's `send_message` still has to run.
-    Send(Run, Arc<EmulatingEngine>),
+    Send(Box<Run>, Arc<EmulatingEngine>),
     /// An interrupted job was resumed by its message; the response is fixed.
     Resumed,
 }
@@ -580,7 +580,7 @@ fn message_job_work(
         })?;
         return Ok(MessageOutcome::Resumed);
     }
-    Ok(MessageOutcome::Send(run, engine))
+    Ok(MessageOutcome::Send(Box::new(run), engine))
 }
 
 /// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (engine-native
