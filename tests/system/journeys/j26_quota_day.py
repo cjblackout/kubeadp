@@ -142,13 +142,23 @@ def run_provider_strict_warn(ctx, engine):
 
     # Strict: an over-budget job fails with QuotaDenied.
     ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=strict)
-    s2 = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=strict)
-    fresh = _poll_phase(ctx, s2["metadata"]["name"], "Failed", timeout_s=60.0)
-    ctx.prove("crd", "job.quota.strict.phase", (fresh.get("status") or {}).get("phase"),
-              "Failed", "quota.strict.phase")
-    cond = _cond_obj((fresh.get("status") or {}).get("conditions"), "QuotaDenied")
-    ctx.prove("crd", "job.quota.strict.cond", cond.get("type"), "QuotaDenied",
-              "quota.strict.cond")
+    try:
+        s2 = ctx.env.create_job(ctx.case.case_id, engine, USAGE,
+                                "scenario:%s" % USAGE, agent=strict, wait_terminal=False)
+    except Exception as exc:  # the quota webhook denies the over-budget Strict create
+        s2 = {"refused": True, "reason": str(exc)}
+    if s2.get("refused"):
+        ctx.prove("crd", "job.quota.strict.webhook",
+                  "quota.kubeadp.io" in (s2.get("reason") or ""), True,
+                  "quota.strict.refused.webhook")
+    else:
+        fresh = _poll_phase(ctx, s2["metadata"]["name"], "Failed", timeout_s=60.0)
+        cond = _cond_obj((fresh.get("status") or {}).get("conditions"), "QuotaDenied")
+        ctx.prove("crd", "job.quota.strict.phase",
+                  (fresh.get("status") or {}).get("phase"), "Failed",
+                  "quota.strict.phase")
+        ctx.prove("crd", "job.quota.strict.cond", cond.get("type"), "QuotaDenied",
+                  "quota.strict.cond")
     ctx.env.cluster.delete_agent(strict, ctx.env.namespace)
 
     # Warn: an over-budget job is held Pending/QuotaWarning, then the override

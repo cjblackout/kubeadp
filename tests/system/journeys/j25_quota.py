@@ -147,7 +147,8 @@ def _admit_second(ctx, engine, agent_name):
     with a 'refused' marker when create raised)."""
     try:
         second = ctx.env.create_job(ctx.case.case_id, engine, NOOP,
-                                    "scenario:%s" % NOOP, agent=agent_name)
+                                    "scenario:%s" % NOOP, agent=agent_name,
+                                    wait_terminal=False)
         return second
     except Exception as exc:
         return {"refused": True,

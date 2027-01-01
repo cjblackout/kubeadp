@@ -111,7 +111,7 @@ def run_template(ctx, engine):
     tpl = "j440-tmpl-%s" % esuf
     agent_inherit = "j440-inh-%s" % esuf
     agent_omit = "j440-omit-%s" % esuf
-    code, _ = _create_tpl(ctx, esuf)
+    _, code = _create_tpl(ctx, esuf)
     ctx.assert_eq("POST AgentTemplate returns 201", code, 201)
     try:
         # A1: reference the template by name, inherit worker block + extra port
