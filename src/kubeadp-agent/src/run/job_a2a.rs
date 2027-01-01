@@ -535,6 +535,7 @@ mod tests {
 
     fn test_meta(id: &str, wt: PathBuf, status: JobStatus) -> JobMetadata {
         JobMetadata {
+            reason: None,
             job_id: id.into(),
             project: "test-proj".into(),
             prompt: "p".into(),
