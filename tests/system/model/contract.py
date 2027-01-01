@@ -128,6 +128,7 @@ DRIVERS: Dict[str, Dict[str, Callable]] = {}
 OBSERVERS: Dict[str, Callable] = {}
 INVARIANTS: Dict[str, Callable] = {}
 SCENARIOS: Dict[str, Callable] = {}
+_GENERATED: List["Row"] = []
 UNPROVEN: dict[str, str] = {}  # line -> the part its scenario leaves out
 # Fixtures a row needs before the walker changes it: the row's point as the
 # key, a callable (world, row) that ensures the object the row points at can
@@ -141,6 +142,12 @@ def _add(table: Dict[str, Any], key: str, value: Any) -> Any:
         raise ValueError("%r is defined twice" % key)
     table[key] = value
     return value
+
+
+def generated_rows(*rows: Row) -> None:
+    """Rows made from a schema. A row that an area wrote for the same point
+    knows more about it and wins, whichever file is loaded first."""
+    _GENERATED.extend(rows)
 
 
 def rows(*new: Row) -> None:
@@ -249,6 +256,7 @@ def load() -> None:
     for f in sorted((Path(__file__).parent / "rows").glob("*.py")):
         spec = importlib.util.spec_from_file_location("model_rows_" + f.stem, f)
         spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    rows(*(r for r in _GENERATED if r.point not in ROWS))
 
 
 def problems(points: List[str], lines: List[str]) -> List[str]:

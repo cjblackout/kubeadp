@@ -61,4 +61,4 @@ for _crd in surfaces.load_crds():
             "live_%s" % la.place_kind_for(_kind, _point),
             _effect(_kind),
             bad=((_bad, "the CRD rule refuses it"),) if _bad is not None else ()))
-c.rows(*_ROWS)
+c.generated_rows(*_ROWS)
