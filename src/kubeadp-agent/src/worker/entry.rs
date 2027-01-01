@@ -31,14 +31,6 @@ pub async fn run() -> Result<()> {
 
     crate::daemon::spawn_liveness(Some(listen));
 
-    // The queue supervisor stores messages parked in a run's queue into the
-    // conversation of a RUNNING OpenCode job as soon as the job's private
-    // serve child answers (the run starting, the serve not up yet), and
-    // re-enters the queue at startup for messages parked before a restart.
-    // Only active where the engine (and its per-run queue) exist.
-    #[cfg(feature = "engine")]
-    crate::worker::queue_supervisor::start(config.state_root.clone());
-
     // Startup config summary: which settings are actually active.
     tracing::info!(
         component = "worker",
