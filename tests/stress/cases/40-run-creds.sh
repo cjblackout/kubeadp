@@ -793,7 +793,7 @@ spec:
   hosts: [jobs]
   projects: [{ name: stress-rc-proj-a }]
   workspaceDir: /workspace
-  config: $(mock_config)
+  config: `mock_config`
 EOF
   wait_agent_ready stress-rc-agent-3 180 || return 1
 
