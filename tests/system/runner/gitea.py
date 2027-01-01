@@ -6,9 +6,11 @@ import base64
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -359,3 +361,100 @@ def ensure_git_secret(run_namespace: str, secret_name: str, creds: Optional[Tupl
         "stringData": {"username": user, "password": pw},
     }
     _kubectl(["apply", "-f", "-"], input_text=json.dumps(secret_obj))
+
+
+_REPO_LEGACY = "repo-leg"
+_REPO_LEGACY_TAG = "v1.0"
+# A repository that is large and long by the measure of the seeded ones: a
+# payload of a few MiB and hundreds of commits (the seeded repos have ~two).
+_REPO_LEGACY_MODULES = 1024   # MiB of the deterministic payload file
+_REPO_LEGACY_COMMITS = 300     # count.txt ticks this many times
+
+
+def _git(dirname: str, extra_header: str, *args: str) -> None:
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    subprocess.run(
+        ["git", "-C", dirname, "-c", "http.extraHeader=" + extra_header,
+         "-c", "user.name=gitea-admin", "-c", "user.email=admin@test.local"] + list(args),
+        env=env, check=True, capture_output=True,
+    )
+
+
+def _git_available() -> bool:
+    try:
+        return subprocess.run(["git", "--version"], capture_output=True).returncode == 0
+    except Exception:
+        return False
+
+
+def ensure_repo_legacy(creds, ns: str) -> str:
+    """Seed (or reuse) org mock/repo-leg: a repository with a submodule (-> the
+    seeded mock/repo-s), a large deterministic payload file and a long history,
+    tagged _REPO_LEGACY_TAG. Built with a local git client and pushed over a
+    temporary port-forward (the REST contents API cannot make a gitlink, a big
+    blob or a long history). Returns the cluster-facing (svc) clone URL."""
+    user, pw = creds
+    token = base64.b64encode(("%s:%s" % (user, pw)).encode("utf-8")).decode("ascii")
+    auth = "Basic " + token
+    svc = "http://gitea.%s.svc.cluster.local:3000" % ns
+    if not _git_available():
+        raise RuntimeError("ensure_repo_legacy needs a local git client, none found")
+
+    port = _free_port()
+    pf = subprocess.Popen(["kubectl", "port-forward", "-n", ns, "svc/gitea", "%d:3000" % port],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        local = "http://127.0.0.1:%d" % port
+        # Reuse an already-seeded repository: a few checks before the local
+        # rebuild (which is slow), so repeated case runs do not rebuild it.
+        code, _ = _api_request(local, "/api/v1/repos/%s/%s/tags/%s"
+                               % (_ORG, _REPO_LEGACY, _REPO_LEGACY_TAG), auth)
+        if code == 200:
+            return "%s/%s/%s.git" % (svc, _ORG, _REPO_LEGACY)
+        code, _ = _api_request(local, "/api/v1/orgs/%s/repos" % _ORG, auth, method="POST",
+                               body={"name": _REPO_LEGACY, "private": False,
+                                     "auto_init": False, "default_branch": "main"})
+        if code not in (200, 201, 409):
+            raise RuntimeError("failed to create repo %s/%s: status=%d"
+                               % (_ORG, _REPO_LEGACY, code))
+
+        work = tempfile.mkdtemp(prefix="repleg-")
+        try:
+            repo = os.path.join(work, "repo")
+            os.makedirs(repo)
+            _git(repo, auth, "init", "-b", "main")
+            # long history: count.txt ticks each turn
+            for i in range(_REPO_LEGACY_COMMITS):
+                with open(os.path.join(repo, "count.txt"), "w", encoding="utf-8") as f:
+                    f.write("%d\n" % i)
+                _git(repo, auth, "add", "count.txt")
+                _git(repo, auth, "commit", "-qm", "commit %d" % i)
+            # large file: a deterministic payload, a few MiB
+            with open(os.path.join(repo, "payload.bin"), "wb") as f:
+                chunk = b"0123456789abcdef" * 64  # 1 KiB
+                for _ in range(_REPO_LEGACY_MODULES):  # MiB
+                    f.write(chunk * 1024)
+            _git(repo, auth, "add", "payload.bin")
+            _git(repo, auth, "commit", "-qm", "add the large payload")
+            # submodule -> the seeded repo-s; the gitlink pins a commit that
+            # already exists on repo-s, so repo-sync can fetch it
+            _git(repo, auth, "submodule", "add", local + "/%s/repo-s.git" % _ORG, "vendor/lib")
+            gm = os.path.join(repo, ".gitmodules")
+            with open(gm, "r", encoding="utf-8") as f:
+                content = f.read().replace(local, svc)
+            with open(gm, "w", encoding="utf-8") as f:
+                f.write(content)
+            _git(repo, auth, "add", ".gitmodules")
+            _git(repo, auth, "commit", "-qm", "point the submodule at the svc URL")
+            _git(repo, auth, "tag", "-a", _REPO_LEGACY_TAG, "-m", _REPO_LEGACY_TAG)
+            _git(repo, auth, "push", local + "/%s/%s.git" % (_ORG, _REPO_LEGACY), "main:main", "--tags")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return "%s/%s/%s.git" % (svc, _ORG, _REPO_LEGACY)
+    finally:
+        pf.terminate()
+        try:
+            pf.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pf.kill()

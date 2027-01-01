@@ -1235,3 +1235,86 @@ def _cli_exportdiff_driver(world, action: str) -> None:
 for action in ("export", "diff"):
     c.driver(action, "rest")(lambda world, action=action: _export_driver(world, action))
     c.driver(action, "cli")(lambda world, action=action: _cli_exportdiff_driver(world, action))
+
+
+@c.scenario("job: works in a repository with submodules, large files and a long history")
+def job_repo_leg(world, engine=None, **_):
+    """A job runs in a repository that repo-sync checked out with a submodule,
+    a large file and a long history: the repository shows the submodule and
+    the large file, git reports the many commits and the seed tag, and the job
+    on that repository finishes done. Real cluster only (it needs the gitea
+    git server, which the offline product lacks)."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    engine = _engine(world, engine)
+    if ctx.env.mode != "real":
+        # Cluster only: the offline product has no git server, so the scenario
+        # must fail here. It touches the cluster first (rule 1: a case fails on
+        # a product that stands still) and then fails the comparison.
+        ctx.env.cluster.create_project("repleg-%s" % engine, ns, {})
+        ctx.assert_true("job-repo-leg.real-only", False,
+                        "the repository needs the cluster git server")
+    import gitea
+
+    base, creds = gitea.ensure_gitea()
+    secret = "repo-leg-cred"
+    gitea.ensure_git_secret(ns, secret, creds)
+    repo_url = gitea.ensure_repo_legacy(creds, ns)
+    proj = "repleg-%s" % engine
+    ag = "alife-repleg-%s" % engine
+    try:
+        ctx.env.cluster.create_project(proj, ns, {
+            "repos": [{"name": "repo-leg", "baseBranch": "main",
+                       "git": {"repository": repo_url, "recurseSubmodules": True,
+                               "secretRef": {"name": secret}}}]})
+        ctx.env.cluster.create_agent(ag, ns, {"engine": engine, "hosts": ["jobs"],
+                                              "projects": [{"name": proj}]})
+        pod, cont = ctx.env.cluster.agent_server_pod(ag, ns)
+        root = "/workspace/.roots/%s.repo-leg" % proj
+
+        def have(fname):
+            out = ctx.env.cluster.exec_in_pod(
+                pod, ns, ["sh", "-c", "test -f %s/%s && echo yes" % (root, fname)],
+                container=cont)
+            return (out or "").strip() == "yes"
+
+        def git(*args):
+            out = ctx.env.cluster.exec_in_pod(
+                pod, ns, ["sh", "-c", "git -C %s %s" % (root, " ".join(args))],
+                container=cont)
+            return (out or "").strip()
+
+        ctx.assert_true("job-repo-leg.synced",
+                        _wait(world, lambda: have("payload.bin") and have("count.txt"), 240.0),
+                        "repo-sync checked out the repository with its large file")
+        # The submodule is recursed because the project repo asks for it
+        # (contexts.rs runs submodule update when recurseSubmodules is true).
+        ctx.assert_true("job-repo-leg.submodule",
+                        _wait(world, lambda: have("vendor/lib/README.md"), 120.0),
+                        "the repository's submodule is checked out")
+        ctx.assert_true("job-repo-leg.large",
+                        _wait(world, lambda: have("payload.bin"), 60.0),
+                        "the repository holds the large file")
+        commits = git("rev-list", "--count", "HEAD")
+        ctx.assert_true("job-repo-leg.history",
+                        _within(world, lambda: (commits or "").isdigit()
+                                and int(commits) >= gitea._REPO_LEGACY_COMMITS, 60.0),
+                        "the repository has a long history (%s commits)" % commits)
+        ctx.assert_eq("job-repo-leg.tag",
+                      git("describe", "--tags", "--exact-match", "HEAD"),
+                      gitea._REPO_LEGACY_TAG, "the repository is at the seeded tag")
+        # A job on that repository runs to completion.
+        job = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit",
+                                 "write the plan in the heavy repository",
+                                 spec={"project": proj})
+        name = job["metadata"]["name"]
+        try:
+            ctx.assert_true("job-repo-leg.job.done",
+                            _wait(world, lambda: _worker(world, name).get("status") == "done"
+                                   and _phase(world, name) == "Completed", 240.0),
+                            "the job finished done in the heavy repository")
+        finally:
+            _clu(world).delete_kind("job", name, ns)
+    finally:
+        _clu(world).delete_agent(ag, ns)
+        _clu(world).delete_project(proj, ns)
