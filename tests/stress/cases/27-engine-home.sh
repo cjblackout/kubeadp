@@ -63,6 +63,12 @@ case_engine_home_opencode_startup() {
 # also proves the engine did not reinstall: the tree keeps its linked shape.
 case_engine_home_opencode_first_job_is_fast() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  # The bound only measures the gVisor path (the whole-tree copy took about
+  # 60 s there). Without a gvisor RuntimeClass the case is not run.
+  if ! kctl get runtimeclass gvisor >/dev/null 2>&1; then
+    CASE_FAIL_REASON="SKIPPED-BECAUSE(cluster has no gvisor RuntimeClass)"
+    return 42
+  fi
   ensure_worker_agent "stress-eng-opencode" "opencode" || return $?
   require_agent_ready "stress-eng-opencode" || return $?
   cleanup_register "kubectl -n '$STRESS_NS' delete agents.kubeadp.io stress-eng-opencode --ignore-not-found >/dev/null 2>&1 || true"
@@ -71,6 +77,13 @@ case_engine_home_opencode_first_job_is_fast() {
   pod="$(eh_pod stress-eng-opencode)"
   [[ -n "$pod" ]] || { fail_case "stress-eng-opencode pod" "empty" "get pod"; return 1; }
   EH_POD="$pod"
+
+  # The case must measure gVisor: the agent pod runs with the gvisor
+  # runtime, or the case is not run.
+  if [[ "$(kctl -n "$STRESS_NS" get pod "$pod" -o jsonpath='{.spec.runtimeClassName}' 2>/dev/null || true)" != "gvisor" ]]; then
+    CASE_FAIL_REASON="SKIPPED-BECAUSE(agent pod does not run with the gvisor runtime)"
+    return 42
+  fi
 
   # T0: the agent is Ready. Start the first job immediately after.
   local t0 job
@@ -93,6 +106,14 @@ EOF
   wait_job_phase "$job" "Completed" 90 || return 1
   local t1 elapsed
   t1="$(date +%s)"
+  # Completed is also the phase of a failed job: the worker must have
+  # finished its work, and the file the job wrote must exist.
+  local worker_status
+  worker_status="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.worker.status}' 2>/dev/null || true)"
+  assert_eq "done" "$worker_status" "the first job finished its work" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/files"
+  assert_http_status 200 "GET files of the first job" || return 1
+  assert_contains "$REST_BODY" ".eh-first.txt" "the file the first job wrote exists" || return 1
   elapsed=$((t1 - t0))
   if (( elapsed >= 25 )); then
     fail_case "first job answered after ${elapsed}s" "<25s" "the first start must not wait on a dependency install"
