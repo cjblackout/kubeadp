@@ -1755,11 +1755,13 @@ fn reposync_jobs_follow_a_repository_that_is_added_and_removed() {
     );
 }
 
+type AuthLog = Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
 /// Minimal local smart-HTTP git server backed by `git http-backend`, recording
 /// received Authorization headers per request path.
 struct GitHttpServer {
     addr: String,
-    auth_seen: Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>,
+    auth_seen: AuthLog,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -1948,6 +1950,7 @@ fn make_nested_submodule_remotes(root: &Path, server: &GitHttpServer) {
 
     let sub = make_remote(root, "sub", 1);
     std::fs::write(sub.work.join("sub.txt"), "sub-v1\n").unwrap();
+    git_ok(&sub.work, &["add", "sub.txt"]);
     git_ok(
         &sub.work,
         &[
@@ -2095,8 +2098,11 @@ fn reposync_recurse_submodules_failure_keeps_previous_checkout() {
     git_ok(&main_work, &["push", "-q", "origin", "main"]);
 
     let out = run_bin(&["--once"], &cfg, &[]);
-    assert!(!out.status.success(), "broken submodule must fail sync");
     let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("\"action\":\"degraded\""),
+        "broken submodule must log degraded sync failure, got: {err}"
+    );
     assert!(
         err.contains("libs/broken"),
         "error must name the failing submodule, got: {err}"
