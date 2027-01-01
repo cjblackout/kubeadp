@@ -53,6 +53,8 @@ _SAMPLES = {
     "no-ctrl":        ("one", "two"),
     "lower-dot":      ("one", "two"),
     "http-any":       ("https://a", "https://b"),
+    "uuid":           ("11111111-2222-3333-4444-555555555555",
+                       "99999999-8888-7777-6666-555544443333"),
 }
 _BAD = {
     "quantity":       "1GiBx",
@@ -70,6 +72,7 @@ _BAD = {
     "no-ctrl":        "a\x01b",
     "lower-dot":      "One",
     "http-any":       "ftp://x",
+    "uuid":           "one",
 }
 
 
@@ -106,6 +109,8 @@ def _classify(pat):
         return "lower-name"
     if pat.startswith("^[a-zA-Z0-9]"):
         return "name"
+    if re.search(r"\{8\}", pat) and re.search(r"\{12\}", pat):
+        return "uuid"
     return None
 
 
@@ -530,10 +535,11 @@ def _apply_job_defaults(kind, cr):
                 jt["spec"].setdefault(k, copy.deepcopy(v))
 
 
-def _complete_spec(spec):
+def _complete_spec(spec, spec_schema):
     """Complete the simple cross-field CEL requirements so a single-field
     write stays valid: the quota pair, the otel endpoint, an externalSecret's
-    data/dataFrom, and a skill's git source."""
+    data/dataFrom, a skill's git source, and sandbox when grants are set (only
+    on the kinds whose spec actually carries a sandbox field)."""
     q = spec.get("quota")
     if isinstance(q, dict) and ("maxJobStarts" in q) != ("windowSeconds" in q):
         if "maxJobStarts" in q:
@@ -555,6 +561,9 @@ def _complete_spec(spec):
         for e in sk:
             if isinstance(e, dict) and "git" not in e:
                 e["git"] = {"repository": "https://a/repo.git"}
+    g = spec.get("grants")
+    if isinstance(g, dict) and g and "sandbox" in spec_schema.get("properties", {}):
+        spec.setdefault("sandbox", True)
     for holder in ("orchestrator", "sessions"):
         h = spec.get(holder)
         if isinstance(h, dict):
@@ -568,10 +577,13 @@ def _apply_pairs(kind, cr):
     spec = cr.get("spec")
     if not isinstance(spec, dict):
         return
-    _complete_spec(spec)
+    top_schema = _spec_schema(kind)
+    _complete_spec(spec, top_schema)
     jt = spec.get("jobTemplate")
     if isinstance(jt, dict) and isinstance(jt.get("spec"), dict):
-        _complete_spec(jt["spec"])
+        jt_schema = (top_schema.get("properties", {}).get("jobTemplate", {})
+                    .get("properties", {}).get("spec", {}))
+        _complete_spec(jt["spec"], jt_schema)
 
 
 def _golden(kind, schema):
@@ -582,6 +594,8 @@ def _golden(kind, schema):
     cr = {"apiVersion": "kubeadp.io/v1alpha1", "kind": kind,
           "metadata": {"name": "cov-x"}, "spec": spec}
     _apply_job_defaults(kind, cr)
+    if kind == "CronJob" and isinstance(cr["spec"].get("schedule"), str):
+        cr["spec"]["schedule"] = "*/5 * * * *"  # a valid cron (the fill default is not)
     return cr
 
 
