@@ -125,8 +125,7 @@ def _setup(ctx, kind, engine, names, ns):
     cl = ctx.env.cluster
     if kind in ("Agent", "AgentTemplate", "KubeadpConfig", "Project", "Job"):
         cl.create_project(names["Project"], ns,
-                          {"displayName": "live sweep",
-                           "teamRef": {"name": _TEAM}})
+                          {"displayName": "live sweep"})
     if kind == "AgentTemplate":
         cl.apply(_obj("AgentTemplate", names["AgentTemplate"], ns,
                       _base("AgentTemplate", engine, names)))
