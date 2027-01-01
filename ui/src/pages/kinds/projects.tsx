@@ -542,7 +542,7 @@ export const projectsKind: ResourceDetailKindSpec<NsRow<Project>> = {
     deleteToastMessage: (r) => `Project "${r.item.name}" deleted`,
     deleteErrorPrefix: 'Failed to delete project: ',
     deleteNavigate: '/projects',
-    deleteInvalidate: ['projects'],
+    deleteInvalidate: (ns) => (ns ? ['projects', ns] : ['projects']),
     raw: {
       queryKey: (ns, name) => ['project', ns, name],
       loadYaml: (_ns, _name, row) =>

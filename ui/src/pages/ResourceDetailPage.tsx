@@ -13,6 +13,7 @@ import ConditionsSection from '../components/ConditionsSection';
 import { DetailSkeleton } from '../components/Skeleton';
 import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
+import { DisplayName } from '../components/DisplayName';
 import { EditIconButton } from '../components/EditIconButton';
 import { DeleteIconButton } from '../components/ActionIconButtons';
 import type { DetailContext, DetailSummaryEntry, ResourceDetailKindSpec } from './kinds/types';
@@ -36,7 +37,7 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { namespace: globalNs } = useNamespace();
+  const { namespace: globalNs, isAllNamespaces } = useNamespace();
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const isCluster = Boolean(detail.isCluster) && params.namespace === undefined;
@@ -68,7 +69,10 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
     onSuccess: () => {
       setDeleteOpen(false);
       if (item && detail.deleteToastMessage) addToast(detail.deleteToastMessage(item), 'success');
-      if (detail.deleteInvalidate) detail.deleteInvalidate.forEach((k) => queryClient.invalidateQueries({ queryKey: [k] }));
+      const toInvalidate = Array.isArray(detail.deleteInvalidate)
+        ? detail.deleteInvalidate
+        : detail.deleteInvalidate?.(namespace, name, isCluster);
+      toInvalidate?.forEach((k) => queryClient.invalidateQueries({ queryKey: [k] }));
       if (detail.deleteNavigate) navigate(detail.deleteNavigate);
     },
     onError: (err: Error) => {
@@ -79,7 +83,7 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
   const deleting = deleteMutation.isPending || deleteMutation.isSuccess;
   const query = useQuery({
     queryKey: detail.queryKey(namespace, name, isCluster),
-    queryFn: () => detail.load(namespace, name, isCluster, globalNs),
+    queryFn: () => detail.load(namespace, name, isCluster, globalNs, isAllNamespaces),
     enabled: (detail.enabled ? detail.enabled(namespace, name, isCluster) : detail.fixed || !!name) && !deleteMutation.isSuccess,
     refetchInterval: (q) =>
       deleting ? false : typeof detail.refetchInterval === 'function' ? detail.refetchInterval(q) : detail.refetchInterval ?? false,
@@ -99,7 +103,7 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
             className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-stone-300 border-t-primary-600"
             aria-hidden
           />
-          <span>Deleting {spec.noun}...</span>
+          <span>{(detail.deletingLabel ?? `Deleting ${spec.noun}...`)}</span>
         </div>
       </div>
     );
@@ -110,6 +114,8 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
     namespace,
     name,
     isCluster,
+    globalNs,
+    isAllNamespaces,
     activeTab,
     extras,
     navigate,
@@ -117,7 +123,10 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
     refetch,
     invalidate: () => {
       queryClient.invalidateQueries({ queryKey: detail.queryKey(namespace, name, isCluster) });
-      detail.deleteInvalidate?.forEach((k) => queryClient.invalidateQueries({ queryKey: [k] }));
+      const toInvalidate = Array.isArray(detail.deleteInvalidate)
+        ? detail.deleteInvalidate
+        : detail.deleteInvalidate?.(namespace, name, isCluster);
+      toInvalidate?.forEach((k) => queryClient.invalidateQueries({ queryKey: [k] }));
     },
     openDelete: () => setDeleteOpen(true),
     setActiveTab,
@@ -159,9 +168,11 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-xl font-bold text-stone-900 break-words">{display}</h2>
-                {detail.status?.(itemCtx)}
-                {detail.badges?.(itemCtx)}
+                <h2 className="font-display text-xl font-bold text-stone-900 break-words">
+                  <DisplayName name={detail.getName(item)} displayName={detail.getDisplayName?.(item)} />
+                </h2>
+                {detail.headerBadgesFirst ? detail.badges?.(itemCtx) : detail.status?.(itemCtx)}
+                {detail.headerBadgesFirst ? detail.status?.(itemCtx) : detail.badges?.(itemCtx)}
               </div>
               {(() => {
                 const chip = detail.namespaceChip;
@@ -238,7 +249,9 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
             )}
           </div>
         ) : (
-          <>{detail.tabs?.find((t) => t.id === activeTab)?.render(itemCtx)}</>
+          <div data-testid="detail-tab-content" className={detail.tabs?.find((t) => t.id === activeTab)?.padding ?? 'px-6 py-5'}>
+            {detail.tabs?.find((t) => t.id === activeTab)?.render(itemCtx)}
+          </div>
         )}
       </div>
 

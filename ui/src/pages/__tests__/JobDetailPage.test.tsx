@@ -531,4 +531,37 @@ describe('JobDetailPage', () => {
     expect(screen.getByRole('button', { name: 'To-Do List' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Todo' })).not.toBeInTheDocument();
   });
+
+  it('keeps the Actions menu in the header across tabs', async () => {
+    const user = userEvent.setup();
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole('button', { name: 'Actions' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Diff' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('detail-tab-content')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Actions' })).toBeInTheDocument();
+  });
+
+  it('pads the diff tab content with the default and the transcript with p-4', async () => {
+    const user = userEvent.setup();
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Auth hotfix' })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Diff' }));
+    expect(screen.getByTestId('detail-tab-content')).toHaveClass('px-6', 'py-5');
+
+    await user.click(screen.getByRole('button', { name: 'Transcript' }));
+    expect(screen.getByTestId('detail-tab-content')).toHaveClass('p-4');
+  });
 });

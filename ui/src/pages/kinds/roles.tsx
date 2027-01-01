@@ -41,6 +41,8 @@ function usedByText(item: RoleItem): string {
     .join(', ');
 }
 
+const pluralCount = (n: number, word: string) => `${n} ${n === 1 ? word : `${word}s`}`;
+
 function RoleOverview({ item }: { item: RoleItem }) {
   const users = item.usedBy ?? [];
   const avail =
@@ -59,9 +61,9 @@ function RoleOverview({ item }: { item: RoleItem }) {
       </Section>
       <Section title="Rules">
         <RoleRuleRows rules={item.rules} />
-        <p className="mt-2 text-xs text-stone-400">{item.rules?.length ?? 0} rule(s)</p>
+        <p className="mt-2 text-xs text-stone-400">{pluralCount(item.rules?.length ?? 0, 'rule')}</p>
       </Section>
-      <Section title={`${users.length}${item.usedByIncomplete ? '+' : ''} user(s)`}>
+      <Section title={`${pluralCount(users.length, 'user')}${item.usedByIncomplete ? '+' : ''}`}>
         {item.usedByIncomplete && (
           <p className="mb-2 text-sm text-amber-700">
             The list of users of this role is incomplete; more may reference it.
@@ -78,7 +80,7 @@ function RoleOverview({ item }: { item: RoleItem }) {
                 </Link>
               ),
               tags: [u.kind],
-              text: `Namespace: ${u.namespace}`,
+              text: <span className="font-mono">Namespace: {u.namespace}</span>,
             }))}
           />
         )}
@@ -291,14 +293,16 @@ export const rolesKind: ResourceDetailKindSpec<RoleItem> = {
   detail: {
     isCluster: true,
     queryKey: (ns, name, isCluster) => ['role', isCluster ? 'cluster' : ns, name],
-    load: (ns, name, isCluster, globalNs) =>
-      isCluster ? api.getClusterRole(name, globalNs) : api.getRole(ns!, name),
+    load: (ns, name, isCluster, globalNs, isAllNamespaces) => {
+      const queryNs = isCluster && !isAllNamespaces ? globalNs : undefined;
+      return isCluster ? api.getClusterRole(name, queryNs) : api.getRole(ns!, name);
+    },
     enabled: (ns, name, isCluster) => Boolean(name) && (isCluster || Boolean(ns)),
     refetchInterval: 5000,
     getName: (it) => it.name,
     status: ({ item }) => (
       <span className="rounded bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">
-        {item.kind === 'ClusterRole' ? 'Cluster Role' : 'Role'}
+        {item.scope === 'cluster' ? 'Cluster Role' : 'Role'}
       </span>
     ),
     badges: ({ item }) =>
@@ -313,8 +317,8 @@ export const rolesKind: ResourceDetailKindSpec<RoleItem> = {
             </span>,
           ]
         : [],
-    namespaceChip: ({ item, isCluster }) =>
-      isCluster ? undefined : item.namespace || undefined,
+    namespaceChip: ({ item, isCluster, globalNs }) =>
+      isCluster ? undefined : item.namespace || globalNs,
     breadcrumbs: (label) => [
       { label: 'Roles', to: '/roles' },
       { label },

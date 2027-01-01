@@ -70,6 +70,8 @@ export interface DetailContext<T, E = any> {
   namespace?: string;
   name: string;
   isCluster: boolean;
+  globalNs: string;
+  isAllNamespaces: boolean;
   activeTab: string;
   extras: E;
   navigate: NavigateFunction;
@@ -92,6 +94,8 @@ export interface DetailTab<T> {
   icon: React.ReactNode;
   count?: (ctx: DetailContext<T>) => number | undefined;
   hidden?: (ctx: DetailContext<T>) => boolean;
+  /** Padding for this tab's content inside the frame. Defaults to `px-6 py-5`. */
+  padding?: string;
   render: (ctx: DetailContext<T>) => React.ReactNode;
 }
 
@@ -101,7 +105,13 @@ export interface ResourceDetailSpec<T> {
   /** Singleton kinds (no :namespace/:name route segments), e.g. config. */
   fixed?: boolean;
   queryKey: (ns: string | undefined, name: string, isCluster: boolean) => unknown[];
-  load: (ns: string | undefined, name: string, isCluster: boolean, globalNs: string) => Promise<T>;
+  load: (
+    ns: string | undefined,
+    name: string,
+    isCluster: boolean,
+    globalNs: string,
+    isAllNamespaces: boolean,
+  ) => Promise<T>;
   /** Always called by the page (rules-of-hooks safe); lets a kind run its own
    *  secondary queries (history, referencing agents, team jobs) and hand the
    *  results to tabs/counts via `ctx.extras`. Return undefined when none. */
@@ -114,6 +124,9 @@ export interface ResourceDetailSpec<T> {
   getDisplayName?: (item: T) => string | undefined;
   status?: (ctx: DetailContext<T>) => React.ReactNode;
   badges?: (ctx: DetailContext<T>) => React.ReactNode[];
+  /** Render the badge group before the status node in the header (agents: engine
+   *  chip, then status badge). Defaults to status-first. */
+  headerBadgesFirst?: boolean;
   namespaceChip?: (ctx: DetailContext<T>) => string | undefined;
   breadcrumbs: (label: string) => { label: string; to?: string }[];
   backTo: string;
@@ -131,7 +144,12 @@ export interface ResourceDetailSpec<T> {
   deleteToastMessage?: (item: T) => string;
   deleteErrorPrefix?: string;
   deleteNavigate?: string;
-  deleteInvalidate?: string[];
+  /** Query keys invalidated after a successful delete, passed as the root of
+   *  each queryKey. May be a function of the deleted object's ns/name/isCluster. */
+  deleteInvalidate?: string[] | ((ns: string | undefined, name: string, isCluster: boolean) => string[]);
+  /** Deleting-screen title (e.g. "Deleting Cron Job..."). Defaults to
+   *  `Deleting ${noun}...`; nouns are lower-case and reused by list toasts. */
+  deletingLabel?: string;
   /** Extra header action buttons (before Raw/Edit/Delete), in order. */
   actionButtons?: (ctx: DetailContext<T>) => React.ReactNode[];
   raw: {

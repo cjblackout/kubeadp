@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { type CronJob, type Job } from '../../api/client';
 import { DeleteIconButton, PlayIconButton, SuspendIconButton } from '../../components/ActionIconButtons';
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -245,6 +245,7 @@ export const cronjobsKind: ResourceDetailKindSpec<CronJob> = {
     deleteErrorPrefix: 'Failed to delete CronJob: ',
     deleteNavigate: '/cronjobs',
     deleteInvalidate: ['cronjobs'],
+    deletingLabel: 'Deleting Cron Job...',
     actionButtons: (ctx) => [<CronActions key="cron-actions" ctx={ctx} />],
     raw: {
       queryKey: (ns, name) => ['cronjob', ns, name],
@@ -317,11 +318,13 @@ function CronActions({ ctx }: { ctx: DetailContext<CronJob> }) {
   const cj = ctx.item;
   const e = ctx.extras as CronExtras;
   const isAt = atRetainedLimit(cj, e.total);
+  const queryClient = useQueryClient();
   const trigger = useMutation({
     mutationFn: () => api.triggerCronJob(cj.namespace, cj.name),
     onSuccess: () => {
       ctx.addToast(`Cron job "${cj.name}" triggered`, 'success');
       ctx.invalidate();
+      queryClient.invalidateQueries({ queryKey: ['cronjob-history', cj.namespace, cj.name] });
     },
     onError: (err: Error & { status?: number }) =>
       ctx.addToast(

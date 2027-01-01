@@ -788,6 +788,7 @@ const agentsDetail: ResourceDetailSpec<Agent> = {
     return a && !a.serverStatus?.suspended && !a.serverStatus?.ready ? 3000 : 10000;
   },
   getName: (a) => a.name,
+  headerBadgesFirst: true,
   status: (ctx) => (
     <AgentStatusBadge
       suspended={ctx.item.serverStatus?.suspended}

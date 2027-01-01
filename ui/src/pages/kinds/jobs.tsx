@@ -99,6 +99,7 @@ export const jobTabs: DetailTab<Job>[] = [
     id: 'transcript',
     label: 'Transcript',
     icon: iconFile(),
+    padding: 'p-4',
     hidden: (ctx) => jobLost(ctx.item),
     render: (ctx) => (
       <>
@@ -111,6 +112,7 @@ export const jobTabs: DetailTab<Job>[] = [
     id: 'logs',
     label: 'Logs',
     icon: iconLog(),
+    padding: 'p-4',
     hidden: (ctx) => !jobHasLogs(ctx.item) || jobLost(ctx.item),
     render: (ctx) => (
       <LogViewer namespace={ctx.namespace!} jobName={ctx.name} isRunning={ctx.item.phase === 'Running'} job={ctx.item} />
@@ -434,7 +436,22 @@ export const jobsKind: ResourceDetailKindSpec<Job> = {
     deleteErrorPrefix: 'Failed to delete job: ',
     deleteNavigate: '/jobs',
     deleteInvalidate: ['jobs'],
-    actionButtons: (ctx) => [<JobActions key="job-actions" ctx={ctx} />],
+    actionButtons: (ctx) => [
+      <JobActionBar
+        key="job-action-bar"
+        namespace={ctx.namespace!}
+        name={ctx.name}
+        agentName={ctx.item.agent?.name ?? ''}
+        jobId={ctx.item.jobId}
+        engine={ctx.item.engine}
+        workerStatus={ctx.item.worker?.status}
+        isCompleted={['Completed', 'Failed'].includes(ctx.item.phase)}
+        hasUncommitted={!!ctx.item.worker?.uncommitted}
+        compactBeforeRetry={ctx.item.worker?.compactBeforeRetry}
+        model={ctx.item.model}
+      />,
+      <JobActions key="job-actions" ctx={ctx} />,
+    ],
     raw: {
       queryKey: (ns, name) => ['job', ns, name],
       loadYaml: (ns, name) => api.getJobYaml(ns!, name!),
@@ -648,19 +665,6 @@ function JobOverview({ ctx }: { ctx: DetailContext<Job> }) {
 
   return (
     <>
-      <JobActionBar
-        namespace={namespace}
-        name={name}
-        agentName={job.agentRef?.name}
-        jobId={job.jobId}
-        engine={worker?.engine}
-        workerStatus={worker?.status}
-        isCompleted={['Completed', 'Failed'].includes(phase)}
-        hasUncommitted={(worker?.diff?.files ?? 0) > 0}
-        compactBeforeRetry={job.spec?.compaction?.beforeRetry ?? true}
-        model={worker?.model || job.model}
-      />
-
       {quotaDeniedCondition && (
         <div
           role="alert"
@@ -687,7 +691,7 @@ function JobOverview({ ctx }: { ctx: DetailContext<Job> }) {
               disabled={override.isPending}
               className="mt-2 inline-flex items-center rounded-lg border border-amber-300 bg-amber-100 px-3 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-200 disabled:opacity-50"
             >
-              {override.isPending ? 'Starting…' : 'Start Anyway'}
+              Start Anyway
             </button>
           )}
         </div>
