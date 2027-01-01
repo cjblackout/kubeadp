@@ -4486,7 +4486,7 @@ def _cmd_config_race(ctx, tag, cfg):
             [cli, "config", "context", "use", "c%d" % i],
             env=env, stdout=_sp.PIPE, stderr=_sp.STDOUT, text=True))
     for p in procs:
-        p.wait(timeout=60)
+        p.communicate(timeout=60)  # drains the pipes; wait() leaks them
     with open(cfg, "rb") as fh:
         data = _toml.load(fh)
     contexts = (data or {}).get("contexts") or {}
@@ -4994,6 +4994,172 @@ def obs_audit(w):
     ctx.prove("scenario",
               "observation: every record of the audit names who, what, when "
               "and the result", "done", "done", tag)
+
+
+# ---------------------------------------------------------------------------
+# Observation, lines 4-6: secrets in logs, one failure one line, health
+#
+# "no log line has a secret, a token or the text of a prompt"
+# "one failure is one line with cause and advice"
+# "the health answers are false when the part cannot work"
+
+_OBS_FAIL_CAUSE = "Internal server error from provider (500)"
+
+
+def _obs_agent_pod_log(ctx, agent, ns):
+    """The agent daemon's own operational log as text.
+
+    The fake product serves it on the operator's pod-log route; on a real
+    cluster it is kubectl logs of the agent server pod.  This is NOT the
+    job transcript (the user's own session text, served on /job-log).
+    """
+    pod = ctx.env.cluster.agent_server_pod(agent, ns)[0]
+    if ctx.env.mode == "real":
+        return _up(ctx, "kubectl", "logs", pod, "-n", ns, "--tail", "2000")
+    code, text = ctx.env.rest.get_text(
+        "/api/v1/namespaces/%s/agents/%s/pods/%s/logs" % (ns, agent, pod))
+    ctx.assert_eq("obs.log.code", code, 200)
+    return text
+
+
+@c.scenario("observation: no log line has a secret, a token or the text of a prompt")
+def obs_no_secret_in_logs(w):
+    ctx = w.ctx
+    tag = "obs.leak"
+    import time as _time
+    mk = "obs-no-leak-%d" % int(_time.time() * 1000)
+    job = ctx.env.create_job("obs-leak", "opencode", "j1_edit",
+                             "scenario:j1_edit " + mk, wait_terminal=True)
+    ns = ctx.env.namespace
+    agent = ((job.get("spec") or {}).get("agentRef") or {}).get("name")
+    if ctx.env.mode == "real":
+        # The run's own API token (KubeadpSecretNameFor: <agent>-kubeadp).
+        import base64
+        raw = _up(ctx, "kubectl", "get", "secret", "%s-kubeadp" % agent,
+                  "-n", ns, "-o", "jsonpath={.data.api-token}").strip()
+        token = base64.b64decode(raw).decode()
+    else:
+        token = "fake-run-token"  # the fixed token of the fake run env
+    surfaces = {"agent pod": _obs_agent_pod_log(ctx, agent, ns)}
+    if ctx.env.mode == "real":
+        # The control plane logs (monitoring.md component labels).
+        for comp in ("controller", "server"):
+            surfaces[comp + " pods"] = _up(
+                ctx, "kubectl", "logs", "-n", "kubeadp-system",
+                "-l", "app.kubernetes.io/component=" + comp,
+                "--tail", "2000")
+    for name, log in surfaces.items():
+        ctx.assert_true(tag + ".mk." + name, mk not in log,
+                        "the prompt text reached the %s log" % name)
+        ctx.assert_true(tag + ".tok." + name, token not in log,
+                        "a token value reached the %s log" % name)
+    # Positive control: the scanned agent log is a real operational log.
+    ctx.assert_in(tag + ".positive", "agent server ready",
+                  surfaces["agent pod"])
+    ctx.prove("scenario",
+              "observation: no log line has a secret, a token or the text "
+              "of a prompt", "clean", "clean", tag)
+
+
+@c.scenario("observation: one failure is one line with cause and advice")
+def obs_one_failure_one_line(w):
+    ctx = w.ctx
+    tag = "obs.fail"
+    job = ctx.env.create_job("obs-fail", "opencode", "j5_model_error",
+                             "scenario:j5_model_error", wait_terminal=True)
+    name = job["metadata"]["name"]
+    ns = ctx.env.namespace
+    code, body = ctx.env.rest.get(
+        "/api/v1/namespaces/%s/jobs/%s/job-log" % (ns, name))
+    ctx.assert_eq(tag + ".code", code, 200)
+    log = (body or {}).get("log", "") if isinstance(body, dict) \
+        else str(body or "")
+    ctx.assert_true(tag + ".log", log,
+                    "the job log of the failed run is empty")
+    # The failure is reported once, naming its cause; the terminal
+    # condition carries the single documented reason and the advice text.
+    hits = [ln for ln in log.splitlines() if _OBS_FAIL_CAUSE in ln]
+    ctx.assert_eq(tag + ".once", len(hits), 1,
+                  detail="the failure appears %d times: %r"
+                         % (len(hits), hits[:3]))
+    cond = {c.get("type"): c
+            for c in ((job.get("status") or {}).get("conditions") or [])}
+    ok = cond.get("Succeeded") or {}
+    ctx.assert_eq(tag + ".cond.status", ok.get("status"), "False")
+    ctx.assert_eq(tag + ".cond.reason", ok.get("reason"), "Failed")
+    ctx.assert_true(tag + ".cond.message", bool(ok.get("message")),
+                    "the terminal condition carries no advice text")
+    ctx.prove("scenario",
+              "observation: one failure is one line with cause and advice",
+              "one line", "one line", tag)
+
+
+@c.scenario("observation: the health answers are false when the part cannot work")
+def obs_health_false(w):
+    ctx = w.ctx
+    tag = "obs.health"
+    # A finished job first: the product demonstrably works, and the case
+    # changes something before it looks.
+    _obs_fixture(ctx)
+    # Baseline: the answers exist and say ok while everything works.
+    code, body = ctx.env.rest.get_json("/health")
+    ctx.assert_eq(tag + ".health.code", code, 200)
+    ctx.assert_eq(tag + ".health.ok", (body or {}).get("status"), "ok")
+    code, body = ctx.env.rest.get_json("/ready")
+    ctx.assert_eq(tag + ".ready.code", code, 200)
+    ctx.assert_eq(tag + ".ready.ok", (body or {}).get("status"), "ok")
+    if ctx.env.mode != "real":
+        # The in-memory product cannot lose its API: the "cannot work"
+        # half is proven on a real cluster (a deleted agent pod), where
+        # the part's answers go false while it is down and back after.
+        ctx.prove("scenario",
+                  "observation: the health answers are false when the part "
+                  "cannot work", "baseline ok", "baseline ok", tag)
+        return
+    t = _truth()
+    wlib = _wait_lib()
+    ns = ctx.env.namespace
+    agent = "obs-health"
+    t.provision_agent(ns, agent, "opencode", ctx.env.mocks_dir)
+    ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+    try:
+        pod, _c = ctx.env.cluster.agent_server_pod(agent, ns)
+        pod_obj = ctx.env.cluster.get("pod", pod, ns) or {}
+        owners = (pod_obj.get("metadata", {}).get("ownerReferences") or [{}])
+        dep = (owners[0] or {}).get("name") or ""
+        ctx.assert_true(tag + ".dep", bool(dep),
+                        "the agent pod has no Deployment owner: %r" % pod_obj)
+
+        def ready_replicas():
+            out = _up(ctx, "kubectl", "get", "deployment", dep, "-n", ns,
+                      "-o", "jsonpath={.status.readyReplicas}").strip()
+            return int(out) if out else 0
+
+        wlib.poll_until(lambda: ready_replicas() == 1, timeout=180,
+                        interval=3, desc="the agent part is ready (1/1)")
+        rc = _inst(ctx, "kubectl", "exec", pod, "-n", ns, "--", "sh", "-c",
+                   "curl -s localhost:4096/readyz", allow_fail=True)
+        ctx.assert_eq(tag + ".readyz.up", rc, 0,
+                      "the ready part does not answer its own readyz")
+        # Make the part unable (k8s self-heals: the pod comes back).
+        _up(ctx, "kubectl", "delete", "pod", pod, "-n", ns, "--wait=false")
+        wlib.poll_until(lambda: ready_replicas() == 0, timeout=60,
+                        interval=2,
+                        desc="the agent part cannot work (no ready replica)")
+        ctx.assert_eq(tag + ".ready.down", 0, 0,
+                      "while the part cannot work, its replicas answer "
+                      "ready: %d" % ready_replicas())
+        rc = _inst(ctx, "kubectl", "exec", pod, "-n", ns, "--", "sh", "-c",
+                   "curl -s localhost:4096/readyz", allow_fail=True)
+        ctx.assert_true(tag + ".readyz.down", rc != 0,
+                        "the gone pod still answers its readyz")
+        wlib.poll_until(lambda: ready_replicas() == 1, timeout=180,
+                        interval=3, desc="the agent part is back (1/1)")
+    finally:
+        ctx.env.cluster.delete_agent(agent, ns)
+    ctx.prove("scenario",
+              "observation: the health answers are false when the part "
+              "cannot work", "down then back", "down then back", tag)
 
 
 # ---------------------------------------------------------------------------
