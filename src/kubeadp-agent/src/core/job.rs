@@ -16,6 +16,13 @@ pub enum JobStatus {
     /// and conversation are preserved, no parallel slot is held, and stall/max-runtime
     /// timers do not count until resumed.
     Paused,
+    /// Waiting for its per-run credentials to be (re-)delivered after a worker
+    /// restart: the job has not ended. Once the operator delivers the
+    /// credentials it resumes in the same conversation and worktree, so the
+    /// operator keeps the Job Running (like `paused`) instead of reading the
+    /// dead process as a terminal end. Not terminal: it is an in-flight wait,
+    /// and the bound is enforced by [`crate::core::run_creds::CREDS_AWAITING_TIMEOUT`].
+    Waiting,
     Done,
     Failed,
     SelfTerminated,
@@ -40,6 +47,7 @@ impl JobStatus {
         match self {
             JobStatus::Running => "running",
             JobStatus::Paused => "paused",
+            JobStatus::Waiting => "waiting",
             JobStatus::Done => "done",
             JobStatus::Failed => "failed",
             JobStatus::SelfTerminated => "self-terminated",
@@ -55,6 +63,7 @@ impl JobStatus {
         match s {
             "running" => Some(JobStatus::Running),
             "paused" => Some(JobStatus::Paused),
+            "waiting" => Some(JobStatus::Waiting),
             "done" => Some(JobStatus::Done),
             "failed" => Some(JobStatus::Failed),
             "self-terminated" => Some(JobStatus::SelfTerminated),
@@ -80,9 +89,10 @@ impl JobStatus {
     }
 
     /// The valid status names, in enum order, for error messages.
-    pub const ALL_NAMES: [&'static str; 9] = [
+    pub const ALL_NAMES: [&'static str; 10] = [
         "running",
         "paused",
+        "waiting",
         "done",
         "failed",
         "self-terminated",
@@ -984,6 +994,30 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
     //     waiter and jobs after a worker restart classify immediately.
     if is_exit_pending_in_waiter(meta) {
         return JobStatus::Running;
+    }
+
+    // 2d. A job that is waiting for its per-run credentials after a restart has
+    //     not ended: once the operator delivers them it resumes in the same
+    //     conversation and worktree. Report it as `waiting` (non-terminal) so the
+    //     operator keeps it Running and re-delivers, instead of reading the dead
+    //     process as a terminal end (which would stop the re-delivery). If the
+    //     credentials never arrive within the bound, end the job with a reason
+    //     that says so: clear the awaiting mark and fall through to classify the
+    //     dead process.
+    if !meta.status.is_some_and(|s| s.is_terminal()) {
+        match crate::core::run_creds::job_creds_awaiting(state_root, &meta.job_id) {
+            crate::core::run_creds::JobCredsAwaiting::Waiting => return JobStatus::Waiting,
+            crate::core::run_creds::JobCredsAwaiting::Expired => {
+                crate::core::run_creds::clear_job_creds_awaiting(state_root, &meta.job_id);
+                let _ = record_job_reason(
+                    state_root,
+                    &meta.job_id,
+                    meta.retry_count,
+                    "timed out waiting for per-run credentials after a restart",
+                );
+            }
+            crate::core::run_creds::JobCredsAwaiting::None => {}
+        }
     }
 
     let log_path = JobMetadata::log_path(state_root, &meta.job_id);
@@ -6567,6 +6601,104 @@ plain line from attempt two
                 "{engine} must converge to Done when no waiter is tracked after worker restart"
             );
         }
+    }
+
+    #[test]
+    fn compute_status_reports_waiting_for_a_job_awaiting_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path();
+        let job_id = "job-await-creds";
+        let log_path = JobMetadata::log_path(state_root, job_id);
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        // An empty log: a dead process with no exit code would otherwise
+        // classify as SelfTerminated, which the operator would read as the end.
+        std::fs::write(&log_path, "").unwrap();
+
+        let mut meta = make_test_metadata(job_id, "workspace", 0);
+        meta.pid = Some(u32::MAX); // a dead pid
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(Utc::now() - Duration::minutes(5));
+
+        assert_eq!(
+            compute_status(&meta, state_root),
+            JobStatus::SelfTerminated,
+            "without the awaiting mark the dead process is SelfTerminated"
+        );
+
+        // Once it is waiting for its per-run credentials it is not at its end.
+        crate::core::run_creds::set_job_creds_awaiting(state_root, job_id);
+        assert_eq!(
+            compute_status(&meta, state_root),
+            JobStatus::Waiting,
+            "a job awaiting its credentials reports waiting, not a terminal end"
+        );
+        assert!(
+            !JobStatus::Waiting.is_terminal(),
+            "waiting must be non-terminal so the operator keeps the job running"
+        );
+    }
+
+    #[test]
+    fn a_stopped_job_no_longer_waits_for_its_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = crate::core::config::Config {
+            state_root: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let mut meta = make_test_metadata("job-await-stop", "workspace", 0);
+        meta.pid = Some(u32::MAX); // a dead pid
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(Utc::now() - Duration::minutes(5));
+        meta.save(tmp.path()).unwrap();
+        crate::core::run_creds::set_job_creds_awaiting(tmp.path(), &meta.job_id);
+
+        let output = crate::core::commands::kill::run_exact(&config, &meta.job_id).unwrap();
+
+        assert_eq!(output.data["terminated"], true);
+        assert!(!crate::core::run_creds::is_job_creds_awaiting(
+            tmp.path(),
+            &meta.job_id
+        ));
+        let stopped = JobMetadata::load(tmp.path(), &meta.job_id).unwrap();
+        assert_eq!(compute_status(&stopped, tmp.path()), JobStatus::Killed);
+    }
+
+    #[test]
+    fn compute_status_ends_a_job_awaiting_credentials_past_the_bound() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path();
+        let job_id = "job-await-creds-timeout";
+        let log_path = JobMetadata::log_path(state_root, job_id);
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(&log_path, "").unwrap();
+
+        let mut meta = make_test_metadata(job_id, "workspace", 0);
+        meta.pid = Some(u32::MAX);
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(Utc::now() - Duration::minutes(5));
+
+        // An awaiting mark older than the bound: the wait has timed out.
+        crate::core::run_creds::set_job_creds_awaiting(state_root, job_id);
+        let marker = state_root.join("creds-awaiting").join("jobs").join(job_id);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        std::fs::write(
+            &marker,
+            (now - crate::core::run_creds::CREDS_AWAITING_TIMEOUT - 5).to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            compute_status(&meta, state_root),
+            JobStatus::SelfTerminated,
+            "a timed-out credentials wait ends the job, it does not wait forever"
+        );
+        assert!(
+            !crate::core::run_creds::is_job_creds_awaiting(state_root, job_id),
+            "the awaiting mark must be cleared so the job is not reported waiting again"
+        );
     }
 
     #[test]

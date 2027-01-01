@@ -3261,7 +3261,7 @@ t_t51() {
   fi
   # (d) an unknown status is an error naming the valid ones
   out=$(ar list --status bogus 2>&1); rc=$?
-  if [ $rc -eq 0 ] || ! printf '%s' "$out" | grep -q "running, paused, done, failed, self-terminated, killed, incomplete, quota-exhausted"; then
+  if [ $rc -eq 0 ] || ! printf '%s' "$out" | grep -q "running, paused, waiting, done, failed, self-terminated, killed, incomplete, quota-exhausted, interrupted"; then
     ar kill "$hang_id" >/dev/null 2>&1 || true; wait_state "$hang_id" killed 45 >/dev/null || true
     cleanup_job "$hang_id"; cleanup_job "$done_id"
     rec T51 FAIL "list --status bogus (rc $rc): $out"
@@ -6342,6 +6342,88 @@ JSON
   fi
 }
 run_test T198 t_t198
+
+# T199: a `message` on an INTERRUPTED job is stored and immediately resumes
+# the job: the new turn starts with the message as its newest user message
+# (the auto-resume never compacts). The fake antigravity echoes the queue it
+# received into the result, so the test proves the message reached the new
+# turn. FAKE_SLEEP keeps the first turn alive long enough to interrupt; the
+# same marker on the resume turn only re-sleeps before the echo.
+t_t199() {
+  local id out rc st res i
+  start_job "FAKE_SLEEP=60 FAKE_DELIVER_QUEUE t199 resume target"
+  if [ "$START_RC" -ne 0 ] || [ -z "$START_JOB_ID" ]; then
+    rec T199 FAIL "start t199 resume target: $START_OUT"
+    return
+  fi
+  id="$START_JOB_ID"
+  for i in $(seq 1 20); do
+    st=$(get_status "$id")
+    [ "$st" = "running" ] && break
+    sleep 0.5
+  done
+  if [ "$st" != "running" ]; then
+    cleanup_job "$id"
+    rec T199 FAIL "t199 target never showed running (last status: $st)"
+    return
+  fi
+  out=$(ar interrupt "$id" 2>&1); rc=$?
+  if [ $rc -ne 0 ]; then
+    cleanup_job "$id"
+    rec T199 FAIL "interrupt exited $rc: $out"
+    return
+  fi
+  st=$(wait_state "$id" terminal 60) || {
+    cleanup_job "$id"
+    rec T199 FAIL "interrupt left no terminal state (last: $st)"
+    return
+  }
+  if [ "$st" != "interrupted" ]; then
+    cleanup_job "$id"
+    rec T199 FAIL "interrupt settled to $st, want interrupted"
+    return
+  fi
+  # The message on the interrupted job must resume it (delivery "turn"),
+  # not merely queue for some future turn.
+  out=$(ar message "$id" "t199 resume ping" 2>&1); rc=$?
+  if [ $rc -ne 0 ]; then
+    cleanup_job "$id"
+    rec T199 FAIL "message on the interrupted job exited $rc: $out"
+    return
+  fi
+  case "$out" in
+    *'"queued": true'*)
+      cleanup_job "$id"
+      rec T199 FAIL "message on the interrupted job only queued, want a resume: $out"
+      return
+      ;;
+  esac
+  case "$out" in
+    *"resumed"*|*'"delivery": "turn"'*) ;;
+    *)
+      cleanup_job "$id"
+      rec T199 FAIL "message on the interrupted job did not report a resume: $out"
+      return
+      ;;
+  esac
+  st=$(wait_state "$id" done 120) || {
+    cleanup_job "$id"
+    rec T199 FAIL "resume after the message did not finish (last: $st)"
+    return
+  }
+  res=$(ar result "$id" 2>&1)
+  case "$res" in
+    *"t199 resume ping"*) ;;
+    *)
+      cleanup_job "$id"
+      rec T199 FAIL "resume result missing the message as the newest user text: $res"
+      return
+      ;;
+  esac
+  cleanup_job "$id"
+  rec T199 PASS "a message to an interrupted job is stored and resumes it with the message as the newest user message of the new turn (job $id)"
+}
+run_test T199 t_t199
 
 echo
 echo "=== per-test results ==="

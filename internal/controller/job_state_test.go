@@ -1023,6 +1023,65 @@ func TestDecideJobStateInterrupted(t *testing.T) {
 	}
 }
 
+// A job that is waiting for its per-run credentials to be (re-)delivered after a
+// restart of the agent pod is not at its end: the operator keeps the non-terminal
+// Running phase and the slot (like interrupted, not like paused), so the
+// credential re-delivery stays in the loop. The dead process must NOT be marked
+// lost, stalled, or terminal.
+func TestDecideJobStateWaiting(t *testing.T) {
+	now := time.Now().UTC()
+	dead := false
+	policy := resolveStallPolicy(nil, nil, nil)
+
+	dec := decideJobState(JobStateInput{
+		Now:                    now,
+		CurrentPhase:           kubeadpv1alpha1.JobPhaseRunning,
+		JobID:                  "job-waiting-1",
+		WorkerSupportsLiveness: true,
+		WorkerReachable:        true,
+		WorkerStatus:           "waiting",
+		ObservedBootID:         "boot-old",
+		AgentBootID:            "boot-new",
+		StallPolicy:            &policy,
+		Liveness: &WorkerLiveness{
+			// The restart killed the run's process: it is no longer alive, which
+			// is exactly why the reachable-running fallback would mark it lost.
+			PIDAlive: &dead,
+		},
+	})
+
+	if dec.Kind != JobDecisionWaitingCreds {
+		t.Fatalf("Kind = %s, want %s", dec.Kind, JobDecisionWaitingCreds)
+	}
+	if dec.IsTerminal() {
+		t.Fatalf("waiting decision must not be terminal, got phase %s", dec.Phase)
+	}
+	if dec.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("Phase = %s, want %s", dec.Phase, kubeadpv1alpha1.JobPhaseRunning)
+	}
+	if dec.WorkerStatus != "waiting" {
+		t.Fatalf("WorkerStatus = %q, want %q", dec.WorkerStatus, "waiting")
+	}
+	if dec.Stalled || dec.StallAct || dec.Unverified || dec.SyncStale {
+		t.Fatalf("waiting decision must not flag stalled/unverified/stale: %+v", dec)
+	}
+	if dec.RequeueAfter <= 0 {
+		t.Fatalf("RequeueAfter = %s, want > 0", dec.RequeueAfter)
+	}
+}
+
+// "waiting" is not a terminal worker status, so Rule 4 must not adopt it as a
+// finished job (a dead process would otherwise be read as the end).
+func TestWaitingIsNotTerminalJobStatus(t *testing.T) {
+	if isTerminalJobStatus("waiting") {
+		t.Fatal("'waiting' must not be treated as a terminal worker status")
+	}
+	// and it must not be confused with a paused job, which releases its slot.
+	if workerStatusWaiting == workerStatusPaused {
+		t.Fatal("waiting and paused must be distinct worker statuses")
+	}
+}
+
 // An interrupted job holds its slot exactly like a running one: the scheduler
 // must keep counting it against the Agent's capacity while it waits for a
 // message or a retry, whereas a paused job releases its slot.
@@ -1051,11 +1110,22 @@ func TestHoldsRunningSlot(t *testing.T) {
 			},
 		},
 	}
+	waitingJob := &kubeadpv1alpha1.Job{
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase: kubeadpv1alpha1.JobPhaseRunning,
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{
+				Status: "waiting",
+			},
+		},
+	}
 	if !holdsRunningSlot(runningJob) {
 		t.Fatal("a running job must hold its slot")
 	}
 	if !holdsRunningSlot(interruptedJob) {
 		t.Fatal("an interrupted job must hold its slot")
+	}
+	if !holdsRunningSlot(waitingJob) {
+		t.Fatal("a job waiting for credentials after a restart must keep its slot")
 	}
 	if holdsRunningSlot(pausedJob) {
 		t.Fatal("a paused job must not hold its slot")

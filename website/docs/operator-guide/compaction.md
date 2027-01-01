@@ -58,6 +58,8 @@ Not every engine can apply every field. If you set one the engine does not suppo
 
 A retry continues the same conversation, so kubeadp compacts it first. The order is: checks (state, free slot, quota), compaction, memory recall, start. Meanwhile the Job is shown as **Compacting**, keeps its slot, does not count as stalled, and holds messages until the start.
 
+A **continuation after a restart of the agent pod** is not such a retry: the Job was not asked to be compacted and its conversation was fine a moment ago, so kubeadp resumes it without a pre-retry compaction.
+
 When the antigravity engine is not ready to process `/compact` yet (for example, it has not finished loading its slash commands), a too-early `/compact` may be answered as a plain text prompt instead of compacting the conversation. kubeadp detects this (a clean end with a modelled answer but no compaction checkpoint) and retries the compaction, at most **3 times in all** with a short pause between attempts, so a transient unreadiness does not fail the retry.
 
 If the compaction still cannot be confirmed, the retry is refused and the job is **left in the state it had before the retry**: a done job stays done with its result, instead of being marked failed. The refusal is recorded in the job log (and, when the job was not done, shown as the status reason) and always names the way out. To retry without compaction, choose one:

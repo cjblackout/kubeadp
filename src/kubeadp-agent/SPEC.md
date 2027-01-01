@@ -82,12 +82,21 @@ The library crate name is `kubeadp_agent`.
 ## 2. Job Model and State Store
 
 ### 2.1 Status
-A job has exactly one status (serde `kebab-case`): `running`, `paused`, `done`,
-`failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`.
+A job has exactly one status (serde `kebab-case`): `running`, `paused`,
+`interrupted`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`,
+`quota-exhausted`.
 - `running`: a live process executes the job.
 - `paused`: paused by the operator; the running turn was interrupted, the
   worktree and conversation are preserved, no parallel slot is held, and
   stall/max-runtime timers do not count until resumed.
+- `interrupted`: the operator's interrupt cut the running turn; the worktree
+  and conversation are preserved and the job can be continued. It is terminal
+  for the worker surface (the CLI settles, a pause on it is refused) and it is
+  NOT auto-resumed after an Agent restart, but the operator keeps the Job
+  `Running`, holding its slot, until a message or a retry continues it: a
+  **message** to an interrupted job resumes it with the message as the newest
+  user message of the new turn (compaction off), and a **retry** resumes it
+  the same way, draining the queued messages (§3.7).
 - `done`: structured success result with non-empty response text.
 - `failed`: engine failure (non-zero exit or error result).
 - `self-terminated`: process exited on its own without a structured success.
@@ -102,7 +111,7 @@ A job has exactly one status (serde `kebab-case`): `running`, `paused`, `done`,
   early instead of waiting for the print timeout.
 
 Terminal statuses: `done`, `failed`, `self-terminated`, `killed`, `incomplete`,
-`quota-exhausted`. Non-terminal statuses: `running` and `paused`.
+`quota-exhausted`, `interrupted`. Non-terminal statuses: `running` and `paused`.
 
 A non-done terminal outcome carries its recorded cause in `jobs.reason` (one
 line). A stopped or timed-out job records the kill reason (`stopped by user`,
@@ -359,7 +368,16 @@ interrupted; a graceful shutdown therefore stores the end of a job it signalled
 only when that job still succeeded. The worker continues it (same conversation, same worktree) before it
 serves requests, at most 3 times per job (`continuation_count`); after that, or
 without its worktree, the job ends and the reason is in its log. Jobs that were
-finished, failed or killed before the restart are never continued. Sandboxed job
+finished, failed or killed before the restart are never continued. A continuation
+is a bare retry and never compacts first: the job was not asked to, and its
+conversation was fine a moment ago (every interrupted job summarising its
+conversation at once is what breaks them on a restart). A job with credentials
+of its own that is interrupted this way has lost them (they were delivered to
+the pod that went down): it reports the non-terminal status `waiting` instead
+of `self-terminated`, so the operator keeps the job Running and re-delivers its
+per-run credentials and access token; when they arrive the job goes on in the
+same conversation and worktree, and if they do not arrive within a bounded time
+the job ends with a reason that says it timed out waiting for them. Sandboxed job
 processes run at nice 10, so a busy job does not starve the worker.
 
 ### 2.8 Job limits and redaction
@@ -639,7 +657,12 @@ all documented in §5.4.1.
 Implements, purely in the shared layer, what the inner engine lacks. Every
 emulation touches only the run's own worktree and state rows.
 - **interrupt**: process-group SIGTERM escalated to SIGKILL after the grace;
-  the worktree and the conversation are preserved, the run can be continued.
+  the worktree and the conversation are preserved and the job records status
+  `interrupted` (§2.1) — the job is NOT ended: it holds its slot for the
+  operator, and it is continued by a **message** (which resumes it with itself
+  as the newest user message of the new turn, compaction off, answering
+  `delivery: "turn"`) or a **retry** (which drains the queued messages). An
+  interrupted job is not auto-resumed after an Agent restart.
 - **pause**: for jobs across all three engines, persists `run_meta.paused = 1`
   and `run_meta.paused_at`, takes a turn checkpoint, and stops the running turn
   with the same process-group termination as **interrupt** (worktree and
@@ -696,6 +719,31 @@ ordered by `queued_at`, drained at continuation or the next turn boundary as
 ONE continuation prompt, entries joined with `\n`. Exactly one writer drains a
 run's queue at a time; rows arriving during a drain are delivered at the next
 boundary. The bounds of §7.6 apply to this queue as to mesh messages.
+
+The operator's `message` answer is truthful about what happened: `live`
+(stored in the engine's conversation and visible in the turn running now),
+`stored` (saved in the conversation, seen at the next step or turn), `queued`
+(held, delivered at the next resume or retry) or `turn` (the job was
+`interrupted`; the message was stored and the job was resumed with it as the
+newest user message of the new turn, compaction off). An engine that cannot
+take a message on a running run (Claude Code and Antigravity jobs: their
+stdin is consumed by the engine driver) always answers `queued` — the E4 layer
+enqueues the text and the queue is drained at the next turn boundary; for a
+running **opencode** job the `queued` answer is transient, because the queue
+supervisor stores the message into the engine's conversation as soon as the
+run's private `opencode serve` child is reachable (§3.6, §7.14).
+
+Queue supervision: a supervisor task watches the queue on every enqueue and on
+a periodic sweep (15 s). For every run that still has pending rows, a live
+**opencode** job whose private `opencode serve` child is reachable gets the
+pending messages stored in the engine's conversation (synthetic, all-or-nothing
+per batch; a failure keeps the batch queued for the next pass) and the rows are
+marked injected with channel `store`. Every injection is appended to the run's
+injection record, and the job status reports the bookkeeping:
+`queued_messages` (the pending rows: id and when they were queued) and
+`delivered_messages` (recent injections: channel — `store`, `resume`, `drain`
+or `turn` — and when), so the operator and the CLI can show what is still held
+and what already reached the engine.
 
 ### 3.8 Run identity and errors
 - `RunId`/`EngineId`/`ContextId` are strings; `RunKind` ∈ `session`, `job`;
@@ -2062,6 +2110,9 @@ of the ssh client configuration in place of the original:
   named by `KUBEADP_TOKEN_FILE`. A run acts as its own account and never sees
   a credential of the Agent.
 
+A read-only job (a review, or `plan`) gets its worktree and the parts of its
+repository as `ro` grants: only its own data directory is writable.
+
 ### 6.7 Network modes
 The sandbox does not isolate the network by default: `host`/`shared` (the
 default) retains the pod's network namespace, so a run's egress is whatever
@@ -2761,10 +2812,13 @@ having to read a mailbox.
 - **Idle and terminal peers**: a message to a job whose turn has ended stays
   `queued` (the send result reports `delivery: "queued"`) and is delivered
   after the `a2a_ack_secs` ack window (default 45 s) through the `idle_turn`
-  step — a finished job is resumed (no kill), a running live-stdin job gets
-  the message on its pipe at the next turn, and a running opencode job has
-  the message stored in its conversation through its private `opencode serve`
-  child (synthetic, steered in at the next model step); `interrupt: true`
+  step — a finished job is resumed (no kill), an interrupted job is resumed
+  the same way (its retry forces compaction off, so the resume turn starts
+  straight with the message), a running live-stdin job gets the message on its
+  pipe at the next turn, and a running opencode job has the message stored in
+  its conversation through its private `opencode serve` child (synthetic,
+  steered in at the next model step; the queue supervisor of §3.7 stores
+  claimed messages the same way); `interrupt: true`
   senders get the kill-and-resume. A message to a `killed`, cleaned or unknown
   job is NOT delivered: the send answers `a2a_send_failed` with the peer's
   reason (`delivery: "terminal"`), and the message never leaves the queue

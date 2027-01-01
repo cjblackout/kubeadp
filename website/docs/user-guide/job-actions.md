@@ -20,9 +20,9 @@ Use **Pause** when you expect to continue later, **Interrupt** when you want to 
 
 | Console label | Action key | When to use it |
 | --- | --- | --- |
-| **Message** | `message` | You want to give extra guidance to a running Job without stopping it. The result records what actually happened: **delivered** (stored in the engine's conversation and visible in the turn running now), **stored** (saved in the conversation, seen at the next step or turn), or **queued** (held, delivered at the next resume or retry). |
+| **Message** | `message` | You want to give extra guidance to a running Job without stopping it. The result records what actually happened: **delivered** (stored in the engine's conversation and visible in the turn running now), **stored** (saved in the conversation, seen at the next step or turn), or **queued** (held, delivered at the next resume or retry). A message to an **interrupted** Job resumes it at once: the new turn starts with the message as its newest user message (compaction off) and the result is `delivered`. |
 | **Retry** | `retry` | You need to continue or re-run a Job in the same worktree (a prompt is required if worker status is `done`). You can toggle **Compact Before Retry** and pick a different model. |
-| **Interrupt** | `interrupt` | The Agent is pursuing a wrong turn and you want to cut it off immediately. |
+| **Interrupt** | `interrupt` | The Agent is pursuing a wrong turn and you want to cut it off immediately. The Job is kept — it stays `Running` and holds its slot, and you continue it with **Message** (a message resumes it at once) or **Retry**. |
 | **Pause** | `pause` | You want to free the Agent slot and resume later with held messages intact. |
 | **Resume** | `resume` | A paused Job is ready to continue (with an optional prompt). |
 | **Compact** | `compact` | The conversation history is getting long and needs summarizing before more turns. |
@@ -37,7 +37,7 @@ Use **Pause** when you expect to continue later, **Interrupt** when you want to 
 
 Actions appear only when the Agent's engine supports them; items labeled `emulated` are simulated by kubeadp when an engine lacks a native command.
 
-Message results by engine: an **OpenCode** job stores the message in the engine's own conversation through the job's private `opencode serve` child, so the result is `delivered` or `stored`. A **Claude Code** or **Antigravity** job has no live channel for a running job (the engine's stdin is consumed by its own driver), so the message always reports `queued` and is injected at the start of the next turn (resume or retry).
+Message results by engine: an **OpenCode** job stores the message in the engine's own conversation through the job's private `opencode serve` child, so the result is `delivered` or `stored`. A **Claude Code** or **Antigravity** job has no live channel for a running job (the engine's stdin is consumed by its own driver), so the message always reports `queued` and is injected at the start of the next turn (resume or retry). Queued messages of a running **OpenCode** job are stored into the engine's conversation as soon as its private `opencode serve` child is reachable, so a `queued` result on an OpenCode job is transient. A message to an **interrupted** Job of any engine resumes it: the worker stores the message and starts the next turn with it as the newest user message (compaction off), and the action is recorded as `delivered`.
 
 ## Use shortcut annotations with kubectl
 

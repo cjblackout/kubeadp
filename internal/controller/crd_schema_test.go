@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -468,4 +469,36 @@ func deref(tType reflect.Type) reflect.Type {
 		tType = tType.Elem()
 	}
 	return tType
+}
+
+// The API server refuses the whole status of a Job when the agent reports a
+// state the schema does not list, so the two lists must not drift apart.
+func TestJobSchemaListsEveryStateOfTheAgent(t *testing.T) {
+	root := filepath.Join("..", "..")
+	source, err := os.ReadFile(filepath.Join(root, "src", "kubeadp-agent", "src", "core", "job.rs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := regexp.MustCompile(`JobStatus::\w+ => "([a-z-]+)"`).FindAllSubmatch(source, -1)
+	if len(states) < 9 {
+		t.Fatalf("found only %d states in job.rs", len(states))
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "deploy", "crds", "kubeadp.io_jobs.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd apiextensionsv1.CustomResourceDefinition
+	if err := yaml.UnmarshalStrict(raw, &crd); err != nil {
+		t.Fatal(err)
+	}
+	worker := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["status"].Properties["worker"]
+	listed := map[string]bool{}
+	for _, v := range worker.Properties["status"].Enum {
+		listed[strings.Trim(string(v.Raw), `"`)] = true
+	}
+	for _, state := range states {
+		if !listed[string(state[1])] {
+			t.Errorf("the agent reports %q, status.worker.status does not allow it", state[1])
+		}
+	}
 }

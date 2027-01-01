@@ -409,7 +409,7 @@ func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("kubeadp.New failed: %v", err)
 			}
-			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req, nil)
+			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req, nil, false)
 			if err != nil {
 				t.Fatalf("executeWorkerAction failed: %v", err)
 			}
@@ -1049,6 +1049,98 @@ func TestMessageActionRecordsTruthfulDelivery(t *testing.T) {
 	}
 	if doneJob.Status.Actions[0].Result != "queued" {
 		t.Errorf("a finished job's message must be recorded as queued, got %q", doneJob.Status.Actions[0].Result)
+	}
+}
+
+// A message to an interrupted job resumes it in place via the retry path: the
+// message becomes the new turn's prompt (compaction forced off), the action
+// stays a message recorded as delivered, and the mirrored run resets without
+// moving the timeout clock (only a pause pauses it).
+func TestMessageOnInterruptedJobResumesAsRetry(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+	const jobID = "job-int-1"
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "interrupted"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	started := metav1.NewTime(time.Now().Add(-time.Hour))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "int-msg", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+				{ID: "msg-1", Type: "message", Prompt: "continue with the refactor", By: "alice"},
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			JobID:     jobID,
+			StartTime: &started,
+			Worker:    &kubeadpv1alpha1.WorkerJobStatus{Status: "interrupted"},
+		},
+	}
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+		WithStatusSubresource(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+
+	if len(job.Status.Actions) != 1 || job.Status.Actions[0].Error != "" {
+		t.Fatalf("the message must be answered: %+v", job.Status.Actions)
+	}
+	a := job.Status.Actions[0]
+	if a.Type != "message" || a.Result != "delivered" {
+		t.Errorf("an interrupted job's message must be recorded as type=message result=delivered, got %+v", a)
+	}
+
+	// The message must have gone out on the retry path, not the message path.
+	sawRetry, sawMessage := false, false
+	for _, req := range fw.Requests() {
+		switch {
+		case req.Method == http.MethodPost && req.Path == "/api/v1/jobs/"+jobID+"/retry":
+			sawRetry = true
+			if !strings.Contains(string(req.Body), "continue with the refactor") {
+				t.Errorf("the retry must carry the message as the new turn's prompt: %s", req.Body)
+			}
+			if !strings.Contains(string(req.Body), `"compact":false`) {
+				t.Errorf("resuming an interrupted job must force compaction off: %s", req.Body)
+			}
+		case req.Method == http.MethodPost && req.Path == "/api/v1/jobs/"+jobID+"/message":
+			sawMessage = true
+		}
+	}
+	if !sawRetry || sawMessage {
+		t.Fatalf("expected a retry call and no message call; retry=%v message=%v", sawRetry, sawMessage)
+	}
+	if c := fw.RetryCompact(jobID); c == nil || *c {
+		t.Errorf("the retry must be sent with compact=false, got %v", c)
+	}
+
+	// The mirrored run resets in place: running again, phase kept, timeout
+	// clock preserved.
+	if job.Status.Worker.Status != "running" {
+		t.Errorf("worker status must be reset to running, got %q", job.Status.Worker.Status)
+	}
+	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Errorf("phase must stay Running, got %s", job.Status.Phase)
+	}
+	// The fake client round-trips the object through its codecs on a status
+	// update, which drops the monotonic clock reading: compare in seconds.
+	if job.Status.StartTime == nil || job.Status.StartTime.Unix() != started.Unix() {
+		t.Errorf("the timeout clock must keep running from the original start, got %v", job.Status.StartTime)
 	}
 }
 

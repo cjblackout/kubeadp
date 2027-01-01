@@ -305,6 +305,7 @@ impl From<JobStatus> for RunStatus {
             JobStatus::Incomplete => RunStatus::Failed,
             JobStatus::QuotaExhausted => RunStatus::Failed,
             JobStatus::Interrupted => RunStatus::Interrupted,
+            JobStatus::Waiting => RunStatus::Paused,
         }
     }
 }
