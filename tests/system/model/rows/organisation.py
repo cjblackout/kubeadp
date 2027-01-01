@@ -1363,3 +1363,542 @@ c.rows(
                 [{"name": "org-plugin-o", "options": {"flag": "b"}}]),
           probe="org_plugin_config", effect=c.NOW),
 )
+
+
+# ---------------------------------------------------------------------------
+# scenarios of use
+# ---------------------------------------------------------------------------
+# The "object" lines for the kinds of this area (Project, Team, A2APolicy,
+# Role) and the loop limit of the "messages between agents" lines. All are
+# real-only: the fake product does not emulate the behaviors they prove (a
+# deletion refused because the object is still referenced, the Team
+# finalizer, the 253-character name limit, the A2A message hop and rate
+# limits), so a fake run is recorded with the offline marker, exactly like
+# the journeys. The console way of the object lines belongs to cov-console
+# and the other kinds to other areas; model/areas/organisation.md records
+# the split.
+
+def _real_only(world, label) -> bool:
+    """Offline marker: the scenario proves real-cluster behavior the fake
+    product does not emulate (see the section header)."""
+    if world.ctx.env.mode != "real":
+        world.ctx.assert_eq(label + ".real-only", world.ctx.env.mode, "fake")
+        return True
+    return False
+
+
+def _tag() -> str:
+    return "x%d" % (int(time.time() * 1000) % 100000000)
+
+
+def _text(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bytes):
+        return v.decode("utf-8", "replace")
+    if isinstance(v, str):
+        return v
+    try:
+        return json.dumps(v)
+    except Exception:
+        return str(v)
+
+
+def _under(got, want, where="spec"):
+    """Every leaf of `want` must equal the same leaf of `got`: defaults may
+    add more to the read-back, never differ. Returns the first mismatch path
+    or None when the read-back equals the sent value under it."""
+    if isinstance(want, dict):
+        if not isinstance(got, dict):
+            return where
+        for k in sorted(want):
+            bad = _under(got.get(k), want[k], "%s.%s" % (where, k))
+            if bad:
+                return bad
+    elif isinstance(want, list):
+        if not isinstance(got, list) or len(got) < len(want):
+            return where
+        for i, v in enumerate(want):
+            bad = _under(got[i], v, "%s[%d]" % (where, i))
+            if bad:
+                return bad
+    elif got != want:
+        return where
+    return None
+
+
+_K8S = {"Project": "project", "Team": "team", "A2APolicy": "a2apolicy",
+        "Role": "role"}
+_BASE = {"Project": "projects", "Team": "teams", "A2APolicy": "a2apolicies",
+         "Role": "roles"}
+
+
+def _cr(kind, name, ns, spec):
+    if kind == "Role":
+        # Role is Kubernetes RBAC, not a kubeadp CRD.
+        return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
+                "metadata": {"name": name, "namespace": ns},
+                "rules": spec["rules"]}
+    return {"apiVersion": "kubeadp.io/v1alpha1", "kind": kind,
+            "metadata": {"name": name, "namespace": ns}, "spec": spec}
+
+
+def _least_spec(kind):
+    if kind == "A2APolicy":
+        return {"rules": [{"name": "org-rule", "effect": "Allow"}]}
+    if kind == "Role":
+        return {"rules": [{"apiGroups": ["kubeadp.io"], "resources": ["projects"],
+                           "verbs": ["get"]}]}
+    return {}
+
+
+def _full_spec(kind):
+    if kind == "Project":
+        return {
+            "displayName": "org-full",
+            "description": "the full project",
+            "instructions": "org instructions",
+            "contexts": [{"name": "org-ctx", "type": "Text",
+                          "text": "org context text",
+                          "mountPath": "ctx/org-ctx"}],
+            "repos": [{"name": "org-repo",
+                       "git": {"repository":
+                               "https://org.example.invalid/org/repo-a",
+                               "ref": "main"}}],
+            "credentials": [{"name": "org-cred", "env": "ORG_CRED",
+                             "secretRef": {"name": "cov-org-cred-a",
+                                           "key": "token"}}],
+            "grants": {"env": ["ORG_GRANT"], "roPaths": ["/workspace/org-ro"],
+                       "rwPaths": ["/workspace/org-rw"]},
+            "externalSecrets": [{"name": "org-es", "data": [{"secretKey": "k"}],
+                                 "storeRef": {"kind": "ClusterSecretStore",
+                                              "name": "org-es-store"}}],
+            "hindsight": {"enabled": True, "bank": "org-bank", "tag": "org-tag"},
+            "mcpServers": [{"name": "org-mcp", "package": "org-mcp-pkg"}],
+            "plugins": [{"name": "org-plugin-full"}],
+            "skills": [{"name": "org-skill",
+                        "git": {"repository":
+                                "https://org.example.invalid/org/repo-a"}}],
+        }
+    if kind == "Team":
+        return {"displayName": "org-full-team", "description": "a full team",
+                "a2a": {"enabled": True}}
+    if kind == "A2APolicy":
+        return {"rules": [{"name": "org-full-rule", "effect": "Allow",
+                           "from": {"agent": "org-from"},
+                           "to": {"agent": "org-to"},
+                           "actions": ["send"], "ttl": "1h", "when": "true"}]}
+    if kind == "Role":
+        return {"rules": [{"apiGroups": ["kubeadp.io"],
+                           "resources": ["projects", "teams"],
+                           "verbs": ["get", "list", "watch"],
+                           "resourceNames": ["org-full-target"]}]}
+    return {}
+
+
+def _rest_create_body(kind, name, spec):
+    if kind == "Team":
+        body = {"name": name}
+        body.update(spec)
+        return body
+    if kind == "Role":
+        return {"name": name, "rules": spec["rules"]}
+    return {"name": name, "spec": spec}
+
+
+def _obj_create(ctx, kind, name, ns, way, spec):
+    """Create through `way`; returns (ok, code, text)."""
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    if way == "kubectl":
+        out = cluster.apply(_cr(kind, name, ns, spec))
+        return True, 0, (out or {}).get("stdout", "")
+    code, b = rest.post_json("/api/v1/namespaces/%s/%s/" % (ns, _BASE[kind]),
+                             _rest_create_body(kind, name, spec))
+    return code in (200, 201), code, _text(b)
+
+
+def _obj_read(ctx, kind, name, ns, way):
+    """Read back through `way` after asserting the name; returns the spec
+    (Role: the rules)."""
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    if way == "kubectl":
+        obj = cluster.get(_K8S[kind], name, ns) or {}
+        ctx.assert_eq("object %s name (%s)" % (kind, way),
+                      (obj.get("metadata") or {}).get("name"), name)
+        return obj.get("rules") if kind == "Role" else obj.get("spec")
+    code, body = rest.get_json("/api/v1/namespaces/%s/%s/%s" %
+                               (ns, _BASE[kind], name))
+    ctx.assert_eq("object %s readable (%s)" % (kind, way), code, 200)
+    seen = (body or {}).get("group") if kind == "Team" else (body or {}).get("name")
+    ctx.assert_eq("object %s name (%s)" % (kind, way), seen, name)
+    if kind == "Role":
+        return (body or {}).get("rules")
+    return (body or {}).get("spec")
+
+
+def _cluster_spec(ctx, kind, name, ns):
+    obj = ctx.env.cluster.get(_K8S[kind], name, ns) or {}
+    return obj.get("rules") if kind == "Role" else obj.get("spec")
+
+
+def _obj_update(ctx, kind, name, ns, way, spec):
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    if way == "kubectl":
+        cluster.apply(_cr(kind, name, ns, spec))
+        return
+    if kind == "Project":
+        code, _h, _raw = rest.request(
+            "PUT", "/api/v1/namespaces/%s/projects/%s" % (ns, name), body=spec)
+    elif kind == "Team":
+        code, _h, _raw = rest.request(
+            "PUT", "/api/v1/namespaces/%s/teams/%s" % (ns, name), body=spec)
+    elif kind == "A2APolicy":
+        code, _h, _raw = rest.request(
+            "PUT", "/api/v1/namespaces/%s/a2apolicies/%s" % (ns, name),
+            body={"name": name, "spec": spec})
+    else:
+        # A role update is refused without the current resourceVersion.
+        rv = ((cluster.get("role", name, ns) or {}).get("metadata")
+              or {}).get("resourceVersion", "")
+        code, _h, _raw = rest.request(
+            "PUT", "/api/v1/namespaces/%s/roles/%s" % (ns, name),
+            body={"name": name, "rules": spec["rules"],
+                  "resourceVersion": rv})
+    ctx.assert_eq("object %s update accepted (%s)" % (kind, way), code, 200)
+
+
+def _obj_delete(ctx, kind, name, ns, way):
+    """Delete through `way`; the kubectl way waits, the rest way returns
+    (code, text)."""
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    if way == "kubectl":
+        cluster.delete_kind(_K8S[kind], name, ns)
+        return None
+    code, _h, raw = rest.request(
+        "DELETE", "/api/v1/namespaces/%s/%s/%s" % (ns, _BASE[kind], name))
+    return code, _text(raw)
+
+
+def _change(kind):
+    """The spec to change to and the value the cluster must then carry."""
+    if kind == "Project":
+        return {"description": "org-changed"}, "org-changed", \
+            lambda s: (s or {}).get("description")
+    if kind == "Team":
+        return {"displayName": "org-changed"}, "org-changed", \
+            lambda s: (s or {}).get("displayName")
+    if kind == "A2APolicy":
+        spec = {"rules": [{"name": "org-rule", "effect": "Allow", "ttl": "2h"}]}
+        return spec, "2h", \
+            lambda s: ((s or {}).get("rules") or [{}])[0].get("ttl")
+    spec = {"rules": [{"apiGroups": ["kubeadp.io"], "resources": ["projects"],
+                       "verbs": ["get", "list"]}]}
+    return spec, ["get", "list"], \
+        lambda s: ((s or {}).get("rules") or [{}])[0].get("verbs")
+
+
+def _agent_spec(ctx, proj, team):
+    return {"engine": ctx.engine, "workspaceDir": "/workspace",
+            "projects": [{"name": proj}], "teamRef": {"name": team}}
+
+
+def _cleanup(ctx, extra):
+    for k, n in extra:
+        try:
+            ctx.env.cluster.delete_kind(k, n, ctx.env.namespace, wait=False)
+        except Exception:
+            pass
+
+
+@c.scenario("messages between agents: the limit of messages and hops stops a loop")
+def loop_limits(world, **_):
+    if _real_only(world, "org.loop-limit"):
+        return
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    uid = _tag()
+    proj, agent = "org-loop-proj-%s" % uid, "org-loop-agent-%s" % uid
+    try:
+        cluster.create_project(proj, ns, {})
+        cluster.create_agent(agent, ns, {"engine": ctx.engine,
+                                         "workspaceDir": "/workspace",
+                                         "projects": [{"name": proj}]})
+
+        def token():
+            pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent) or []
+            if not pods:
+                return None
+            pod = pods[0]["metadata"]["name"]
+            tok = cluster.exec_in_pod(
+                pod, ns, ["sh", "-c", 'cat "$KUBEADP_A2A_SA_TOKEN_FILE"']) or ""
+            return tok.strip() or None
+        if not _within(world, token, timeout=300.0):
+            ctx.assert_eq("org.loop-limit.mesh-token", True, False)
+            return
+        headers = {"Authorization": "Bearer " + token()}
+        url = "/api/v1/a2a/v1/messages"
+
+        def body(mid, hop):
+            return {"messageId": mid, "text": "x", "hop": hop,
+                    "from": {"kind": "job", "name": "org-fake-run"},
+                    "to": {"namespace": ns, "agent": agent,
+                           "kind": "job", "name": "org-fake-run-2"}}
+
+        # The hop limit: a message that already hopped MaxA2AHop times is
+        # refused before it is resolved or delivered (a2a_messages_handler.go).
+        code, b = rest.post_json(url, body("org-hop-%s" % uid, 4), headers=headers)
+        ctx.assert_eq("org.loop-limit.hop-refused", code, 403)
+        ctx.assert_eq("org.loop-limit.hop-code", (b or {}).get("code"), "hop_limit")
+        # The same body one hop earlier passes the hop gate and is refused
+        # because the sending run does not exist: the hop gate is the
+        # difference between the two refusals.
+        code, b = rest.post_json(url, body("org-hop-ctl-%s" % uid, 1), headers=headers)
+        ctx.assert_eq("org.loop-limit.hop-control", code, 404)
+        ctx.assert_eq("org.loop-limit.hop-control-code", (b or {}).get("code"),
+                      "unknown_target")
+
+        # The per-agent rate limit stops the loop: one agent may send
+        # a2aAgentRateLimit messages per window (the two requests above
+        # already count); the next one is the documented refusal.
+        first, b = None, {}
+        for i in range(320):
+            code, b = rest.post_json(url, body("org-rate-%s-%d" % (uid, i), 0),
+                                     headers=headers)
+            if code == 429:
+                first = i
+                break
+        ctx.assert_eq("org.loop-limit.rate-refused", first is not None, True)
+        if first is not None:
+            ctx.assert_eq("org.loop-limit.rate-code", (b or {}).get("code"),
+                          "rate_limited")
+            ctx.assert_eq("org.loop-limit.rate-window", 250 <= first <= 315, True)
+    finally:
+        _cleanup(ctx, [("agent", agent), ("project", proj)])
+
+
+def _object_gate(kind, way):
+    return kind in _K8S and way != "console"
+
+
+@c.scenario("object: is created with the least and with all fields, and reads back equal")
+def obj_created_readback(world, kind=None, way=None, **_):
+    if not _object_gate(kind, way):
+        return
+    if _real_only(world, "org.object-created-%s-%s" % (kind, way)):
+        return
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cluster = ctx.env.cluster
+    uid = _tag()
+    for leg, spec in (("least", _least_spec(kind)), ("full", _full_spec(kind))):
+        name = "org-%s-%s-%s" % (kind.lower(), leg, uid)
+        try:
+            ok, code, text = _obj_create(ctx, kind, name, ns, way, spec)
+            ctx.assert_eq("object %s %s created (%s)" % (kind, leg, way), ok, True)
+            got = _obj_read(ctx, kind, name, ns, way)
+            bad = _under(got, spec)
+            ctx.assert_eq("object %s %s reads back equal (%s)" % (kind, leg, way),
+                          bad, None)
+        finally:
+            try:
+                cluster.delete_kind(_K8S[kind], name, ns)
+            except Exception:
+                pass
+
+
+@c.scenario("object: is changed, and the change is in the cluster")
+def obj_changed(world, kind=None, way=None, **_):
+    if not _object_gate(kind, way):
+        return
+    if _real_only(world, "org.object-changed-%s-%s" % (kind, way)):
+        return
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cluster = ctx.env.cluster
+    uid = _tag()
+    name = "org-%s-chg-%s" % (kind.lower(), uid)
+    try:
+        ok, _c, _t = _obj_create(ctx, kind, name, ns, way, _least_spec(kind))
+        ctx.assert_eq("object %s created for change (%s)" % (kind, way), ok, True)
+        spec_after, want, pick = _change(kind)
+        _obj_update(ctx, kind, name, ns, way, spec_after)
+        # The cluster is the truth, independent of the way that wrote it.
+        got = _cluster_spec(ctx, kind, name, ns)
+        ctx.assert_eq("object %s change is in the cluster (%s)" % (kind, way),
+                      pick(got), want)
+    finally:
+        try:
+            cluster.delete_kind(_K8S[kind], name, ns)
+        except Exception:
+            pass
+
+
+_WRONG = {
+    "Project": ({"contexts": [{"name": "org-bad", "type": "Bogus",
+                               "text": "x"}]}, "contexts"),
+    "Team": ({"a2a": {"enabled": "yes"}}, "a2a"),
+    "A2APolicy": ({"rules": [{"name": "org-rule", "effect": "Maybe"}]},
+                  "effect"),
+    "Role": ({"rules": [{"apiGroups": ["kubeadp.io"],
+                         "resources": ["projects"], "verbs": [""]}]}, "verbs"),
+}
+
+
+@c.scenario("object: with a wrong value names the field")
+def obj_wrong_value(world, kind=None, way=None, **_):
+    if kind not in _WRONG or way == "console":
+        return
+    if _real_only(world, "org.object-wrong-%s-%s" % (kind, way)):
+        return
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    name = "org-%s-wrong-%s" % (kind.lower(), _tag())
+    spec, field = _WRONG[kind]
+    if way == "kubectl":
+        rc, out = cluster.check_create(_cr(kind, name, ns, spec))
+        ctx.assert_eq("object %s wrong value refused (%s)" % (kind, way),
+                      rc != 0, True)
+        ctx.assert_eq("object %s names the field (%s)" % (kind, way),
+                      field in (out or ""), True)
+    else:
+        code, b = rest.post_json(
+            "/api/v1/namespaces/%s/%s/" % (ns, _BASE[kind]),
+            _rest_create_body(kind, name, spec))
+        text = _text(b)
+        ctx.assert_eq("object %s wrong value refused (%s)" % (kind, way),
+                      400 <= code < 500, True)
+        ctx.assert_eq("object %s names the field (%s)" % (kind, way),
+                      field in text, True)
+
+
+@c.scenario("object: is deleted, asks before in the console, and names what depends on it")
+def obj_deleted(world, kind=None, way=None, **_):
+    if not _object_gate(kind, way):
+        return
+    if _real_only(world, "org.object-deleted-%s-%s" % (kind, way)):
+        return
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    uid = _tag()
+    name = "org-%s-del-%s" % (kind.lower(), uid)
+    proj, agent, team = ("org-del-proj-%s" % uid, "org-del-agent-%s" % uid,
+                         "org-del-team-%s" % uid)
+    extra = []
+    try:
+        ok, _c, _t = _obj_create(ctx, kind, name, ns, way, _least_spec(kind))
+        ctx.assert_eq("object %s created for delete (%s)" % (kind, way), ok, True)
+        if kind in ("Project", "Team") and way == "rest":
+            cluster.create_project(proj, ns, {})
+            extra.append(("project", proj))
+            if kind == "Project":
+                cluster.apply(_cr("Team", team, ns, {}))
+                extra.append(("team", team))
+                cluster.create_agent(agent, ns, _agent_spec(ctx, name, team))
+                extra.append(("agent", agent))
+                code, _h, raw = rest.request(
+                    "DELETE", "/api/v1/namespaces/%s/projects/%s" % (ns, name))
+                ctx.assert_eq("project_in_use", code, 409)
+                ctx.assert_eq("project_in_use names the agent",
+                              "agent/%s" % agent in _text(raw), True)
+                cluster.delete_kind("agent", agent, ns)
+                extra.remove(("agent", agent))
+                code, _h, raw = rest.request(
+                    "DELETE", "/api/v1/namespaces/%s/projects/%s" % (ns, name))
+                ctx.assert_eq("project goes when nothing references it", code, 204)
+            else:
+                cluster.create_agent(agent, ns, _agent_spec(ctx, proj, name))
+                extra.append(("agent", agent))
+                code, _h, raw = rest.request(
+                    "DELETE", "/api/v1/namespaces/%s/teams/%s" % (ns, name))
+                ctx.assert_eq("team_has_members", code, 409)
+                ctx.assert_eq("team_has_members names the agent",
+                              agent in _text(raw), True)
+                cluster.delete_kind("agent", agent, ns)
+                extra.remove(("agent", agent))
+                code, _h, raw = rest.request(
+                    "DELETE", "/api/v1/namespaces/%s/teams/%s" % (ns, name))
+                ctx.assert_eq("team goes when it has no members", code, 204)
+            ctx.assert_eq("object %s is gone (%s)" % (kind, way),
+                          cluster.get(_K8S[kind], name, ns), None)
+        elif kind == "Team" and way == "kubectl":
+            # The Team finalizer: a team that still has members is not
+            # deleted, and the refusal is documented on the object
+            # (team_controller.go).
+            cluster.create_project(proj, ns, {})
+            extra.append(("project", proj))
+            cluster.create_agent(agent, ns, _agent_spec(ctx, proj, name))
+            extra.append(("agent", agent))
+            cluster.delete_kind("team", name, ns, wait=False)
+
+            def stuck():
+                obj = cluster.get("team", name, ns) or {}
+                for cond in (obj.get("status") or {}).get("conditions") or []:
+                    if cond.get("type") == "Ready" and cond.get("status") == "False" \
+                            and cond.get("reason") == "MembersExist" \
+                            and cond.get("message") == \
+                            "Team still has 1 member agent(s); move or delete them first":
+                        return True
+                return False
+            ctx.assert_eq("team stays while a member remains",
+                          _within(world, stuck, timeout=120.0), True)
+            cluster.delete_kind("agent", agent, ns)
+            extra.remove(("agent", agent))
+            ctx.assert_eq("team goes when the member goes",
+                          _within(world, lambda: cluster.get("team", name, ns) is None,
+                                  timeout=120.0), True)
+        else:
+            _obj_delete(ctx, kind, name, ns, way)
+            ctx.assert_eq("object %s is gone (%s)" % (kind, way),
+                          cluster.get(_K8S[kind], name, ns), None)
+    finally:
+        _cleanup(ctx, extra)
+
+
+@c.scenario("object: with a name at the longest length, and one longer, behaves as documented")
+def obj_name_length(world, kind=None, way=None, **_):
+    if not _object_gate(kind, way):
+        return
+    if _real_only(world, "org.object-name-%s-%s" % (kind, way)):
+        return
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cluster, rest = ctx.env.cluster, ctx.env.rest
+    ok253, ok254 = "org" + "a" * 250, "org" + "a" * 251  # 253 / 254 chars
+    spec = _least_spec(kind)
+    if way == "kubectl":
+        rc, out = cluster.check_create(_cr(kind, ok254, ns, spec))
+        ctx.assert_eq("object %s too-long name refused (%s)" % (kind, way),
+                      rc != 0, True)
+        ctx.assert_eq("object %s names the limit (%s)" % (kind, way),
+                      "253" in (out or ""), True)
+        cluster.apply(_cr(kind, ok253, ns, spec))
+        obj = cluster.get(_K8S[kind], ok253, ns) or {}
+        ctx.assert_eq("object %s 253-char name is stored (%s)" % (kind, way),
+                      (obj.get("metadata") or {}).get("name"), ok253)
+        cluster.delete_kind(_K8S[kind], ok253, ns)
+        ctx.assert_eq("object %s long name deleted (%s)" % (kind, way),
+                      cluster.get(_K8S[kind], ok253, ns), None)
+    else:
+        code, b = rest.post_json(
+            "/api/v1/namespaces/%s/%s/" % (ns, _BASE[kind]),
+            _rest_create_body(kind, ok254, spec))
+        ctx.assert_eq("object %s too-long name refused (%s)" % (kind, way),
+                      400 <= code < 500, True)
+        ctx.assert_eq("object %s names the limit (%s)" % (kind, way),
+                      "253" in _text(b), True)
+        code, _b = rest.post_json(
+            "/api/v1/namespaces/%s/%s/" % (ns, _BASE[kind]),
+            _rest_create_body(kind, ok253, spec))
+        ctx.assert_eq("object %s 253-char name is stored (%s)" % (kind, way),
+                      code, 201)
+        code, b = rest.get_json("/api/v1/namespaces/%s/%s/%s" %
+                                (ns, _BASE[kind], ok253))
+        seen = (b or {}).get("group") if kind == "Team" else (b or {}).get("name")
+        ctx.assert_eq("object %s long name reads back (%s)" % (kind, way),
+                      seen, ok253)
+        code, _h, _raw = rest.request(
+            "DELETE", "/api/v1/namespaces/%s/%s/%s" % (ns, _BASE[kind], ok253))
+        ctx.assert_eq("object %s long name deleted (%s)" % (kind, way), code, 204)
