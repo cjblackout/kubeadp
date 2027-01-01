@@ -21,6 +21,7 @@ import (
 	"github.com/gorilla/websocket"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -28,15 +29,15 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
-	servertypes "github.com/cjblackout/kubeadp/internal/server/types"
+	"github.com/cjblackout/kubeadp/internal/server/types"
 
 	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 var shareLog = ctrl.Log.WithName("share")
 
-// shareValidationInterval is how often active share sessions re-check
-// whether the share link is still enabled, not expired, and the session is running.
+// shareValidationInterval is how often active share sessions re-check whether the
+// share link is still enabled, not expired, and the session is running.
 const shareValidationInterval = 15 * time.Second
 
 // shareUpgrader allows cross-origin WebSocket connections since the token itself is the credential.
@@ -77,8 +78,8 @@ type shareContext struct {
 }
 
 // resolveShareToken validates a share token and returns the associated AgentSession
-// and its orchestrator Agent. The address of the caller is checked before
-// anything about the state of the session is answered.
+// and its orchestrator Agent. The address of the caller is checked before anything
+// about the state of the session is answered.
 func (h *ShareHandler) resolveShareToken(ctx context.Context, r *http.Request, token string) (*shareContext, error) {
 	if token == "" {
 		return nil, errShareInvalid
@@ -100,7 +101,8 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, r *http.Request, t
 			continue
 		}
 
-		// Only session share Secrets are valid. Legacy Agent share Secrets have no session annotations.
+		// Only session share Secrets are valid. Legacy Agent share Secrets have
+		// no session annotations.
 		sessionName := secret.Annotations[controller.AnnotationShareSessionName]
 		sessionNamespace := secret.Annotations[controller.AnnotationShareSessionNamespace]
 		if sessionName == "" || sessionNamespace == "" {
@@ -108,10 +110,7 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, r *http.Request, t
 		}
 
 		var session kubeadpv1alpha1.AgentSession
-		if err := h.k8sClient.Get(ctx, client.ObjectKey{
-			Namespace: sessionNamespace,
-			Name:      sessionName,
-		}, &session); err != nil {
+		if err := h.k8sClient.Get(ctx, client.ObjectKey{Namespace: sessionNamespace, Name: sessionName}, &session); err != nil {
 			if apierrors.IsNotFound(err) {
 				return nil, fmt.Errorf("%w: session %s/%s no longer exists", errShareDeleted, sessionNamespace, sessionName)
 			}
@@ -135,10 +134,7 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, r *http.Request, t
 		}
 
 		var agent kubeadpv1alpha1.Agent
-		if err := h.k8sClient.Get(ctx, client.ObjectKey{
-			Namespace: sessionNamespace,
-			Name:      session.Spec.AgentRef.Name,
-		}, &agent); err != nil {
+		if err := h.k8sClient.Get(ctx, client.ObjectKey{Namespace: sessionNamespace, Name: session.Spec.AgentRef.Name}, &agent); err != nil {
 			return nil, fmt.Errorf("orchestrator agent %s/%s not found: %w", sessionNamespace, session.Spec.AgentRef.Name, err)
 		}
 
@@ -227,7 +223,7 @@ func (h *ShareHandler) ServeShareInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := servertypes.ShareInfoResponse{
+	resp := types.ShareInfoResponse{
 		SessionName: sc.session.Name,
 		AgentName:   sc.agent.Name,
 		Namespace:   sc.session.Namespace,
@@ -240,9 +236,9 @@ func (h *ShareHandler) ServeShareInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// isAllowedReadOnlyControlFrame reports whether a client text frame is allowed
-// on a read-only share link. Only resize notifications are passed through; all
-// other frames (including any input payload) are dropped.
+// isAllowedReadOnlyControlFrame reports whether a client text frame is allowed on a
+// read-only share link. Only resize notifications are passed through; all other frames
+// (including any input payload) are dropped.
 func isAllowedReadOnlyControlFrame(msgType int, data []byte) bool {
 	if msgType != websocket.TextMessage {
 		return false
@@ -256,10 +252,9 @@ func isAllowedReadOnlyControlFrame(msgType int, data []byte) bool {
 	return msg.Type == "resize"
 }
 
-// shareRevalidate checks whether an active share connection is still allowed
-// with the privileges it was opened with. It rejects connections if the token
-// no longer resolves, the client IP is no longer allowed, or a writable link
-// was narrowed to read-only.
+// shareRevalidate checks whether an active share connection is still allowed with the
+// privileges it was opened with. It rejects connections if the token no longer resolves,
+// the client IP is no longer allowed, or a writable link was narrowed to read-only.
 func (h *ShareHandler) shareRevalidate(ctx context.Context, r *http.Request, token string, openedReadOnly bool) (bool, string) {
 	sc, err := h.resolveShareToken(ctx, r, token)
 	if err != nil {
@@ -318,7 +313,7 @@ func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request
 	hdr.Set("Authorization", "Bearer "+agentToken)
 	hdr.Set("X-Kubeadp-Caller", "share:"+sc.session.Name)
 
-	daemonConn, resp, err := websocket.DefaultDialer.DialContext(r.Context(), wsURL, hdr)
+	daemonConn, resp, err := dialDaemon(r.Context(), wsURL, hdr)
 	if err != nil {
 		if resp != nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
@@ -354,7 +349,6 @@ func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request
 
 	var (
 		wsMu      sync.Mutex
-		daemonMu  sync.Mutex
 		closeOnce sync.Once
 		done      = make(chan struct{})
 	)
@@ -389,42 +383,167 @@ func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request
 		}
 	}()
 
-	// daemon -> client
+	// Shared pump bridge, with read-only enforcement on the client->daemon leg.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); forwardPump(daemonConn, ws, nil) }()
 	go func() {
-		defer shutdown()
-		for {
-			msgType, data, err := daemonConn.ReadMessage()
-			if err != nil {
-				return
-			}
-			wsMu.Lock()
-			err = ws.WriteMessage(msgType, data)
-			wsMu.Unlock()
-			if err != nil {
-				return
+		defer wg.Done()
+		var filter func(int, []byte) bool
+		if sc.readOnly {
+			filter = isAllowedReadOnlyControlFrame
+		}
+		forwardPump(ws, daemonConn, filter)
+		shutdown()
+	}()
+	wg.Wait()
+}
+
+// GetShare returns the share token and configuration for an AgentSession.
+// GET /namespaces/{namespace}/agentsessions/{name}/share
+func (h *AgentSessionHandler) GetShare(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	k8sClient := h.getClient(r)
+
+	var session kubeadpv1alpha1.AgentSession
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &session); err != nil {
+		writeK8sError(w, "Failed to get AgentSession", err)
+		return
+	}
+
+	resp := types.ShareTokenResponse{
+		Enabled:  session.Spec.Share != nil && session.Spec.Share.Enabled,
+		ReadOnly: session.Spec.Share.IsReadOnly(),
+	}
+
+	if session.Spec.Share != nil {
+		resp.AllowedIPs = session.Spec.Share.AllowedIPs
+		if session.Spec.Share.ExpiresAt != nil {
+			t := session.Spec.Share.ExpiresAt.Time
+			resp.ExpiresAt = &t
+		}
+	}
+
+	if resp.Enabled && session.Status.Share != nil {
+		resp.Active = session.Status.Share.Active
+	}
+
+	if session.Status.Share != nil && session.Status.Share.SecretName != "" {
+		var secret corev1.Secret
+		if err := h.defaultClient.Get(ctx, client.ObjectKey{
+			Namespace: namespace,
+			Name:      session.Status.Share.SecretName,
+		}, &secret); err == nil {
+			if token, ok := secret.Data[controller.ShareTokenKey]; ok {
+				resp.Token = string(token)
+				resp.Path = fmt.Sprintf("/s/%s", string(token))
 			}
 		}
-	}()
+	}
 
-	// client -> daemon (enforce read-only in the bridge itself)
-	go func() {
-		defer shutdown()
-		for {
-			msgType, data, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			if sc.readOnly && !isAllowedReadOnlyControlFrame(msgType, data) {
-				continue
-			}
-			daemonMu.Lock()
-			err = daemonConn.WriteMessage(msgType, data)
-			daemonMu.Unlock()
-			if err != nil {
-				return
-			}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// UpdateShare enables or updates the share configuration for an AgentSession.
+// POST /namespaces/{namespace}/agentsessions/{name}/share
+func (h *AgentSessionHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	// Authorized via agentsessions/share subresource by authzMiddleware.
+	k8sClient := h.defaultClient
+
+	var req types.UpdateShareRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
+		return
+	}
+
+	var session kubeadpv1alpha1.AgentSession
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &session); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "AgentSession not found", err.Error())
+			return
 		}
-	}()
+		writeK8sError(w, "Failed to get AgentSession", err)
+		return
+	}
 
-	<-done
+	for _, entry := range req.AllowedIPs {
+		if _, _, err := net.ParseCIDR(entry); err != nil && net.ParseIP(entry) == nil {
+			writeError(w, http.StatusBadRequest, "Invalid allowedIPs entry", fmt.Sprintf("%q is not a valid IP address or CIDR", entry))
+			return
+		}
+	}
+
+	readOnly := true
+	if req.ReadOnly != nil {
+		readOnly = *req.ReadOnly
+	}
+	shareConfig := &kubeadpv1alpha1.ShareConfig{
+		Enabled:    req.Enabled,
+		AllowedIPs: req.AllowedIPs,
+		ReadOnly:   &readOnly,
+	}
+
+	// Without allowedIPs an enabled link keeps its list, so that another change
+	// does not open it to every address; an empty list removes it.
+	if req.AllowedIPs == nil && session.Spec.Share != nil && session.Spec.Share.Enabled {
+		shareConfig.AllowedIPs = session.Spec.Share.AllowedIPs
+	}
+
+	// Without expiresIn an enabled link keeps its expiry, so that changing another
+	// setting does not move it; "0" removes the expiry.
+	switch req.ExpiresIn {
+	case "":
+		if session.Spec.Share != nil && session.Spec.Share.Enabled {
+			shareConfig.ExpiresAt = session.Spec.Share.ExpiresAt
+		}
+	case "0":
+	default:
+		d, err := time.ParseDuration(req.ExpiresIn)
+		if err != nil || d <= 0 {
+			writeError(w, http.StatusBadRequest, "Invalid expiresIn format", "expected a positive Go duration (e.g. 1h, 24h), or 0 for no expiry")
+			return
+		}
+		expiresAt := metav1.NewTime(time.Now().Add(d))
+		shareConfig.ExpiresAt = &expiresAt
+	}
+
+	if err := updateField(ctx, k8sClient, &session, func() { session.Spec.Share = shareConfig }); err != nil {
+		writeK8sError(w, "Failed to update AgentSession share config", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, agentSessionToResponse(&session))
+}
+
+// DeleteShare disables the share link for an AgentSession.
+// DELETE /namespaces/{namespace}/agentsessions/{name}/share
+func (h *AgentSessionHandler) DeleteShare(w http.ResponseWriter, r *http.Request) {
+	namespace := chi.URLParam(r, "namespace")
+	name := chi.URLParam(r, "name")
+	ctx := r.Context()
+	// Authorized via agentsessions/share subresource by authzMiddleware.
+	k8sClient := h.defaultClient
+
+	var session kubeadpv1alpha1.AgentSession
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &session); err != nil {
+		if apierrors.IsNotFound(err) {
+			writeError(w, http.StatusNotFound, "AgentSession not found", err.Error())
+			return
+		}
+		writeK8sError(w, "Failed to get AgentSession", err)
+		return
+	}
+
+	if err := updateField(ctx, k8sClient, &session, func() { session.Spec.Share = nil }); err != nil {
+		writeK8sError(w, "Failed to disable share", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, agentSessionToResponse(&session))
 }
