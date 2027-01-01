@@ -282,14 +282,11 @@ describe('TeamDetailPage', () => {
   it('polls the team detail query every 5 seconds', async () => {
     vi.useFakeTimers();
     const getTeam = vi.spyOn(api, 'getTeam').mockResolvedValue({
-      item: {
-        group: 'dev-team',
-        namespace: 'test',
-        members: [],
-        jobs: { running: 0, queued: 0 },
-        conditions: [],
-      },
+      group: 'dev-team',
       namespace: 'test',
+      members: [],
+      jobs: { running: 0, queued: 0 },
+      conditions: [],
     } as never);
     try {
       renderTeamDetail('test', 'dev-team');
