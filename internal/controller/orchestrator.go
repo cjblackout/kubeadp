@@ -640,9 +640,9 @@ clone_tmp() {
   mkdir -p "$(dirname "$SESSION_DIR")"
   rm -rf "$SESSION_DIR.tmp"
   if [ -n "$REPO_REF" ]; then
-    git -c advice.detachedHead=false clone -q --branch "$REPO_REF" -- "$REPO_URL" "$SESSION_DIR.tmp"
+    git -c advice.detachedHead=false clone -q --branch "$REPO_REF" -- "$REPO_URL" "$SESSION_DIR.tmp" || return 1
   else
-    git -c advice.detachedHead=false clone -q -- "$REPO_URL" "$SESSION_DIR.tmp"
+    git -c advice.detachedHead=false clone -q -- "$REPO_URL" "$SESSION_DIR.tmp" || return 1
   fi
   git -C "$SESSION_DIR.tmp" config kubeadp.appliedRef "$REPO_REF"
 }
