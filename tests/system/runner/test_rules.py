@@ -36,6 +36,21 @@ def _hides(fn) -> list:
     return found
 
 
+def _reached(fn) -> list:
+    """The source of a function and of all functions of its module it calls."""
+    todo, seen = [fn], {}
+    while todo:
+        f = todo.pop()
+        if f.__name__ in seen:
+            continue
+        seen[f.__name__] = inspect.getsource(f)
+        for name in re.findall(r"\b(\w+)\(", seen[f.__name__]):
+            g = f.__globals__.get(name)
+            if inspect.isfunction(g) and g.__module__ == f.__module__:
+                todo.append(g)
+    return list(seen.values())
+
+
 def _scenarios():
     return sorted((line, fn.args[0]) for line, fn in c.SCENARIOS.items())
 
@@ -64,6 +79,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(LONG - long, frozenset(), "shorter now: take it out of LONG")
 
     def test_a_fault_scenario_makes_a_fault(self):
+        none = [fn.__name__ for line, fn in _scenarios()
+                if line.startswith("fault of") and line not in c.UNPROVEN
+                and not any(".fault(" in source for source in _reached(fn))]
+        self.assertEqual(none, [], "these name a fault and never call world.fault")
         runner = (SYSTEM / "journeys/j606_scenarios.py").read_text()
         self.assertIn('line.startswith("fault of") and not world.notes.get("faults_seen")', runner)
 

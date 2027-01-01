@@ -7,7 +7,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "REFUSED: uncommitted changes"; exit 1; }
 ref=$1; message=${2:-"Merge $ref"}; base=$(git rev-parse HEAD)
 work=$(mktemp -d); tree="$work/tree"
-trap 'git worktree remove --force "$tree" 2>/dev/null; rm -rf "${work:?}"' EXIT
+root=$PWD; trap 'cd "$root"; git worktree remove --force "$tree" 2>/dev/null; rm -rf "${work:?}"' EXIT
 git worktree add -q --detach "$tree" "$base" || exit 2
 git -C "$tree" merge -q --no-edit -m "$message" "$ref" > "$work/merge" 2>&1 || {
   echo "REFUSED: conflict"; git -C "$tree" diff --name-only --diff-filter=U; exit 1; }
