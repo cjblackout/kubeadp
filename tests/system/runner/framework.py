@@ -96,6 +96,18 @@ class Context:
         # done, what was expected, what was seen. The report carries it for
         # every case, so a world case says in one line what its walk did.
         self.summary = ""
+        # A failed wait stashes a snapshot of what it saw last (rows/support.py
+        # _within/_stays); the next failing assertion names it, so a failure
+        # says more than the sentence of the check.
+        self.wait_diag = ""
+
+    def _with_diag(self, detail: str) -> str:
+        """Append the last wait snapshot to a failure detail, once."""
+        diag = self.wait_diag
+        self.wait_diag = ""
+        if not diag:
+            return detail
+        return ("%s | last seen: %s" % (detail, diag)) if detail else ("last seen: %s" % diag)
 
     def prove(self, kind: str, surface: str, actual: Any, expected: Any,
               label: str = "") -> None:
@@ -249,7 +261,7 @@ class Context:
         extra = " (%s)" % detail if detail else ""
         msg = "actual=%r expected=%r%s" % (actual, expected, extra)
         if not ok:
-            self._fail(label, msg)
+            self._fail(label, self._with_diag(msg))
         self.recorder.record(label, ok, "" if ok else msg)
 
     def assert_in(self, label: str, needle: Any, haystack: Any,
@@ -257,7 +269,7 @@ class Context:
         ok = needle in haystack
         extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r not in %r%s" % (needle, _short(haystack), extra))
+            self._fail(label, self._with_diag("%r not in %r%s" % (needle, _short(haystack), extra)))
         self.recorder.record(label, ok,
                              "" if ok else
                              "%r not in %r%s" % (needle, _short(haystack), extra))
@@ -267,8 +279,8 @@ class Context:
         ok = needle not in haystack
         extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r unexpectedly in %r%s"
-                       % (needle, _short(haystack), extra))
+            self._fail(label, self._with_diag("%r unexpectedly in %r%s"
+                       % (needle, _short(haystack), extra)))
         self.recorder.record(label, ok,
                              "" if ok else
                              "%r unexpectedly in %r%s"
@@ -277,13 +289,13 @@ class Context:
     def assert_true(self, label: str, cond: Any, detail: str = "") -> None:
         ok = bool(cond)
         if not ok:
-            self._fail(label, detail or "condition is false")
+            self._fail(label, self._with_diag(detail or "condition is false"))
         self.recorder.record(label, ok, detail if not ok else "")
 
     def assert_regex(self, label: str, pattern: str, actual: Any) -> None:
         ok = re.search(pattern, str(actual)) is not None
         if not ok:
-            self._fail(label, "regex %r not found in %r" % (pattern, _short(actual)))
+            self._fail(label, self._with_diag("regex %r not found in %r" % (pattern, _short(actual))))
         self.recorder.record(label, ok, "" if ok else "regex %r not found in %r" % (pattern, _short(actual)))
 
     def fail(self, label: str, detail: str = "") -> None:
