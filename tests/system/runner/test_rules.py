@@ -56,6 +56,67 @@ def _scenarios():
     return sorted((line, fn.args[0]) for line, fn in c.SCENARIOS.items())
 
 
+# A "<name>_before" value must be read BEFORE the act it gates, never after it:
+# reading it after the act (e.g. after the POST that starts the change) can no
+# longer tell the state that existed before, so the proof cannot fail. An
+# assignment to such a name that comes after every mutating request of the same
+# function is an error: there is no act left for it to be "before". A mutating
+# request is a method call on the rest/cluster/env receiver whose name is a
+# mutation verb (create/delete/post/patch/restart/...); pure readers (get/read/
+# list/...) and assertion calls (ctx.assert_*, _wait, cluster.get) never count.
+_MUTATE_VERB = re.compile(
+    r"^(create|delete|post|put|patch|apply|update|annotate|restart|free|dequeue|"
+    r"provision|scale|drain|kill|write|stop|resume|retry|compact|review|grant|"
+    r"revoke|set|renew|reopen|unpause)$|^(post|put|patch|delete|create|apply|update|"
+    r"annotate|restart|free|dequeue|provision|scale|drain|kill|write|stop|resume|"
+    r"retry|compact|review|grant|revoke|set|renew|reopen|unpause)_")
+
+
+def _mutating_call(node: ast.Call) -> bool:
+    fn = node.func
+    if not isinstance(fn, ast.Attribute):
+        return False
+    if not _MUTATE_VERB.match(fn.attr or ""):
+        return False
+    base = fn.value
+    name = getattr(ast, "unparse", None) and ast.unparse(base) or ""
+    return name.rstrip(")").endswith((".rest", ".cluster", ".env")) or \
+        name in ("rest", "cluster", "env")
+
+
+def _before_read_before_act_violations(files) -> list:
+    """Functions that assign a name ending in `_before` after every mutating
+    request (rule: a before-value is read before the act)."""
+    bad = []
+    for file in files:
+        try:
+            tree = ast.parse(file.read_text())
+        except OSError:
+            continue
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            acts = [n.lineno for n in ast.walk(fn)
+                    if isinstance(n, ast.Call) and _mutating_call(n)]
+            before = []
+            for n in ast.walk(fn):
+                if not isinstance(n, (ast.Assign, ast.AnnAssign)):
+                    continue
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                for t in targets:
+                    if isinstance(t, ast.Name) and t.id.endswith("_before"):
+                        before.append((t.id, n.lineno))
+            if not before or not acts:
+                continue
+            last_act = max(acts)
+            for name, line in before:
+                if line > last_act:
+                    bad.append("%s:%d %r read after its act (last mutating "
+                               "request at line %d)" % (file.name, line, name, last_act))
+    return bad
+
+
+
 class Rules(unittest.TestCase):
     def test_every_rule_has_its_enforcer(self):
         text = (SYSTEM / "RULES.md").read_text()
@@ -86,6 +147,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(none, [], "these name a fault and never call world.fault")
         runner = (SYSTEM / "journeys/j606_scenarios.py").read_text()
         self.assertIn('line.startswith("fault of") and not world.notes.get("faults_seen")', runner)
+
+    def test_before_value_is_read_before_the_act(self):
+        files = [*(SYSTEM / "model/rows").glob("*.py"), *(SYSTEM / "journeys").glob("*.py")]
+        self.assertEqual(_before_read_before_act_violations(files), [],
+                         "a before-value is read before the act, never after it")
 
     def test_the_named_mock_scenarios_exist(self):
         unknown = {}

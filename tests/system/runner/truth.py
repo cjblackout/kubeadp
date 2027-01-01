@@ -1302,6 +1302,25 @@ class PodFS:
     def read(self, rel: str) -> str:
         return self._exec(["cat", self._path(rel)])
 
+    def read_when(self, rel: str, timeout: float = 60.0, want: Optional[str] = None) -> str:
+        """Read *rel* repeatedly until it equals *want* (or, when *want* is
+        None, is non-empty) within *timeout* seconds, returning the content it
+        finally shows, or \"\" on timeout. A file that is written only after
+        the run starts (e.g. once the job id is assigned) needs this instead of
+        a bare read: the wait is the proof, the value is from the product."""
+        deadline = time.monotonic() + timeout
+        while True:
+            content = self.read(rel)
+            if want is None:
+                if content.strip():
+                    return content
+            elif content == want:
+                return content
+            if time.monotonic() >= deadline:
+                return ""
+            time.sleep(2.0)
+
+
     def exists(self, rel: str) -> bool:
         # an absent file is an answer, not a failed exec
         return self._exec(["sh", "-c", "if test -f '%s'; then echo present; else echo absent; fi"

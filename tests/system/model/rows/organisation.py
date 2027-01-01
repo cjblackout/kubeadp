@@ -3781,6 +3781,7 @@ def _load_day(world, agents, tag, jobs, n_sessions, n_crons, minutes,
     warm_name = ((warm or {}).get("metadata") or {}).get("name") or ""
     if warm_name:
         cluster.delete_kind("job", warm_name, ns, wait=False)
+    mem_before = _load_mem(cluster, agents)
     # The sessions of the day: created, bound and started.
     for i in range(n_sessions):
         sname = "%s-s%02d" % (day, i)
@@ -3809,7 +3810,6 @@ def _load_day(world, agents, tag, jobs, n_sessions, n_crons, minutes,
         ctx.assert_eq("load.cron.create.%d" % i, code, 201)
         crons.append(cname)
     ledger = Ledger()
-    mem_before = _load_mem(cluster, agents)
     deadline = time.time() + minutes * 60
     deps = _load_deps(world, agents, tag, deadline, sessions=sessions,
                       crons=crons, grace=grace, cut=cut)
@@ -3972,6 +3972,7 @@ def load_burst(world):
     day = "org-load-%s" % tag
     items = _load_job_items(day, ns, tag,
                             lambda i: agents[i % len(agents)], 50)
+    mem_before = _load_mem(cluster, agents)
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
         ctx.assert_eq("load.burst.offline", True, False)
@@ -3988,7 +3989,6 @@ def load_burst(world):
             ledger.submitted_job(it["metadata"]["name"], "Completed",
                                  (it["spec"] or {}).get("agentRef", {})
                                  .get("name"), "noop")
-        mem_before = _load_mem(cluster, agents)
         deadline = time.time() + 10 * 60
         deps = _load_deps(world, agents, tag, deadline)
         deps["cluster"], deps["ledger"] = cluster, ledger
@@ -4340,12 +4340,12 @@ def load_disk(world):
     try:
         items = _load_job_items(day, ns, tag,
                                 lambda i: agents[i % len(agents)], 200)
+        mem_before = _load_mem(cluster, agents)
         cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
         ledger = Ledger()
         for i in range(200):
             ledger.submitted_job("%s-%04d" % (day, i), "Completed",
                                  agents[i % len(agents)], "noop")
-        mem_before = _load_mem(cluster, agents)
         deadline = time.time() + 12 * 60
         deps = _load_deps(world, agents, tag, deadline)
         deps["cluster"], deps["ledger"] = cluster, ledger

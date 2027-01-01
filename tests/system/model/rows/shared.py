@@ -4,6 +4,7 @@ Registers nothing: the rows files import from here instead of carrying
 their own copy of the same helper."""
 from __future__ import annotations
 
+import re
 import time
 from contextlib import contextmanager
 
@@ -33,6 +34,11 @@ def snapshot(world) -> str:
     names: list = []
     if case is not None and getattr(case, "case_id", ""):
         names.append(case.case_id)
+        # A job of a case is named sys-<case id without other characters>-...
+        stem = "sys-" + re.sub(r"[^a-z0-9]", "", case.case_id.lower())
+        names += [n for n in ((j.get("metadata") or {}).get("name") or ""
+                              for j in cluster.list("job", ns) or [])
+                  if n.startswith(stem)]
     names.append(world.notes.get("job") or "")
     seen: list = []
     parts: list = []
