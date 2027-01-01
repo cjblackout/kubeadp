@@ -455,8 +455,8 @@ func TestSessionCloneScriptMovedAsideSurvivesRefNotes(t *testing.T) {
 	}
 
 	// The later applied ref change keeps it too.
-	if err := runGit(t, workdir, "checkout", "-q", "--", "b.txt"); err != nil {
-		t.Fatal(err)
+	if out := runGit(t, workdir, "checkout", "-q", "--", "b.txt"); out != "" {
+		t.Fatal(out)
 	}
 	if err := runCloneScript(t, cloneEnv(workdir, remoteB, "feat"), dir, script); err != nil {
 		t.Fatal(err)
