@@ -536,7 +536,9 @@ func TestSessionCloneScriptOrphanHeadIsUntouched(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workdir, "wip.txt")); err != nil {
 		t.Fatalf("the workdir lost its work: %v", err)
 	}
-	if got := runGit(t, workdir, "rev-parse", "--abbrev-ref", "HEAD"); got != "wip" {
+	// symbolic-ref, not rev-parse --abbrev-ref: an unborn HEAD has no
+	// commit to resolve, and only symbolic-ref names the branch for it.
+	if got := runGit(t, workdir, "symbolic-ref", "--quiet", "--short", "HEAD"); got != "wip" {
 		t.Fatalf("HEAD = %q, want the untouched orphan branch wip", got)
 	}
 	if got := runGit(t, workdir, "config", "--get", "kubeadp.appliedRef"); got != "" {
@@ -658,7 +660,11 @@ func TestSessionCloneScriptBlockedByUnpushedTargetBranch(t *testing.T) {
 
 	// The default branch is the reset target when no ref is set: HEAD stays
 	// on a clean pushed branch while the local default branch has a commit
-	// no remote has.
+	// no remote has. The local feat still carries the part-one commit, so
+	// reset it to the pushed tip first: HEAD must be clean for the target
+	// branch check to be the one that fires.
+	runGit(t, workdir, "checkout", "-q", "feat")
+	runGit(t, workdir, "reset", "-q", "--hard", "refs/remotes/origin/feat")
 	runGit(t, workdir, "checkout", "-q", "main")
 	runGit(t, workdir, "commit", "-q", "--allow-empty", "-m", "local only on main")
 	localMain := runGit(t, workdir, "rev-parse", "refs/heads/main")
