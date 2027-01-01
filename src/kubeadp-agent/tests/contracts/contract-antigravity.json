@@ -1,0 +1,17 @@
+{
+  "job_id": "job-agy",
+  "stream": [
+    {"plane": "data", "kind": "status", "level": "debug", "text": "init", "job_id": "job-agy"},
+    {"plane": "data", "kind": "assistant", "level": "info", "text": "Inspecting the ", "job_id": "job-agy", "step": "c1/1"},
+    {"plane": "data", "kind": "assistant", "level": "info", "text": "repository.", "job_id": "job-agy", "step": "c1/1"},
+    {"plane": "data", "kind": "status", "level": "debug", "text": "agent_response", "job_id": "job-agy", "step": "c1/1"},
+    {"plane": "data", "kind": "tool_call", "level": "info", "text": "{\"CommandLine\":\"ls -la\"}", "job_id": "job-agy", "tool": "run_command", "status": "active", "input": {"CommandLine": "ls -la"}, "step": "c1/2"},
+    {"plane": "data", "kind": "tool_result", "level": "info", "text": "README.md", "job_id": "job-agy", "tool": "run_command", "status": "done", "input": {"CommandLine": "ls -la"}, "step": "c1/2"},
+    {"plane": "data", "kind": "final", "level": "info", "text": "Done", "job_id": "job-agy", "status": "SUCCESS"},
+    {"plane": "control", "kind": "quota", "level": "error", "text": "Run ended with an error", "job_id": "job-agy", "status": "FAILED"},
+    {"plane": "control", "kind": "banner", "level": "info", "text": "worker banner: starting job", "job_id": "job-agy"},
+    {"plane": "control", "kind": "raw", "level": "warn", "text": "Unrecognized event: unknown_agy_event", "job_id": "job-agy"}
+  ],
+  "todos": [],
+  "usage": null
+}
