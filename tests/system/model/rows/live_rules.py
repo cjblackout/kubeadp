@@ -681,6 +681,8 @@ def _ensure_parent_present(spec, parts, schema):
         return
     node, node_schema = spec, schema
     for i, p in enumerate(parts[:-1]):
+        if not isinstance(node, dict) or not isinstance(node_schema, dict):
+            return  # a scalar node has no object parent to fill
         name = p[:-2] if p.endswith("[]") else p
         nxt = parts[i + 1] if i + 1 < len(parts) else None
         if p.endswith("[]"):
