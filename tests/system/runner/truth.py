@@ -264,6 +264,22 @@ class Cluster:
         )
         return proc.returncode, (proc.stderr + proc.stdout).decode("utf-8", "replace")
 
+    def check_create_object(self, obj: Dict[str, Any]) -> tuple:
+        """Validate `obj` as a NEW object against the API server WITHOUT
+        storing it, and return the object the server WOULD create: (rc,
+        defaulted_object). The server-side dry run applies the defaults the
+        API server fills in, so the returned object carries them; a product
+        that leaves a default out returns it missing. The object is None when
+        the dry run is refused (rc != 0)."""
+        proc = subprocess.run(
+            ["kubectl", "create", "--dry-run=server", "-o", "json", "-f", "-"],
+            input=json.dumps(obj).encode(), capture_output=True,
+        )
+        out = proc.stdout.decode("utf-8", "replace")
+        if proc.returncode != 0:
+            return proc.returncode, None
+        return 0, json.loads(out)
+
     def delete_kind(self, kind: str, name: str, namespace: str,
                     wait: bool = True) -> None:
         # wait=False issues the delete (setting the deletionTimestamp) and
