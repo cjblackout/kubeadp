@@ -997,7 +997,7 @@ func TestMessageActionRecordsTruthfulDelivery(t *testing.T) {
 	_ = corev1.AddToScheme(scheme)
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	newCase := func(fw *fakekubeadp.Worker, workerStatus, jobName, phase string) *kubeadpv1alpha1.Job {
+	newCase := func(fw *fakekubeadp.Worker, workerStatus, jobName string, phase kubeadpv1alpha1.JobPhase) *kubeadpv1alpha1.Job {
 		jobID := "job-" + jobName
 		fw.AddJob(&kubeadp.Job{JobID: jobID, Status: workerStatus})
 		agent := &kubeadpv1alpha1.Agent{
