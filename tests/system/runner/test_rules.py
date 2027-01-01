@@ -97,6 +97,16 @@ class Rules(unittest.TestCase):
         self.assertEqual(unknown, {})
         self.assertRaises(KeyError, mock.get, "j1_not_there")
 
+    def test_no_value_is_made_up(self):
+        """'0 if x else 0' looks like a reading and is none."""
+        found = []
+        for folder in ("model", "runner", "journeys", "lib"):
+            for file in sorted((SYSTEM / folder).rglob("*.py")):
+                for n in ast.walk(ast.parse(file.read_text())):
+                    if isinstance(n, ast.IfExp) and ast.dump(n.body) == ast.dump(n.orelse):
+                        found.append("%s:%d" % (file.name, n.lineno))
+        self.assertEqual(found, [])
+
     def test_no_line_is_lost(self):
         self.assertEqual(sum(len(lines) for _, _, lines in scenario_lines.GROUPS), LINES,
                          "a line went (only when the product lost it) or came: change LINES")

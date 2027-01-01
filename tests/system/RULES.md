@@ -18,7 +18,8 @@ proves nothing is worse than an open point. Each rule names what enforces it;
 | 10 | What repeats is a table, a walker or a generator, not one function per case. A scenario has at most 120 lines. | `test_rules.py::test_a_scenario_stays_short` |
 | 11 | A line of `scenario_lines.py` goes only when the product loses the behaviour. | `test_rules.py::test_no_line_is_lost` |
 | 12 | A scenario of the mock engine that a test names exists; an unknown one is an error, not an empty answer. | `test_rules.py::test_the_named_mock_scenarios_exist` |
-| 13 | Nothing is merged before all checks have passed. | `accept.sh` |
+| 13 | A measurement is read from the product. What cannot be read raises `NotClaimed`, it never returns a constant. | `test_rules.py::test_no_value_is_made_up` |
+| 14 | Nothing is merged before all checks have passed. | `accept.sh` |
 
 ## Questions a program cannot answer
 
