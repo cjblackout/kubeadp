@@ -893,3 +893,205 @@ def cluster_operator_reinstall(w, engine="opencode"):
     raise c.NotClaimed("the operator is uninstalled and installed again: a "
                        "shared Helm operator lifecycle, not runnable from a "
                        "case namespace")
+
+
+# ---------------------------------------------------------------------------
+# fault of a service
+#
+# The MODEL service is a real, reachable fault: the provider is the mock, so
+# a witness run whose prompt runs one of the fault scenario files genuinely
+# makes the provider be slow, refuse, cut, answer wrongly, or come back. We
+# read the fault back from the run's worker state (the independent record),
+# and undo by finishing or deleting the run.
+#
+# The other five services (memory, git host, message server, API server,
+# identity provider) live outside a run of the mock: making one of them fault
+# needs a controllable in-namespace server (or outside reachability) a case
+# namespace cannot own, so those (service, fault) rows are left open with
+# NotClaimed rather than faked.
+# ---------------------------------------------------------------------------
+
+_SERVICE_SCEN = {
+    "slow": "f_slow_20",
+    "refuses": "f_500",
+    "ends in the middle": "f_stream_cut",
+    "wrong answer": "f_unknown_model",
+    "returns after 5 minutes": "f_cut_recover",
+}
+_SERVICE_CAUSE = {
+    "refuses": "500",
+    "ends in the middle": "stream",
+    "wrong answer": "mock-model-zzz",
+}
+_SERVICE_RECOVERABLE = ("slow", "returns after 5 minutes")
+_SERVICE_OWNED = ("model",)
+
+
+def _svc_other(service):
+    """The services a case namespace cannot fault are left open, not faked."""
+    raise c.NotClaimed(
+        "the %r service lives outside a run of the mock; faulting it needs "
+        "a controllable in-namespace server (or outside reachability) a case "
+        "namespace cannot own, so this row is left open" % service)
+
+
+def _svc_witness(ctx, engine, agent, scenario, tag):
+    """A witness run that needs the service; unique name per call."""
+    name = "svc-%s-%d-%d" % (tag, int(time.time()) % 100000, _svc_witness.n)
+    _svc_witness.n += 1
+    job = ctx.env.create_job(name, engine, scenario, "scenario:%s" % scenario,
+                             agent=agent, wait_terminal=False)
+    return job["metadata"]["name"]
+
+
+_svc_witness.n = 0
+
+
+def _svc_worker(cl, ns, jobname):
+    j = cl.get("job", jobname, ns) or {}
+    return (j.get("status") or {}).get("worker") or {}
+
+
+@c.scenario("fault of a service: runs that need it wait or fail with its "
+            "name, others go on")
+def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
+    """While the model service is faulted, a run that needs it waits (slow,
+    returns after a time) or fails naming it (refuses, cut, wrong answer); a
+    run that does not need the model goes on and completes."""
+    ctx = w.ctx
+    if service not in _SERVICE_OWNED:
+        _svc_other(service)
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    wait = _wait()
+    agent = _agent(ctx, engine)
+    scen = _SERVICE_SCEN[fault]
+    need, other = {}, {}
+
+    def make():
+        need["n"] = _svc_witness(ctx, engine, agent, scen, "need")
+        other["n"] = _svc_witness(ctx, engine, agent, "noop", "other")
+
+    def in_effect():
+        if "n" not in need:
+            return False
+        st = _svc_worker(cl, ns, need["n"])
+        if st.get("status") == "done":
+            return False  # the run no longer needs the model
+        return bool(st.get("jobId")) or st.get("status") == "failed"
+
+    def undo():
+        _safe_delete(cl, "job", need.get("n"), ns)
+        _safe_delete(cl, "job", other.get("n"), ns)
+
+    try:
+        with w.fault("service.model.runs-need-it", make, undo, in_effect):
+            # a run that does not need the model goes on and completes
+            _wait_terminal(cl, ctx, other["n"], ns)
+            done = _truth().job_state(
+                cl.get("job", other["n"], ns) or {})
+            ctx.assert_eq("fault.service.other.goes.on", done, "Completed",
+                          "the run that does not need the model was held")
+        # the run that needs the model showed it: wait or a named failure
+        st = _svc_worker(cl, ns, need["n"])
+        if fault in _SERVICE_RECOVERABLE:
+            ctx.assert_true(
+                "fault.service.needs-waited",
+                st.get("status") in ("done", "running"),
+                "the run that needs the model did not wait then finish (%r)"
+                % st.get("status"))
+        else:
+            cause = _SERVICE_CAUSE[fault]
+            ctx.assert_true(
+                "fault.service.fails-with-name",
+                cause in (st.get("reason") or ""),
+                "the run that needs the model did not name %r (%r)"
+                % (cause, st.get("reason")))
+    finally:
+        _cleanup(cl, ns, agent, None)
+
+
+@c.scenario("fault of a service: the state is right again without a hand "
+            "after it returns")
+def fault_service_state_right_again(w, service, fault, engine="opencode"):
+    """A model that is slow or returns after a time heals on its own: the run
+    that waited reaches its right state (done) without a hand."""
+    ctx = w.ctx
+    if service not in _SERVICE_OWNED or fault not in _SERVICE_RECOVERABLE:
+        raise c.NotClaimed(
+            "only a model that recovers by itself (slow, returns after 5 "
+            "minutes) proves this row; %r/%r does not return" % (service, fault))
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    wait = _wait()
+    agent = _agent(ctx, engine)
+    scen = _SERVICE_SCEN[fault]
+    need = {}
+
+    def make():
+        need["n"] = _svc_witness(ctx, engine, agent, scen, "need")
+
+    def in_effect():
+        if "n" not in need:
+            return False
+        st = _svc_worker(cl, ns, need["n"])
+        return st.get("status") != "done" and bool(st.get("jobId"))
+
+    def undo():
+        # no hand: the model returns and the run finishes on its own
+        _wait_terminal(cl, ctx, need["n"], ns)
+
+    try:
+        with w.fault("service.model.state-right-again", make, undo, in_effect):
+            pass
+        done = _truth().job_state(cl.get("job", need["n"], ns) or {})
+        ctx.assert_eq("fault.service.state.right.again", done, "Completed",
+                      "the run did not come back to its right state on its own")
+    finally:
+        _cleanup(cl, ns, agent, None)
+
+
+@c.scenario("fault of a service: the log names the fault once and its end, "
+            "not every attempt")
+def fault_service_log_names_fault_once(w, service, fault, engine="opencode"):
+    """A model that refuses, cuts, or answers wrongly ends the failing run
+    with the fault named once in its reason; the run has an end (Failed)."""
+    ctx = w.ctx
+    if service not in _SERVICE_OWNED or fault in _SERVICE_RECOVERABLE:
+        raise c.NotClaimed(
+            "only a model fault that ends (refuses, ends in the middle, wrong "
+            "answer) proves this row; %r/%r has no named end" % (service, fault))
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    wait = _wait()
+    agent = _agent(ctx, engine)
+    scen = _SERVICE_SCEN[fault]
+    cause = _SERVICE_CAUSE[fault]
+    need = {}
+
+    def make():
+        need["n"] = _svc_witness(ctx, engine, agent, scen, "need")
+
+    def in_effect():
+        if "n" not in need:
+            return False
+        st = _svc_worker(cl, ns, need["n"])
+        return st.get("status") == "failed"
+
+    def undo():
+        _safe_delete(cl, "job", need.get("n"), ns)
+
+    try:
+        with w.fault("service.model.log-names-once", make, undo, in_effect):
+            pass
+        st = _svc_worker(cl, ns, need["n"])
+        ctx.assert_true(
+            "fault.service.log-names-once",
+            cause in (st.get("reason") or ""),
+            "the run's reason does not name the fault once (%r, has %r)"
+            % (cause, st.get("reason")))
+        ctx.assert_eq("fault.service.log-has-end",
+                      st.get("status"), "failed",
+                      "the run has no end after the fault")
+    finally:
+        _cleanup(cl, ns, agent, None)
