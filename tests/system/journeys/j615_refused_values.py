@@ -34,6 +34,7 @@ _lr_spec = importlib.util.spec_from_file_location(
 lr = importlib.util.module_from_spec(_lr_spec)  # type: ignore[arg-type]
 sys.path.insert(0, str(_MODEL))
 _lr_spec.loader.exec_module(lr)
+import shared  # noqa: E402
 
 _POOL = 20
 
@@ -76,16 +77,21 @@ def _make(kind):
                 continue
             valid_ok, refused, named, fit, detail = res
             rid = rule["id"]
-            ctx.assert_true("J615 %s: the valid value is accepted" % rid,
-                            valid_ok, detail)
-            ctx.assert_true("J615 %s: the violation is refused" % rid,
-                            refused, detail)
-            ctx.assert_true("J615 %s: the refusal names the field" % rid,
-                            named, "field %r: %s" % (lr.field_name(rule), detail))
-            ctx.assert_true("J615 %s: the refusal fits the keyword" % rid,
-                            fit, "keyword %r: %s" % (lr.expected_message(rule), detail))
-            ctx.prove("crd_rule", rid, valid_ok and refused and named and fit,
-                      True, "J615 %s" % rid)
+            with ctx.part(rid):
+                ctx.assert_true("J615 %s: the valid value is accepted" % rid,
+                                valid_ok, detail)
+                ctx.assert_true("J615 %s: the violation is refused" % rid,
+                                refused, detail)
+                ctx.assert_true("J615 %s: the refusal names the field" % rid,
+                                named,
+                                "field %r: %s" % (lr.field_name(rule), detail))
+                ctx.assert_true("J615 %s: the refusal fits the keyword" % rid,
+                                fit,
+                                "keyword %r: %s"
+                                % (lr.expected_message(rule), detail))
+                ctx.prove("crd_rule", rid,
+                          valid_ok and refused and named and fit,
+                          True, "J615 %s" % rid)
         ctx.summary = ("%s: %d rules enforced on an accepted base; %d open, "
                        "named: %s"
                        % (kind, len(rules) - len(open_), len(open_),
@@ -122,9 +128,10 @@ def _make_default(kind):
         for d in ds:
             did = kind + "." + d["path"]
             ok, detail = results[did]
-            ctx.assert_true("J615d %s: the server fills the default" % did,
-                            ok, detail)
-            ctx.prove("crd_default", did, ok, True, "J615d %s" % did)
+            with ctx.part(did):
+                ctx.assert_true("J615d %s: the server fills the default" % did,
+                                ok, detail)
+                ctx.prove("crd_default", did, ok, True, "J615d %s" % did)
         ctx.summary = "%s: %d defaults filled by the server" % (kind, len(ds))
     return _run
 
@@ -138,20 +145,26 @@ def _changed(value):
     return value + "-b"
 
 
-def _check_transition(cl, ns, kind, rule):
+def _check_transition(ctx, kind, rule):
     """The immutable rule, proven by a change to a stored object: create the
     object, attempt the change (the API server refuses it), read the object
-    back (still unchanged), and delete it."""
+    back (still unchanged), and delete it (in a finally, so the object is
+    gone even when the change check raises)."""
+    cl = ctx.env.cluster
+    ns = ctx.env.namespace
     schema = lr._spec_schema(kind)
     field = lr.transition_field(rule)
     obj = lr._base(kind, ns, schema)
     name = obj["metadata"]["name"]
-    cl.apply(obj)  # store it, so the change has an oldSelf to compare with
-    mod = copy.deepcopy(obj)
-    mod.setdefault("spec", {})[field] = _changed(obj.get("spec", {}).get(field))
-    rc, out = cl.check(mod)
-    after = cl.get(kind, name, ns) or {}
-    cl.delete_kind(kind, name, ns)
+    try:
+        cl.apply(obj)  # store it, so the change has an oldSelf to compare with
+        mod = copy.deepcopy(obj)
+        mod.setdefault("spec", {})[field] = _changed(
+            obj.get("spec", {}).get(field))
+        rc, out = cl.check(mod)
+        after = cl.get(kind, name, ns) or {}
+    finally:
+        shared.gone(ctx, kind, name, ns)
     before = (obj.get("spec", {}) or {}).get(field)
     after_field = (after.get("spec", {}) or {}).get(field)
     return (rc != 0, field in out,
@@ -160,24 +173,28 @@ def _check_transition(cl, ns, kind, rule):
 
 def _make_transition(kind):
     def _run(ctx, engine):
-        ns = ctx.env.namespace
-        cl = ctx.env.cluster
         rules = lr.transition_rules_of(kind)
         for rule in rules:
             rid = rule["id"]
-            refused, named, fit, unchanged, detail = _check_transition(
-                cl, ns, kind, rule)
-            ctx.assert_true("J615T %s: the change is refused" % rid, refused,
-                            detail)
-            ctx.assert_true("J615T %s: the refusal names the field" % rid, named,
-                            "field %r: %s" % (lr.transition_field(rule), detail))
-            ctx.assert_true("J615T %s: the refusal fits the rule" % rid, fit,
-                            "rule %r: %s" % (lr.expected_message(rule), detail))
-            ctx.assert_true("J615T %s: the object is unchanged" % rid, unchanged,
-                            "the change to %r stuck on the stored object"
-                            % lr.transition_field(rule))
-            ctx.prove("crd_rule", rid, refused and named and fit and unchanged,
-                      True, "J615T %s" % rid)
+            with ctx.part(rid):
+                refused, named, fit, unchanged, detail = _check_transition(
+                    ctx, kind, rule)
+                ctx.assert_true("J615T %s: the change is refused" % rid,
+                                refused, detail)
+                ctx.assert_true("J615T %s: the refusal names the field" % rid,
+                                named,
+                                "field %r: %s"
+                                % (lr.transition_field(rule), detail))
+                ctx.assert_true("J615T %s: the refusal fits the rule" % rid, fit,
+                                "rule %r: %s"
+                                % (lr.expected_message(rule), detail))
+                ctx.assert_true("J615T %s: the object is unchanged" % rid,
+                                unchanged,
+                                "the change to %r stuck on the stored object"
+                                % lr.transition_field(rule))
+                ctx.prove("crd_rule", rid,
+                          refused and named and fit and unchanged,
+                          True, "J615T %s" % rid)
         ctx.summary = ("%s: %d immutable rules refuse the change to a stored "
                        "object" % (kind, len(rules)))
     return _run
