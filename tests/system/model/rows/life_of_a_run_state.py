@@ -345,3 +345,195 @@ def life_keeps_conversation_over_image_update(world, engine=None, run=None, **_)
         ctx.assert_eq("lors.imgupd.job.kept", _conv_id_of_job(world, name), conv_before)
     finally:
         _sweep_job(world, agent, name)
+
+
+def _ensure_cm(world, name: str, data: dict) -> None:
+    _clu(world).apply({
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": name, "namespace": _ns(world)},
+        "data": data,
+    })
+
+
+def _make_project(world, name: str, spec: dict) -> None:
+    _clu(world).create_project(name, _ns(world), spec)
+
+
+# --- 12. continues after the context limit by compaction --------------------
+@c.scenario("life of a run: continues after the context limit by compaction and still knows an early fact")
+def life_compaction_keeps_early_fact(world, engine=None, run=None, **_):
+    """Expectation from website/docs/operator-guide/compaction.md and
+    website/docs/user-guide/job-actions.md: compaction summarizes a long
+    conversation so the Job or Session continues with the same conversation ID
+    and preserves early context."""
+    ctx = world.ctx
+    engine = _engine(world, engine)
+    fact = "EARLY-FACT-%s" % tag()
+    agent = _create_persistent_agent(
+        world, engine, "cmpct",
+        {"compaction": {"auto": True, "thresholdTokens": 1000,
+                        "instructions": "Keep %s" % fact}},
+    )
+    if run == "session":
+        name = "%s-s" % agent
+        try:
+            _make_session(world, name, agent)
+            _start_session(world, name)
+            _wait_running(world, name)
+            sid_before = _conv_id_of_session(world, name)
+            ctx.assert_true("lors.compact.sess.before", bool(sid_before),
+                            "session has a conversation id before compaction")
+            ctx.env.rest.post_json(_session_url(world, name) + "/message",
+                                   {"text": "Remember %s for later." % fact})
+            code, _ = ctx.env.rest.post_json(_session_url(world, name) + "/compact", {})
+            ctx.assert_true("lors.compact.sess.accepted", 200 <= code < 300,
+                            "session compaction request was accepted")
+            _wait_running(world, name)
+            ctx.assert_eq("lors.compact.sess.kept", _conv_id_of_session(world, name), sid_before)
+            ctx.assert_true("lors.compact.sess.logged",
+                            "compact" in _session_log(world, name).lower(),
+                            "session log recorded compaction")
+        finally:
+            _scen_sweep(world, agent, name)
+        return
+    name = _slug(world, "cmpct", engine)
+    try:
+        _make_job(world, agent, engine, "j1_edit",
+                  "scenario:j1_edit remember %s" % fact,
+                  name=name, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+        conv_before = _conv_id_of_job(world, name)
+        ctx.assert_true("lors.compact.job.before", bool(conv_before),
+                        "job has a conversation id before compaction")
+        code, _ = ctx.env.rest.post_json(_job_url(world, name) + "/compact", {})
+        ctx.assert_true("lors.compact.job.accepted", 200 <= code < 300,
+                        "compact action was accepted")
+        ok_compact = _wait(world, lambda: any(
+            (a.get("type") or "") == "compact" and not a.get("error")
+            for a in (_job_status(world, name).get("actions") or [])), 120.0)
+        ctx.assert_true("lors.compact.job.recorded", ok_compact,
+                        "compact action completed without error")
+        rcode, _ = _retry_job(world, name, "scenario:j1_edit_retry repeat %s" % fact)
+        ctx.assert_true("lors.compact.job.retry_ok", 200 <= rcode < 300,
+                        "retry after compaction was accepted")
+        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+        ctx.assert_eq("lors.compact.job.kept", _conv_id_of_job(world, name), conv_before)
+        prompts = _job_prompts(world, name)
+        ctx.assert_true("lors.compact.job.fact_seen",
+                        any(fact in p for p in prompts),
+                        "the early fact reached the resumed conversation")
+    finally:
+        _sweep_job(world, agent, name)
+
+
+# --- 18. sees instructions of agent, project and run in documented order ----
+@c.scenario("life of a run: sees the instructions of agent, project and run in the documented order")
+def life_instructions_order(world, engine=None, run=None, **_):
+    """Expectation from website/docs/user-guide/contexts-and-instructions.md:
+    Project instructions sit between Agent (global) instructions and run
+    instructions; the run's spec.instructions is appended after both."""
+    ctx = world.ctx
+    engine = _engine(world, engine)
+    t = tag()
+    agent_cm, proj_cm, run_cm = "lor-ia-%s" % t, "lor-ip-%s" % t, "lor-ir-%s" % t
+    m_agent, m_proj, m_run = "AGENT-INST-%s" % t, "PROJ-INST-%s" % t, "RUN-INST-%s" % t
+    proj = "lor-iproj-%s" % t
+    _ensure_cm(world, agent_cm, {"global.md": m_agent + "\n"})
+    _ensure_cm(world, proj_cm, {"project.md": m_proj + "\n"})
+    _ensure_cm(world, run_cm, {"run.md": m_run + "\n"})
+    agent = _scen_agent(world, engine, "instord", {
+        "projects": [{"name": proj}],
+        "instructions": {"global": {"name": agent_cm, "key": "global.md"}},
+        "sessions": {"instructions": {"global": {"name": agent_cm, "key": "global.md"}}},
+    })
+    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
+    name = "%s-s" % agent if run == "session" else _slug(world, "instord", engine)
+    try:
+        if run == "session":
+            _make_session(world, name, agent, {
+                "project": proj,
+                "instructions": {"name": run_cm, "key": "run.md"},
+            })
+            _start_session(world, name)
+            _wait_running(world, name)
+            joined = _exec_in(world, agent, ["sh", "-c",
+                "cat /etc/kubeadp-agent/instructions/global.md 2>&-; "
+                "cat /etc/kubeadp-agent/instructions/sessions/%s.md 2>&-" % name])
+            ctx.assert_in("lors.instord.sess.agent", m_agent, joined or "")
+            ctx.assert_in("lors.instord.sess.run", m_run, joined or "")
+            ctx.assert_true("lors.instord.sess.order",
+                            (joined or "").find(m_agent) < (joined or "").find(m_run),
+                            "agent instructions precede session instructions")
+            return
+        _make_job(world, agent, engine, "j1_edit", "scenario:j1_edit follow rules",
+                  spec={"project": proj, "instructions": {"name": run_cm, "key": "run.md"}},
+                  name=name, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+        blob = "\n".join(_job_prompts(world, name))
+        ia, ip, ir = blob.find(m_agent), blob.find(m_proj), blob.find(m_run)
+        ctx.assert_true("lors.instord.job.all", ia >= 0 and ip >= 0 and ir >= 0,
+                        "agent, project and run instruction markers reached the engine")
+        ctx.assert_true("lors.instord.job.order", ia < ip < ir,
+                        "instructions arrived in order: agent, then project, then run")
+    finally:
+        if run == "session":
+            _scen_sweep(world, agent, name)
+        else:
+            _sweep_job(world, agent, name)
+        gone(ctx, "project", proj, _ns(world))
+        for cm in (agent_cm, proj_cm, run_cm):
+            gone(ctx, "configmap", cm, _ns(world))
+
+
+# --- 19. sees a changed instruction as documented ---------------------------
+@c.scenario("life of a run: sees a changed instruction as documented")
+def life_changed_instruction(world, engine=None, run=None, **_):
+    """Expectation from website/docs/user-guide/contexts-and-instructions.md:
+    updating the ConfigMap backing spec.instructions reaches the next Job run
+    and rolls/reaches the Session with the updated text."""
+    ctx = world.ctx
+    engine = _engine(world, engine)
+    t = tag()
+    cm_name = "lor-ichg-%s" % t
+    v1, v2 = "INST-V1-%s" % t, "INST-V2-%s" % t
+    _ensure_cm(world, cm_name, {"run.md": v1 + "\n"})
+    agent = _scen_agent(world, engine, "instchg")
+    if run == "session":
+        name = "%s-s" % agent
+        try:
+            _make_session(world, name, agent,
+                          {"instructions": {"name": cm_name, "key": "run.md"}})
+            _start_session(world, name)
+            _wait_running(world, name)
+            before = _exec_in(world, agent, ["sh", "-c",
+                "cat /etc/kubeadp-agent/instructions/sessions/%s.md 2>&-" % name])
+            ctx.assert_in("lors.instchg.sess.v1", v1, before or "")
+            _ensure_cm(world, cm_name, {"run.md": v2 + "\n"})
+            _patch_spec(world, name, {"instructions": {"name": cm_name, "key": "run.md"}})
+            seen = _wait(world, lambda: v2 in (_exec_in(world, agent, ["sh", "-c",
+                "cat /etc/kubeadp-agent/instructions/sessions/%s.md 2>&-" % name]) or ""),
+                         180.0)
+            ctx.assert_true("lors.instchg.sess.v2", seen,
+                            "updated instruction reached the session pod")
+        finally:
+            _scen_sweep(world, agent, name)
+            gone(ctx, "configmap", cm_name, _ns(world))
+        return
+    j1, j2 = _slug(world, "ichg1", engine), _slug(world, "ichg2", engine)
+    try:
+        _make_job(world, agent, engine, "j1_edit", "scenario:j1_edit first",
+                  spec={"instructions": {"name": cm_name, "key": "run.md"}},
+                  name=j1, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, j1).get("status") == "done", 240.0)
+        ctx.assert_true("lors.instchg.job.v1", any(v1 in p for p in _job_prompts(world, j1)),
+                        "first job saw instruction v1")
+        _ensure_cm(world, cm_name, {"run.md": v2 + "\n"})
+        _make_job(world, agent, engine, "j1_edit", "scenario:j1_edit second",
+                  spec={"instructions": {"name": cm_name, "key": "run.md"}},
+                  name=j2, wait_terminal=True)
+        _wait(world, lambda: _job_worker(world, j2).get("status") == "done", 240.0)
+        ctx.assert_true("lors.instchg.job.v2", any(v2 in p for p in _job_prompts(world, j2)),
+                        "second job saw instruction v2")
+    finally:
+        _sweep_job(world, agent, j1, j2)
+        gone(ctx, "configmap", cm_name, _ns(world))
