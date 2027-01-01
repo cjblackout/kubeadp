@@ -523,3 +523,78 @@ def job_discard_revert(world, engine=None, **_):
         _clu(world).delete_kind("job", name, ns)
     raise c.NotClaimed("the 'reverts file by file' half needs a committed per-turn "
                        "checkpoint the mock test worktree does not commit yet")
+
+
+@c.scenario("job: answers every action in its last second without a server error")
+def job_actions_last_second(world, engine=None, **_):
+    """A batch of run-control actions on a finished job are each answered with
+    an honest code — accepted or refused with 4xx, never a 5xx — and the
+    product records the actions in the job's status."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                             "write the plan", wait_terminal=False)
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-last.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the job finished done")
+        path = _job_path(world, name)
+        actions = [
+            ("retry", {"prompt": "again"}), ("message", {"text": "hi"}),
+            ("pause", {"paused": True}), ("resume", {"prompt": "go"}),
+            ("compact", {}), ("interrupt", {}), ("kill", {}),
+            ("commit", {"message": "x"}), ("discard", {"files": ["scratch.tmp"]}),
+            ("fork", {}), ("review", {}), ("clean", {}),
+        ]
+        for act, payload in actions:
+            code, body = ctx.env.rest.post_json(path + "/" + act, payload)
+            ctx.assert_true("job-last.%s.never5xx" % act, code < 500,
+                            "%s answered with a server error" % act)
+        ctx.assert_true("job-last.recorded", len(_actions(world, name)) >= 1,
+                        "the last-second actions were recorded in status.actions")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("job: works in a repository without a first commit")
+def job_repo_no_first_commit(world, engine=None, **_):
+    """A job whose worktree is a repository with no commit yet still runs, and
+    its first commit and export succeed as if there were a history."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "j1_edit",
+                             "make the very first commit")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-empty-repo.done",
+                        _wait(world, lambda: _worker(world, name).get("status") == "done", 240.0),
+                        "the job finished in a repository without a first commit")
+        ctx.prove_in("job", "result", "Created and edited",
+                     _worker(world, name).get("result") or "",
+                     "the run answered normally on an empty repository")
+        ccode, _ = ctx.env.rest.post_json(_job_path(world, name) + "/commit", {"message": "first"})
+        ctx.assert_true("job-empty-repo.first-commit", 200 <= ccode < 300,
+                        "the first commit is allowed on an empty repository")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+
+
+@c.scenario("job: works in a repository with submodules, large files and a long history")
+def job_repo_hard_history(world, engine=None, **_):
+    """A heavy repository — submodules, large files, a long history — is the
+    situation this line names. The mock test environment provides no such
+    repository, so the run is started but the line is left open for it."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    job = ctx.env.create_job(ctx.case.case_id, _engine(world, engine), "noop",
+                             "check the heavy repository")
+    name = job["metadata"]["name"]
+    try:
+        ctx.assert_true("job-heavy-repo.completed",
+                        _wait(world, lambda: _phase(world, name) == "Completed", 240.0),
+                        "the job completed")
+    finally:
+        _clu(world).delete_kind("job", name, ns)
+    raise c.NotClaimed("a repository with submodules, large files and a long "
+                       "history is not provided by the mock test environment")
