@@ -535,7 +535,7 @@ mod tests {
             dest: "secret".into(),
         });
         let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
-        let mut opts = BwrapOpts {
+        let opts = BwrapOpts {
             secret_fd: Some(3),
             secret_dest: Some("secret".into()),
             ..Default::default()
@@ -609,7 +609,7 @@ mod tests {
     fn policy_file_is_emitted_between_private_tmp_dir_and_final_ro_bind() {
         let policy = base_policy();
         let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
-        let mut opts = BwrapOpts {
+        let opts = BwrapOpts {
             policy_file: Some((7, PathBuf::from("/tmp/agent-sandbox-agent/policy.json"))),
             ..Default::default()
         };
@@ -643,7 +643,7 @@ mod tests {
     fn relay_socket_is_emitted_between_private_tmp_dir_and_final_ro_bind() {
         let policy = base_policy();
         let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
-        let mut opts = BwrapOpts {
+        let opts = BwrapOpts {
             relay_socket: Some((
                 PathBuf::from("/tmp/kubeadp-relay-agent/proxy.sock"),
                 PathBuf::from("/tmp/agent-sandbox-agent/.relay.sock"),
