@@ -92,11 +92,27 @@ class Environment:
         status = job.get("status") or {}
         worktree = status.get("worker", {}).get("worktree", "")
         if not worktree:
-            # Fallback: <workspaceDir>/<project>/jobs/<jobId>
-            agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
-            ws = (agent_cr.get("spec") or {}).get("workspaceDir") or "/workspace"
-            project = (job.get("spec") or {}).get("project") or DEFAULT_PROJECT
-            worktree = "%s/%s/jobs/%s" % (ws, project, status.get("jobId") or "")
+            # Fallback: <workspaceDir>/<project>/jobs/<jobId>. A create_job that
+            # returned before the run started has empty status.jobId/worker.worktree
+            # (the worker only assigns them once it starts), so wait for the live
+            # job to expose an id before building the path -- otherwise the path
+            # ends in a trailing slash ('.../jobs//notes/...') and misses the file.
+            deadline = time.monotonic() + 60.0
+            while time.monotonic() < deadline:
+                live = self.cluster.get("job", name, self.namespace) or {}
+                lst = live.get("status") or {}
+                worktree = lst.get("worker", {}).get("worktree", "")
+                jobid = lst.get("jobId", "")
+                if worktree or jobid:
+                    job = live
+                    status = lst
+                    break
+                time.sleep(2.0)
+            if not worktree:
+                agent_cr = self.cluster.get("agent", agent, self.namespace) or {}
+                ws = (agent_cr.get("spec") or {}).get("workspaceDir") or "/workspace"
+                project = (job.get("spec") or {}).get("project") or DEFAULT_PROJECT
+                worktree = "%s/%s/jobs/%s" % (ws, project, status.get("jobId") or "")
         pod, container = self.cluster.agent_server_pod(agent, self.namespace)
         return PodFS(self.cluster, pod, self.namespace, worktree,
                      workspace_root=self._agent_workspace_root(agent),

@@ -355,6 +355,17 @@ def _snapshot(world) -> str:
     names: list = []
     if case is not None and getattr(case, "case_id", ""):
         names.append(case.case_id)
+        # A job of this case is named `sys-<sanitized case_id>-...`, never the
+        # case_id verbatim, so resolve the actual job(s) by name prefix too.
+        stem = "sys-" + re.sub(r"[^a-z0-9]", "", case.case_id.lower())
+        try:
+            jobs = cluster.list("job", ns) or []
+        except Exception:
+            jobs = []
+        for j in jobs:
+            jn = ((j.get("metadata") or {}).get("name") or "")
+            if jn.startswith(stem):
+                names.append(jn)
     names.append(world.notes.get("job") or "")
     seen: list = []
     parts: list = []

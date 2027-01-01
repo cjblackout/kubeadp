@@ -299,8 +299,8 @@ def cmd_job(flags):
         common.emit({"type": "assistant", "session_id": sid,
                      "message": {"role": "assistant",
                                  "content": [{"type": "text", "text": "cut before finishing"}]}})
-        common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, 1, {"model": flags.get("--model")})
-        return 1
+        common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, 137, {"model": flags.get("--model")})
+        os._exit(137)
     exit_code = _run(sc, workdir, sid, review=common.is_review_prompt(prompt))
     common.invocation_log("claude-code", sys.argv[1:], "job", scen_name, exit_code, {"model": flags.get("--model")})
     return exit_code
