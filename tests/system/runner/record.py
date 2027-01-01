@@ -449,6 +449,12 @@ class SurfaceRecorder:
         self.prove("condition", "%s:%s=%s/%s"
                    % (_crd_kind(kind), ctype, status, reason))
 
+    def covered_points(self) -> Dict[str, set]:
+        return {k: set(v) for k, v in self._covered.items()}
+
+    def restore_covered(self, points: Dict[str, set]) -> None:
+        self._covered = points
+
     def prove(self, kind: str, surface: str) -> None:
         """An assertion checked this surface's result: cover it now.
 
@@ -462,6 +468,8 @@ class SurfaceRecorder:
         the mapped path (WORKER_MAP), so the answer the assertion checked
         came from the daemon's route.
         """
+        if " " in kind:
+            raise ValueError("%r is the label of a kind, not the kind: coverage.py KINDS would count nothing" % kind)
         if kind in ("rest", "worker"):
             method, _, path = surface.partition(" ")
             path = path.split("?", 1)[0]

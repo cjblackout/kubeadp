@@ -24,6 +24,8 @@ if _SYSTEM_DIR not in sys.path:
 
 import observe
 
+from typing import Optional
+
 from framework import CaseSpec
 from truth import DEFAULT_MODEL, DEFAULT_PROJECT
 from lib.wait import poll_until

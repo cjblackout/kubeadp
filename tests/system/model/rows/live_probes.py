@@ -33,9 +33,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # this dir (live_arriv
 
 import contract as c  # noqa: E402
 import live_arrivals as la  # noqa: E402
+import support  # noqa: E402
 
 # The orchestrator's config file, mounted read-only into the agent pod.
 _ORCH_CONFIG = "/etc/agent-orchestrate/config.json"
+
+# The CA certificate the reference objects carry and the caBundle probe
+# expects in the pod is support.CA_CERT: one shared, openssl-readable constant
+# (not read from the ConfigMap), so a stub that delivers nothing cannot make
+# the read-back match.
 
 
 def _clu(world):
@@ -55,24 +61,16 @@ def _job(world) -> str:
 
 
 def _exec(world, sh: str) -> str:
-    """Run ``sh`` in the agent's server pod; the empty answer on no pod or error."""
-    try:
-        pod, container = _clu(world).agent_server_pod(_agent(world) or _job(world), _ns(world))
-    except Exception:  # noqa: BLE001 -- no pod is an empty answer, not a crash
+    """Run ``sh`` in the agent's server pod; the empty answer on no pod."""
+    pod, container = _clu(world).agent_server_pod(_agent(world) or _job(world), _ns(world))
+    if not pod:
         return ""
-    try:
-        out = _clu(world).exec_in_pod(pod, _ns(world), ["sh", "-c", sh], container=container)
-    except Exception:  # noqa: BLE001
-        return ""
-    return (out or "").strip()
+    return (_clu(world).exec_in_pod(pod, _ns(world), ["sh", "-c", sh], container=container) or "").strip()
 
 
 def _get(world, kind: str, name: str) -> dict:
     """A controller-made object by kind and name; ``{}`` when it is not there."""
-    try:
-        return _clu(world).get(kind.lower(), name, _ns(world)) or {}
-    except Exception:  # noqa: BLE001
-        return {}
+    return _clu(world).get(kind.lower(), name, _ns(world)) or {}
 
 
 def _env_value(conv, value):
@@ -119,8 +117,12 @@ def live_env(world, row, value):
     process starts with), read from inside its pod -- not from the object."""
     _pk, var, conv = la.place_for(row.kind, row.path)
     var = var or row.path.split(".")[-1]
-    seen = _exec(world, "tr '\\0' '\\n' < /proc/1/environ 2>/dev/null "
-                        "| grep '^%s=' | cut -d= -f2-; true" % var)
+    raw = _exec(world, "tr '\\0' '\\n' < /proc/1/environ")
+    seen = ""
+    for line in raw.splitlines():
+        if line.startswith(var + "="):
+            seen = line.split("=", 1)[1]
+            break
     return seen, _env_value(conv, value)
 
 
@@ -130,7 +132,7 @@ def live_config_file(world, row, value):
     config.json); the file is read from inside the pod and parsed."""
     _pk, place, _conv = la.place_for(row.kind, row.path)
     key = place.split("#", 1)[1] if "#" in place else place
-    raw = _exec(world, "cat %s 2>/dev/null; true" % _ORCH_CONFIG)
+    raw = _exec(world, "test -r %s && cat %s || echo not-present" % (_ORCH_CONFIG, _ORCH_CONFIG))
     seen = None
     if raw:
         try:
@@ -148,7 +150,7 @@ def live_mount(world, row, value):
     # a first pass: the delivered path is the place name where it is an absolute
     # path, else its first absolute component; the life-walker pins the rest.
     path = place if place.startswith("/") else ("/" + str(value).lstrip("/"))
-    seen = _exec(world, "test -e '%s' && echo present; true" % path)
+    seen = _exec(world, "test -e '%s' && echo present || echo absent" % path)
     return seen, "present"
 
 
@@ -193,6 +195,57 @@ def live_daemon_answer(world, row, value):
     """A field of the agent daemon's REST answer (a Job's run model, an A2A
     policy rule): asked of the running daemon, not read from the object."""
     _pk, place, _conv = la.place_for(row.kind, row.path)
-    seen = _exec(world, "command -v curl >/dev/null 2>&1 && "
-                        "curl -s http://127.0.0.1:4096/healthz 2>/dev/null; true")
+    seen = _exec(world, "curl -s http://127.0.0.1:4096/healthz")
     return seen, value
+
+
+def _container_env(dep: dict, container_name: str, env_name: str) -> str:
+    """The value of an environment variable of a named init container of a
+    Deployment; the empty answer when either is absent."""
+    spec = ((dep.get("spec") or {}).get("template", {}).get("spec")) or {}
+    for c in spec.get("initContainers", []) or []:
+        if c.get("name") == container_name:
+            for e in c.get("env", []) or []:
+                if e.get("name") == env_name:
+                    return e.get("value", "")
+    return ""
+
+
+@c.probe("live_ca_bundle")
+def live_ca_bundle(world, row, value):
+    """The caBundle: the operator projects the referenced certificate into the
+    pod and points CUSTOM_CA_CERT_PATH at it. The file is read from inside the
+    pod and compared to the known certificate the reference object carries --
+    never to the ConfigMap (empty on a product that delivers nothing)."""
+    seen = _exec(world, "test -r \"${CUSTOM_CA_CERT_PATH}\" && cat \"${CUSTOM_CA_CERT_PATH}\" "
+                        "|| echo not-present")
+    return seen, support.CA_CERT
+
+
+@c.probe("live_add_dir")
+def live_add_dir(world, row, value):
+    """The addDirs of a run: each is granted to the sandbox and passed to the
+    engine as --add-dir. The engine's command line is in /proc of the agent pod."""
+    dirs = list(value) if isinstance(value, (list, tuple)) else [str(value)]
+    psargs = _exec(world, "ps -o args=")
+    present = [d for d in dirs if ("--add-dir %s" % d) in psargs]
+    return (",".join(present) if present else ""), (",".join(str(d) for d in dirs))
+
+
+@c.probe("live_mcp")
+def live_mcp(world, row, value):
+    """The mcpServers of a project: their packages reach the agent as the
+    PLUGIN_PACKAGES variable of the plugin-init container the controller made."""
+    items = list(value) if isinstance(value, (list, tuple)) else [value]
+    pkgs = [str(it.get("package")) for it in items
+            if isinstance(it, dict) and it.get("package")]
+    name = _agent(world)
+    dep = _get(world, "Deployment", "kubeadp-agent-%s" % name) \
+        or _get(world, "Deployment", name)
+    raw = _container_env(dep, "plugin-init", "PLUGIN_PACKAGES")
+    try:
+        seen_pkgs = json.loads(raw) if raw else []
+    except (ValueError, TypeError):
+        seen_pkgs = []
+    seen = [p for p in pkgs if p in seen_pkgs]
+    return (",".join(seen) if seen else ""), (",".join(pkgs))

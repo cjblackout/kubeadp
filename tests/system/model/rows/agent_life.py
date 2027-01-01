@@ -601,3 +601,82 @@ def agent_pod_spec_settings(world, engine=None, **_):
 # it. (The 'agent' group itself has 14 lines; line 10 of it is registered in
 # rows/sessions_scenarios.py.)
 
+
+# --- 16. hosts the kinds its spec names and refuses the other -----------------
+
+def _session_phase(world, name: str) -> str:
+    return ((_clu(world).get("agentsession", name, world.ctx.env.namespace) or {})
+            .get("status", {}).get("phase") or "")
+
+
+def _session_refused_reason(world, name: str) -> str:
+    """The reason of the AgentReady condition of a session, or '' if the
+    session was accepted (or has no condition yet)."""
+    for cond in ((_clu(world).get("agentsession", name, world.ctx.env.namespace) or {})
+                 .get("status", {}).get("conditions") or []):
+        if (cond.get("type") or "") == "AgentReady":
+            return cond.get("reason") or ""
+    return ""
+
+
+@c.scenario("agent: hosts the kinds its spec names and refuses the kind it does not")
+def agent_hosts_and_refuses(world, engine=None, hosts=None, **_):
+    """An Agent's spec.hosts reads back what the case set and drives its
+    effective hosts; a run of each hosted kind runs (a Job completes on an
+    agent that hosts jobs, an AgentSession reaches Running on one that hosts
+    sessions), and a run of the kind it does not host is refused -- a Job ends
+    Failed with reason AgentDoesNotHostJobs, a session stops at AgentReady/
+    DoesNotHostSessions."""
+    ctx = world.ctx
+    ns = world.ctx.env.namespace
+    e = _engine(world, engine)
+    host = (hosts or "both").strip().lower()
+    hosted = ["jobs", "sessions"] if host == "both" else [host]
+    agent = _agent(world, e, "hosts-" + host, spec={"hosts": hosted}, wait=True)
+    job, session = None, None
+    try:
+        ctx.assert_eq("agent-host.spec.hosts",
+                      (_agent_obj(world, agent).get("spec") or {}).get("hosts"),
+                      hosted, "spec.hosts reads back what the case set")
+        if "jobs" in hosted:
+            job = _run_job(world, e, agent, "j1_edit", "the agent hosts a job")
+            ctx.assert_true("agent-host.job.run",
+                            _wait_done(world, job["metadata"]["name"]),
+                            "a job runs on an agent that hosts jobs")
+        else:
+            job = _run_job(world, e, agent, "j1_edit",
+                           "the agent does not host jobs", wait_terminal=False)
+            jn = job["metadata"]["name"]
+            ctx.assert_true("agent-host.job.refused",
+                            _within(world, lambda:
+                                    _phase(world, jn) == "Failed"
+                                    and _cond_reason(world, jn, "Failed")
+                                    == "AgentDoesNotHostJobs", 120.0),
+                            "a job on an agent that does not host jobs is refused")
+        sname = agent + "-s"
+        code, _ = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/agentsessions" % ns,
+            {"name": sname, "agentName": agent, "project": "mock-project",
+             "model": "mock-model-a", "spec": {"acceptTerms": True}})
+        ctx.assert_true("agent-host.session.created", 200 <= code < 300,
+                        "an AgentSession for the agent was created")
+        session = sname
+        ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/agentsessions/%s/start" % (ns, sname), {})
+        if "sessions" in hosted:
+            ctx.assert_true("agent-host.session.run",
+                            _within(world, lambda: _session_phase(world, sname) == "Running", 180.0),
+                            "a session runs on an agent that hosts sessions")
+        else:
+            ctx.assert_true("agent-host.session.refused",
+                            _within(world, lambda:
+                                    _session_refused_reason(world, sname)
+                                    == "DoesNotHostSessions", 120.0),
+                            "a session on an agent that does not host sessions is refused")
+    finally:
+        if job:
+            _clu(world).delete_kind("job", job["metadata"]["name"], ns)
+        if session:
+            _clu(world).delete_kind("agentsession", session, ns)
+        ctx.env.cluster.delete_agent(agent, ns)
+

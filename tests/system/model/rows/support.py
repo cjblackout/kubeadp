@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import contract as c
 from lib.wait import poll_until
+from rows.shared import snapshot as _snapshot, within as _within  # the shared poll helper
 
 _TUNING = (
     ("readinessPollSecs", (30, 45)),
@@ -23,6 +24,33 @@ _TUNING = (
     ("crashWindowSecs", (300, 420)),
     ("failedCooldownSecs", (60, 120)),
 )
+
+
+# The one fixed self-signed CA the caBundle references carry: the value the
+# reference ConfigMap holds and the live_ca_bundle probe expects in the pod.
+# A fixed constant (not read from the ConfigMap), openssl-readable, so a stub
+# that delivers nothing cannot make the read-back match. Shared by the live
+# probes and the live sweep instead of each carrying its own copy.
+CA_CERT = """-----BEGIN CERTIFICATE-----
+MIIDRTCCAi2gAwIBAgIUA4+XzpidaNuX6+YtX5OU6MMjkp8wDQYJKoZIhvcNAQEL
+BQAwMjEYMBYGA1UEAwwPa3ViZWFkcC10ZXN0LWNhMRYwFAYDVQQKDA1rdWJlYWRw
+LXRlc3RzMB4XDTI3MDEwMTEyNDUxMVoXDTM2MTIyOTEyNDUxMVowMjEYMBYGA1UE
+AwwPa3ViZWFkcC10ZXN0LWNhMRYwFAYDVQQKDA1rdWJlYWRwLXRlc3RzMIIBIjAN
+BgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwF4Xl7/j1ApvuWHbZOiI3njjr7TH
+7frSxtCaV+8G2qAW/UfYSwWZLuTWMdq7Z5QKDGQUqV1EEM13nPU10GERZuBIU22C
+lSjj8LNhvkf9zMuV69nqePpCo3P0a0HzXyLa+xkNK/A2vJ8r8q68rQ3Z901tKLth
+GjYyvT7UDM3S+/dfNR4rK0bNkBTlAUuDj2mP9xtF+VDSGiSc4BAuZLg0fr2+op99
+DGNPHFMPLeYXZKmcIvndRbJDkZyn/sfZdNTZ/VxNMsxBCy6qIWEKlfTfvCFcO2hX
+YE9DTiR6enjwMJiNCfUQCN+Nx/aDkhBj/jHh5/tn8m1gHMs8A1ZiFAogFQIDAQAB
+o1MwUTAdBgNVHQ4EFgQUQQA181ickSrSblECWnq5BENXdAgwHwYDVR0jBBgwFoAU
+QQA181ickSrSblECWnq5BENXdAgwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
+AQsFAAOCAQEAfo22yUnaBeKUfc9Ff9199h2PH7I76yGfm5DzgQL5AxEjLRdRK1cn
+whbk0zryQ0sT/VyeeGsAMYLB1tbGnBdMvpOiayrC9na5zw8/OIXoioVZ2i8/q1zH
+xXgHwlb3NmJIPVIkbG2j+0fbX+1AObo2e2d8DW24liwx2AhwK5KbrB/6SWinFpd2
+yihesXr8XIBLXUmpLDKNqed9shrdl4rzqmMj0nae/fLaYUCb2RwhVMzZvghRvgoy
+xqRJFFkJ38E5rXDd4wOiuqp/w9pveEnW+ibXfmRmEpYe7iCedT27Fw2SFvpZUUpo
+DYU5W/cJyP7Y0TKO6os7VyJsYtog7xdUWA==
+-----END CERTIFICATE-----"""
 
 
 # Read one daemon session (its applied configuration among the fields) from
@@ -93,6 +121,7 @@ def _engine_model_seen(world, want) -> bool:
             return (rec.get("extra") or {}).get("model") == want
         return want in (rec.get("argv") or [])
     return False
+
 
 def _session_procs(world):
     """The /proc entries in the agent's server container whose cwd sits in
@@ -336,74 +365,6 @@ _SESSION_LIST_SRC = (
     "data = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())\n"
     "items = data if isinstance(data, list) else (data.get('sessions') or [])\n"
     "print(json.dumps([e.get('name') for e in items if isinstance(e, dict)]))\n")
-
-def _snapshot(world) -> str:
-    """The product state a failed wait met: phase, worker status, the reason
-    and message of every condition, and the last action with its error. It is
-    read from the world's objects (the case's job, or the job the case named
-    in world.notes['job']) and is meant to be appended to a failed wait, so a
-    re-run names what it saw last instead of only the sentence. \"\" when
-    there is no object to read (nothing useful to add)."""
-    cluster = getattr(getattr(world, "ctx", None), "env", None)
-    if cluster is None:
-        return ""
-    cluster = getattr(cluster, "cluster", None)
-    ns = getattr(getattr(world.ctx, "env", None), "namespace", "")
-    if cluster is None or not ns:
-        return ""
-    case = getattr(world.ctx, "case", None)
-    names: list = []
-    if case is not None and getattr(case, "case_id", ""):
-        names.append(case.case_id)
-    names.append(world.notes.get("job") or "")
-    seen: list = []
-    parts: list = []
-    for n in names:
-        if not n or n in seen:
-            continue
-        seen.append(n)
-        obj = cluster.get("job", n, ns) or {}
-        status = obj.get("status") or {}
-        bits = []
-        if status.get("phase"):
-            bits.append("phase=%s" % status.get("phase"))
-        worker = status.get("worker") or {}
-        if worker:
-            bits.append("worker.status=%s" % (worker.get("status") or "?"))
-            res = worker.get("result")
-            if isinstance(res, str) and res.strip():
-                bits.append("worker.result=%r" % res[:80])
-        conds = ["%s=%s/%s(%s)" % (
-            (co.get("type") or ""), (co.get("status") or ""),
-            (co.get("reason") or ""), ((co.get("message") or "")[:80]))
-            for co in (status.get("conditions") or [])]
-        if conds:
-            bits.append("conditions[%s]" % ", ".join(conds))
-        actions = status.get("actions") or []
-        if actions:
-            last = actions[-1] or {}
-            err = last.get("error") or last.get("result")
-            bits.append("last_action=%s%s" % (
-                last.get("type") or "?", (":%s" % str(err)[:80] if err else "")))
-        if bits:
-            parts.append("job %s: %s" % (n, "; ".join(bits)))
-    return " | ".join(parts)
-
-
-def _within(world, fn, timeout, interval=2.0):
-    """True once fn() is truthy inside the timeout, else False (the caller
-    asserts, so a timeout is a plain False and never an error). A timeout
-    stashes a snapshot of what was last seen on world.ctx.wait_diag, which the
-    failing assertion then names."""
-    ok = False
-    try:
-        poll_until(fn, timeout=timeout, interval=interval, desc="the scenario")
-        ok = True
-    except TimeoutError:
-        pass
-    if not ok:
-        world.ctx.wait_diag = _snapshot(world)
-    return ok
 
 def _stays(fn, timeout, interval=2.0, world=None) -> bool:
     """True while fn() holds for the WHOLE window (a quiet leg: the first

@@ -117,6 +117,7 @@ GROUPS: list[tuple[str, tuple, tuple[str, ...]]] = [
         "signs out and its runs report it",
         "gets a new project and a removed project without losing other runs",
         "runs with node selector, tolerations, limits, extra volumes and sidecars",
+        "hosts the kinds its spec names and refuses the kind it does not",
     )),
     ("isolation", (ENGINE, RUNTIME), (
         "a job cannot read files of another job",
@@ -231,6 +232,15 @@ GROUPS: list[tuple[str, tuple, tuple[str, ...]]] = [
         "back to the version before works or is refused with a text",
         "with the old command line against the new server works or names the version",
         "with agents of the old image under the new controller works",
+    )),
+    ("user story", (ENGINE,), (
+        "install, sign in, connect a repository, run a job, review it and push its branch, all in the console",
+        "two teams work at the same time on one installation and neither sees or slows the other",
+        "a new version of the engine continues the conversations of the old one",
+    )),
+    ("platform", (("kubernetes", ("oldest supported", "newest")),), (
+        "the product installs, runs a job and a session, and is removed",
+        "a backup of the objects and volumes restores on an empty cluster and the conversations continue",
     )),
     ("installation", (("way", ("helm", "argo cd", "manifests")),), (
         "with the default values gives a console that opens and a job that ends",

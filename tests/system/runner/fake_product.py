@@ -602,6 +602,22 @@ class FakePodFS(PodFS):
     def read(self, rel: str) -> str:
         return self.wt.read(rel)
 
+    def read_when(self, rel: str, timeout: float = 60.0, want: Optional[str] = None) -> str:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                content = self.wt.read(rel)
+            except OSError:
+                content = ""
+            if want is None:
+                if content.strip():
+                    return content
+            elif content == want:
+                return content
+            if time.monotonic() >= deadline:
+                return ""
+            time.sleep(0.05)
+
     def exists(self, rel: str) -> bool:
         return self.wt.exists(rel)
 
@@ -1716,6 +1732,9 @@ class FakeCluster:
         self._bump("kubeadp_jobs_total")
         self.objects[("job", namespace, name)] = job
         return job
+
+    def server_ref(self):
+        return "kubeadp-server"
 
     def controller_ref(self) -> tuple:
         """(controller namespace, controller deployment) — the fake has no

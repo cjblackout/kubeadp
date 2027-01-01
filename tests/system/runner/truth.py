@@ -264,6 +264,22 @@ class Cluster:
         )
         return proc.returncode, (proc.stderr + proc.stdout).decode("utf-8", "replace")
 
+    def check_create_object(self, obj: Dict[str, Any]) -> tuple:
+        """Validate `obj` as a NEW object against the API server WITHOUT
+        storing it, and return the object the server WOULD create: (rc,
+        defaulted_object). The server-side dry run applies the defaults the
+        API server fills in, so the returned object carries them; a product
+        that leaves a default out returns it missing. The object is None when
+        the dry run is refused (rc != 0)."""
+        proc = subprocess.run(
+            ["kubectl", "create", "--dry-run=server", "-o", "json", "-f", "-"],
+            input=json.dumps(obj).encode(), capture_output=True,
+        )
+        out = proc.stdout.decode("utf-8", "replace")
+        if proc.returncode != 0:
+            return proc.returncode, None
+        return 0, json.loads(out)
+
     def delete_kind(self, kind: str, name: str, namespace: str,
                     wait: bool = True) -> None:
         # wait=False issues the delete (setting the deletionTimestamp) and
@@ -936,6 +952,16 @@ class Cluster:
         self._run("kubectl", "delete", "pod", name, "-n", namespace,
                   "--ignore-not-found", "--wait=false")
 
+    def server_ref(self) -> str:
+        """The name of the operator server Deployment beside the controller, by its label."""
+        out = self._run("kubectl", "get", "deployment", "-n", self.controller_ref()[0],
+                        "-l", "app.kubernetes.io/component=server", "-o",
+                        "jsonpath={.items[*].metadata.name}")
+        names = (out or "").split()
+        if len(names) != 1:
+            raise ClusterError("expected one server Deployment, found %r" % names)
+        return names[0]
+
     def controller_ref(self) -> tuple:
         """(namespace, name) of the operator controller Deployment, found by
         label; KUBEADP_CONTROLLER_DEPLOYMENT=<ns>/<name> overrides."""
@@ -1301,6 +1327,25 @@ class PodFS:
 
     def read(self, rel: str) -> str:
         return self._exec(["cat", self._path(rel)])
+
+    def read_when(self, rel: str, timeout: float = 60.0, want: Optional[str] = None) -> str:
+        """Read *rel* repeatedly until it equals *want* (or, when *want* is
+        None, is non-empty) within *timeout* seconds, returning the content it
+        finally shows, or \"\" on timeout. A file that is written only after
+        the run starts (e.g. once the job id is assigned) needs this instead of
+        a bare read: the wait is the proof, the value is from the product."""
+        deadline = time.monotonic() + timeout
+        while True:
+            content = self.read(rel)
+            if want is None:
+                if content.strip():
+                    return content
+            elif content == want:
+                return content
+            if time.monotonic() >= deadline:
+                return ""
+            time.sleep(2.0)
+
 
     def exists(self, rel: str) -> bool:
         # an absent file is an answer, not a failed exec

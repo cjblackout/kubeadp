@@ -46,7 +46,7 @@ if os.path.join(ROOT, "tests", "coverage") not in sys.path:
 import surfaces  # noqa: E402  the route table, parsed from the code
 from framework import CaseSpec  # noqa: E402
 
-KIND = "REST route x role"
+KIND = "rest_role"
 ROLES = ("nobody", "viewer", "operator", "admin")
 ENGINE = "opencode"
 
@@ -407,7 +407,7 @@ def _structural(ctx, fx, route, text: str, label: str) -> None:
     if method == "GET" and sub in ("logs", "job-log", "log", "cat", "diff",
                                    "pods/log") or "system/logs" in pattern:
         ctx.prove_in(KIND, point, "j611" if "j611" in text else "kubeadp",
-                     text if "j611" in text else text, label + ": the text answer")
+                     text, label + ": the text answer")
         return
     parsed = json.loads(text) if text.strip() else None
     ctx.prove(KIND, point, isinstance(parsed, (dict, list)), True,

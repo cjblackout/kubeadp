@@ -42,10 +42,10 @@ def cmd_models():
     return 0
 
 
-def _run_scenario(sc, workdir, session_id):
+def _run_scenario(sc, workdir, session_id, review=False):
     """Perform scripted work + emit opencode NDJSON events. Returns exit code."""
     usage = common.usage_obj("opencode", sc.get("usage") or {})
-    result_text = sc.get("result_text") or ""
+    result_text = common.review_result_text(sc, workdir) if review else (sc.get("result_text") or "")
     status = sc.get("status")
     sid = session_id or common.new_session_id(SESSION_PREFIX)
 
@@ -58,65 +58,68 @@ def _run_scenario(sc, workdir, session_id):
         }
     )
 
-    for entry in sc.get("files", []):
-        rel, content = entry[0], entry[1]
-        common.write_file(workdir, rel, content)
-        common.emit(
-            {
-                "type": "tool_use",
-                "timestamp": _ts(),
-                "sessionID": sid,
-                "part": {
-                    "type": "tool",
-                    "tool": "write",
-                    "callID": "call_1",
-                    "state": {"status": "completed", "input": {"path": rel}, "output": "(written)"},
-                    "id": "prt_w",
+    if not review:
+        # A review reads only: the worktree it is handed is read-only, so no
+        # file writes or shell side effects happen.
+        for entry in sc.get("files", []):
+            rel, content = entry[0], entry[1]
+            common.write_file(workdir, rel, content)
+            common.emit(
+                {
+                    "type": "tool_use",
+                    "timestamp": _ts(),
                     "sessionID": sid,
-                    "messageID": "msg_2",
-                },
-            }
-        )
-    if sc.get("shell"):
-        rc, out = common.run_shell(sc["shell"], workdir)
-        common.emit(
-            {
-                "type": "tool_use",
-                "timestamp": _ts(),
-                "sessionID": sid,
-                "part": {
-                    "type": "tool",
-                    "tool": "bash",
-                    "callID": "call_2",
-                    "state": {"status": "completed", "input": {"command": sc["shell"]}, "output": out},
-                    "id": "prt_b",
+                    "part": {
+                        "type": "tool",
+                        "tool": "write",
+                        "callID": "call_1",
+                        "state": {"status": "completed", "input": {"path": rel}, "output": "(written)"},
+                        "id": "prt_w",
+                        "sessionID": sid,
+                        "messageID": "msg_2",
+                    },
+                }
+            )
+        if sc.get("shell"):
+            rc, out = common.run_shell(sc["shell"], workdir)
+            common.emit(
+                {
+                    "type": "tool_use",
+                    "timestamp": _ts(),
                     "sessionID": sid,
-                    "messageID": "msg_2",
-                },
-            }
-        )
-    # J17 large work: generated worktree files and a large engine log (the
-    # worker stores the engine's stdout as the job log, so text events of
-    # 64 KiB each build a log of the requested size).
-    for entry in sc.get("large_files") or []:
-        rel = entry["path"]
-        common.write_large_file(workdir, rel, float(entry.get("mb", 1)), entry.get("ch", "x"))
-        common.emit(
-            {
-                "type": "tool_use",
-                "timestamp": _ts(),
-                "sessionID": sid,
-                "part": {
-                    "type": "tool",
-                    "tool": "write",
-                    "callID": "call_3",
-                    "state": {"status": "completed", "input": {"path": rel}, "output": "(written)"},
-                    "id": "prt_l",
+                    "part": {
+                        "type": "tool",
+                        "tool": "bash",
+                        "callID": "call_2",
+                        "state": {"status": "completed", "input": {"command": sc["shell"]}, "output": out},
+                        "id": "prt_b",
+                        "sessionID": sid,
+                        "messageID": "msg_2",
+                    },
+                }
+            )
+        # J17 large work: generated worktree files (a large engine log is not
+        # produced either, because a review reads only).
+        for entry in sc.get("large_files") or []:
+            rel = entry["path"]
+            common.write_large_file(workdir, rel, float(entry.get("mb", 1)), entry.get("ch", "x"))
+            common.emit(
+                {
+                    "type": "tool_use",
+                    "timestamp": _ts(),
                     "sessionID": sid,
-                    "messageID": "msg_2",
-                },
-            }
-        )
+                    "part": {
+                        "type": "tool",
+                        "tool": "write",
+                        "callID": "call_3",
+                        "state": {"status": "completed", "input": {"path": rel}, "output": "(written)"},
+                        "id": "prt_l",
+                        "sessionID": sid,
+                        "messageID": "msg_2",
+                    },
+                }
+            )
+    # a synthetic engine log is just stdout text, harmless for a review
     log_mb = float(sc.get("log_mb") or 0)
     if log_mb > 0:
         payload = "x" * (64 * 1024)
@@ -297,14 +300,16 @@ def cmd_run(flags, positional):
     sid = resume or common.new_session_id(SESSION_PREFIX)
     common.record_session_scenario(sid, scen_name, sc)
     if (sc or {}).get("status") == "cut-recover" and not resume:
-        # A transient loss: the FIRST attempt is cut (nonzero exit, no clean
-        # finish); a resumed attempt of the same conversation answers normally.
+        # A transient loss: the FIRST attempt is cut (no clean finish); a
+        # resumed attempt of the same conversation answers normally. The cut
+        # dies with exit 137 (a transport loss is a killed, never a clean exit-1
+        # run), so compute_status classifies it self-terminated, not failed.
         common.emit({"type": "text", "timestamp": _ts(), "sessionID": sid,
                      "part": {"id": "prt_cut", "messageID": "msg_cut", "sessionID": sid,
                               "type": "text", "text": "cut before finishing"}})
-        common.invocation_log("opencode", sys.argv[1:], "job", scen_name, 1, {"model": flags.get("--model")})
-        return 1
-    exit_code = _run_scenario(sc, workdir, sid)
+        common.invocation_log("opencode", sys.argv[1:], "job", scen_name, 137, {"model": flags.get("--model")})
+        os._exit(137)
+    exit_code = _run_scenario(sc, workdir, sid, review=common.is_review_prompt(prompt))
     common.invocation_log("opencode", sys.argv[1:], "job", scen_name, exit_code, {"model": flags.get("--model")})
     return exit_code
 
