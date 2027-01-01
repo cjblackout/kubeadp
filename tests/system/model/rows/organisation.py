@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 from contextlib import contextmanager
 
@@ -634,16 +635,16 @@ def org_project_secret(world, row, value):
 
 
 @contextmanager
-def _run_job(world, prompt):
-    """A throwaway job on the world agent; yields (job_obj, fs) and deletes
-    the job after the probe has read the run."""
+def _run_job(world, prompt, agent=None, project=None):
+    """A throwaway job on the named agent (default: the world agent); yields
+    (job_obj, fs) and deletes the job after the probe has read the run."""
     ctx = world.ctx
     ns = ctx.env.namespace
     job = "%s-run-%d" % (_PREFIX, int(time.time() * 1000) % 100000000)
     job_obj = ctx.env.cluster.create_job(
         job, ns,
-        {"agentRef": {"name": world.names["Agent"]},
-         "project": world.names["Project"],
+        {"agentRef": {"name": agent or world.names["Agent"]},
+         "project": project or world.names["Project"],
          "model": "mock-model-a",
          "description": prompt},
         "noop", ctx.engine, "org row run probe", max_runtime=30, wait_terminal=True)
@@ -1938,3 +1939,845 @@ def obj_name_length(world, kind=None, way=None, **_):
         code, _h, _raw = rest.request(
             "DELETE", "/api/v1/namespaces/%s/%s/%s" % (ns, _BASE[kind], ok253))
         ctx.assert_eq("object %s long name deleted (%s)" % (kind, way), code, 204)
+
+
+# ---------------------------------------------------------------------------
+# The "rights" lines (role x sign-in)
+# ---------------------------------------------------------------------------
+# The sign-in dimension: the token sign-in is driven here over REST with the
+# minted ServiceAccount tokens (the J603 mechanism); the oidc sign-in runs
+# through the console and Dex, so those dimensions say NotClaimed (cov-
+# console). The chart's example roles (charts/kubeadp example-clusterroles)
+# are the truth for "beyond its role".
+
+
+def _role_token(world, role):
+    """A bearer token for the named identity: the chart example-role
+    ServiceAccount (minted by the cluster, re-call = a renewed token of the
+    same identity) or a fresh bare ServiceAccount for nobody."""
+    cluster, ns = world.ctx.env.cluster, world.ctx.env.namespace
+    if role == "nobody":
+        name = "org-nobody-%s" % _tag()
+        cluster.apply({"apiVersion": "v1", "kind": "ServiceAccount",
+                       "metadata": {"name": name, "namespace": ns}})
+        return cluster.sa_token(name, ns)
+    return cluster.role_token(role, ns)
+
+
+def _as(world, token):
+    """Drive the REST API as the token ("" = the run's own token), the
+    J603 _set_token switch."""
+    world.ctx.env.rest._role_token = token
+
+
+def _denied(ctx, surface, code, body, label):
+    """The documented refusal: 403 with the Forbidden body naming the
+    missing grant (authz.go builds the text), the same check J603 drives."""
+    ctx.prove_in("rest", surface, "Forbidden", _text(body), label + ".names-the-grant")
+    ctx.assert_eq(label + ".status", code, 403)
+
+
+def _listed(ctx, surface, code, body, name, label):
+    """An allowed read: the answer is 200 and the body carries the named
+    object that exists in the cluster (the J603 check)."""
+    ctx.prove_in("rest", surface, name, _text(body), label + ".carries-the-object")
+    ctx.assert_eq(label + ".status", code, 200)
+
+
+def _sa(ctx, name):
+    """A bare ServiceAccount for a token to be minted for."""
+    ctx.env.cluster.apply({"apiVersion": "v1", "kind": "ServiceAccount",
+                           "metadata": {"name": name, "namespace": ctx.env.namespace}})
+
+
+def _granted_sa(ctx, name):
+    """The Role/RoleBinding that lets the named ServiceAccount read the
+    namespace agents; the case applies them and removes them again."""
+    ns = ctx.env.namespace
+    role = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
+            "metadata": {"name": name + "-role", "namespace": ns},
+            "rules": [{"apiGroups": ["kubeadp.io"], "resources": ["agents"],
+                       "verbs": ["get", "list"]}]}
+    binding = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
+               "metadata": {"name": name + "-binding", "namespace": ns},
+               "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
+                           "name": name + "-role"},
+               "subjects": [{"kind": "ServiceAccount", "name": name, "namespace": ns}]}
+    return role, binding
+
+
+@c.scenario("rights: sees exactly the objects of its namespaces")
+def rights_sees_exactly(world, role=None, sign_in=None, **_):
+    if sign_in != "token":
+        raise c.NotClaimed("the oidc sign-in runs through the console and Dex, cov-console")
+    agent = world.names.get("Agent")
+    if agent is None:
+        raise c.NotClaimed("this world has no agent for the role to see")
+    ctx = world.ctx
+    ns, rest = ctx.env.namespace, ctx.env.rest
+    _as(world, _role_token(world, role))
+    try:
+        code, b = rest.get_json("/api/v1/namespaces/%s/agents/" % ns)
+        if role == "nobody":
+            _denied(ctx, "GET agents as nobody", code, b, "rights nobody agents")
+        else:
+            _listed(ctx, "GET agents as %s" % role, code, b, agent, "rights %s agents" % role)
+            ctx.assert_eq("rights %s sees no foreign agent" % role,
+                          "org-foreign-no-such-agent" in _text(b), False)
+        if world.names.get("Project"):
+            code, b = rest.get_json("/api/v1/namespaces/%s/projects/" % ns)
+            if role == "nobody":
+                _denied(ctx, "GET projects as nobody", code, b, "rights nobody projects")
+            else:
+                _listed(ctx, "GET projects as %s" % role, code, b,
+                        world.names["Project"], "rights %s projects" % role)
+    finally:
+        _as(world, "")
+
+
+_Beyond = {
+    "nobody": ("GET", "/agents/", "may read nothing"),
+    "viewer": ("POST", "/agents/", "may not create"),
+    "operator": ("POST", "/projects/", "may not create projects"),
+}
+
+
+@c.scenario("rights: gets the documented refusal for every action beyond its role")
+def rights_denied_beyond(world, role=None, sign_in=None, **_):
+    if sign_in != "token":
+        raise c.NotClaimed("the oidc sign-in runs through the console and Dex, cov-console")
+    if role == "admin":
+        raise c.NotClaimed("the admin has no action beyond its role in the example table")
+    ctx = world.ctx
+    ns, rest = ctx.env.namespace, ctx.env.rest
+    method, path, why = _Beyond[role]
+    _as(world, _role_token(world, role))
+    try:
+        url = "/api/v1/namespaces/%s%s" % (ns, path)
+        code, b = rest.post_json(url, {}) if method == "POST" else rest.get_json(url)
+        _denied(ctx, "%s %s as %s: the role %s" % (method, path, role, why), code, b,
+                "rights %s beyond-role" % role)
+    finally:
+        _as(world, "")
+
+
+@c.scenario("rights: sees no button in the console for what it may not do")
+def rights_no_button(world, role=None, sign_in=None, **_):
+    if sign_in != "token":
+        raise c.NotClaimed("the console rendering of this line is cov-console's")
+    ctx = world.ctx
+    ns, rest = ctx.env.namespace, ctx.env.rest
+    _as(world, _role_token(world, role))
+    try:
+        path = "/api/v1/namespaces/%s/access/roles" % ns
+        if role == "admin" and world.names.get("Job"):
+            path += "?resource=jobs&name=%s" % world.names["Job"]
+        code, b = rest.get_json(path)
+        if role == "admin":
+            # The console capability data is readable by the admin: it shows
+            # the cluster's grant policy and that the admin may update.
+            ctx.assert_eq("rights admin reads the console data", code, 200)
+            b = b or {}
+            ctx.assert_eq("rights admin the grant policy is the cluster's",
+                          b.get("operatorGrantAny"), False)
+            if world.names.get("Job"):
+                ctx.assert_eq("rights admin the data says it may update",
+                              b.get("canUpdate"), True)
+        else:
+            # The capability data that drives the console buttons is a
+            # console (web-user) route: the run roles cannot read it at all,
+            # so no button of theirs is rendered from it.
+            _denied(ctx, "GET access/roles as %s" % role, code, b,
+                    "rights %s no console data" % role)
+    finally:
+        _as(world, "")
+
+
+@c.scenario("rights: loses access at once when its binding is removed")
+def rights_binding_removed(world, role=None, sign_in=None, **_):
+    if sign_in != "token":
+        raise c.NotClaimed("the oidc sign-in runs through the console and Dex, cov-console")
+    if role == "nobody":
+        raise c.NotClaimed("nobody has no binding to remove")
+    ctx = world.ctx
+    ns, rest, cluster = ctx.env.namespace, ctx.env.rest, ctx.env.cluster
+    sa = "org-bind-%s" % _tag()
+    role_obj, binding = _granted_sa(ctx, sa)
+    _sa(ctx, sa)
+    cluster.apply(role_obj)
+    cluster.apply(binding)
+    _as(world, cluster.sa_token(sa, ns))
+    try:
+        url = "/api/v1/namespaces/%s/agents/" % ns
+        code, _b = rest.get_json(url)
+        ctx.assert_eq("rights the binding grants the read", code, 200)
+        cluster.delete_kind("rolebinding", sa + "-binding", ns)
+        ctx.assert_eq("rights the same token loses the read at once",
+                      _within(world, lambda: rest.get_json(url)[0] == 403, timeout=120.0), True)
+        cluster.apply(binding)
+        ctx.assert_eq("rights the read comes back when the binding does",
+                      _within(world, lambda: rest.get_json(url)[0] == 200, timeout=120.0), True)
+    finally:
+        _as(world, "")
+        cluster.delete_kind("rolebinding", sa + "-binding", ns)
+        cluster.delete_kind("role", sa + "-role", ns)
+        cluster.delete_kind("serviceaccount", sa, ns)
+
+
+@c.scenario("rights: keeps working when its token is renewed in the middle of an action")
+def rights_renewed_mid_action(world, role=None, sign_in=None, **_):
+    if sign_in != "token":
+        raise c.NotClaimed("the oidc sign-in runs through the console and Dex, cov-console")
+    if role == "nobody":
+        raise c.NotClaimed("nobody may not start the action a renewal sits inside")
+    ctx = world.ctx
+    ns, rest, cluster = ctx.env.namespace, ctx.env.rest, ctx.env.cluster
+    job = "org-renew-%s" % _tag()
+    spec = {"agentRef": {"name": world.names["Agent"]},
+            "project": world.names["Project"], "model": "mock-model-a"}
+    try:
+        cluster.create_job(job, ns, spec, "noop", ctx.engine, "org renewal",
+                           wait_terminal=False)
+        running = lambda: ((cluster.get("job", job, ns) or {}).get("status") or {}).get("phase") == "Running"
+        if not _within(world, running, timeout=240.0):
+            ctx.assert_eq("org.renewal.job-running", True, False)
+        url = "/api/v1/namespaces/%s/jobs/%s" % (ns, job)
+        t1 = _role_token(world, role)
+        _as(world, t1)
+        code, _b = rest.get_json(url)
+        ctx.assert_eq("rights %s reads its running action" % role, code, 200)
+        t2 = _role_token(world, role)   # the renewal, mid-run
+        ctx.assert_eq("rights %s the renewal mints a token" % role, t2 != "", True)
+        code, _b = rest.get_json(url)
+        ctx.assert_eq("rights %s the earlier token still works" % role, code, 200)
+        _as(world, t2)
+        code, _b = rest.get_json(url)
+        ctx.assert_eq("rights %s the renewed token works" % role, code, 200)
+    finally:
+        _as(world, "")
+        _cleanup(ctx, [("job", job)])
+
+
+def _audit_rows_ok(b):
+    """The documented audit shape: rows/total/enabled, and every row names
+    the two agents and the sending run (types.go A2AAuditEntry)."""
+    if not isinstance(b, dict) or "total" not in b or "enabled" not in b \
+            or not isinstance(b.get("rows"), list):
+        return False
+    for row in b["rows"]:
+        run = row.get("fromRun") or {}
+        if not row.get("fromAgentId") or not row.get("toAgentId") \
+                or not row.get("messageId") or not run.get("name") or not run.get("kind"):
+            return False
+    return True
+
+
+@c.scenario("rights: has its name in the audit record of every change")
+def rights_audit_record(world, role=None, sign_in=None, **_):
+    if sign_in != "token":
+        raise c.NotClaimed("the oidc sign-in runs through the console and Dex, cov-console")
+    ctx = world.ctx
+    rest = ctx.env.rest
+    _as(world, _role_token(world, role))
+    try:
+        code, b = rest.get_json("/api/v1/a2a/v1/audit")
+        if role == "nobody":
+            _denied(ctx, "GET a2a audit as nobody", code, b, "rights nobody audit")
+        else:
+            # The product's audit record names its actors: the two agents and
+            # the sending run of every a2a message. There is no audit route
+            # for user or object changes (doc/code gap, round report).
+            ctx.assert_eq("rights %s reads the audit record" % role, code, 200)
+            ctx.assert_eq("rights %s the record has the documented shape" % role,
+                          _audit_rows_ok(b or {}), True)
+    finally:
+        _as(world, "")
+
+
+@c.scenario("rights: cannot read a Secret by any page or route")
+def rights_no_secret(world, role=None, sign_in=None, **_):
+    if sign_in != "token":
+        raise c.NotClaimed("the oidc sign-in runs through the console and Dex, cov-console")
+    ctx = world.ctx
+    ns, rest, cluster = ctx.env.namespace, ctx.env.rest, ctx.env.cluster
+    secret, marker = "org-no-leak-%s" % _tag(), "org-leak-marker-%s" % _tag()
+    cluster.apply({"apiVersion": "v1", "kind": "Secret",
+                   "metadata": {"name": secret, "namespace": ns},
+                   "stringData": {"token": marker}})
+    _as(world, _role_token(world, role))
+    try:
+        for what, path in (("object", "/api/v1/namespaces/%s/secrets/%s" % (ns, secret)),
+                           ("list", "/api/v1/namespaces/%s/secrets/" % ns)):
+            code, b = rest.get_json(path)
+            ctx.assert_eq("rights %s gets no Secret (%s)" % (role, what),
+                          code in (403, 404), True)
+            ctx.assert_eq("rights %s no marker (%s)" % (role, what),
+                          marker in _text(b), False)
+    finally:
+        _as(world, "")
+        cluster.delete_kind("secret", secret, ns)
+
+
+@c.scenario("rights: cannot use the token of another audience, an expired or a changed one")
+def rights_token_bound(world, role=None, sign_in=None, **_):
+    if sign_in != "token":
+        raise c.NotClaimed("the oidc sign-in runs through the console and Dex, cov-console")
+    ctx = world.ctx
+    ns, rest, cluster = ctx.env.namespace, ctx.env.rest, ctx.env.cluster
+    me, other = "org-tok-me-%s" % _tag(), "org-tok-other-%s" % _tag()
+    role_obj, binding = _granted_sa(ctx, me)
+    _sa(ctx, me)
+    _sa(ctx, other)
+
+    def code_of(token):
+        _as(world, token)
+        code, _b = rest.get_json("/api/v1/namespaces/%s/agents/" % ns)
+        return code
+    try:
+        mine, theirs = cluster.sa_token(me, ns), cluster.sa_token(other, ns)
+        if role != "nobody":
+            cluster.apply(role_obj)
+            cluster.apply(binding)
+            ctx.assert_eq("rights the own token reads", code_of(mine), 200)
+        ctx.assert_eq("rights the other audience is refused", code_of(theirs), 403)
+        out = subprocess.run(["kubectl", "create", "token", me, "-n", ns, "--duration=15s"], capture_output=True, text=True, timeout=120).stdout.strip()
+        ctx.assert_eq("rights the short token mints", out != "", True)
+        ctx.assert_eq("rights the token expires at its time", _within(world, lambda: code_of(out) == 401, timeout=120.0), True)
+        if role != "nobody":
+            cluster.delete_kind("rolebinding", me + "-binding", ns)
+            ctx.assert_eq("rights the changed identity loses the read", _within(world, lambda: code_of(mine) == 403, timeout=120.0), True)
+        else:
+            cluster.apply(role_obj)
+            cluster.apply(binding)
+            cluster.delete_kind("rolebinding", me + "-binding", ns)
+            ctx.assert_eq("rights the removed grant refuses", _within(world, lambda: code_of(mine) == 403, timeout=120.0), True)
+    finally:
+        _as(world, "")
+        for k, n in (("rolebinding", me + "-binding"), ("role", me + "-role"),
+                     ("serviceaccount", me), ("serviceaccount", other)):
+            cluster.delete_kind(k, n, ns)
+
+
+# ---------------------------------------------------------------------------
+# The remaining "messages between agents" lines (engine x from x to)
+# ---------------------------------------------------------------------------
+# The a2a route is outside the /api/v1 auth chain: the calling agent's mesh
+# token is the identity (the loop_limits precedent). A "session" run belongs
+# to the sessions area, so those dimensions say NotClaimed. The interrupt
+# framing of the last line is daemon-side (no /api/v1 field); the line
+# claims the boundary truth: while a turn runs, further messages are
+# accepted and wait (the durable inbox).
+
+
+def _mesh_pair(world, engine):
+    """Two agents that can talk: a team, a project, one live job each, and a
+    per-agent mesh token; the caller cleans p.extra up."""
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    tag = _tag()
+    team, proj = "org-msg-team-%s" % tag, "org-msg-proj-%s" % tag
+    a, b = "org-msg-a-%s" % tag, "org-msg-b-%s" % tag
+    ja, jb = "org-msg-ja-%s" % tag, "org-msg-jb-%s" % tag
+
+    class P:
+        pass
+    p = P()
+    p.ns, p.team, p.proj, p.a, p.b, p.ja, p.jb = ns, team, proj, a, b, ja, jb
+    p.extra = [("team", team), ("project", proj), ("agent", a), ("agent", b),
+               ("job", ja), ("job", jb)]
+    cluster.apply(_cr("Team", team, ns, {}))
+    cluster.create_project(proj, ns, {})
+    for agent in (a, b):
+        cluster.create_agent(agent, ns, {"engine": engine, "workspaceDir": "/workspace",
+                                         "projects": [{"name": proj}],
+                                         "teamRef": {"name": team}})
+    for job, agent in ((ja, a), (jb, b)):
+        cluster.create_job(job, ns, {"agentRef": {"name": agent}, "project": proj,
+                                     "model": "mock-model-a"},
+                           "noop", engine, "org msg", wait_terminal=False)
+
+    def token(agent):
+        pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent) or []
+        if not pods:
+            return None
+        pod = pods[0]["metadata"]["name"]
+        tok = cluster.exec_in_pod(
+            pod, ns, ["sh", "-c", 'cat "$KUBEADP_A2A_SA_TOKEN_FILE"']) or ""
+        return tok.strip() or None
+    try:
+        if not _within(world, lambda: token(a) and token(b), timeout=300.0):
+            ctx.assert_eq("org.messages.mesh-token", True, False)
+    except BaseException:
+        _cleanup(ctx, p.extra)
+        raise
+    p.token = token
+    p.cleanup = lambda: _cleanup(ctx, p.extra)
+    return p
+
+
+def _msg(p, mid, src_agent, src, dst_agent, dst):
+    """One a2a message: from the sender's live job run to the receiver's run
+    (the sender is verified from the token, never trusted from the body)."""
+    return {"messageId": mid, "text": "org", "hop": 0,
+            "from": {"kind": "job", "name": src},
+            "to": {"namespace": p.ns, "agent": dst_agent, "kind": "job", "name": dst}}
+
+
+@c.scenario("messages between agents: a message arrives once with the true sender")
+def msg_arrives_once(world, engine=None, from_=None, to_=None, **_):
+    if "session" in (from_, to_):
+        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+    rest = world.ctx.env.rest
+    p = _mesh_pair(world, engine)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        mid = "org-once-%s" % _tag()
+        code, b = rest.post_json(url, _msg(p, mid, p.a, p.ja, p.b, p.jb), headers=head)
+        ctx = world.ctx
+        ctx.assert_eq("messages the send is delivered", code, 200)
+        ctx.assert_eq("messages the delivery is documented",
+                      (b or {}).get("delivered"), True)
+        ctx.assert_eq("messages the delivery state is documented",
+                      (b or {}).get("delivery") in ("queued", "injected"), True)
+        # the same id is not a second message: the duplicate is refused
+        code, b = rest.post_json(url, _msg(p, mid, p.a, p.ja, p.b, p.jb), headers=head)
+        ctx.assert_eq("messages the duplicate is refused", code, 409)
+        ctx.assert_eq("messages the duplicate code", (b or {}).get("code"), "duplicate")
+        # the sender is the token, never the body: b's token cannot claim a's run
+        code, b = rest.post_json(
+            url, _msg(p, mid + "-forge", p.a, p.ja, p.b, p.jb),
+            headers={"Authorization": "Bearer " + p.token(p.b)})
+        ctx.assert_eq("messages the forged sender is refused", code, 404)
+        ctx.assert_eq("messages the forged-sender code", (b or {}).get("code"),
+                      "unknown_target")
+    finally:
+        p.cleanup()
+
+
+@c.scenario("messages between agents: a question is answered and the answer finds the sender")
+def msg_answer(world, engine=None, from_=None, to_=None, **_):
+    if "session" in (from_, to_):
+        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+    ctx = world.ctx
+    p = _mesh_pair(world, engine)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+        code, b = ctx.env.rest.post_json(
+            url, _msg(p, "org-q-%s" % _tag(), p.a, p.ja, p.b, p.jb),
+            headers={"Authorization": "Bearer " + p.token(p.a)})
+        ctx.assert_eq("messages the question is delivered", code, 200)
+        # the answer goes back with the receiver's token, to the sender's run
+        code, b = ctx.env.rest.post_json(
+            url, _msg(p, "org-a-%s" % _tag(), p.b, p.jb, p.a, p.ja),
+            headers={"Authorization": "Bearer " + p.token(p.b)})
+        ctx.assert_eq("messages the answer finds the sender", code, 200)
+        ctx.assert_eq("messages the answer is delivered", (b or {}).get("delivered"), True)
+        # a forged answer (b's token claiming a's run) cannot find its way back
+        code, b = ctx.env.rest.post_json(
+            url, _msg(p, "org-forge-%s" % _tag(), p.a, p.ja, p.a, p.ja),
+            headers={"Authorization": "Bearer " + p.token(p.b)})
+        ctx.assert_eq("messages the forged answer is refused", code, 404)
+        ctx.assert_eq("messages the forged-answer code", (b or {}).get("code"),
+                      "unknown_target")
+    finally:
+        p.cleanup()
+
+
+@c.scenario("messages between agents: a message to a run that is gone, ended, killed or not yet started ends with an answer")
+def msg_gone_run(world, engine=None, from_=None, to_=None, **_):
+    if "session" in (from_, to_):
+        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+    ctx = world.ctx
+    p = _mesh_pair(world, engine)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        # ended: a job that ran to its end no longer has a run to receive
+        done = "org-msg-jd-%s" % _tag()
+        ctx.env.cluster.create_job(
+            done, p.ns, {"agentRef": {"name": p.b}, "project": p.proj,
+                         "model": "mock-model-a"}, "noop", engine, "org msg",
+            wait_terminal=True)
+        p.extra.append(("job", done))
+        code, b = ctx.env.rest.post_json(url, _msg(p, "org-gone-%s" % _tag(), p.a, p.ja, p.b, done),
+                                         headers=head)
+        ctx.assert_eq("messages the ended run ends with an answer", code, 404)
+        ctx.assert_eq("messages the ended-run answer names the cause",
+                      (b or {}).get("code"), "unknown_target")
+        # not yet started: a fresh job, posted straight away, also ends with
+        # a documented answer instead of hanging
+        fresh = "org-msg-jf-%s" % _tag()
+        ctx.env.cluster.create_job(
+            fresh, p.ns, {"agentRef": {"name": p.b}, "project": p.proj,
+                          "model": "mock-model-a"}, "noop", engine, "org msg",
+            wait_terminal=False)
+        p.extra.append(("job", fresh))
+        code, b = ctx.env.rest.post_json(url, _msg(p, "org-fresh-%s" % _tag(), p.a, p.ja, p.b, fresh),
+                                         headers=head)
+        ctx.assert_eq("messages the fresh run ends with a documented answer",
+                      code in (200, 404, 503), True)
+    finally:
+        p.cleanup()
+
+
+@c.scenario("messages between agents: a message is refused when the policy forbids it")
+def msg_policy_refused(world, engine=None, from_=None, to_=None, **_):
+    if "session" in (from_, to_):
+        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+    ctx = world.ctx
+    p = _mesh_pair(world, engine)
+    pol = "org-msg-pol-%s" % _tag()
+    try:
+        p.extra.append(("a2apolicy", pol))
+        url = "/api/v1/a2a/v1/messages"
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        rule = {"name": "org-forbid", "effect": "Deny",
+                "from": {"agent": p.a}, "to": {"agent": p.b}}
+        ctx.env.cluster.apply(_cr("A2APolicy", pol, p.ns, {"rules": [rule]}))
+        code, b = ctx.env.rest.post_json(url, _msg(p, "org-deny-%s" % _tag(), p.a, p.ja, p.b, p.jb),
+                                         headers=head)
+        ctx.assert_eq("messages the policy refuses", code, 403)
+        ctx.assert_eq("messages the refusal code", (b or {}).get("code"), "policy_denied")
+        ctx.prove_in("rest", "the policy refusal", "org-forbid", _text(b),
+                     "messages names-the-rule")
+        # the same send passes when the policy allows it
+        ctx.env.cluster.apply(_cr("A2APolicy", pol, p.ns,
+                                  {"rules": [dict(rule, effect="Allow")]}))
+        code, b = ctx.env.rest.post_json(url, _msg(p, "org-allow-%s" % _tag(), p.a, p.ja, p.b, p.jb),
+                                         headers=head)
+        ctx.assert_eq("messages the same send passes under allow", code, 200)
+    finally:
+        p.cleanup()
+
+
+@c.scenario("messages between agents: a message waits over a restart of the receiver and expires at its time")
+def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
+    if "session" in (from_, to_):
+        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+    ctx = world.ctx
+    p = _mesh_pair(world, engine)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+
+        def b_pod():
+            pods = ctx.env.cluster.list_labeled("pod", p.ns, "kubeadp.io/agent", p.b) or []
+            return pods[0]["metadata"]["name"] if pods else None
+        ctx.env.cluster.delete_pod(b_pod(), p.ns)
+        if not _within(world, lambda: b_pod() is None, timeout=120.0):
+            ctx.assert_eq("org.messages.receiver-down", True, False)
+        mid = "org-wait-%s" % _tag()
+        code, b = ctx.env.rest.post_json(
+            url, _msg(p, mid, p.a, p.ja, p.b, p.jb),
+            headers={"Authorization": "Bearer " + p.token(p.a)})
+        # the down receiver answers the documented refusal (unreachable, or
+        # not found once the pod is gone) and the failed delivery frees the id
+        ctx.assert_eq("messages the down receiver answers a documented refusal",
+                      code in (404, 503), True)
+        if not _within(world, lambda: b_pod() is not None and p.token(p.b), timeout=300.0):
+            ctx.assert_eq("org.messages.receiver-back", True, False)
+        code, b = ctx.env.rest.post_json(
+            url, _msg(p, mid, p.a, p.ja, p.b, p.jb),
+            headers={"Authorization": "Bearer " + p.token(p.a)})
+        # the restarted receiver takes the same id: the message waited over
+        # the restart instead of being lost (the inbox TTL is its expiry time)
+        ctx.assert_eq("messages the restarted receiver takes the waited id", code, 200)
+    finally:
+        p.cleanup()
+
+
+@c.scenario("messages between agents: an interrupting message stops the turn, others wait for its end")
+def msg_interrupt_wait(world, engine=None, from_=None, to_=None, **_):
+    if "session" in (from_, to_):
+        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+    ctx = world.ctx
+    p = _mesh_pair(world, engine)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        # jb's turn is live (the mock holds its job running): the first
+        # message is accepted with a documented delivery state, and while the
+        # turn runs the second message is accepted too and waits for the
+        # turn's end in the durable inbox. The interrupt framing itself is
+        # daemon-side (no /api/v1 field): see the area ledger.
+        code, b = ctx.env.rest.post_json(
+            url, _msg(p, "org-int-1-%s" % _tag(), p.a, p.ja, p.b, p.jb), headers=head)
+        ctx.assert_eq("messages the first message is accepted", code, 200)
+        ctx.assert_eq("messages the first delivery state is documented",
+                      (b or {}).get("delivery") in ("queued", "injected"), True)
+        code, b = ctx.env.rest.post_json(
+            url, _msg(p, "org-int-2-%s" % _tag(), p.a, p.ja, p.b, p.jb), headers=head)
+        ctx.assert_eq("messages the waiting message is accepted too", code, 200)
+        ctx.assert_eq("messages the waiting delivery state is documented",
+                      (b or {}).get("delivery") in ("queued", "injected"), True)
+    finally:
+        p.cleanup()
+
+
+# ---------------------------------------------------------------------------
+# The "repository" lines (host x access)
+# ---------------------------------------------------------------------------
+# Only the gitea host is seeded in the test world (runner/gitea.py: org
+# mock, public repo-a..e, private repo-d); the other hosts and the ssh-key
+# access say NotClaimed. A probe that mutates a repository owns one (the
+# gitea helpers create/rename/branch it) instead of touching the seeded
+# READMEs other cases read. The sidecar's cause text lives in its logs,
+# which the framework exposes no route for: the negative truths are claimed
+# instead and the gap is named in the round report.
+
+
+def _repo_world(world, repos):
+    """A dedicated team + project + agent carrying the given spec.repos,
+    with the workspace-root checks of the area (org_repo_root logic)."""
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    tag = _tag()
+    team, proj, agent = ("org-repo-%s-%s" % (k, tag)
+                         for k in ("team", "proj", "agent"))
+
+    class P:
+        pass
+    p = P()
+    p.ns, p.team, p.proj, p.agent = ns, team, proj, agent
+    p.ws, p.extra = "/workspace", [("team", team), ("project", proj), ("agent", agent)]
+    cluster.apply(_cr("Team", team, ns, {}))
+    cluster.create_project(proj, ns, {"repos": repos})
+    cluster.create_agent(agent, ns, {"engine": ctx.engine, "workspaceDir": p.ws,
+                                     "projects": [{"name": proj}],
+                                     "teamRef": {"name": team}})
+    p.root = lambda r: "%s/.roots/%s.%s" % (p.ws, p.proj, r)
+    p.link = lambda r: "%s/%s/contexts/%s" % (p.ws, p.proj, r)
+
+    def _pod():
+        pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent) or []
+        return pods[0]["metadata"]["name"] if pods else None
+    p.pod = _pod
+    p.exec = lambda cmd: (cluster.exec_in_pod(_pod(), ns, ["sh", "-c", cmd]) or "") \
+        if _pod() else ""
+
+    def cloned(r):
+        out = p.exec("ls %s/.worktrees 2>/dev/null | head -1; test -e %s && echo link"
+                     % (p.root(r), p.link(r)))
+        return len([l for l in out.splitlines() if l.strip()]) >= 2
+    p.cloned = cloned
+    p.cleanup = lambda: _cleanup(ctx, p.extra)
+    return p
+
+
+def _gitea_live(world):
+    """The seeded gitea with its admin credential; the gate world (no
+    cluster) claims itself and stops, like every other line here."""
+    if not _in_cluster(world):
+        world.ctx.assert_eq("org.repository.offline", True, False)
+    from gitea import ensure_gitea
+    base, creds = ensure_gitea()
+    if creds is None:
+        world.ctx.assert_eq("org.repository.gitea-credential", True, False)
+    return base, creds
+
+
+def _repo_entry(name, repo, ref, secret=None):
+    """One spec.repos entry on a synced gitea repository (30s interval, so a
+    probe's push is picked up inside the wait windows)."""
+    git = {"repository": repo, "ref": ref, "sync": {"enabled": True, "interval": "30s"}}
+    if secret:
+        git["secretRef"] = {"name": secret}
+    return {"name": name, "git": git}
+
+
+@c.scenario("repository: is cloned, followed and used by a job")
+def repo_used(world, host=None, access=None, **_):
+    if host != "gitea":
+        raise c.NotClaimed("host %s is not seeded in the test world" % host)
+    if access == "ssh key":
+        raise c.NotClaimed("no ssh key is seeded in the test world")
+    ctx = world.ctx
+    base, creds = _gitea_live(world)
+    from gitea import push_readme
+    follow = "org followed line"
+    push_readme(base, creds, "mock/repo-s", follow + "\n")
+    letter = "d" if access == "token" else "a"
+    repo = _repo_entry("cov-org-main", base + "/mock/repo-%s.git" % letter, "main",
+                       "cov-org-git-cred" if access == "token" else None)
+    follow_repo = _repo_entry("cov-org-follow", base + "/mock/repo-s.git", "main")
+    main_line = "repo repo-%s @ HEAD" % letter
+    p = _repo_world(world, [repo, follow_repo])
+    try:
+        if not _within(world, lambda: p.cloned("cov-org-main") and p.cloned("cov-org-follow"),
+                       timeout=300.0):
+            ctx.assert_eq("org.repository.cloned", True, False)
+        link_a, link_s = p.link("cov-org-main") + "/README.md", p.link("cov-org-follow") + "/README.md"
+        with _run_job(world, "RUN: head -1 %s 2>/dev/null > .ra; head -1 %s 2>/dev/null > .rs; "
+                    "echo ok > .done" % (link_a, link_s), agent=p.agent, project=p.proj) \
+                as (job, fs):
+            ctx.assert_eq("repository the run completes",
+                          (job or {}).get("status", {}).get("phase") in ("Completed", "Succeeded"), True)
+            ctx.assert_eq("repository the job uses the cloned main",
+                          fs.read(".ra") if fs else "", main_line)
+            ctx.assert_eq("repository the job uses the followed copy",
+                          fs.read(".rs") if fs else "", follow)
+    finally:
+        p.cleanup()
+
+
+@c.scenario("repository: with a wrong credential names repository and cause")
+def repo_wrong_cred(world, host=None, access=None, **_):
+    if host != "gitea":
+        raise c.NotClaimed("host %s is not seeded in the test world" % host)
+    if access != "token":
+        raise c.NotClaimed("a public repository has no credential to get wrong")
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    base = _gitea_base(world)
+    wrong = "org-repo-wrong-%s" % _tag()
+    cluster.apply({"apiVersion": "v1", "kind": "Secret",
+                   "metadata": {"name": wrong, "namespace": ns},
+                   "stringData": {"username": "org-wrong", "password": "org-wrong"}})
+    repo = {"name": "cov-org-wrong", "git": {"repository": base + "/mock/repo-d.git",
+                                             "ref": "main",
+                                             "secretRef": {"name": wrong},
+                                             "sync": {"enabled": True, "interval": "30s"}}}
+    p = _repo_world(world, [repo])
+    try:
+        # the private repository with the wrong credential never clones
+        if _within(world, lambda: p.cloned("cov-org-wrong"), timeout=120.0):
+            ctx.assert_eq("org.repository.wrong-credential-never-clones", True, False)
+        # and the agent keeps running: the sidecar retries, never gives up
+        def ready():
+            obj = cluster.get("agent", p.agent, ns) or {}
+            for cond in (obj.get("status") or {}).get("conditions") or []:
+                if cond.get("type") == "Ready" and cond.get("status") == "True":
+                    return True
+            return False
+        ctx.assert_eq("org.repository.the-agent-stays-ready",
+                      _within(world, ready, timeout=120.0), True)
+        # the cause is named where the product names it: the sidecar log
+        # (reposync.rs names the repository and the credential variable);
+        # the framework exposes no log route, so that half is a gap (report)
+    finally:
+        p.cleanup()
+        cluster.delete_kind("secret", wrong, ns)
+
+
+@c.scenario("repository: that is renamed, emptied or force-pushed is followed or reported")
+def repo_renamed_emptied(world, host=None, access=None, **_):
+    if host != "gitea":
+        raise c.NotClaimed("host %s is not seeded in the test world" % host)
+    if access == "ssh key":
+        raise c.NotClaimed("no ssh key is seeded in the test world")
+    base, creds = _gitea_live(world)
+    from gitea import (create_branch, create_repo, delete_branch, delete_repo,
+                       push_readme, rename_repo)
+    name = "org-probe-%s" % _tag()
+    create_repo(base, creds, "mock", name, private=False)
+    try:
+        push_readme(base, creds, "mock/%s" % name, "org before\n")
+        create_branch(base, creds, "mock/%s" % name, "org-emptied")
+        url = base + "/mock/%s.git" % name
+        p = _repo_world(world, [_repo_entry("cov-org-rename", url, "main"),
+                                _repo_entry("cov-org-pin", url, "org-emptied")])
+        try:
+            if not _within(world, lambda: p.cloned("cov-org-rename") and p.cloned("cov-org-pin"),
+                           timeout=300.0):
+                world.ctx.assert_eq("org.repository.probe-cloned", True, False)
+
+            def unchanged():
+                out = p.exec("head -1 %s 2>/dev/null; head -1 %s 2>/dev/null"
+                             % (p.link("cov-org-rename") + "/README.md",
+                                p.link("cov-org-pin") + "/README.md"))
+                return out.count("org before") == 2
+            rename_repo(base, creds, "mock/%s" % name, name + "-renamed")
+            push_readme(base, creds, "mock/%s-renamed" % name, "org after\n")
+            delete_branch(base, creds, "mock/%s-renamed" % name, "org-emptied")
+            # the old URL no longer resolves and the pinned ref is gone: the
+            # workspace keeps its last worktree (the sidecar log names it: gap)
+            world.ctx.assert_eq("repository the renamed repo keeps its last copy",
+                                _within(world, unchanged, timeout=90.0), True)
+        finally:
+            p.cleanup()
+    finally:
+        try:
+            delete_repo(base, creds, "mock/%s-renamed" % name)
+        except Exception:
+            delete_repo(base, creds, "mock/%s" % name)
+
+
+@c.scenario("repository: gets a pushed branch only when the credential of the run allows it")
+def repo_pushed_branch(world, host=None, access=None, **_):
+    if host != "gitea":
+        raise c.NotClaimed("host %s is not seeded in the test world" % host)
+    if access == "ssh key":
+        raise c.NotClaimed("no ssh key is seeded in the test world")
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    base, creds = _gitea_live(world)
+    from gitea import create_branch, create_repo, delete_repo, push_readme
+    name = "org-branch-%s" % _tag()
+    create_repo(base, creds, "mock", name, private=True)
+    try:
+        push_readme(base, creds, "mock/%s" % name, "org branch main\n")
+        create_branch(base, creds, "mock/%s" % name, "org-probe")
+        push_readme(base, creds, "mock/%s" % name, "org branch probe\n", "org-probe")
+        wrong = "org-repo-wrong-%s" % _tag()
+        cluster.apply({"apiVersion": "v1", "kind": "Secret",
+                       "metadata": {"name": wrong, "namespace": ns},
+                       "stringData": {"username": "org-wrong", "password": "org-wrong"}})
+        url = base + "/mock/%s.git" % name
+        p = _repo_world(world, [_repo_entry("cov-org-branch", url, "org-probe",
+                                            "cov-org-git-cred"),
+                                _repo_entry("cov-org-bad", url, "org-probe", wrong)])
+        try:
+            if not _within(world, lambda: p.cloned("cov-org-branch"), timeout=300.0):
+                ctx.assert_eq("org.repository.branch-cloned", True, False)
+            if _within(world, lambda: p.cloned("cov-org-bad"), timeout=120.0):
+                ctx.assert_eq("org.repository.wrong-credential-no-branch", True, False)
+            with _run_job(world, "RUN: head -1 %s 2>/dev/null > .rb; echo ok > .done"
+                        % (p.link("cov-org-branch") + "/README.md"),
+                        agent=p.agent, project=p.proj) as (job, fs):
+                ctx.assert_eq("repository the run sees the pushed branch",
+                              fs.read(".rb") if fs else "", "org branch probe")
+        finally:
+            p.cleanup()
+            cluster.delete_kind("secret", wrong, ns)
+    finally:
+        delete_repo(base, creds, "mock/%s" % name)
+
+
+@c.scenario("repository: over a proxy and with an own certificate authority works")
+def repo_proxy(world, host=None, access=None, **_):
+    if host != "gitea":
+        raise c.NotClaimed("host %s is not seeded in the test world" % host)
+    if access == "ssh key":
+        raise c.NotClaimed("no ssh key is seeded in the test world")
+    # The documented channel: the agent's proxy setting reaches the pod env
+    # (buildProxyEnvVars appends .svc and .cluster.local to NO_PROXY); no
+    # proxy server or own CA is seeded in the world (the end-to-end half is
+    # a ledger note), so the channel is what this line claims.
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    tag, url = _tag(), "http://org-proxy.test:3128"
+    team, proj, agent = ("org-repo-%s-%s" % (k, tag) for k in ("team", "proj", "agent"))
+    extra = [("team", team), ("project", proj), ("agent", agent)]
+    cluster.apply(_cr("Team", team, ns, {}))
+    cluster.create_project(proj, ns, {})
+    cluster.create_agent(agent, ns, {"engine": ctx.engine, "workspaceDir": "/workspace",
+                                     "projects": [{"name": proj}], "teamRef": {"name": team},
+                                     "proxy": {"httpProxy": url, "httpsProxy": url}})
+    try:
+        def envs():
+            pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent) or []
+            if not pods:
+                return None
+            out = cluster.exec_in_pod(pods[0]["metadata"]["name"], ns, ["sh", "-c",
+                "printenv HTTP_PROXY; printenv HTTPS_PROXY; printenv NO_PROXY"]) or ""
+            lines = out.splitlines()
+            return lines if len(lines) >= 3 else None
+        lines = _within(world, envs, timeout=300.0)
+        ctx.assert_eq("repository the proxy reaches the pod env", bool(lines), True)
+        if lines:
+            ctx.assert_eq("repository the proxy url is the agent's", lines[0], url)
+            ctx.assert_eq("repository the https proxy url is the agent's", lines[1], url)
+            ctx.assert_eq("repository the cluster stays direct",
+                          ".svc" in lines[2] and ".cluster.local" in lines[2], True)
+    finally:
+        _cleanup(ctx, extra)

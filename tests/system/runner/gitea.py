@@ -242,6 +242,59 @@ def push_readme(base_url: str, creds, org_repo: str, content: str,
         raise RuntimeError("failed to push README.md on %s@%s: status=%d" % (org_repo, branch, code))
 
 
+def _auth(creds) -> str:
+    user, pw = creds
+    return "Basic " + base64.b64encode(("%s:%s" % (user, pw)).encode("utf-8")).decode("ascii")
+
+
+def create_repo(base_url: str, creds, org: str, name: str, private: bool = False) -> None:
+    """Create <org>/<name> with an auto-initialized default branch, so a
+    probe that mutates a repository owns one instead of renaming a shared
+    seeded one."""
+    code, _ = _api_request(base_url, "/api/v1/orgs/%s/repos" % org, _auth(creds),
+                           method="POST",
+                           body={"name": name, "private": private, "auto_init": True})
+    if code not in (200, 201):
+        raise RuntimeError("failed to create repo %s/%s: status=%d" % (org, name, code))
+
+
+def delete_repo(base_url: str, creds, org_repo: str) -> None:
+    """Delete <org_repo> (a probe's own repository, never a seeded one)."""
+    code, _ = _api_request(base_url, "/api/v1/repos/%s" % org_repo, _auth(creds),
+                           method="DELETE")
+    if code not in (200, 204):
+        raise RuntimeError("failed to delete repo %s: status=%d" % (org_repo, code))
+
+
+def rename_repo(base_url: str, creds, org_repo: str, new_name: str) -> None:
+    """Rename <org_repo> to <org>/<new_name>; the old URL stops resolving."""
+    code, _ = _api_request(base_url, "/api/v1/repos/%s" % org_repo, _auth(creds),
+                           method="PATCH", body={"name": new_name})
+    if code not in (200, 201):
+        raise RuntimeError("failed to rename %s: status=%d" % (org_repo, code))
+
+
+def create_branch(base_url: str, creds, org_repo: str, branch: str,
+                  from_branch: str = "main") -> None:
+    """Create <branch> on <org_repo> from <from_branch>."""
+    code, _ = _api_request(base_url, "/api/v1/repos/%s/branches" % org_repo, _auth(creds),
+                           method="POST",
+                           body={"new_branch_name": branch, "old_branch_name": from_branch})
+    if code not in (200, 201):
+        raise RuntimeError("failed to create branch %s on %s: status=%d"
+                           % (branch, org_repo, code))
+
+
+def delete_branch(base_url: str, creds, org_repo: str, branch: str) -> None:
+    """Delete a branch of <org_repo>; a repository pinned to it keeps its
+    last worktree while the fetch of the missing ref fails."""
+    code, _ = _api_request(base_url, "/api/v1/repos/%s/branches/%s" % (org_repo, branch),
+                           _auth(creds), method="DELETE")
+    if code not in (200, 204):
+        raise RuntimeError("failed to delete branch %s on %s: status=%d"
+                           % (branch, org_repo, code))
+
+
 def ensure_gitea() -> Tuple[str, Optional[Tuple[str, str]]]:
     """Ensure the throwaway Gitea server is running and seeded.
 
