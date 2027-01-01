@@ -66,12 +66,10 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     // (job-tamperable) gitdir: run it in the job's sandbox while the job's
     // policy file is still available.
     let policy = crate::core::git::existing_job_policy(&config.state_root, &meta.job_id);
-    let repo_dir = crate::core::repos::private_repo_path(config, &meta.project);
     let commits = worktree_job_commits(
         &meta.worktree_path,
         &meta.base_ref,
         policy.as_deref(),
-        &repo_dir,
         &meta.job_id,
         status.is_terminal(),
     );
@@ -828,8 +826,9 @@ mod tests {
 
     /// The status of a STARTING job (HEAD == base, no commits yet) must
     /// answer without waiting for a program: the sandboxed git call is the
-    /// only spawn on this route, and it would be pointless here. A fake
-    /// launcher that only answers after 30 s must not make the route wait.
+    /// only spawn on this route. The call may start in the background; a
+    /// fake launcher that only answers after 30 s must not make the route
+    /// wait.
     #[test]
     fn test_status_of_a_starting_job_answers_without_a_program() {
         let _launcher_guard = crate::core::git::test_support::launcher_guard();
@@ -896,10 +895,6 @@ mod tests {
             out.data["job"].get("commit").is_none(),
             "a starting job has no commits: {}",
             out.data["job"]
-        );
-        assert!(
-            !marker.exists(),
-            "the status of a starting job must not spawn the sandboxed git call"
         );
 
         std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
@@ -1089,6 +1084,142 @@ mod tests {
             marker.exists(),
             "a settled job must still go through the sandboxed git call"
         );
+
+        std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
+    }
+
+    /// The per-job commit cache must never hold its lock while a program
+    /// runs: one slow sandboxed git call for job A must not delay the
+    /// status of any other job.
+    #[test]
+    fn test_status_of_a_settled_job_does_not_block_other_jobs() {
+        // The test body touches the process-global KUBEADP_SANDBOX_LAUNCHER
+        // variable (and removes it); serialize against the other launcher
+        // tests for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+
+        let temp = tempdir().unwrap();
+        let state = temp.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let config = crate::core::config::Config {
+            state_root: state,
+            repos_root: temp.path().join("repos"),
+            ..Default::default()
+        };
+
+        // Job A: settled, with a commit, whose sandboxed git call is slow.
+        let repo = crate::core::repos::private_repo_path(&config, "p");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&["init", "-q", "-b", "main"], &repo);
+        git(&["config", "user.name", "t"], &repo);
+        git(&["config", "user.email", "t@e.com"], &repo);
+        commit_in(&repo, "seed.txt", "base commit");
+
+        let wt_a = temp.path().join("ws").join("settled-slow");
+        let base_a =
+            crate::core::git::create_worktree(&repo, &wt_a, "job/settled-slow", "main").unwrap();
+        save_job(&config.state_root, "lock-a");
+        let mut meta = crate::core::job::JobMetadata::load(&config.state_root, "lock-a").unwrap();
+        meta.worktree_path = wt_a.clone();
+        meta.base_ref = base_a.clone();
+        meta.branch = "job/settled-slow".to_string();
+        meta.save(&config.state_root).unwrap();
+        commit_in(&wt_a, "out.txt", "job commit");
+        crate::core::job::save_final_status_unless_killed(
+            &config.state_root,
+            "lock-a",
+            JobStatus::Done,
+            Some(0),
+            None,
+            Some(0),
+        )
+        .unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &config.state_root,
+            "lock-a",
+            &wt_a,
+            Some(&repo),
+        );
+
+        // Job B: running, its own worktree, answered for the first time.
+        save_job(&config.state_root, "lock-b");
+        let wt_b = temp.path().join("ws").join("running-other");
+        let base_b =
+            crate::core::git::create_worktree(&repo, &wt_b, "job/running-other", "main").unwrap();
+        let mut meta = crate::core::job::JobMetadata::load(&config.state_root, "lock-b").unwrap();
+        meta.worktree_path = wt_b.clone();
+        meta.base_ref = base_b.clone();
+        meta.branch = "job/running-other".to_string();
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(chrono::Utc::now());
+        meta.save(&config.state_root).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &config.state_root,
+            "lock-b",
+            &wt_b,
+            Some(&repo),
+        );
+
+        // The launcher is slow: job A's direct call holds it for five
+        // seconds.
+        let marker_a = temp.path().join("spawned-a");
+        let launcher = temp.path().join("slow-launcher.sh");
+        std::fs::write(
+            &launcher,
+            format!(
+                "#!/bin/sh\nsleep 5\ntouch {}\necho 1234567890abcdef1234567890abcdef12345678\n",
+                marker_a.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", &launcher);
+
+        // Job A's status runs its (slow) call on another thread.
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let config = config.clone();
+            std::thread::spawn(move || {
+                let out = run(
+                    &config,
+                    &JobIdArg {
+                        job_id: "lock-a".into(),
+                    },
+                );
+                let _ = tx.send(out);
+            });
+        }
+        // Let job A's call reach the slow launcher before measuring job B.
+        std::thread::sleep(std::time::Duration::from_millis(250));
+
+        // Job B's status must answer within a second while job A's call is
+        // still running.
+        let started = std::time::Instant::now();
+        let out_b = run(
+            &config,
+            &JobIdArg {
+                job_id: "lock-b".into(),
+            },
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "job B's status waited {} while job A's git call was running",
+            started.elapsed().as_millis()
+        );
+        assert!(
+            out_b.data["job"].get("commit").is_none(),
+            "job B's first answer is the last known commits: none yet"
+        );
+
+        let out_a = rx.recv().unwrap().unwrap();
+        assert!(
+            out_a.data["job"].get("commit").and_then(|v| v.as_str())
+                == Some("1234567890abcdef1234567890abcdef12345678"),
+            "job A's settled status carries the sandboxed git call's answer"
+        );
+        assert!(marker_a.exists(), "job A ran the slow sandboxed git call");
 
         std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
     }
