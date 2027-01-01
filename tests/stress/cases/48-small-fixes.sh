@@ -154,14 +154,15 @@ EOF
   id="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}')"
   tmp="$(mktemp -d)"
   _small_pod() { kctl -n "$STRESS_NS" exec -i deploy/stress-worker-server -c kubeadp-agent -- "$@"; }
-  db="$(_small_pod find / -path "*/job-data/${id}/*" -name opencode.db -not -path '/proc/*' 2>/dev/null | head -1)"
+  db="$(_small_pod find "/data/sessions/job-data/${id}" -name opencode.db | head -1)"
   assert_ne "$db" "" "the conversation of the job has its database" || return 1
   for f in "" -wal; do _small_pod sh -c "cat '$db$f' 2>/dev/null || true" > "$tmp/o.db$f"; done
   [[ -s "$tmp/o.db-wal" ]] || rm -f "$tmp/o.db-wal"
   python3 - "$tmp/o.db" <<'PY' || return 1
 import sqlite3, sys
 c = sqlite3.connect(sys.argv[1])
-assert c.execute("update session set directory = '/tmp/gone-clone'").rowcount > 0
+tables = [t for (t,) in c.execute("select name from sqlite_master where name in ('session', 'session_v2')")]
+assert sum(c.execute("update %s set directory = '/tmp/gone-clone'" % t).rowcount for t in tables) > 0, tables
 c.commit()
 c.execute("pragma journal_mode = delete")
 PY
