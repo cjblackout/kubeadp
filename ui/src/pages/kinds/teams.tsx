@@ -16,6 +16,7 @@ import SessionDrawer from '../../components/SessionDrawer';
 import AgentJobsTable from '../../components/AgentJobsTable';
 import { resourceToYaml } from '../../lib/yaml';
 import { ActionIconButton, RestartIcon } from '../../components/ActionIconButtons';
+import { Section, Facts } from '../../components/detail';
 import { ResourceTable, type ResourceColumn } from '../../components/ResourceTable';
 import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
 import type { NsRow, ResourceDetailKindSpec } from './types';
@@ -84,10 +85,32 @@ function memberColumns(ns: string): ResourceColumn<Team['members'][number]>[] {
   ];
 }
 
+// The Agents member table uses a white box, unlike the shared grey Section.
+function TeamAgentsCard({ team, ns }: { team: Team; ns: string }) {
+  return (
+    <div className="bg-white border border-stone-100 rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-3 border-b border-stone-100">
+        <h3 className="font-display text-sm font-semibold text-stone-800">Agents</h3>
+        <span className="ml-2 text-xs font-normal text-stone-400">{team.members.length} {team.members.length === 1 ? 'member' : 'members'}</span>
+      </div>
+      {team.members.length === 0 ? (
+        <p className="px-5 py-4 text-sm text-stone-500">No members in this team.</p>
+      ) : (
+        <ResourceTable<Team['members'][number]>
+          rows={team.members}
+          columns={memberColumns(ns)}
+          getRowKey={(m) => m.name}
+          emptyState={null}
+          ariaLabel="Agents"
+        />
+      )}
+    </div>
+  );
+}
+
 function TeamOverview({ row }: { row: NsRow<Team> }) {
   const team = row.item;
   const ns = row.namespace;
-  const memberHosts = team.members.map((m) => m.hosts || []);
   const sessionHostNames = team.members.filter((m) => m.hosts?.includes('sessions')).map((m) => m.name);
   const jobHostNames = team.members.filter((m) => m.hosts?.includes('jobs')).map((m) => m.name);
 
@@ -96,7 +119,6 @@ function TeamOverview({ row }: { row: NsRow<Team> }) {
     (offset) => api.listJobs(ns, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({ items: res.jobs, total: res.total })),
     { enabled: Boolean(ns) && jobHostNames.length > 0, refetchInterval: 5000 },
   );
-  void memberHosts;
 
   const teamJobRows = useMemo(() => {
     if (!jobs.data) return [];
@@ -108,10 +130,7 @@ function TeamOverview({ row }: { row: NsRow<Team> }) {
     }
     return jobs.data
       .filter((j) => (j as { agentRef?: { name?: string } }).agentRef?.name && jobHostNames.includes((j as { agentRef?: { name?: string } }).agentRef!.name!))
-      .sort(
-        (a, b) =>
-          (b.startTime || b.createdAt || '').localeCompare(a.startTime || a.createdAt || '') || a.name.localeCompare(b.name),
-      )
+      .sort((a, b) => (b.startTime || b.createdAt || '').localeCompare(a.startTime || a.createdAt || '') || a.name.localeCompare(b.name))
       .map((j) => ({
         key: j.name,
         crName: j.name,
@@ -154,87 +173,46 @@ function TeamOverview({ row }: { row: NsRow<Team> }) {
         ))}
       </div>
 
-      <div>
-        <MessagingCard namespace={ns} team={team.group} />
-      </div>
+      <MessagingCard namespace={ns} team={team.group} />
 
-      {effectiveSpec && (effectiveSpec.description || effectiveSpec.a2a) && effectiveSpec.a2a && (
-        <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
-          <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">Messaging</h3>
-          <dl className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-xs text-stone-500">Enabled</dt>
-              <dd className="font-medium text-stone-800 mt-0.5">{effectiveSpec.a2a.enabled !== false ? 'Yes' : 'No'}</dd>
-            </div>
-          </dl>
-        </div>
+      {effectiveSpec.a2a && (
+        <Section title="Messaging">
+          <Facts rows={[{ label: 'Enabled', value: effectiveSpec.a2a.enabled !== false ? 'Yes' : 'No' }]} />
+        </Section>
       )}
 
-      <div className="bg-white border border-stone-100 rounded-xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-stone-100">
-          <h3 className="font-display text-sm font-semibold text-stone-800">Agents</h3>
-          <span className="ml-2 text-xs font-normal text-stone-400">{team.members.length} {team.members.length === 1 ? 'member' : 'members'}</span>
-        </div>
-        {team.members.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-stone-500">No members in this team.</p>
-        ) : (
-          <ResourceTable<Team['members'][number]>
-            rows={team.members}
-            columns={memberColumns(ns)}
-            getRowKey={(m) => m.name}
-            emptyState={null}
-            ariaLabel="Agents"
-          />
-        )}
-      </div>
+      <TeamAgentsCard team={team} ns={ns} />
 
       {sessionHostNames.length > 0 && (
-        <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-display text-sm font-semibold text-stone-800">Sessions</h3>
-            <Link to="/sessions" className="text-xs font-medium text-primary-600 hover:underline">
-              View All
-            </Link>
-          </div>
-          <SessionDrawer
-            namespace={ns}
-            agentNames={sessionHostNames}
-            showAgentColumn
-            showHeader={false}
-            emptyMessage="No sessions in this team."
-          />
-        </div>
+        <Section
+          title="Sessions"
+          actions={<Link to="/sessions" className="text-xs font-medium text-primary-600 hover:underline">View All</Link>}
+        >
+          <SessionDrawer namespace={ns} agentNames={sessionHostNames} showAgentColumn showHeader={false} emptyMessage="No sessions in this team." />
+        </Section>
       )}
 
       {jobHostNames.length > 0 && (
-        <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <h3 className="font-display text-sm font-semibold text-stone-800">Jobs</h3>
+        <Section
+          title="Jobs"
+          actions={
+            <>
               <span className="text-xs font-normal text-stone-400">{teamJobRows.length}</span>
-            </div>
-            <div className="flex items-center gap-2">
               <ActionIconButton label="Refresh" onClick={() => jobs.refetch()}>
                 <RestartIcon />
               </ActionIconButton>
-              <Link to="/jobs" className="text-xs font-medium text-primary-600 hover:underline">
-                View All
-              </Link>
-            </div>
-          </div>
+              <Link to="/jobs" className="text-xs font-medium text-primary-600 hover:underline">View All</Link>
+            </>
+          }
+        >
           {jobs.isLoading ? (
             <p className="text-sm text-stone-500">Loading jobs...</p>
           ) : jobs.error ? (
             <p className="text-sm text-red-600">Could not load jobs: {(jobs.error as Error).message}</p>
           ) : (
-            <AgentJobsTable
-              namespace={ns}
-              rows={teamJobRows}
-              showAgentColumn
-              emptyMessage="No jobs in this team."
-            />
+            <AgentJobsTable namespace={ns} rows={teamJobRows} showAgentColumn emptyMessage="No jobs in this team." />
           )}
-        </div>
+        </Section>
       )}
     </React.Fragment>
   );

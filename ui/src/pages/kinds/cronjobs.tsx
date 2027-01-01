@@ -14,6 +14,7 @@ import FactChip from '../../components/FactChip';
 import Labels from '../../components/Labels';
 import { formatConditionMessage, formatConditionType, formatReason, formatStatus } from '../../lib/conditions';
 import { DeleteActionIcon, ResourceTable, RowActionButton, type ResourceColumn } from '../../components/ResourceTable';
+import { Facts, Section } from '../../components/detail';
 import StatusBadge from '../../components/StatusBadge';
 import TimeAgo from '../../components/TimeAgo';
 import { useListParam } from '../../hooks/useFilterState';
@@ -362,17 +363,16 @@ function CronOverview({ ctx }: { ctx: DetailContext<CronJob> }) {
   const cj = ctx.item;
   const e = ctx.extras as CronExtras;
   const isAt = atRetainedLimit(cj, e.total);
+  const scheduleDescription = describeCronExpression(cj.schedule);
   return (
     <>
       {cj.labels && Object.keys(cj.labels).length > 0 && (
-        <section>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
+        <Section title="Labels">
           <Labels labels={cj.labels} />
-        </section>
+        </Section>
       )}
       {cj.jobTemplate.agentRef && (
-        <section>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Agent</h3>
+        <Section title="Agent">
           <Link
             to={`/agents/${cj.namespace}/${cj.jobTemplate.agentRef.name}`}
             className="inline-flex items-center gap-2 bg-violet-50 rounded-lg px-4 py-2.5 border border-violet-200 hover:border-violet-300 transition-colors group"
@@ -390,94 +390,84 @@ function CronOverview({ ctx }: { ctx: DetailContext<CronJob> }) {
               <path d="M9 5l7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </Link>
-        </section>
+        </Section>
       )}
-      <section>
-        <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Schedule</h3>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
-          <div>
-            <dt className="text-xs text-stone-400">Cron Expression</dt>
-            <dd className="mt-1 text-sm text-stone-800 font-mono">{cj.schedule}</dd>
-            {describeCronExpression(cj.schedule) && (
-              <dd className="mt-0.5 text-xs text-primary-600">{describeCronExpression(cj.schedule)}</dd>
-            )}
-          </div>
-          <div>
-            <dt className="text-xs text-stone-400">Time Zone</dt>
-            <dd className="mt-1 text-sm text-stone-800 font-mono">{cj.timeZone || 'UTC'}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-stone-400">Concurrency Policy</dt>
-            <dd className="mt-1 text-sm text-stone-800">
-              {OVERLAP[cj.concurrencyPolicy]?.label ?? cj.concurrencyPolicy}
-            </dd>
-          </div>
-          {cj.startingDeadlineSeconds !== undefined && (
-            <div>
-              <dt className="text-xs text-stone-400">Start Deadline</dt>
-              <dd className="mt-1 text-sm text-stone-800 font-mono">{cj.startingDeadlineSeconds}s</dd>
-            </div>
-          )}
-        </dl>
-      </section>
-      <section>
-        <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Execution</h3>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
-          <div>
-            <dt className="text-xs text-stone-400">Total Executions</dt>
-            <dd className="mt-1 text-sm text-stone-800 font-mono">{cj.totalExecutions}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-stone-400">Running Jobs</dt>
-            <dd className="mt-1 text-sm text-stone-800 font-mono">{cj.active}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-stone-400">Last Scheduled</dt>
-            <dd className="mt-1 text-sm text-stone-800">
-              {cj.lastScheduleTime ? <TimeAgo date={cj.lastScheduleTime} /> : '—'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-stone-400">Next Schedule</dt>
-            <dd className="mt-1 text-sm text-stone-800">
-              {cj.nextScheduleTime ? <TimeAgo date={cj.nextScheduleTime} /> : '—'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-stone-400">Created</dt>
-            <dd className="mt-1 text-sm text-stone-800">
-              <TimeAgo date={cj.createdAt} />
-            </dd>
-          </div>
-          {cj.maxRetainedJobs !== undefined && cj.maxRetainedJobs > 0 && (
-            <div>
-              <dt className="text-xs text-stone-400">Retained Jobs</dt>
-              <dd className="mt-1 text-sm text-stone-800 font-mono">
-                {e.total}/{cj.maxRetainedJobs}
-              </dd>
-              {isAt && (
-                <p className="mt-1 text-xs text-amber-600">
-                  Limit reached. Delete finished jobs or configure cleanup.
-                </p>
-              )}
-            </div>
-          )}
-        </dl>
-      </section>
+      <Section title="Schedule">
+        <Facts
+          rows={[
+            {
+              label: 'Cron Expression',
+              value: (
+                <>
+                  <span className="font-mono">{cj.schedule}</span>
+                  {scheduleDescription && (
+                    <div className="mt-0.5 text-xs text-primary-600">{scheduleDescription}</div>
+                  )}
+                </>
+              ),
+            },
+            { label: 'Time Zone', value: <span className="font-mono">{cj.timeZone || 'UTC'}</span> },
+            {
+              label: 'Concurrency Policy',
+              value: OVERLAP[cj.concurrencyPolicy]?.label ?? cj.concurrencyPolicy,
+            },
+            ...(cj.startingDeadlineSeconds !== undefined
+              ? [
+                  {
+                    label: 'Start Deadline',
+                    value: <span className="font-mono">{cj.startingDeadlineSeconds}s</span>,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </Section>
+      <Section title="Execution">
+        <Facts
+          rows={[
+            { label: 'Total Executions', value: <span className="font-mono">{cj.totalExecutions}</span> },
+            { label: 'Running Jobs', value: <span className="font-mono">{cj.active}</span> },
+            {
+              label: 'Last Scheduled',
+              value: cj.lastScheduleTime ? <TimeAgo date={cj.lastScheduleTime} /> : '—',
+            },
+            {
+              label: 'Next Schedule',
+              value: cj.nextScheduleTime ? <TimeAgo date={cj.nextScheduleTime} /> : '—',
+            },
+            { label: 'Created', value: <TimeAgo date={cj.createdAt} /> },
+            ...(cj.maxRetainedJobs !== undefined && cj.maxRetainedJobs > 0
+              ? [
+                  {
+                    label: 'Retained Jobs',
+                    value: (
+                      <>
+                        <span className="font-mono">
+                          {e.total}/{cj.maxRetainedJobs}
+                        </span>
+                        {isAt && (
+                          <p className="mt-1 text-xs text-amber-600">
+                            Limit reached. Delete finished jobs or configure cleanup.
+                          </p>
+                        )}
+                      </>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </Section>
       {cj.jobTemplate.description && (
-        <div>
-          <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Description</dt>
-          <dd className="bg-stone-50 rounded-lg p-4 border border-stone-100">
-            <pre className="text-sm text-stone-700 whitespace-pre-wrap font-body leading-relaxed">
-              {cj.jobTemplate.description}
-            </pre>
-          </dd>
-        </div>
+        <Section title="Description">
+          <pre className="text-sm text-stone-700 whitespace-pre-wrap font-body leading-relaxed">
+            {cj.jobTemplate.description}
+          </pre>
+        </Section>
       )}
       {cj.conditions && cj.conditions.length > 0 && (
-        <div>
-          <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Conditions</dt>
-          <dd className="space-y-2">
+        <Section title="Conditions">
+          <div className="space-y-2">
             {cj.conditions.map((condition, idx) => (
               <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                 <div className="flex items-center justify-between gap-3">
@@ -504,8 +494,8 @@ function CronOverview({ ctx }: { ctx: DetailContext<CronJob> }) {
                 )}
               </div>
             ))}
-          </dd>
-        </div>
+          </div>
+        </Section>
       )}
     </>
   );

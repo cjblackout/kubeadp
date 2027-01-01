@@ -29,6 +29,7 @@ import { useToast } from '../../contexts/ToastContext';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { DeleteIconButton } from '../../components/ActionIconButtons';
 import { ResourceTable, type ResourceColumn } from '../../components/ResourceTable';
+import { Section, Facts } from '../../components/detail';
 import { ageCol, countCol, nameLink, nsCol, useNamespacedList } from './columns';
 import type { NsRow, ResourceDetailKindSpec } from './types';
 
@@ -299,8 +300,6 @@ function ProjectOverview({ row }: { row: NsRow<Project> }) {
     );
   }
 
-  const sectionCls = 'bg-stone-50 rounded-xl p-5 border border-stone-100';
-
   return (
     <React.Fragment>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
@@ -313,17 +312,15 @@ function ProjectOverview({ row }: { row: NsRow<Project> }) {
       </div>
 
       {project.description && (
-        <div className={sectionCls}>
-          <h3 className="font-display text-sm font-semibold text-stone-800 mb-2">Description</h3>
+        <Section title="Description">
           <p className="text-sm text-stone-600 whitespace-pre-wrap">{project.description}</p>
-        </div>
+        </Section>
       )}
 
-      <div className={sectionCls}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-display text-sm font-semibold text-stone-800">Contexts</h3>
-          <EditIconButton to={`/projects/${namespace}/${project.name}/edit`} />
-        </div>
+      <Section
+        title="Contexts"
+        actions={<EditIconButton to={`/projects/${namespace}/${project.name}/edit`} />}
+      >
         {contexts.length === 0 ? (
           <p className="text-sm text-stone-500">No contexts configured.</p>
         ) : (
@@ -333,13 +330,12 @@ function ProjectOverview({ row }: { row: NsRow<Project> }) {
             loadContent={(id) => api.getProjectContextContent(namespace, project.name, id)}
           />
         )}
-      </div>
+      </Section>
 
-      <div className={sectionCls}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="font-display text-sm font-semibold text-stone-800">Credentials</h3>
-          <EditIconButton to={`/projects/${namespace}/${project.name}/edit`} />
-        </div>
+      <Section
+        title="Credentials"
+        actions={<EditIconButton to={`/projects/${namespace}/${project.name}/edit`} />}
+      >
         {credentials.length === 0 ? (
           <p className="text-sm text-stone-500">No credentials configured.</p>
         ) : (
@@ -351,24 +347,25 @@ function ProjectOverview({ row }: { row: NsRow<Project> }) {
             ariaLabel="Credentials"
           />
         )}
-      </div>
+      </Section>
 
-      <div className={sectionCls}>
-        <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">Hindsight Memory</h3>
-        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
-          {memRow('Status', effectiveSpec.hindsight?.enabled === true ? 'Enabled' : effectiveSpec.hindsight?.enabled === false ? 'Disabled' : 'Inherit')}
-          {memRow('Memory Bank', effectiveSpec.hindsight?.bank || project.hindsightBank || 'Default', true)}
-          {memRow('Project Tag', effectiveSpec.hindsight?.tag || '—', true)}
-          {memRow('Automatic Recall', effectiveSpec.hindsight?.autoRecall === true ? 'Enabled' : effectiveSpec.hindsight?.autoRecall === false ? 'Disabled' : 'Inherit')}
-          {memRow('Automatic Retention', effectiveSpec.hindsight?.autoRetain === true ? 'Enabled' : effectiveSpec.hindsight?.autoRetain === false ? 'Disabled' : 'Inherit')}
-          {memRow('Save After Each Turn', effectiveSpec.hindsight?.turnSync ? 'Enabled' : 'Disabled')}
-        </dl>
-      </div>
+      <Section title="Hindsight Memory">
+        <Facts
+          rows={[
+            { label: 'Status', value: effectiveSpec.hindsight?.enabled === true ? 'Enabled' : effectiveSpec.hindsight?.enabled === false ? 'Disabled' : 'Inherit' },
+            { label: 'Memory Bank', value: effectiveSpec.hindsight?.bank || project.hindsightBank || 'Default' },
+            { label: 'Project Tag', value: effectiveSpec.hindsight?.tag || '—' },
+            { label: 'Automatic Recall', value: effectiveSpec.hindsight?.autoRecall === true ? 'Enabled' : effectiveSpec.hindsight?.autoRecall === false ? 'Disabled' : 'Inherit' },
+            { label: 'Automatic Retention', value: effectiveSpec.hindsight?.autoRetain === true ? 'Enabled' : effectiveSpec.hindsight?.autoRetain === false ? 'Disabled' : 'Inherit' },
+            { label: 'Save After Each Turn', value: effectiveSpec.hindsight?.turnSync ? 'Enabled' : 'Disabled' },
+          ]}
+        />
+      </Section>
 
-      <div className={sectionCls}>
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <h3 className="font-display text-sm font-semibold text-stone-800">Agents</h3>
-          {availableAgentsToAdd.length > 0 && (
+      <Section
+        title="Agents"
+        actions={
+          availableAgentsToAdd.length > 0 && (
             <div className="flex items-center gap-2">
               <ReferencePicker
                 kind="agent"
@@ -394,8 +391,9 @@ function ProjectOverview({ row }: { row: NsRow<Project> }) {
                 {attachAgentMutation.isPending ? 'Adding...' : 'Add Agent'}
               </button>
             </div>
-          )}
-        </div>
+          )
+        }
+      >
         {attachedAgentNames.length === 0 ? (
           <p className="text-sm text-stone-500">No agents attached.</p>
         ) : (
@@ -414,7 +412,7 @@ function ProjectOverview({ row }: { row: NsRow<Project> }) {
             )}
           />
         )}
-      </div>
+      </Section>
 
       {project.conditions && project.conditions.length > 0 && (
         <ConditionsSection conditions={project.conditions} />
@@ -433,15 +431,6 @@ function ProjectOverview({ row }: { row: NsRow<Project> }) {
         message={`This removes agent "${agentToRemove ?? ''}" from project "${project.name}". The agent restarts without the contexts and configuration of the project.`}
       />
     </React.Fragment>
-  );
-}
-
-function memRow(label: string, value: string, mono = false) {
-  return (
-    <div key={label}>
-      <dt className="text-xs text-stone-500">{label}</dt>
-      <dd className={`font-medium text-stone-800 mt-0.5 ${mono ? 'font-mono' : ''}`}>{value}</dd>
-    </div>
   );
 }
 

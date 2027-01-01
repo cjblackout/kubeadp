@@ -40,7 +40,8 @@ import { EnforcementBadge } from '../../components/QuotaPanel';
 import HindsightMemoryRows from '../../components/HindsightMemoryRows';
 import { ActionIconButton, SuspendIconButton } from '../../components/ActionIconButtons';
 import { ResourceTable, type ResourceColumn } from '../../components/ResourceTable';
-import { iconClock, iconFile, iconFilePlus, iconFolder, iconGrid, iconList, iconLock, iconMonitor, iconTerminal, iconWrench } from './icons';
+import { iconClock, iconFile, iconFolder, iconGrid, iconList, iconLock, iconMonitor, iconTerminal, iconWrench } from './icons';
+import { CodeBlock, Facts, ItemList, Section, type DetailFacts } from '../../components/detail';
 import type { DetailContext, DetailTab, ResourceDetailSpec } from './types';
 
 const STATUS_OPTIONS = [
@@ -84,33 +85,6 @@ function parseQuantityBytes(raw: string): number | undefined {
   const power = units[suffix[0]];
   if (!power) return undefined;
   return Math.round(n * Math.pow(base, power));
-}
-
-function labelForCondition(c: { type: string; status: string; reason?: string }): string {
-  if (c.type === 'InstructionsLoaded') {
-    if (c.status === 'True') return 'Global instructions: loaded';
-    if (c.reason === 'NotConfigured') return 'Global instructions: not configured';
-    if (c.reason === 'Missing') return 'Global instructions: configured but unreadable';
-    return 'Global instructions';
-  }
-  if (c.type === 'MountsVisible') {
-    if (c.status === 'True') return 'Mounted files and environment variables: visible to jobs';
-    if (c.reason === 'Invisible') return 'Mounted files or environment variables not visible to jobs';
-    return 'Mounted files and environment variables';
-  }
-  if (c.type === 'SandboxReady') return c.status === 'True' ? 'Sandbox: ready' : 'Sandbox: cannot start';
-  if (c.type === 'EngineSetupRequired')
-    return c.status === 'True' ? 'Engine setup: required' : 'Engine setup: ready';
-  return c.type;
-}
-
-function KvRow({ label, span, children }: { label: string; span?: boolean; children: ReactNode }) {
-  return (
-    <div className={span ? 'col-span-2' : undefined}>
-      <dt className="text-xs text-stone-400">{label}</dt>
-      <dd className="mt-0.5 text-sm text-stone-800 break-words">{children}</dd>
-    </div>
-  );
 }
 
 function ServerConnectCommands({ ns, agentName }: { ns: string; agentName: string }) {
@@ -336,10 +310,7 @@ function SuspendResumeButton({
 
 const ENGINE_CHIP = 'text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200';
 
-function AgentOverview({ agent }: { agent: Agent }) {
-  const hasCredentials = agent.credentials && agent.credentials.length > 0;
-  const hasPlugins = agent.plugins && agent.plugins.length > 0;
-  const hasConfig = agent.config && Object.keys(agent.config).length > 0;
+function StorageVolumes({ agent }: { agent: Agent }) {
   const storage = agent.workerStatus?.storage;
   const volumes = [
     {
@@ -359,68 +330,288 @@ function AgentOverview({ agent }: { agent: Agent }) {
       req: storage?.workspace?.requestedBytes,
     },
   ];
+  return (
+    <div className="space-y-2">
+      {volumes.map((vol) => {
+        const wantedBytes = parseQuantityBytes(vol.size);
+        const differs =
+          vol.req !== undefined && wantedBytes !== undefined && wantedBytes !== vol.req;
+        return (
+          <div key={vol.label} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-stone-800">{vol.label}</span>
+              {differs ? (
+                <span className="text-xs text-amber-700 font-mono">
+                  {formatBytes(vol.req)} (wanted {vol.size})
+                </span>
+              ) : (
+                <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
+              )}
+            </div>
+            {vol.used !== undefined && (
+              <p className="text-xs text-stone-700 mt-1.5 font-mono">
+                <span className="text-stone-400 not-italic">Used</span> {formatBytes(vol.used)}
+                {vol.req !== undefined && (
+                  <>
+                    {' '}
+                    <span className="text-stone-400">· {differs ? 'Claim' : 'Requested'}</span>{' '}
+                    {formatBytes(vol.req)}
+                  </>
+                )}
+              </p>
+            )}
+            <p className="text-xs text-stone-500 mt-1 font-mono break-words">
+              PVC {vol.pvc}
+              {vol.sc ? ` · storage class ${vol.sc}` : ' · default storage class'}
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function GitSyncSection({ agent }: { agent: Agent }) {
+  const statuses = agent.serverStatus?.gitSyncStatuses ?? [];
+  const pending = agent.conditions?.some((c) => c.type === 'GitSyncPending' && c.status === 'True');
+  return (
+    <>
+      <div className="space-y-2">
+        {statuses.map((gs, idx) => (
+          <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-medium text-sm text-stone-800">{gs.name}</span>
+              {gs.commitHash && (
+                <span className="text-[11px] font-mono text-stone-500 bg-stone-100 px-2 py-0.5 rounded">
+                  {gs.commitHash.substring(0, 12)}
+                </span>
+              )}
+            </div>
+            {gs.lastSynced && (
+              <p className="text-xs text-stone-400 mt-1">
+                Last synced: <span title={formatISODate(gs.lastSynced)}>{formatDateTime(gs.lastSynced)}</span>
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+      {pending && (
+        <div className="mt-2 bg-amber-50 rounded-lg p-3 border border-amber-200">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+            <p className="text-sm text-amber-700 font-medium">Rollout pending</p>
+          </div>
+          <p className="text-xs text-amber-600 mt-1">
+            {agent.conditions.find((c) => c.type === 'GitSyncPending')?.message}
+          </p>
+        </div>
+      )}
+    </>
+  );
+}
+
+function SessionHostingPanel({ agent }: { agent: Agent }) {
+  const a2aEnabled = agent.orchestrator?.a2a?.enabled !== false;
+  const a2aPort = agent.orchestrator?.a2a?.port ?? 8002;
+  const syncInterval = agent.orchestrator?.repoSync?.periodSeconds ?? 60;
+  const depReady = boolLabel(agent.orchestratorStatus?.deploymentReady);
+  const sidecarReady = boolLabel(agent.orchestratorStatus?.repoSyncReady);
+  const services = agent.orchestratorStatus?.services;
+  return (
+    <Section title="Session Hosting">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-600">
+        <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
+          <div className="font-medium text-stone-800">Settings</div>
+          <div>
+            A2A: {a2aEnabled ? 'enabled' : 'disabled'} (port {a2aPort})
+          </div>
+          <div>Synchronization Interval: {syncInterval}s</div>
+        </div>
+        <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
+          <div className="font-medium text-stone-800">Components</div>
+          <div>Deployment Ready: {depReady}</div>
+          <div>Synchronization Sidecar Ready: {sidecarReady}</div>
+          <div>Services: {services === undefined ? 'unknown' : services?.join(', ') || 'None'}</div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function boolLabel(v: boolean | undefined): 'Yes' | 'No' | 'unknown' {
+  return v === undefined ? 'unknown' : v ? 'Yes' : 'No';
+}
+
+function AgentOverview({ agent }: { agent: Agent }) {
+  const hasCredentials = agent.credentials && agent.credentials.length > 0;
+  const hasPlugins = agent.plugins && agent.plugins.length > 0;
+  const hasConfig = agent.config && Object.keys(agent.config).length > 0;
   const oomKills = agent.workerStatus?.oomKillCount;
   const hasSessionHosting = agentHostsSessions(agent);
+  const hasGitSync = agent.serverStatus?.gitSyncStatuses?.length > 0;
+
+  const runtimeRows: DetailFacts = [];
+  if (agent.serverStatus) {
+    runtimeRows.push({
+      label: 'Status',
+      value: agent.serverStatus.deleting ? (
+        <span className="text-red-600">Deleting</span>
+      ) : agent.serverStatus.suspended ? (
+        <span className="text-amber-600">Suspended</span>
+      ) : agent.serverStatus.ready ? (
+        <span className="text-emerald-600">Ready</span>
+      ) : (
+        <span className="text-stone-500">Not Ready</span>
+      ),
+    });
+  }
+  if (agent.profile) runtimeRows.push({ label: 'Purpose', value: agent.profile });
+  if (agent.workerStatus) runtimeRows.push({ label: 'Version', value: agent.workerStatus.version || '—' });
+  if (agent.workerStatus && agentHostsJobs(agent)) {
+    runtimeRows.push({
+      label: 'Job Capacity',
+      value: agent.workerStatus.capacity
+        ? `${agent.workerStatus.capacity.running ?? 0} running / ${agent.workerStatus.capacity.maxParallel ?? 4} max`
+        : '—',
+    });
+  }
+  if (agent.workerStatus) {
+    runtimeRows.push({
+      label: 'Storage Free',
+      value:
+        agent.workerStatus.disk?.totalBytes !== undefined
+          ? formatBytes(agent.workerStatus.disk.freeBytes ?? 0)
+          : '—',
+    });
+  }
+  if (agent.serverStatus) runtimeRows.push({ label: 'Deployment', value: agent.serverStatus.deploymentName || '—' });
+  if (agent.serverStatus) runtimeRows.push({ label: 'Service', value: agent.serverStatus.serviceName || '—' });
+  if (agent.serverStatus) {
+    runtimeRows.push({
+      label: 'URL',
+      value: (
+        <span className="flex items-center gap-1.5">
+          <span className="font-mono break-all">{agent.serverStatus.url}</span>
+          <CopyButton text={agent.serverStatus.url || ''} />
+        </span>
+      ),
+    });
+  }
+  if (agent.workspaceDir) runtimeRows.push({ label: 'Workspace Directory', value: agent.workspaceDir });
+  if (agent.worker && Object.keys(agent.worker).length > 0) {
+    runtimeRows.push({
+      label: 'Job Settings',
+      span: 2,
+      value: (
+        <div className="text-xs font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
+          {JSON.stringify(agent.worker, null, 2)}
+        </div>
+      ),
+    });
+  }
+  if (agent.compaction && Object.keys(agent.compaction).length > 0) {
+    runtimeRows.push({
+      label: 'Compaction',
+      span: 2,
+      value: (
+        <div className="grid grid-cols-2 gap-x-6 gap-y-1">
+          {agent.compaction.auto !== undefined && (
+            <div className="flex justify-between">
+              <span className="text-stone-400">Automatic Compaction</span>
+              <span>{agent.compaction.auto ? 'On' : 'Off'}</span>
+            </div>
+          )}
+          {agent.compaction.thresholdTokens !== undefined && (
+            <div className="flex justify-between">
+              <span className="text-stone-400">Compaction Threshold</span>
+              <span>{agent.compaction.thresholdTokens}</span>
+            </div>
+          )}
+          {agent.compaction.keepTokens !== undefined && (
+            <div className="flex justify-between">
+              <span className="text-stone-400">Retained Tokens</span>
+              <span>{agent.compaction.keepTokens}</span>
+            </div>
+          )}
+          {agent.compaction.model && (
+            <div className="flex justify-between">
+              <span className="text-stone-400">Model</span>
+              <span>{agent.compaction.model}</span>
+            </div>
+          )}
+          {agent.compaction.instructions && (
+            <div className="col-span-2 flex justify-between">
+              <span className="text-stone-400">Instructions</span>
+              <span className="text-stone-700">{agent.compaction.instructions}</span>
+            </div>
+          )}
+          {agent.compaction.beforeRetry !== undefined && (
+            <div className="flex justify-between">
+              <span className="text-stone-400">Compact Before Retry</span>
+              <span>{agent.compaction.beforeRetry ? 'On' : 'Off'}</span>
+            </div>
+          )}
+        </div>
+      ),
+    });
+  }
+
+  const limitRows: DetailFacts = [];
+  if (agentHostsJobs(agent) && agent.maxConcurrentJobs) {
+    limitRows.push({ label: 'Maximum Concurrent Jobs', value: agent.maxConcurrentJobs });
+  }
+  if (agentHostsJobs(agent) && agent.quota) {
+    limitRows.push({
+      label: 'Quota',
+      value: (
+        <>
+          Max <span className="font-mono font-medium text-stone-800">{agent.quota.maxJobStarts}</span> starts per{' '}
+          <span className="font-mono font-medium text-stone-800">{agent.quota.windowSeconds}</span>s
+        </>
+      ),
+    });
+  }
+  if (agent.quotaStatus && agent.quotaStatus.enforcement) {
+    limitRows.push({
+      label: 'Provider Quota',
+      value: (
+        <span className="flex items-center gap-2">
+          <EnforcementBadge mode={agent.quotaStatus.enforcement} />
+          {agent.quotaStatus.canUsePercent !== undefined && (
+            <span className="font-mono text-stone-600">{agent.quotaStatus.canUsePercent}% can use</span>
+          )}
+        </span>
+      ),
+    });
+  }
+  if (agent.standby) {
+    limitRows.push({
+      label: 'Standby',
+      value: (
+        <>
+          Idle Timeout <span className="font-mono font-medium text-stone-800">{agent.standby.idleTimeout}</span> idle
+        </>
+      ),
+    });
+  }
+  const hasLimits =
+    (agentHostsJobs(agent) && (agent.maxConcurrentJobs || agent.quota)) || agent.quotaStatus || agent.standby;
+
   return (
     <>
       {agent.labels && Object.keys(agent.labels).length > 0 && (
-        <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
+        <Section title="Labels">
           <Labels labels={agent.labels} />
-        </div>
+        </Section>
       )}
       {agent.teamRef?.name && <TeamPanel agent={agent} />}
       <MessagingCard namespace={agent.namespace} agent={agent.name} team={agent.teamRef?.name} />
       <AgentTemplateCard agent={agent} />
-      <div>
-        <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Storage</h3>
-        {volumes.length > 0 ? (
-          <div className="space-y-2">
-            {volumes.map((vol) => {
-              const wantedBytes = parseQuantityBytes(vol.size);
-              const differs =
-                vol.req !== undefined && wantedBytes !== undefined && wantedBytes !== vol.req;
-              return (
-                <div key={vol.label} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm font-medium text-stone-800">{vol.label}</span>
-                    {differs ? (
-                      <span className="text-xs text-amber-700 font-mono">
-                        {formatBytes(vol.req)} (wanted {vol.size})
-                      </span>
-                    ) : (
-                      <span className="text-xs text-stone-500 font-mono">{vol.size}</span>
-                    )}
-                  </div>
-                  {vol.used !== undefined && (
-                    <p className="text-xs text-stone-700 mt-1.5 font-mono">
-                      <span className="text-stone-400 not-italic">Used</span> {formatBytes(vol.used)}
-                      {vol.req !== undefined && (
-                        <>
-                          {' '}
-                          <span className="text-stone-400">· {differs ? 'Claim' : 'Requested'}</span>{' '}
-                          {formatBytes(vol.req)}
-                        </>
-                      )}
-                    </p>
-                  )}
-                  <p className="text-xs text-stone-500 mt-1 font-mono break-words">
-                    PVC {vol.pvc}
-                    {vol.sc ? ` · storage class ${vol.sc}` : ' · default storage class'}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="bg-stone-50 rounded-lg p-3 border border-stone-100 text-xs text-stone-600">
-            Default volumes are provisioned automatically.
-          </div>
-        )}
-      </div>
+      <Section title="Storage">
+        <StorageVolumes agent={agent} />
+      </Section>
       {!!oomKills && (
-        <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Memory</h3>
+        <Section title="Memory">
           <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
             <p className="text-xs text-stone-700">
               <span className="text-stone-400">OOM Kills</span> {oomKills}
@@ -435,218 +626,54 @@ function AgentOverview({ agent }: { agent: Agent }) {
               )}
             </p>
           </div>
-        </div>
+        </Section>
       )}
-      <div data-testid="agent-runtime">
-        <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Runtime</h3>
-        {!agent.serverStatus && (
-          <div className="mb-4 bg-amber-50 rounded-lg p-4 border border-amber-200">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-              <p className="text-sm text-amber-700 font-medium">Agent server not created</p>
-            </div>
-          </div>
-        )}
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
-          {agent.serverStatus && (
-            <KvRow label="Status">
-              {agent.serverStatus.deleting ? (
-                <span className="text-red-600">Deleting</span>
-              ) : agent.serverStatus.suspended ? (
-                <span className="text-amber-600">Suspended</span>
-              ) : agent.serverStatus.ready ? (
-                <span className="text-emerald-600">Ready</span>
-              ) : (
-                <span className="text-stone-500">Not Ready</span>
-              )}
-            </KvRow>
-          )}
-          {agent.profile && <KvRow label="Purpose">{agent.profile}</KvRow>}
-          {agent.workerStatus && <KvRow label="Version">{agent.workerStatus.version || '—'}</KvRow>}
-          {agent.workerStatus && agentHostsJobs(agent) && (
-            <KvRow label="Job Capacity">
-              {agent.workerStatus.capacity
-                ? `${agent.workerStatus.capacity.running ?? 0} running / ${agent.workerStatus.capacity.maxParallel ?? 4} max`
-                : '—'}
-            </KvRow>
-          )}
-          {agent.workerStatus && (
-            <KvRow label="Storage Free">
-              {agent.workerStatus.disk?.totalBytes !== undefined
-                ? formatBytes(agent.workerStatus.disk.freeBytes ?? 0)
-                : '—'}
-            </KvRow>
-          )}
-          {agent.serverStatus && <KvRow label="Deployment">{agent.serverStatus.deploymentName || '—'}</KvRow>}
-          {agent.serverStatus && <KvRow label="Service">{agent.serverStatus.serviceName || '—'}</KvRow>}
-          {agent.serverStatus && (
-            <div className="col-span-2 sm:col-span-1">
-              <dt className="text-xs text-stone-400">URL</dt>
-              <dd className="mt-1 flex items-center gap-1.5">
-                <span className="text-sm text-stone-700 font-mono break-all">{agent.serverStatus.url}</span>
-                <CopyButton text={agent.serverStatus.url || ''} />
-              </dd>
-            </div>
-          )}
-          {agent.workspaceDir && <KvRow label="Workspace Directory">{agent.workspaceDir}</KvRow>}
-          {agent.worker && Object.keys(agent.worker).length > 0 && (
-            <KvRow label="Job Settings" span>
-              <div className="text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
-                {JSON.stringify(agent.worker, null, 2)}
-              </div>
-            </KvRow>
-          )}
-          <HindsightMemoryRows memory={agent.hindsightMemory} />
-          {agent.compaction && Object.keys(agent.compaction).length > 0 && (
-            <KvRow label="Compaction" span>
-              <div className="grid grid-cols-2 gap-x-6 gap-y-1">
-                {agent.compaction.auto !== undefined && (
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Automatic Compaction</span>
-                    <span>{agent.compaction.auto ? 'On' : 'Off'}</span>
-                  </div>
-                )}
-                {agent.compaction.thresholdTokens !== undefined && (
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Compaction Threshold</span>
-                    <span>{agent.compaction.thresholdTokens}</span>
-                  </div>
-                )}
-                {agent.compaction.keepTokens !== undefined && (
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Retained Tokens</span>
-                    <span>{agent.compaction.keepTokens}</span>
-                  </div>
-                )}
-                {agent.compaction.model && (
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Model</span>
-                    <span>{agent.compaction.model}</span>
-                  </div>
-                )}
-                {agent.compaction.instructions && (
-                  <div className="col-span-2 flex justify-between">
-                    <span className="text-stone-400">Instructions</span>
-                    <span className="text-stone-700">{agent.compaction.instructions}</span>
-                  </div>
-                )}
-                {agent.compaction.beforeRetry !== undefined && (
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Compact Before Retry</span>
-                    <span>{agent.compaction.beforeRetry ? 'On' : 'Off'}</span>
-                  </div>
-                )}
-              </div>
-            </KvRow>
-          )}
-        </dl>
-      </div>
-      {((agentHostsJobs(agent) && (agent.maxConcurrentJobs || agent.quota)) || agent.quotaStatus || agent.standby) && (
-        <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">
-            {agentHostsJobs(agent) ? 'Job Limits' : 'Limits'}
-          </h3>
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
-            {agentHostsJobs(agent) && agent.maxConcurrentJobs && (
-              <KvRow label="Maximum Concurrent Jobs">{agent.maxConcurrentJobs}</KvRow>
-            )}
-            {agentHostsJobs(agent) && agent.quota && (
-              <KvRow label="Quota">
-                Max <span className="font-mono font-medium text-stone-800">{agent.quota.maxJobStarts}</span> starts per{' '}
-                <span className="font-mono font-medium text-stone-800">{agent.quota.windowSeconds}</span>s
-              </KvRow>
-            )}
-            {agent.quotaStatus && agent.quotaStatus.enforcement && (
-              <KvRow label="Provider Quota">
-                <span className="flex items-center gap-2">
-                  <EnforcementBadge mode={agent.quotaStatus.enforcement} />
-                  {agent.quotaStatus.canUsePercent !== undefined && (
-                    <span className="font-mono text-stone-600">{agent.quotaStatus.canUsePercent}% can use</span>
-                  )}
-                </span>
-              </KvRow>
-            )}
-            {agent.standby && (
-              <KvRow label="Standby">
-                Idle Timeout <span className="font-mono font-medium text-stone-800">{agent.standby.idleTimeout}</span> idle
-              </KvRow>
-            )}
-          </dl>
-        </div>
-      )}
-      {agent.serverStatus?.gitSyncStatuses && agent.serverStatus.gitSyncStatuses.length > 0 && (
-        <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Git Sync</h3>
-          <div className="space-y-2">
-            {agent.serverStatus.gitSyncStatuses.map((gs, idx) => (
-              <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-medium text-sm text-stone-800">{gs.name}</span>
-                  {gs.commitHash && (
-                    <span className="text-[11px] font-mono text-stone-500 bg-stone-100 px-2 py-0.5 rounded">
-                      {gs.commitHash.substring(0, 12)}
-                    </span>
-                  )}
-                </div>
-                {gs.lastSynced && (
-                  <p className="text-xs text-stone-400 mt-1">
-                    Last synced: <span title={formatISODate(gs.lastSynced)}>{formatDateTime(gs.lastSynced)}</span>
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-          {agent.conditions?.some((c) => c.type === 'GitSyncPending' && c.status === 'True') && (
-            <div className="mt-2 bg-amber-50 rounded-lg p-3 border border-amber-200">
+      <Section title="Runtime">
+        <div data-testid="agent-runtime">
+          {!agent.serverStatus && (
+            <div className="mb-4 bg-amber-50 rounded-lg p-4 border border-amber-200">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                <p className="text-sm text-amber-700 font-medium">Rollout pending</p>
+                <p className="text-sm text-amber-700 font-medium">Agent server not created</p>
               </div>
-              <p className="text-xs text-amber-600 mt-1">
-                {agent.conditions.find((c) => c.type === 'GitSyncPending')?.message}
-              </p>
             </div>
           )}
+          <Facts rows={runtimeRows} />
+          {agent.hindsightMemory && (
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 mt-4">
+              <HindsightMemoryRows memory={agent.hindsightMemory} />
+            </dl>
+          )}
         </div>
+      </Section>
+      {hasLimits && (
+        <Section title={agentHostsJobs(agent) ? 'Job Limits' : 'Limits'}>
+          <Facts rows={limitRows} />
+        </Section>
+      )}
+      {hasGitSync && (
+        <Section title="Git Sync">
+          <GitSyncSection agent={agent} />
+        </Section>
       )}
       {agent.serverStatus && <ServerConnectCommands ns={agent.namespace} agentName={agent.name} />}
       <ConditionsSection conditions={agent.conditions} />
       {hasCredentials && (
-        <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
-            Credentials ({agent.credentials!.length})
-          </h3>
-          <div className="space-y-2">
-            {agent.credentials!.map((cred, idx) => (
-              <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-medium text-sm text-stone-800">{cred.name}</span>
-                  <span className="text-xs text-stone-400 font-mono">{cred.secretRef}</span>
-                </div>
-                {(cred.env || cred.mountPath) && (
-                  <div className="mt-1 text-xs text-stone-500 space-x-3">
-                    {cred.env && (
-                      <span>
-                        ENV: <span className="font-mono">{cred.env}</span>
-                      </span>
-                    )}
-                    {cred.mountPath && (
-                      <span>
-                        Mount: <span className="font-mono">{cred.mountPath}</span>
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+        <Section title={`Credentials (${agent.credentials!.length})`}>
+          <ItemList
+            items={agent.credentials!.map((cred) => ({
+              name: cred.name,
+              tags: [<span key="src" className="font-mono text-stone-400">{cred.secretRef}</span>],
+              text:
+                cred.env || cred.mountPath
+                  ? `${cred.env ? `ENV: ${cred.env}` : ''}${cred.mountPath ? ` Mount: ${cred.mountPath}` : ''}`
+                  : undefined,
+            }))}
+          />
+        </Section>
       )}
       {hasPlugins && (
-        <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
-            Plugins ({agent.plugins!.length})
-          </h3>
+        <Section title={`Plugins (${agent.plugins!.length})`}>
           <div className="space-y-2">
             {agent.plugins!.map((plugin, idx) => (
               <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
@@ -672,56 +699,14 @@ function AgentOverview({ agent }: { agent: Agent }) {
               </div>
             ))}
           </div>
-        </div>
+        </Section>
       )}
       {hasConfig && (
-        <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">OpenCode Config</h3>
-          <pre className="text-xs text-stone-600 font-mono bg-stone-50 rounded-lg p-4 border border-stone-100 overflow-x-auto">
-            {JSON.stringify(agent.config, null, 2)}
-          </pre>
-        </div>
+        <Section title="OpenCode Config">
+          <CodeBlock code={JSON.stringify(agent.config, null, 2)} />
+        </Section>
       )}
-      {hasSessionHosting && (
-        <div>
-          <h3 className="text-sm font-medium text-stone-800">Session Hosting</h3>
-          <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-600">
-            <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
-              <div className="font-medium text-stone-800">Settings</div>
-              <div>
-                A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port{' '}
-                {agent.orchestrator?.a2a?.port ?? 8002})
-              </div>
-              <div>Synchronization Interval: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
-            </div>
-            <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
-              <div className="font-medium text-stone-800">Components</div>
-              <div>
-                Deployment Ready:{' '}
-                {agent.orchestratorStatus?.deploymentReady === undefined
-                  ? 'unknown'
-                  : agent.orchestratorStatus?.deploymentReady
-                    ? 'Yes'
-                    : 'No'}
-              </div>
-              <div>
-                Synchronization Sidecar Ready:{' '}
-                {agent.orchestratorStatus?.repoSyncReady === undefined
-                  ? 'unknown'
-                  : agent.orchestratorStatus?.repoSyncReady
-                    ? 'Yes'
-                    : 'No'}
-              </div>
-              <div>
-                Services:{' '}
-                {agent.orchestratorStatus?.services === undefined
-                  ? 'unknown'
-                  : agent.orchestratorStatus?.services?.join(', ') || 'None'}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {hasSessionHosting && <SessionHostingPanel agent={agent} />}
     </>
   );
 }

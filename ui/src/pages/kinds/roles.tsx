@@ -12,6 +12,7 @@ import { resourceToYaml } from '../../lib/yaml';
 import { DetailSkeleton } from '../../components/Skeleton';
 import TimeAgo from '../../components/TimeAgo';
 import { useListParam } from '../../hooks/useFilterState';
+import { Section, ItemList } from '../../components/detail';
 import { KUBEADP_ROLE_LABEL_SELECTOR, roleDetailPath, roleEditPath, roleUserPath } from '../../utils/roleRoutes';
 import type { ResourceDetailKindSpec } from './types';
 
@@ -50,23 +51,17 @@ function RoleOverview({ item }: { item: RoleItem }) {
         : { text: 'Not Available', cls: 'text-stone-500' };
   return (
     <>
-      <section className="bg-white border border-stone-200 rounded-xl p-5">
-        <h3 className="text-sm font-medium text-stone-500 mb-2">Available for Access</h3>
+      <Section title="Available for Access">
         <p className={`text-lg font-semibold ${avail.cls}`}>{avail.text}</p>
         {item.availableError && (
           <p className="mt-1 text-sm text-stone-500">{item.availableError}</p>
         )}
-      </section>
-      <section className="bg-white border border-stone-200 rounded-xl p-5">
-        <h3 className="text-sm font-medium text-stone-500 mb-3">Rules</h3>
+      </Section>
+      <Section title="Rules">
         <RoleRuleRows rules={item.rules} />
         <p className="mt-2 text-xs text-stone-400">{item.rules?.length ?? 0} rule(s)</p>
-      </section>
-      <section className="bg-white border border-stone-200 rounded-xl p-5">
-        <h3 className="text-sm font-medium text-stone-500 mb-3">
-          {users.length}
-          {item.usedByIncomplete ? '+' : ''} user(s)
-        </h3>
+      </Section>
+      <Section title={`${users.length}${item.usedByIncomplete ? '+' : ''} user(s)`}>
         {item.usedByIncomplete && (
           <p className="mb-2 text-sm text-amber-700">
             The list of users of this role is incomplete; more may reference it.
@@ -75,21 +70,19 @@ function RoleOverview({ item }: { item: RoleItem }) {
         {users.length === 0 ? (
           <p className="text-sm text-stone-500">No session, job or cron job references this role.</p>
         ) : (
-          <ul className="space-y-2">
-            {users.map((u) => (
-              <li key={`${u.kind}/${u.name}`} className="flex items-center gap-2 text-sm">
-                <span className="rounded bg-stone-100 px-1.5 py-0.5 text-xs text-stone-600">
-                  {u.kind}
-                </span>
+          <ItemList
+            items={users.map((u) => ({
+              name: (
                 <Link to={roleUserPath(u)} className="text-primary-700 hover:underline truncate">
                   {u.name}
                 </Link>
-                <span className="text-stone-400">Namespace: {u.namespace}</span>
-              </li>
-            ))}
-          </ul>
+              ),
+              tags: [u.kind],
+              text: `Namespace: ${u.namespace}`,
+            }))}
+          />
         )}
-      </section>
+      </Section>
     </>
   );
 }

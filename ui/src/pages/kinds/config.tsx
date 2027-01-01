@@ -9,6 +9,18 @@ import ConfigOverview from '../../components/ConfigOverview';
 import { iconGear, iconGrid } from './icons';
 import type { ResourceDetailKindSpec } from './types';
 
+const ConfigContentView = ({ item }: { item: ConfigResponse }) => (
+  <>
+    <ConfigOverview spec={item.rawSpec ?? {}} />
+    {item.labels && Object.keys(item.labels).length > 0 && (
+      <div>
+        <h3 className="text-xs font-display font-semibold text-stone-500 mb-2">Labels</h3>
+        <Labels labels={item.labels} />
+      </div>
+    )}
+  </>
+);
+
 const CONFIG_TEMPLATE = `apiVersion: kubeadp.io/v1alpha1
 kind: KubeadpConfig
 metadata:
@@ -100,17 +112,7 @@ export const configKind: ResourceDetailKindSpec<ConfigResponse> = {
         id: 'overview',
         label: 'Overview',
         icon: iconGrid(),
-        render: ({ item }) => (
-          <>
-            <ConfigOverview spec={item.rawSpec ?? {}} />
-            {item.labels && Object.keys(item.labels).length > 0 && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 mb-2">Labels</h3>
-                <Labels labels={item.labels} />
-              </div>
-            )}
-          </>
-        ),
+        render: ({ item }) => <ConfigContentView item={item} />,
       },
       {
         id: 'settings',
@@ -127,16 +129,6 @@ export const configKind: ResourceDetailKindSpec<ConfigResponse> = {
         ),
       },
     ],
-    renderOverview: ({ item }) => (
-      <>
-        <ConfigOverview spec={item.rawSpec ?? {}} />
-        {item.labels && Object.keys(item.labels).length > 0 && (
-          <div>
-            <h3 className="text-xs font-display font-semibold text-stone-500 mb-2">Labels</h3>
-            <Labels labels={item.labels} />
-          </div>
-        )}
-      </>
-    ),
+    renderOverview: ({ item }) => <ConfigContentView item={item} />,
   },
 };

@@ -1,6 +1,6 @@
 // Copyright Contributors to the kubeadp project
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import api, { type Job, type ListJobsParams } from '../../api/client';
@@ -36,6 +36,7 @@ import { LABEL_AGENT, LABEL_CRONJOB } from '../../utils/labels';
 import { formatDateTime } from '../../utils/time';
 import { addLabel, ageCol, monoLink, none, nsCol, projectCell, useFilterOptions } from './columns';
 import { iconDiff, iconFile, iconFolder, iconGrid, iconList, iconLock, iconLog, iconTerminal } from './icons';
+import { Facts, Section, type DetailFacts } from '../../components/detail';
 import type { DetailContext, DetailTab, ResourceDetailKindSpec } from './types';
 
 /** The server sorts all jobs before cutting the page: column key to API sort key. */
@@ -538,23 +539,6 @@ function JobActions({ ctx }: { ctx: DetailContext<Job> }) {
   );
 }
 
-function KvRow({
-  label,
-  children,
-  span,
-}: {
-  label: string;
-  children: ReactNode;
-  span?: boolean;
-}) {
-  return (
-    <div className={span ? 'col-span-2' : undefined}>
-      <dt className="text-xs text-stone-400">{label}</dt>
-      <dd className="mt-1 text-sm text-stone-700 break-words">{children}</dd>
-    </div>
-  );
-}
-
 function JobOverview({ ctx }: { ctx: DetailContext<Job> }) {
   const job = ctx.item;
   const namespace = ctx.namespace!;
@@ -607,6 +591,50 @@ function JobOverview({ ctx }: { ctx: DetailContext<Job> }) {
   const safeTrackerUrl = trackerUrl && /^https?:\/\//i.test(trackerUrl);
   const hasTrackerBlock = Boolean(trackerTask || safeTrackerUrl);
 
+  const facts: DetailFacts = [
+    { label: 'Name', value: job.name },
+    ...(job.jobId
+      ? [
+          {
+            label: 'Job ID',
+            value: (
+              <span data-testid="job-local-id" className="inline-flex items-center gap-1 font-mono">
+                {job.jobId}
+                <CopyButton label="Copy job ID" text={job.jobId} />
+              </span>
+            ),
+          },
+        ]
+      : []),
+    { label: 'Origin', value: <OriginChip job={job} /> },
+    {
+      label: 'Project',
+      value: job.project ? (
+        <>
+          <Link to={`/projects/${namespace}/${job.project}`} className="text-sm font-medium text-primary-600 hover:text-primary-700">
+            {job.project}
+          </Link>
+          {job.repository && <div className="text-xs text-stone-400">{job.repository}</div>}
+        </>
+      ) : (
+        '—'
+      ),
+    },
+    { label: 'Duration', value: job.duration || '—' },
+    { label: 'Start Time', value: job.startTime ? <TimeAgo date={job.startTime} /> : '—' },
+    { label: 'Completion', value: job.completionTime ? <TimeAgo date={job.completionTime} /> : '—' },
+    ...(job.timeout ? [{ label: 'Timeout', value: job.timeout }] : []),
+    ...(job.hindsightBank || job.hindsightMemory
+      ? [
+          {
+            label: 'Hindsight Memory',
+            span: 2,
+            value: <HindsightMemoryRows bank={job.hindsightBank} memory={job.hindsightMemory} />,
+          },
+        ]
+      : []),
+  ];
+
   return (
     <>
       <JobActionBar
@@ -655,28 +683,28 @@ function JobOverview({ ctx }: { ctx: DetailContext<Job> }) {
       )}
 
       {Object.keys(labels).length > 0 && (
-        <section>
-          <h3 className="font-display text-sm font-semibold text-stone-800 mb-2">Labels</h3>
+        <Section title="Labels">
           <Labels labels={labels} />
-        </section>
+        </Section>
       )}
 
       {hasTrackerBlock && (
-        <section data-testid="job-tracker-task">
-          <h3 className="font-display text-sm font-semibold text-stone-800 mb-2">Tracker Task</h3>
-          {safeTrackerUrl ? (
-            <a
-              href={trackerUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="text-sm font-medium text-primary-600 hover:text-primary-700"
-            >
-              Tracker Task {trackerTask}
-            </a>
-          ) : (
-            <span className="font-mono text-sm text-stone-700">{trackerTask}</span>
-          )}
-        </section>
+        <Section title="Tracker Task">
+          <div data-testid="job-tracker-task">
+            {safeTrackerUrl ? (
+              <a
+                href={trackerUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-sm font-medium text-primary-600 hover:text-primary-700"
+              >
+                Tracker Task {trackerTask}
+              </a>
+            ) : (
+              <span className="font-mono text-sm text-stone-700">{trackerTask}</span>
+            )}
+          </div>
+        </Section>
       )}
 
       {job.agentRef && (
@@ -694,58 +722,13 @@ function JobOverview({ ctx }: { ctx: DetailContext<Job> }) {
         </Link>
       )}
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
-        <KvRow label="Name">{job.name}</KvRow>
-        {job.jobId && (
-          <KvRow label="Job ID">
-            <span data-testid="job-local-id" className="inline-flex items-center gap-1 font-mono">
-              {job.jobId}
-              <CopyButton label="Copy job ID" text={job.jobId} />
-            </span>
-          </KvRow>
-        )}
-        <KvRow label="Origin">
-          <OriginChip job={job} />
-        </KvRow>
-        <KvRow label="Project">
-          {job.project ? (
-            <>
-              <Link
-                to={`/projects/${namespace}/${job.project}`}
-                className="text-sm font-medium text-primary-600 hover:text-primary-700"
-              >
-                {job.project}
-              </Link>
-              {job.repository && (
-                <div className="text-xs text-stone-400">{job.repository}</div>
-              )}
-            </>
-          ) : (
-            '—'
-          )}
-        </KvRow>
-        <KvRow label="Duration">{job.duration || '—'}</KvRow>
-        <KvRow label="Start Time">
-          {job.startTime ? <TimeAgo date={job.startTime} /> : '—'}
-        </KvRow>
-        <KvRow label="Completion">
-          {job.completionTime ? <TimeAgo date={job.completionTime} /> : '—'}
-        </KvRow>
-        {job.timeout && <KvRow label="Timeout">{job.timeout}</KvRow>}
-        {(job.hindsightBank || job.hindsightMemory) && (
-          <KvRow label="Hindsight Memory" span>
-            <HindsightMemoryRows bank={job.hindsightBank} memory={job.hindsightMemory} />
-          </KvRow>
-        )}
-      </dl>
+      <Facts rows={facts} />
 
       {job.description && (
-        <section>
-          <h3 className="font-display text-sm font-semibold text-stone-800 mb-2">Description</h3>
+        <Section title="Description">
           <pre className="whitespace-pre-wrap text-sm text-stone-600">{job.description}</pre>
-        </section>
+        </Section>
       )}
-
       {job.effective && <EffectiveSettingsPanel effective={job.effective} />}
       <JobWorkerPanel job={job} />
       <JobActionsPanel job={job} />
