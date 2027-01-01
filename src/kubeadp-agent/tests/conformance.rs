@@ -194,8 +194,8 @@ impl Engine for SyntheticEngine {
         &self,
         _run: &Run,
         _text: &str,
-    ) -> Result<(), kubeadp_agent::engine::EngineError> {
-        Ok(())
+    ) -> Result<kubeadp_agent::engine::MessageDelivery, kubeadp_agent::engine::EngineError> {
+        Ok(kubeadp_agent::engine::MessageDelivery::Queued)
     }
     async fn stop_session(
         &self,
@@ -1310,6 +1310,7 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
         finished_at: None,
         forked_from: None,
         continuation_count: 0,
+        reason: None,
     };
     meta.save(&hcfg.config.state_root).unwrap();
 

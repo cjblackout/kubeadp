@@ -82,6 +82,13 @@ pub struct SessionState {
     /// `StartBlocked`. Empty/absent otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start_blocked_lines: Vec<String>,
+    /// The note the session-clone init container left next to the session
+    /// workdir (the kept folder of a changed repository address, or a blocked
+    /// ref change). Read at every session start; `None` when the workdir has
+    /// no note. Reported as `repo_note` so the control plane can surface it
+    /// in the AgentSession conditions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_note: Option<String>,
 }
 
 impl SessionState {
@@ -100,6 +107,7 @@ impl SessionState {
             desired_state: None,
             remote_control: None,
             start_blocked_lines: Vec::new(),
+            repo_note: None,
         }
     }
 }

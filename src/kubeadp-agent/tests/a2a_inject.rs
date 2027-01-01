@@ -45,7 +45,8 @@ use kubeadp_agent::core::a2a::inbox::{
 use kubeadp_agent::core::a2a::inject::{join_framed, run_a2a_hook};
 use kubeadp_agent::engine::capability::{inject_channels, CapabilityTable, InjectChannel};
 use kubeadp_agent::engine::{
-    Engine, EngineCtx, EngineError, JobSpec, Run, RunId, RunKind, RunStatus, SessionSpec, Transport,
+    Engine, EngineCtx, EngineError, JobSpec, MessageDelivery, Run, RunId, RunKind, RunStatus,
+    SessionSpec, Transport,
 };
 use kubeadp_agent::mcp_a2a::A2aMcpServer;
 use rmcp::model::CallToolRequestParams;
@@ -117,8 +118,8 @@ impl Engine for FakeEngine {
         Ok(format!("{}-session", self.id))
     }
 
-    async fn send_message(&self, _run: &Run, _text: &str) -> Result<(), EngineError> {
-        Ok(())
+    async fn send_message(&self, _run: &Run, _text: &str) -> Result<MessageDelivery, EngineError> {
+        Ok(MessageDelivery::Queued)
     }
 
     async fn stop_session(&self, _run: &Run, _restart: bool) -> Result<(), EngineError> {

@@ -46,7 +46,7 @@ pub fn run(config: &Config, args: &CommitArgs) -> Result<CommandOutput> {
         return Err(crate::core::error::AgentRunError::invalid(
             "job_running",
             format!(
-                "Cannot commit job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job kill {}'.",
+                "Cannot commit job '{}': job is currently running{}. Terminate it first using 'kubeadp-cli job stop {}'.",
                 args.job_id,
                 pid_str,
                 args.job_id
@@ -282,6 +282,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -402,6 +403,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_dir).unwrap();
         meta.job_id

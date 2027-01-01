@@ -30,7 +30,7 @@
 use super::backend_gvisor::execute_gvisor;
 use super::backend_kata::execute_kata;
 use super::detect::probe_environment;
-use super::policy::SandboxPolicy;
+use super::policy::{NetMode, SandboxPolicy};
 
 /// Which isolation primitive the runc backend will enforce, decided purely
 /// from the probe results. This is the exact claim the backend makes about
@@ -93,12 +93,12 @@ pub fn execute_runc(
         )
     })?;
 
-    // `net: relay` needs the agent's private network namespace, created
+    // `net: relay` and `none` need a private network namespace, created
     // through unprivileged user namespaces (by either mechanism's delegate).
     // When the probe found user namespaces unavailable, neither delegate can
     // create the namespace, so the launch fails closed with the missing
     // capability named instead of running with weaker network isolation.
-    if policy.net == "relay" {
+    if NetMode::parse(&policy.net)?.is_private() {
         runc_relay_gate(probe.user_namespace.ok)?;
     }
 
@@ -135,7 +135,7 @@ pub fn runc_relay_gate(user_namespace_ok: bool) -> Result<(), String> {
         Ok(())
     } else {
         Err(
-            "net=relay requires unprivileged user namespaces (unshare(CLONE_NEWUSER)) to create \
+            "net=relay and net=none require unprivileged user namespaces (unshare(CLONE_NEWUSER)) to create \
              the agent's private network namespace; the runc backend's probe reports user \
              namespaces unavailable -- refusing to run with weaker network isolation"
                 .to_string(),

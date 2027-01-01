@@ -466,20 +466,27 @@ fn run_with_meta(config: &Config, job_id: &str, meta: JobMetadata) -> Result<Com
         "pid": Value::Null,
     }));
 
-    // A paused job has no live process; killing it marks the row killed and
-    // clears its paused state so it transitions cleanly to terminal `killed`.
-    if status == JobStatus::Paused {
-        let _ = mark_job_killed(&config.state_root, &meta.job_id, meta.retry_count);
-        let _ = crate::core::job::set_job_paused(&config.state_root, &meta.job_id, false);
+    // A job that is paused or waits for its credentials has no process; killing
+    // it marks the row killed and ends the wait, so that nothing resumes it.
+    if matches!(status, JobStatus::Paused | JobStatus::Waiting) {
+        let _ = mark_job_killed(
+            &config.state_root,
+            &meta.job_id,
+            meta.retry_count,
+            Some("stopped by user"),
+        );
+        let label = if status == JobStatus::Paused {
+            let _ = crate::core::job::set_job_paused(&config.state_root, &meta.job_id, false);
+            "Paused"
+        } else {
+            crate::core::run_creds::clear_job_creds_awaiting(&config.state_root, &meta.job_id);
+            "Waiting"
+        };
         output.push_out(format!(
-            "Paused job '{}' terminated successfully.",
+            "{label} job '{}' terminated successfully.",
             meta.job_id
         ));
-        output.data = json!({
-            "job_id": meta.job_id,
-            "terminated": true,
-            "pid": Value::Null,
-        });
+        output.data["terminated"] = json!(true);
         return Ok(output);
     }
 
@@ -498,7 +505,12 @@ fn run_with_meta(config: &Config, job_id: &str, meta: JobMetadata) -> Result<Com
     // A job that compacts before a retry has no process yet: its compaction
     // ends and nothing starts.
     if crate::core::compacting::stop(&meta.job_id) {
-        let _ = mark_job_killed(&config.state_root, &meta.job_id, meta.retry_count);
+        let _ = mark_job_killed(
+            &config.state_root,
+            &meta.job_id,
+            meta.retry_count,
+            Some("stopped by user"),
+        );
         output.push_out(format!(
             "Job '{}' terminated while compacting its conversation.",
             meta.job_id
@@ -539,7 +551,12 @@ fn run_with_meta(config: &Config, job_id: &str, meta: JobMetadata) -> Result<Com
     // previous load-modify-full-row-save could re-write every column from a
     // stale snapshot, clobbering a `conversation_id` the background runner
     // wrote concurrently. No other column is touched here.
-    let _ = mark_job_killed(&config.state_root, &meta.job_id, meta.retry_count);
+    let _ = mark_job_killed(
+        &config.state_root,
+        &meta.job_id,
+        meta.retry_count,
+        Some("stopped by user"),
+    );
 
     output.push_out(format!(
         "Job '{}' (PID {}) terminated successfully.",
@@ -589,7 +606,7 @@ mod tests {
         // `sandbox-exec` wrapper (`sandbox-exec --policy <file> --
         // /usr/local/bin/claude --dangerously-skip-permissions -p ...`), and
         // the old name-only check (`antigravity`/`agent-run`/`sleep`) rejected it,
-        // so `kubeadp-cli job kill` refused and the job kept running. The check must
+        // so `kubeadp-cli job stop` refused and the job kept running. The check must
         // accept the engine launch target the JOB actually used: the claude
         // harness, the antigravity binary, and the wrapping sandbox-exec (whose cmdline
         // names the wrapped engine).
@@ -790,6 +807,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1025,6 +1043,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1149,6 +1168,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1247,6 +1267,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_dir).unwrap();
 
@@ -1340,6 +1361,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_dir).unwrap();
 

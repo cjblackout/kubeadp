@@ -628,6 +628,7 @@ fn job_status_to_a2a_state_mapping_table() {
         (JobStatus::QuotaExhausted, TaskState::Failed),
         (JobStatus::SelfTerminated, TaskState::Canceled),
         (JobStatus::Killed, TaskState::Canceled),
+        (JobStatus::Interrupted, TaskState::InputRequired),
     ];
     for (job, expected) in cases {
         assert_eq!(map_job_status(job), expected, "mapping {job:?}");

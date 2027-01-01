@@ -22,7 +22,6 @@
 //!
 //! [`MAX_RESTART_CONTINUATIONS`]: crate::core::job::MAX_RESTART_CONTINUATIONS
 
-use crate::core::args::RetryArgs;
 use crate::core::commands;
 use crate::core::config::Config;
 use crate::core::hindsight::append_to_log_file;
@@ -68,6 +67,15 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         let computed = compute_status(meta, &config.state_root);
         // The job is still genuinely running or explicitly paused: nothing to do.
         if computed == JobStatus::Paused {
+            continue;
+        }
+        // A job that is already waiting for its per-run credentials to be
+        // (re-)delivered after a restart stays waiting: the operator re-delivers
+        // them once the worker is back, and the bound is enforced by the status
+        // endpoint. Counting it again here would eat a restart-continuation
+        // budget and risk persisting a terminal status for a job that is still
+        // alive in the operator's view.
+        if computed == JobStatus::Waiting {
             continue;
         }
         // Without a process a row counts as running for a while, because its
@@ -136,16 +144,10 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         }
         // Continue the same conversation in the same worktree with a bare
         // retry (no follow-up prompt).
-        let args = RetryArgs {
-            model: None,
-            job_id: meta.job_id.clone(),
-            hindsight: None,
-            hindsight_query: None,
-            hindsight_turn_sync: None,
-            compact_before_retry: None,
-            prompt: None,
-            credentials: None,
-        };
+        // A restart continuation is a bare retry that resumes the stored
+        // conversation without a new prompt. It must not compact: the job was
+        // not asked to, and its conversation was fine a moment ago.
+        let args = commands::retry::restart_continuation_args(&meta.job_id);
         match commands::retry::run(config, &args) {
             Ok(_) => {
                 tracing::info!(
@@ -308,6 +310,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_root).unwrap();
         meta
@@ -341,6 +344,69 @@ mod tests {
         assert!(
             after.conversation_id.is_some(),
             "the resumed job must carry a conversation id"
+        );
+    }
+
+    #[test]
+    fn restart_continues_a_job_awaiting_credentials_without_ending_it() {
+        let tmp = tempdir().unwrap();
+        let bin = tmp.path().join("fake-antigravity");
+        fake_antigravity(&bin, "recovered");
+        let config = make_config(&tmp, bin.to_str().unwrap());
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        let _meta = interrupted_job(&config.state_root, "jcred", Some("conv-cred"), &wt);
+        // The job expects its own per-run credentials: the expectation lives in
+        // the state root and survives the restart, while the credentials
+        // themselves live in the per-pod tmpfs and do not.
+        crate::core::run_creds::set_job_creds_expected_for_test(&config.state_root, "jcred");
+
+        continue_interrupted_jobs(&config);
+
+        // The job must not be ended self-terminated: it waits for the
+        // credentials the operator will re-deliver (the wait is bounded, see
+        // run_creds::CREDS_AWAITING_TIMEOUT).
+        assert!(
+            crate::core::run_creds::is_job_creds_awaiting(&config.state_root, "jcred"),
+            "a restarted job with expected-but-missing credentials must wait for them"
+        );
+        let after = JobMetadata::load(&config.state_root, "jcred").unwrap();
+        assert_eq!(
+            compute_status(&after, &config.state_root),
+            JobStatus::Waiting,
+            "the job must report waiting, not self-terminated"
+        );
+        assert_eq!(
+            after.continuation_count, 1,
+            "the wait consumes one restart of the bounded budget"
+        );
+
+        // The operator re-delivers the credentials; the job resumes in the same
+        // conversation and worktree and completes.
+        crate::core::run_creds::install_job_creds(
+            &config.state_root,
+            "jcred",
+            &crate::core::run_creds::RunCredsPayload::default(),
+        )
+        .unwrap();
+        assert!(
+            !crate::core::run_creds::is_job_creds_awaiting(&config.state_root, "jcred"),
+            "delivering the credentials clears the wait"
+        );
+        commands::retry::resume_waiting_job(&config, "jcred").unwrap();
+        let resumed = JobMetadata::load(&config.state_root, "jcred").unwrap();
+        assert!(
+            matches!(resumed.status, Some(JobStatus::Done | JobStatus::Running)),
+            "the job must resume after the credentials arrive: {:?}",
+            resumed.status
+        );
+        // The fake engine reckons back its own conversation id, so the resumed
+        // job carries a conversation (not the original one): this is what shows
+        // the bare retry continued the job, not that it was left waiting or
+        // ended.
+        assert!(
+            resumed.conversation_id.is_some(),
+            "the job resumes with a conversation"
         );
     }
 
@@ -412,5 +478,30 @@ mod tests {
             log.contains("maximum of"),
             "a clear reason must be recorded in the log: {log}"
         );
+    }
+
+    // A restart continuation must not compact: the job was not asked to, and
+    // its conversation was fine a moment ago. Even with the job's own
+    // compaction setting and the agent default on, the continuation's explicit
+    // off wins, so no pre-retry compaction runs.
+    #[test]
+    fn restart_continuation_does_not_compact() {
+        use crate::core::args::CompactFlag;
+        use crate::core::config::{decide_compact_before_retry, CompactionConfig};
+
+        let args = crate::core::commands::retry::restart_continuation_args("jcompact");
+        assert_eq!(
+            args.compact_before_retry,
+            Some(CompactFlag::Off),
+            "a continuation after a restart must skip the pre-retry compaction"
+        );
+        assert!(args.prompt.is_none(), "a continuation is a bare retry");
+
+        let compact = decide_compact_before_retry(
+            args.compact_before_retry.map(CompactFlag::as_bool),
+            Some(true),
+            &CompactionConfig::default(),
+        );
+        assert!(!compact, "the continuation must not trigger a compaction");
     }
 }

@@ -409,7 +409,7 @@ func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("kubeadp.New failed: %v", err)
 			}
-			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req, nil)
+			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req, nil, false)
 			if err != nil {
 				t.Fatalf("executeWorkerAction failed: %v", err)
 			}
@@ -635,7 +635,7 @@ func TestResetForRetryClearsStaleFields(t *testing.T) {
 		},
 	}
 
-	resetForRetry(job)
+	resetForRerun(job, true, false)
 
 	w := job.Status.Worker
 	if w.Status != "running" {
@@ -988,6 +988,162 @@ func TestRetryWithPromptDeliveredAsMessageOnWorkerResume(t *testing.T) {
 	}
 }
 
+// A message action records the worker's truthful answer in status.actions
+// (the delivery label the worker reports), not a guess: a running job's
+// message is delivered to its turn, a finished job's is queued for its next
+// turn.
+func TestMessageActionRecordsTruthfulDelivery(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	newCase := func(fw *fakekubeadp.Worker, workerStatus, jobName string, phase kubeadpv1alpha1.JobPhase) *kubeadpv1alpha1.Job {
+		jobID := "job-" + jobName
+		fw.AddJob(&kubeadp.Job{JobID: jobID, Status: workerStatus})
+		agent := &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+			Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+		}
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+			Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+		}
+		job := &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: jobName, Namespace: "default"},
+			Spec: kubeadpv1alpha1.JobSpec{
+				AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+				ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+					{ID: "msg-1", Type: "message", Prompt: "still there?", By: "alice"},
+				},
+			},
+			Status: kubeadpv1alpha1.JobExecutionStatus{
+				Phase:  phase,
+				JobID:  jobID,
+				Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: workerStatus},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+			WithStatusSubresource(job).Build()
+		r := &JobReconciler{Client: cl, Scheme: scheme}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions (%s) failed: %v", workerStatus, err)
+		}
+		return job
+	}
+
+	runFW := fakekubeadp.New("tok")
+	defer runFW.Close()
+	runJob := newCase(runFW, "running", "msg-running", kubeadpv1alpha1.JobPhaseRunning)
+	if len(runJob.Status.Actions) != 1 || runJob.Status.Actions[0].Error != "" {
+		t.Fatalf("the message must be answered: %+v", runJob.Status.Actions)
+	}
+	if runJob.Status.Actions[0].Result != "delivered" {
+		t.Errorf("a running job's message must be recorded as delivered, got %q", runJob.Status.Actions[0].Result)
+	}
+
+	doneFW := fakekubeadp.New("tok")
+	defer doneFW.Close()
+	doneJob := newCase(doneFW, "done", "msg-done", kubeadpv1alpha1.JobPhaseCompleted)
+	if len(doneJob.Status.Actions) != 1 || doneJob.Status.Actions[0].Error != "" {
+		t.Fatalf("the message must be answered: %+v", doneJob.Status.Actions)
+	}
+	if doneJob.Status.Actions[0].Result != "queued" {
+		t.Errorf("a finished job's message must be recorded as queued, got %q", doneJob.Status.Actions[0].Result)
+	}
+}
+
+// A message to an interrupted job resumes it in place via the retry path: the
+// message becomes the new turn's prompt (compaction forced off), the action
+// stays a message recorded as delivered, and the mirrored run resets without
+// moving the timeout clock (only a pause pauses it).
+func TestMessageOnInterruptedJobResumesAsRetry(t *testing.T) {
+	fw := fakekubeadp.New("tok")
+	defer fw.Close()
+	const jobID = "job-int-1"
+	fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "interrupted"})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	started := metav1.NewTime(time.Now().Add(-time.Hour))
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "int-msg", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
+				{ID: "msg-1", Type: "message", Prompt: "continue with the refactor", By: "alice"},
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			Phase:     kubeadpv1alpha1.JobPhaseRunning,
+			JobID:     jobID,
+			StartTime: &started,
+			Worker:    &kubeadpv1alpha1.WorkerJobStatus{Status: "interrupted"},
+		},
+	}
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+		Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+		Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+		WithStatusSubresource(job).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+		t.Fatalf("reconcileJobActions failed: %v", err)
+	}
+
+	if len(job.Status.Actions) != 1 || job.Status.Actions[0].Error != "" {
+		t.Fatalf("the message must be answered: %+v", job.Status.Actions)
+	}
+	a := job.Status.Actions[0]
+	if a.Type != "message" || a.Result != "delivered" {
+		t.Errorf("an interrupted job's message must be recorded as type=message result=delivered, got %+v", a)
+	}
+
+	// The message must have gone out on the retry path, not the message path.
+	sawRetry, sawMessage := false, false
+	for _, req := range fw.Requests() {
+		switch {
+		case req.Method == http.MethodPost && req.Path == "/api/v1/jobs/"+jobID+"/retry":
+			sawRetry = true
+			if !strings.Contains(string(req.Body), "continue with the refactor") {
+				t.Errorf("the retry must carry the message as the new turn's prompt: %s", req.Body)
+			}
+			if !strings.Contains(string(req.Body), `"compact":false`) {
+				t.Errorf("resuming an interrupted job must force compaction off: %s", req.Body)
+			}
+		case req.Method == http.MethodPost && req.Path == "/api/v1/jobs/"+jobID+"/message":
+			sawMessage = true
+		}
+	}
+	if !sawRetry || sawMessage {
+		t.Fatalf("expected a retry call and no message call; retry=%v message=%v", sawRetry, sawMessage)
+	}
+	if c := fw.RetryCompact(jobID); c == nil || *c {
+		t.Errorf("the retry must be sent with compact=false, got %v", c)
+	}
+
+	// The mirrored run resets in place: running again, phase kept, timeout
+	// clock preserved.
+	if job.Status.Worker.Status != "running" {
+		t.Errorf("worker status must be reset to running, got %q", job.Status.Worker.Status)
+	}
+	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Errorf("phase must stay Running, got %s", job.Status.Phase)
+	}
+	// The fake client round-trips the object through its codecs on a status
+	// update, which drops the monotonic clock reading: compare in seconds.
+	if job.Status.StartTime == nil || job.Status.StartTime.Unix() != started.Unix() {
+		t.Errorf("the timeout clock must keep running from the original start, got %v", job.Status.StartTime)
+	}
+}
+
 // While the prompt cannot be delivered to the resumed job, the retry request
 // stays queued (it is neither lost nor executed a second time).
 func TestRetryPromptNotDeliveredStaysQueued(t *testing.T) {
@@ -1181,4 +1337,104 @@ func TestRetryWithPromptOfTwoRunningJobsAnsweredByResume(t *testing.T) {
 	if c := findCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued); c != nil && c.Status == metav1.ConditionTrue {
 		t.Errorf("the retry must not wait for the full capacity: %+v", c)
 	}
+}
+
+// A retry must carry the Job's CURRENT spec.compaction.beforeRetry to the worker
+// (Defect-2 fix): the value is read at retry time, not copied from an earlier
+// start, so a change made to a finished Job is honoured on the next retry. An
+// explicit value on the request (or the kubeadp.io/retry-compact annotation)
+// still wins over the spec.
+func TestRetryCarriesCurrentCompactionBeforeRetry(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	newFixture := func(t *testing.T, jobID string, beforeRetry *bool) (*fakekubeadp.Worker, *JobReconciler, *kubeadpv1alpha1.Job) {
+		t.Helper()
+		fw := fakekubeadp.New("tok")
+		t.Cleanup(fw.Close)
+		// The retry route on the fake worker only dispatches for a registered
+		// job, so register this Job's worker job before dispatching the retry.
+		fw.AddJob(&kubeadp.Job{JobID: jobID, Status: "completed"})
+		agent := &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+			Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+		}
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+			Data:       map[string][]byte{KubeadpAPITokenKey: []byte("tok")},
+		}
+		job := &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"},
+			Spec: kubeadpv1alpha1.JobSpec{
+				AgentRef:   &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+				Compaction: &kubeadpv1alpha1.JobCompaction{BeforeRetry: beforeRetry},
+			},
+			Status: kubeadpv1alpha1.JobExecutionStatus{
+				Phase:  kubeadpv1alpha1.JobPhaseCompleted,
+				JobID:  jobID,
+				Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "failed"},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, secret, job).
+			WithStatusSubresource(job).Build()
+		return fw, &JobReconciler{Client: cl, Scheme: scheme}, job
+	}
+
+	t.Run("spec says compact", func(t *testing.T) {
+		fw, r, job := newFixture(t, "job-cc-true", ptr.To(true))
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-1", Type: "retry", By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions: %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-true"); got == nil || !*got {
+			t.Fatalf("RetryCompact = %v, want true (the retry must carry spec.compaction.beforeRetry)", got)
+		}
+	})
+
+	t.Run("spec says no compact", func(t *testing.T) {
+		fw, r, job := newFixture(t, "job-cc-false", ptr.To(false))
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-1", Type: "retry", By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions: %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-false"); got == nil || *got {
+			t.Fatalf("RetryCompact = %v, want false", got)
+		}
+	})
+
+	// An explicit value on the request still wins over the spec.
+	t.Run("explicit request value wins", func(t *testing.T) {
+		fw, r, job := newFixture(t, "job-cc-explicit", ptr.To(true))
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-1", Type: "retry", Compact: ptr.To(false), By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions: %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-explicit"); got == nil || *got {
+			t.Fatalf("RetryCompact = %v, want false (the explicit request value must win)", got)
+		}
+	})
+
+	// A change to spec.compaction.beforeRetry on a finished Job is honoured on
+	// the next retry: the second retry carries the current value, not the one
+	// that applied to the first.
+	t.Run("changed spec honoured on next retry", func(t *testing.T) {
+		fw, r, job := newFixture(t, "job-cc-changed", ptr.To(true))
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-first", Type: "retry", By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions (first): %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-changed"); got == nil || !*got {
+			t.Fatalf("first retry RetryCompact = %v, want true", got)
+		}
+		// The operator flips the spec on the finished Job, then retries again.
+		job.Spec.Compaction.BeforeRetry = ptr.To(false)
+		job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "retry-second", Type: "retry", By: "alice"}}
+		if _, err := r.reconcileJobActions(context.Background(), job); err != nil {
+			t.Fatalf("reconcileJobActions (second): %v", err)
+		}
+		if got := fw.RetryCompact("job-cc-changed"); got == nil || *got {
+			t.Fatalf("second retry RetryCompact = %v, want false (the current spec value must be read at retry time)", got)
+		}
+	})
 }

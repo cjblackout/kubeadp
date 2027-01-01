@@ -273,7 +273,12 @@ where
             }
             let mut applied = false;
             if marked {
-                match mark_job_killed(&job.state_root, &job.job_id, job.retry_count) {
+                match mark_job_killed(
+                    &job.state_root,
+                    &job.job_id,
+                    job.retry_count,
+                    Some("timed out (max runtime reached)"),
+                ) {
                     Ok(a) => applied = a,
                     Err(e) => {
                         tracing::error!(
@@ -420,6 +425,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_root).unwrap();
     }

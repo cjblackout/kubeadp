@@ -8,8 +8,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -68,9 +66,9 @@ func (r *JobReconciler) reopenFinishedJob(ctx context.Context, job *kubeadpv1alp
 	if resumed {
 		// The agent restarted and the worker resumed its job: the Job goes on where it
 		// left off (first start time and stall state kept), it is not a new run.
-		resetForResume(job)
+		resetForRerun(job, false, true)
 	} else {
-		resetForRetry(job)
+		resetForRerun(job, true, false)
 	}
 	if err := r.Status().Update(ctx, job); err != nil {
 		return false, err
@@ -83,44 +81,6 @@ func (r *JobReconciler) reopenFinishedJob(ctx context.Context, job *kubeadpv1alp
 		}
 	}
 	return true, nil
-}
-
-// resetForResume sets a Job back to Running after the worker ran its job again following
-// a restart of the agent. Unlike resetForRetry it keeps the first startTime, so the
-// timeout clock runs on from the original start, and it leaves the stall state untouched,
-// so the stall clocks go on from the resume; only the worker-side start is renewed.
-func resetForResume(job *kubeadpv1alpha1.Job) {
-	w := job.Status.Worker
-	if w == nil {
-		w = &kubeadpv1alpha1.WorkerJobStatus{}
-		job.Status.Worker = w
-	}
-	w.Status = "running"
-	w.Result = ""
-	w.Usage = nil
-	w.Cost = ""
-	w.Diff = nil
-	w.Todo = nil
-	w.PendingPermissions = 0
-	w.FinishedAt = nil
-	w.ElapsedSeconds = 0
-	w.Live = nil
-	w.Reason = ""
-	now := metav1.Now()
-	w.StartedAt = &now
-	meta.SetStatusCondition(&job.Status.Conditions, sanitizeCondition(metav1.Condition{
-		Type:    kubeadpv1alpha1.ConditionTypeReady,
-		Status:  metav1.ConditionTrue,
-		Reason:  kubeadpv1alpha1.ReasonJobResumed,
-		Message: "the agent restarted and the worker resumed the job",
-	}))
-	for _, t := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ConditionTypeJobLost} {
-		meta.RemoveStatusCondition(&job.Status.Conditions, t)
-	}
-	if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed {
-		job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
-		job.Status.CompletionTime = nil
-	}
 }
 
 // workerJobRuns reports whether a finished worker job runs after a retry whose call ended

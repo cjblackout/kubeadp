@@ -39,10 +39,11 @@
 
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::core::a2a::inbox::Inbox;
 use crate::core::a2a::local_api::{serve_connection, LocalMemorySink, LocalSink};
@@ -69,6 +70,12 @@ pub const SOCKET_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// bound.
 pub const MAX_CONCURRENT_CONNECTIONS: usize = 16;
 
+/// The minimum age (10 minutes) a message-socket folder must have before the
+/// sweep may remove it. A run that is just starting or being retried has its
+/// folder already while its row still says done (or does not exist yet), and
+/// the periodic sweep must not race the start of the run.
+pub const SWEEP_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// The per-run directory holding the delivery socket, inside the host's state
 /// root: `<state_root>/a2a-sock/<run_id>` (0700, owner-checked, §6.9). The
 /// same path is used inside and outside the sandbox, so it needs no special
@@ -80,6 +87,126 @@ pub fn delivery_dir_path(state_root: &Path, run_id: &str) -> PathBuf {
 /// The delivery socket path for a run: `<dir>/delivery.sock`.
 pub fn delivery_socket_path(state_root: &Path, run_id: &str) -> PathBuf {
     delivery_dir_path(state_root, run_id).join(SOCKET_FILE)
+}
+
+/// Removes the message-socket folder (`<state_root>/a2a-sock/<run_id>`) of
+/// every run that is no longer live.
+///
+/// The folder is created by [`DeliverySocket::bind`] and on the happy path is
+/// removed when the run's launcher exits. A launcher that dies (or an agent
+/// that restarts) while a run lives leaves the folder behind -- one such
+/// folder survives days on disk. This sweep reclaims those leftovers and is
+/// run at daemon startup and periodically, mirroring the credential sweeps.
+///
+/// A folder is kept whenever its `run_id` is a live job (non-terminal
+/// `JobMetadata`) or a live session (present in the supervisor state with a
+/// non-terminal status). It is never removed for a running job or session; a
+/// job or session awaiting restart is treated as live. When the supervisor
+/// state database cannot be read the sweep removes nothing at all, so a running
+/// session can never lose its socket folder.
+///
+/// Returns how many folders were removed.
+pub fn sweep_orphan_delivery_dirs(state_root: &Path) -> usize {
+    use std::collections::HashSet;
+    use std::fs;
+
+    let base = state_root.join("a2a-sock");
+    let Ok(entries) = fs::read_dir(&base) else {
+        return 0;
+    };
+
+    // Resolve the live sessions once, from the supervisor state. Fail closed:
+    // an unreadable state database means we cannot tell a live session from a
+    // dead one, and a live session must never lose its socket folder.
+    let live_sessions: HashSet<String> = match crate::state::StateDb::open(state_root) {
+        Ok(db) => {
+            let store = crate::state::SessionStore::new(db);
+            match store.load() {
+                Ok(Some(supervisor)) => supervisor
+                    .sessions
+                    .iter()
+                    .filter(|(_, s)| !is_terminal_session(&s.status.to_string()))
+                    .map(|(name, _)| name.clone())
+                    .collect(),
+                Ok(None) => HashSet::new(),
+                Err(_) => return 0,
+            }
+        }
+        Err(_) => return 0,
+    };
+
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() {
+            continue;
+        }
+        let Some(run_id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if live_sessions.contains(&run_id) {
+            continue;
+        }
+        // Fail closed on the job check: only a clean "no such job" may count
+        // as gone. Any error reading the state or the row must keep the folder,
+        // because a run that is just starting or retried may not have its row
+        // yet -- and an unreadable database must never be read as "empty".
+        let live_job = match crate::core::job::JobMetadata::load(state_root, &run_id) {
+            Ok(m) => !m.status.is_some_and(|s| s.is_terminal()),
+            Err(e) => !is_missing_job(&e),
+        };
+        if live_job {
+            continue;
+        }
+        // Never remove a folder younger than ten minutes: it is probably a run
+        // that is starting or being retried, whose folder exists ahead of its
+        // state row. The periodic sweep must not race the start.
+        if let Ok(meta) = std::fs::metadata(entry.path()) {
+            if let Ok(modified) = meta.modified() {
+                if let Ok(age) = SystemTime::now().duration_since(modified) {
+                    if age < SWEEP_MIN_AGE {
+                        continue;
+                    }
+                }
+            }
+        }
+        // Never remove a folder whose socket still accepts a connection: a live
+        // listener there means the run is (still) serving, even if its row lags
+        // behind or its metadata read is ambiguous.
+        if socket_accepts(&delivery_socket_path(state_root, &run_id)) {
+            continue;
+        }
+        if fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Whether `err` is a clean "no such job" (`NotFound`), as opposed to any
+/// database or corruption error. Only a clean not-found may count a folder's
+/// run as gone; everything else fails closed (kept).
+fn is_missing_job(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<crate::core::error::AgentRunError>()
+        .is_some_and(|a| a.kind == crate::core::error::ErrorKind::NotFound)
+}
+
+/// Whether the run's delivery socket still accepts a connection, meaning a live
+/// listener owns it. Connecting may briefly occupy a server thread that then
+/// times out reading (bounded by [`SOCKET_READ_TIMEOUT`]); that is the cost of
+/// not removing the folder of a run that is still serving.
+fn socket_accepts(path: &Path) -> bool {
+    UnixStream::connect(path).is_ok()
+}
+
+/// Whether a session status is terminal (`SessionStatus` rendered lowercase).
+/// Starting, restarting, running and backoff are all live (a session in backoff
+/// is still managed and may come back); failed, stopped and start-blocked are
+/// final.
+fn is_terminal_session(status: &str) -> bool {
+    matches!(status, "failed" | "stopped" | "start_blocked")
 }
 
 /// A bound per-agent delivery socket.
@@ -890,6 +1017,17 @@ mod tests {
         serde_json::from_str(&answer).unwrap()
     }
 
+    /// Rewinds a folder's mtime past the sweep's 10-minute age guard, so a test
+    /// folder freshly created in-process is old enough to be a removal
+    /// candidate (only the liveness checks then decide the outcome).
+    fn backdate_dir(path: &Path) {
+        let f = std::fs::File::open(path).unwrap();
+        let t = std::fs::FileTimes::new().set_modified(
+            std::time::SystemTime::now() - SWEEP_MIN_AGE - std::time::Duration::from_secs(60),
+        );
+        f.set_times(t).unwrap();
+    }
+
     #[test]
     fn a_bound_socket_answers_until_it_is_dropped() {
         let root = tempdir().unwrap();
@@ -909,5 +1047,195 @@ mod tests {
         let new = DeliverySocket::bind(root.path(), "resumed", None, String::new(), None).unwrap();
         drop(old);
         assert!(request(&new.path(), "peek").ok);
+    }
+
+    #[test]
+    fn sweep_orphan_delivery_dirs_keeps_live_runs_and_removes_finished_ones() {
+        use crate::core::job::{JobMetadata, JobStatus};
+        use crate::orchestrate::state::{SessionState, SessionStatus, SupervisorState};
+        use chrono::Utc;
+        use std::collections::HashMap;
+        use std::path::PathBuf;
+
+        let root = tempdir().unwrap();
+        let state = root.path();
+
+        // Message-socket folders left on disk for a mix of runs.
+        let dirs = [
+            "ghost",
+            "done-job",
+            "live-job",
+            "dead-session",
+            "live-session",
+        ];
+        for d in dirs {
+            std::fs::create_dir_all(delivery_dir_path(state, d)).unwrap();
+            // The removable folders would be too young (under the 10-minute
+            // sweep guard) right after creation; backdate every folder so the
+            // liveness checks -- not the age guard -- decide the outcome.
+            backdate_dir(&delivery_dir_path(state, d));
+        }
+
+        // A finished job and a running job, persisted in the state database.
+        for (job_id, status) in [
+            ("done-job", JobStatus::Done),
+            ("live-job", JobStatus::Running),
+        ] {
+            let meta = JobMetadata {
+                job_id: job_id.to_string(),
+                project: "p".to_string(),
+                prompt: "do something".to_string(),
+                resolved_prompt: "do something".to_string(),
+                model: None,
+                effort: None,
+                sandbox: false,
+                mode: "accept-edits".to_string(),
+                add_dirs: vec![],
+                print_timeout: None,
+                created_at: Utc::now(),
+                worktree_path: PathBuf::from("/w"),
+                branch: format!("job/{job_id}"),
+                base_ref: "main".to_string(),
+                conversation_id: None,
+                retry_count: 0,
+                pid: None,
+                exit_code: None,
+                status: Some(status),
+                hindsight: None,
+                auto_recall: None,
+                auto_retain: None,
+                retry_prompt: None,
+                read_only: false,
+                external_worktree: false,
+                pid_start_time: None,
+                hindsight_bank: None,
+                proxy: None,
+                max_runtime: None,
+                started_at: None,
+                hindsight_query: None,
+                hindsight_turn_sync: None,
+                compact_before_retry: None,
+                sandbox_info: None,
+                finished_at: None,
+                engine: None,
+                forked_from: None,
+                continuation_count: 0,
+                reason: None,
+            };
+            meta.insert_new(state, None).unwrap();
+        }
+
+        // A stopped (final) session and a live one, recorded in the supervisor
+        // state the sweep reads to decide liveness.
+        let mut live_sess = SessionState::new("live-session".to_string());
+        live_sess.status = SessionStatus::Running;
+        let mut dead_sess = SessionState::new("dead-session".to_string());
+        dead_sess.status = SessionStatus::Stopped;
+        let mut sessions = HashMap::new();
+        sessions.insert("live-session".to_string(), live_sess);
+        sessions.insert("dead-session".to_string(), dead_sess);
+        let sup = SupervisorState {
+            supervisor_pid: 1234,
+            heartbeat: "2026-01-01T00:00:00Z".to_string(),
+            heartbeat_epoch: 100,
+            heartbeat_epoch_ms: 100_000,
+            status: "running".to_string(),
+            sessions,
+        };
+        let db = crate::state::StateDb::open(state).unwrap();
+        crate::state::SessionStore::new(db).save(&sup).unwrap();
+
+        let removed = sweep_orphan_delivery_dirs(state);
+
+        assert_eq!(
+            removed, 3,
+            "ghost dir + finished job + stopped session are removed"
+        );
+        assert!(!delivery_dir_path(state, "ghost").exists());
+        assert!(!delivery_dir_path(state, "done-job").exists());
+        assert!(!delivery_dir_path(state, "dead-session").exists());
+        assert!(
+            delivery_dir_path(state, "live-job").exists(),
+            "the socket folder of a running job is kept"
+        );
+        assert!(
+            delivery_dir_path(state, "live-session").exists(),
+            "the socket folder of a running session is kept"
+        );
+    }
+
+    #[test]
+    fn sweep_keeps_everything_when_the_state_database_is_unreadable() {
+        // Regresses the fail-open defect: an unreadable state database used to
+        // yield an empty live set AND a failing per-job load, so EVERY folder
+        // was removed -- including those of running jobs and sessions. It must
+        // now fail closed and remove nothing.
+        let root = tempdir().unwrap();
+        let state = root.path();
+        for d in ["ghost", "done-job"] {
+            std::fs::create_dir_all(delivery_dir_path(state, d)).unwrap();
+            backdate_dir(&delivery_dir_path(state, d));
+        }
+        // Make StateDb::open fail: a directory where the sqlite database file
+        // is expected cannot be opened as a connection.
+        std::fs::create_dir_all(state.join("state.sqlite")).unwrap();
+        let removed = sweep_orphan_delivery_dirs(state);
+        assert_eq!(removed, 0, "an unreadable database keeps every folder");
+        assert!(
+            delivery_dir_path(state, "ghost").exists(),
+            "an undecidable folder is kept"
+        );
+        assert!(
+            delivery_dir_path(state, "done-job").exists(),
+            "an undecidable folder is kept"
+        );
+    }
+
+    #[test]
+    fn sweep_keeps_a_folder_younger_than_ten_minutes() {
+        // A run that is just starting or being retried has its folder already
+        // while its row still says done (or does not exist yet). A folder
+        // younger than ten minutes must never be removed, even though its run
+        // has no row at all (a clean not-found).
+        let root = tempdir().unwrap();
+        let state = root.path();
+        std::fs::create_dir_all(delivery_dir_path(state, "brand-new")).unwrap();
+        // Not backdated: stays fresh, so only the age guard protects it.
+        let removed = sweep_orphan_delivery_dirs(state);
+        assert_eq!(removed, 0);
+        assert!(delivery_dir_path(state, "brand-new").exists());
+    }
+
+    #[test]
+    fn sweep_keeps_a_folder_whose_socket_is_still_serving() {
+        // A run with no state row at all but a live delivery socket: the sweep
+        // must not remove the folder while anything still accepts on it, even
+        // when it is old enough for the age guard to have passed.
+        let root = tempdir().unwrap();
+        let state = root.path();
+        let _sock = DeliverySocket::bind(state, "serving", None, String::new(), None).unwrap();
+        backdate_dir(&delivery_dir_path(state, "serving"));
+        let removed = sweep_orphan_delivery_dirs(state);
+        assert_eq!(removed, 0, "a folder with a live socket is kept");
+        assert!(delivery_dir_path(state, "serving").exists());
+        drop(_sock);
+    }
+
+    #[test]
+    fn is_missing_job_only_counts_a_clean_not_found_as_gone() {
+        use crate::core::error::{AgentRunError, ErrorKind};
+        let missing: anyhow::Error =
+            AgentRunError::not_found("job_not_found", "no such job").into();
+        assert!(is_missing_job(&missing), "a clean not-found counts as gone");
+        assert_eq!(
+            missing.downcast_ref::<AgentRunError>().unwrap().kind,
+            ErrorKind::NotFound
+        );
+        let broken: anyhow::Error =
+            AgentRunError::internal("db_unavailable", "database unavailable").into();
+        assert!(
+            !is_missing_job(&broken),
+            "a database error must NOT count as gone (fail closed)"
+        );
     }
 }

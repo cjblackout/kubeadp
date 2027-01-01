@@ -551,6 +551,31 @@ fn session_remote_control_v17(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Adds `repo_note` to `session_state` (migration 21): the note the
+/// session-clone init container left next to the session workdir (the kept
+/// folder of a changed repository address, or a blocked ref change). The
+/// supervisor re-reads it at every session start; `None` (an absent column
+/// reads empty) when the workdir has no note.
+fn session_repo_note_v21(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(session_state)")
+            .context("Failed to inspect the session_state table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the session_state table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if !columns.iter().any(|c| c == "repo_note") {
+        if let Err(e) = conn.execute_batch("ALTER TABLE session_state ADD COLUMN repo_note TEXT;") {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context("Failed to add session_state.repo_note column");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn run_meta_paused_at_v15(conn: &Connection) -> Result<()> {
     let columns: Vec<String> = {
         let mut stmt = conn
@@ -709,6 +734,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "session_events table",
         apply: session_events_v19,
     },
+    Migration {
+        version: 20,
+        name: "jobs reason column",
+        apply: jobs_reason_v20,
+    },
+    Migration {
+        version: 21,
+        name: "session_state repo_note column",
+        apply: session_repo_note_v21,
+    },
 ];
 
 /// One usage row per (job, retry attempt) so that concurrent recorders of the
@@ -754,6 +789,18 @@ fn jobs_compact_before_retry_v18(conn: &Connection) -> Result<()> {
     }
     conn.execute_batch("ALTER TABLE jobs ADD COLUMN compact_before_retry INTEGER;")
         .context("Failed to add jobs.compact_before_retry column")
+}
+
+/// The recorded cause of a job's non-done terminal outcome (nullable TEXT,
+/// NULL = never set): the engine's error text, or `exit code N: last line`
+/// for plain process failures, or the kill reason for stopped/timed-out
+/// jobs. Redacted, one line, at most 500 characters.
+fn jobs_reason_v20(conn: &Connection) -> Result<()> {
+    if job_columns(conn)?.iter().any(|c| c == "reason") {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE jobs ADD COLUMN reason TEXT;")
+        .context("Failed to add jobs.reason column")
 }
 
 fn job_columns(conn: &Connection) -> Result<Vec<String>> {
@@ -970,6 +1017,49 @@ mod tests {
                 [],
                 |r| r.get(0),
             )
+            .unwrap();
+        assert_eq!(val, None);
+
+        // Idempotent: a second migrate is a no-op and keeps the column.
+        let again = migrate(&conn).unwrap();
+        assert_eq!(again, current_version());
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_upgrades_a_v19_database_adds_jobs_reason() -> Result<()> {
+        let conn = Connection::open_in_memory().unwrap();
+        // Build a database exactly at version 19, as a live deployment that
+        // migrated before the reason column existed would have.
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 19) {
+            (m.apply)(&conn).unwrap();
+            conn.pragma_update(None, "user_version", m.version).unwrap();
+        }
+        assert!(
+            !job_columns(&conn)?.iter().any(|c| c == "reason"),
+            "a version 19 database must not have the column yet"
+        );
+
+        // An existing job row survives the upgrade with no recorded cause.
+        conn.execute(
+            "INSERT INTO jobs (job_id, project, prompt, resolved_prompt, sandbox, mode, add_dirs, created_at, worktree_path, branch, base_ref, retry_count)
+             VALUES ('v19job', 'p', 'pr', 'pr', 0, 'plan', '[]', 0, '/wt', 'b', 'main', 0)",
+            [],
+        )
+        .unwrap();
+
+        let version = migrate(&conn).unwrap();
+        assert_eq!(version, current_version());
+
+        assert!(
+            job_columns(&conn)?.iter().any(|c| c == "reason"),
+            "the upgrade must add the jobs.reason column"
+        );
+        // The column is NULL (unset) for the pre-existing row.
+        let val: Option<String> = conn
+            .query_row("SELECT reason FROM jobs WHERE job_id = 'v19job'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(val, None);
 

@@ -63,7 +63,7 @@ use crate::core::job::JobStatus;
 use crate::engine::capability::{CapEndpointKey, Capability, CapabilityTable};
 use crate::engine::errors::EngineError;
 use crate::engine::run::{Compaction, EngineEvent, Run, RunId, RunKind, RunStatus, TodoItem};
-use crate::engine::{Engine, EngineCtx, JobSpec, SessionSpec};
+use crate::engine::{Engine, EngineCtx, JobSpec, MessageDelivery, SessionSpec};
 
 /// The endpoint keys the emulation layer can front (the shared control
 /// surface for the E4 run-control routes; `permissions` is *not* in the
@@ -717,6 +717,7 @@ impl EmulatingEngine {
                     finished_at: Some(chrono::Utc::now()),
                     forked_from: Some(from.id.to_string()),
                     continuation_count: 0,
+                    reason: None,
                 };
                 if let Err(e) = fork.insert_new(state_root, None) {
                     tracing::error!(
@@ -926,7 +927,7 @@ impl Engine for EmulatingEngine {
         self.inner.start_session(spec, ctx).await
     }
 
-    async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+    async fn send_message(&self, run: &Run, text: &str) -> Result<MessageDelivery, EngineError> {
         // Hold messages sent while a job is paused in the per-run queue so
         // they are delivered in order, once, on resume.
         if run.kind == RunKind::Job {
@@ -943,16 +944,18 @@ impl Engine for EmulatingEngine {
                         run.id
                     ))
                 })?;
-                return Ok(());
+                return Ok(MessageDelivery::Queued);
             }
         }
-        // Mid-run messages for a batch engine are queued to the run's per-run
-        // queue file and delivered at the next turn boundary (resume). The
-        // native path (a live PTY) is preferred when the engine has one.
+        // The engine's own delivery is preferred when it has one (a live
+        // session PTY, or the opencode job's private serve that stores the
+        // message in the conversation). For an engine without a live channel
+        // the message goes to the run's per-run queue file and is delivered
+        // at the next turn boundary (resume or retry).
         match self.inner.send_message(run, text).await {
-            Ok(()) => {
+            Ok(delivery) => {
                 self.checkpoint_turn(run)?;
-                Ok(())
+                Ok(delivery)
             }
             Err(EngineError::Unsupported { .. }) => {
                 let _ = queue::enqueue(run, text).map_err(|e| {
@@ -961,7 +964,7 @@ impl Engine for EmulatingEngine {
                         run.id
                     ))
                 })?;
-                Ok(())
+                Ok(MessageDelivery::Queued)
             }
             Err(other) => Err(other),
         }
@@ -1430,7 +1433,11 @@ mod tests {
         ) -> Result<RunId, EngineError> {
             Ok(format!("{}-session", self.id))
         }
-        async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+        async fn send_message(
+            &self,
+            run: &Run,
+            text: &str,
+        ) -> Result<MessageDelivery, EngineError> {
             self.calls
                 .lock()
                 .unwrap()
@@ -1832,6 +1839,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         source.insert_new(&state_root, None).unwrap();
         // The fork reads the source's uncommitted state in the source's
@@ -2226,6 +2234,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         source.insert_new(&state_root, None).unwrap();
         // The fork must pass the source's policy-gone check to reach the
@@ -2366,6 +2375,7 @@ mod tests {
             finished_at: Some(chrono::Utc::now()),
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         job.insert_new(&state_root, None).unwrap();
 
@@ -2476,6 +2486,7 @@ mod tests {
                 finished_at: None,
                 forked_from: None,
                 continuation_count: 0,
+                reason: None,
             };
             job.insert_new(&state_root, None).unwrap();
 
@@ -2667,6 +2678,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         job.insert_new(&state_root, None).unwrap();
         crate::core::job::set_job_paused(&state_root, "kill-paused-job", true).unwrap();
