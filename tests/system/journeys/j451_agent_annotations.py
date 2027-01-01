@@ -72,6 +72,16 @@ def run_update_now(ctx, engine):
     ns = ctx.env.namespace
     agent = "sys-mock-agent-%s" % engine
 
+    # Ensure the shared mock agent is present and ready (it may not exist yet
+    # when J451-01 runs alone with --only).
+    if ctx.env.mode == "real":
+        try:
+            poll_until(lambda: ((ctx.env.cluster.get("agent", agent, ns) or {})
+                                .get("status") or {}).get("ready") is True,
+                       timeout=120.0, interval=2.0,
+                       desc="shared mock agent %s ready" % agent)
+        except TimeoutError:
+            pass
     ready = ((ctx.env.cluster.get("agent", agent, ns) or {}).get("status")
              or {}).get("ready")
     ctx.assert_eq("j451.agent.ready", ready, True,
