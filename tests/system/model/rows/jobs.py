@@ -779,3 +779,71 @@ def schedule_trigger_no_double(world, engine=None, **_):
         _cron_sweep(world, cname, agent)
     raise c.NotClaimed("'by its next time' and the no-double accounting need a "
                        "wall-clock scheduled start to observe")
+
+
+@c.scenario("schedule: suspended creates nothing and continues at the next time")
+def schedule_suspend_continue(world, engine=None, **_):
+    """A suspended CronJob creates no child on a request; once unsuspended it
+    continues and the next request creates a child."""
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    engine = _engine(world, engine)
+    cname, agent = _cron_seed(world, engine, "suspend", suspended=True)
+    try:
+        _trigger(world, cname)
+        ctx.assert_true("schedule-suspend.none",
+                        _stays(lambda: len(_cron_children(world, cname)) == 0, 15.0),
+                        "a suspended cron creates nothing on a request")
+        _clu(world).apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+            "metadata": {"name": cname, "namespace": ns},
+            "spec": {"schedule": "* * * * *", "concurrencyPolicy": "Allow",
+                     "suspended": False,
+                     "jobTemplate": {"spec": {
+                         "agentRef": {"name": agent}, "project": "mock-project",
+                         "model": "mock/mock-model", "description": "unsuspended"}}},
+        })
+        _trigger(world, cname)
+        ctx.assert_true("schedule-suspend.continues",
+                        _wait(world, lambda: len(_cron_children(world, cname)) >= 1, 120.0),
+                        "after unsuspend the cron continues and creates a child")
+    finally:
+        _cron_sweep(world, cname, agent)
+
+
+@c.scenario("schedule: keeps its jobs when it is deleted or as the policy says")
+def schedule_keeps_jobs_on_delete(world, engine=None, **_):
+    """Deleting a CronJob removes the schedule but not the Jobs it already
+    made: the child Job survives the parent cron's deletion."""
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    cname, agent = _cron_seed(world, _engine(world, engine), "keep", policy="Forbid")
+    child = None
+    try:
+        _trigger(world, cname)
+        ctx.assert_true("schedule-keep.child.made",
+                        _wait(world, lambda: len(_cron_children(world, cname)) >= 1, 120.0),
+                        "a child job was made")
+        child = _cron_children(world, cname)[0]
+        jn = (child.get("metadata") or {}).get("name") or ""
+        _clu(world).delete_kind("cronjob", cname, ns)
+        ctx.assert_true("schedule-keep.cron.gone",
+                        _wait(world, lambda: not _clu(world).get("cronjob", cname, ns), 60.0),
+                        "the cron was deleted")
+        ctx.assert_true("schedule-keep.job.kept", bool(_clu(world).get("job", jn, ns)),
+                        "the job the cron made is kept after the cron is deleted")
+    finally:
+        _clu(world).delete_kind("cronjob", cname, ns)
+        if child:
+            _clu(world).delete_kind("job", (child.get("metadata") or {}).get("name") or "", ns)
+        _clu(world).delete_agent(agent, ns)
+
+
+@c.scenario("schedule: crosses the change to and from summer time without a lost or double job")
+def schedule_summer_time(world, engine=None, **_):
+    """A scheduling crossing of a DST boundary must neither lose nor double a
+    run. The mock environment has no DST-aware time zone to cross, so the line
+    is left open for a case that schedules across a real DST change."""
+    _cron_seed(world, _engine(world, engine), "dst")
+    raise c.NotClaimed("crossing summer time needs a DST-aware time zone and "
+                       "wall-clock scheduling across the boundary")
