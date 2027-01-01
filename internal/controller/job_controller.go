@@ -118,14 +118,8 @@ func isJobTimedOut(job *kubeadpv1alpha1.Job) bool {
 	if job.Spec.Timeout == nil {
 		return false
 	}
-	if job.Status.Worker != nil {
-		switch job.Status.Worker.Status {
-		case workerStatusPaused, workerStatusInterrupted:
-			// A paused or an interrupted Job is not working: its timeout does not
-			// count until it is resumed or continued (interrupted keeps its slot
-			// and waits for a message or a retry, exactly like paused).
-			return false
-		}
+	if job.Status.Worker != nil && job.Status.Worker.Status == workerStatusPaused {
+		return false
 	}
 	ref := jobTimeoutReference(job)
 	if ref == nil {

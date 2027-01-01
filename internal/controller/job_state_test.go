@@ -1107,27 +1107,6 @@ func TestIsJobTimedOutSkipsPausedJob(t *testing.T) {
 	}
 }
 
-func TestIsJobTimedOutSkipsInterruptedJob(t *testing.T) {
-	old := metav1.NewTime(time.Now().Add(-2 * time.Hour))
-	job := &kubeadpv1alpha1.Job{
-		Spec: kubeadpv1alpha1.JobSpec{
-			Timeout: &metav1.Duration{Duration: 30 * time.Minute},
-		},
-		Status: kubeadpv1alpha1.JobExecutionStatus{
-			Phase:     kubeadpv1alpha1.JobPhaseRunning,
-			StartTime: &old,
-			Worker: &kubeadpv1alpha1.WorkerJobStatus{
-				Status: "interrupted",
-			},
-		},
-	}
-	// The timeout does not count while the job is interrupted and waits for a
-	// message or a retry (exactly like while it is paused).
-	if isJobTimedOut(job) {
-		t.Fatal("interrupted job must not time out while interrupted")
-	}
-}
-
 func TestTrackPausedTimeKeepsPauseOutOfTimeout(t *testing.T) {
 	start := metav1.NewTime(time.Now().Add(-10 * time.Minute))
 	pause := metav1.NewTime(start.Add(2 * time.Minute))
