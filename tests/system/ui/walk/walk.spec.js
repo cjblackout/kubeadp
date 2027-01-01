@@ -75,11 +75,17 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
       const onRoute = controlsForRoute(map, route);
       // A control's effect may be route-specific (delete-job on /jobs, but
       // delete-agent on /agents share the same id). entry.routes scopes an
-      // entry to the routes its effect is valid on; on any other route the
-      // control counts as an uncovered gap, not as operated.
-      const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
-      const entered = onRoute.filter((c) => { const e = walk.entryFor(c.id, route); return e && applies(e); });
-      const gaps = onRoute.filter((c) => { const e = walk.entryFor(c.id, route); return !e || !applies(e); });
+      // entry to the routes its effect is valid on; entry.roles scopes refused
+      // (viewer) entries to the role they are asserted under. On any other
+      // route/role the control counts as an uncovered gap, not as operated.
+      const applies = (e) => {
+        if (!e) return false;
+        if (e.routes && e.routes.length && !e.routes.includes(route)) return false;
+        if (e.roles && e.roles.length && !e.roles.includes(role)) return false;
+        return true;
+      };
+      const entered = onRoute.filter((c) => { const e = walk.entryFor(c.id, route, role); return e && !e.revealsOnly && applies(e); });
+      const gaps = onRoute.filter((c) => { const e = walk.entryFor(c.id, route, role); return !e || e.revealsOnly || !applies(e); });
 
       // OPEN reporting (correction): every control without an entry is named
       // and counted; the exit code is 1 while one is open, by default.
@@ -92,11 +98,11 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
       // object; a failed entry does NOT stop the others of its route - collect
       // all, report all.
       const destructive = (e) => e && e.kind === 'action' && /DELETE|\/stop\b/i.test(`${e.method} ${e.path || ''}`);
-      entered.sort((a, b) => (destructive(walk.entryFor(a.id, route)) ? 1 : 0) - (destructive(walk.entryFor(b.id, route)) ? 1 : 0));
+      entered.sort((a, b) => (destructive(walk.entryFor(a.id, route, role)) ? 1 : 0) - (destructive(walk.entryFor(b.id, route, role)) ? 1 : 0));
 
       const routeFailures = [];
       for (const c of entered) {
-        const entry = walk.entryFor(c.id);
+        const entry = walk.entryFor(c.id, route, role);
         try {
           await walk.operate(entry, { route, state: `${device}/${theme}/${role}` });
         } catch (e) {
@@ -126,11 +132,16 @@ if (require.main === module) {
   const openByRoute = {};
   for (const route of routeList(map)) {
     const onRoute = controlsForRoute(map, route);
-    const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
+    const applies = (e) => {
+      if (!e) return false;
+      if (e.routes && e.routes.length && !e.routes.includes(route)) return false;
+      if (e.roles && e.roles.length && !e.roles.includes(role)) return false;
+      return true;
+    };
     const open = [];
     for (const c of onRoute) {
-      const e = table.entries.find((x) => x.id === c.id && (!x.routes || x.routes.length === 0 || x.routes.includes(route)));
-      if (!e || !applies(e)) open.push(c.id);
+      const e = table.entries.find((x) => x.id === c.id && (!x.routes || x.routes.length === 0 || x.routes.includes(route)) && (!x.roles || !x.roles.length || x.roles.includes(role)));
+      if (!applies(e)) open.push(c.id);
     }
     if (open.length) openByRoute[route] = open;
   }

@@ -77,8 +77,12 @@ class Walk {
   // /sessions/test/s1), so several entries can share an id with disjoint
   // routes (see effect-table.js validate). Prefer the entry scoped to `route`;
   // fall back to the single route-less ('*') entry for that id.
-  entryFor(id, route) {
-    const match = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
+  entryFor(id, route, role) {
+    const match = (e) => {
+      if (e.routes && e.routes.length && !e.routes.includes(route)) return false;
+      if (e.roles && e.roles.length && !e.roles.includes(role)) return false;
+      return true;
+    };
     return (this.entries || []).find((e) => e.id === id && match(e));
   }
 
@@ -121,6 +125,23 @@ class Walk {
     const id = entry.id;
     if (!this.entryFor(id, route)) {
       this._fail({ route, state, control: id, expected: 'an effect-table entry', seen: 'control operated without an entry' });
+    }
+    // Refused (viewer) entries: the mutation must NOT be reachable/as the
+    // operator sees it. If the control is absent or hidden under the refused
+    // role, the refusal holds (the control was withheld) — record the point. If
+    // it is visible we click it and assert that NO mutation request fires.
+    if (entry.kind === 'refused') {
+      const el = await this._locate(entry).catch(() => null);
+      const vis = el ? await el.isVisible().catch(() => false) : false;
+      if (!vis) { this._record(entry, { route, state }); return true; }
+      const reqPromise = this._waitForRequest(entry, 1200);
+      await this._applySteps(entry).catch(() => {});
+      const req = await reqPromise;
+      if (req) {
+        this._fail({ route, state, control: id, expected: 'no mutation request under refused role', seen: `unexpected ${req.method()} ${req.url()}` });
+      }
+      this._record(entry, { route, state });
+      return true;
     }
     const before = await this._captureBefore(entry);
     // Arm the request listener BEFORE operating: the request may fire during
@@ -180,7 +201,7 @@ class Walk {
     if (fn.includes('Session') || fn === 'agentSessions' || fn === 'agentSession') {
       return f.call(this.api, ns, arg?.name);
     }
-    if (fn === 'job' || fn === 'agent') return f.call(this.api, ns, arg?.name);
+    if (fn === 'job' || fn === 'agent' || fn === 'cronJob') return f.call(this.api, ns, arg?.name);
     if (fn === 'nsJobs' || fn === 'agents' || fn === 'cronJobs') return f.call(this.api, ns);
     return f.call(this.api, arg?.name);
   }
@@ -227,6 +248,16 @@ class Walk {
         const answer = await this._answerShown(entry.answer, 3000);
         if (!answer) {
           this._fail({ route, state, control: id, expected: `answer shown: ${entry.answer}`, seen: 'no visible answer' });
+        }
+        return true;
+      }
+      case 'refused': {
+        // Viewer/refused role: operating the control must NOT send the mutation
+        // the page is allowed to send under an authorized role. Assert no such
+        // request is observed in the window (the API would 403 under the role).
+        const req = await this._waitForRequest(entry, 1200);
+        if (req) {
+          this._fail({ route, state, control: id, expected: 'no mutation request under refused role', seen: `unexpected ${req.method()} ${req.url()}` });
         }
         return true;
       }

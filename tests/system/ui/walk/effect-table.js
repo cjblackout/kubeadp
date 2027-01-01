@@ -75,10 +75,12 @@ function validate(table) {
     if (e.kind === 'action' && !e.path) throw new Error(e.id + ': action entry needs path');
 
     const keys = (e.routes && e.routes.length) ? e.routes : ['*'];
+    const roles = (e.roles && e.roles.length) ? e.roles.join(',') : '*';
     const set = claimed.get(e.id) || new Set();
     for (const k of keys) {
-      if (set.has(k)) throw new Error(`duplicate entry for ${e.id} on route ${k}`);
-      set.add(k);
+      const claimKey = `${k}|roles:${roles}`;
+      if (set.has(claimKey)) throw new Error(`duplicate entry for ${e.id} on route ${k} (roles ${roles})`);
+      set.add(claimKey);
     }
     claimed.set(e.id, set);
   }
