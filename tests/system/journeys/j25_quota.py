@@ -108,7 +108,7 @@ def run_cached_read(ctx, engine):
             code, body = poll_until(_has_snaps, timeout=60.0, interval=2.0,
                                     desc="agent %s cached quota snapshots" % AGENT)
         except TimeoutError:
-            pass
+            code, body = ctx.env.rest.get_json(_agent_path(ctx, AGENT) + "/quota")
     ctx.assert_eq("quota.cached.code", code, 200)
     ctx.assert_eq("quota.cached.isobject", isinstance(body, dict), True)
     ctx.prove("rest", "GET " + _agent_path(ctx, AGENT) + "/quota",
