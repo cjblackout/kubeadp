@@ -1091,9 +1091,7 @@ func (h *RolesHandler) getRole(w http.ResponseWriter, r *http.Request, kind, nam
 // createRole creates a role (kind is "Role" or "ClusterRole") as the caller.
 func (h *RolesHandler) createRole(w http.ResponseWriter, r *http.Request, kind, namespace string) {
 	var req types.RoleRequest
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidRequest", "invalid role payload: "+err.Error())
 		return
 	}
@@ -1173,9 +1171,7 @@ func (h *RolesHandler) updateRole(w http.ResponseWriter, r *http.Request, kind, 
 		return
 	}
 	var req types.RoleRequest
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidRequest", "invalid role payload: "+err.Error())
 		return
 	}
