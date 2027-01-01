@@ -542,54 +542,10 @@ func (s *Server) setupRoutes() *chi.Mux {
 		jobSessionHandler := handlers.NewJobSessionHandler(s.k8sClient, s.clusterDomain)
 		jobActionHandler := handlers.NewJobActionHandler(s.k8sClient, s.clientset, s.clusterDomain)
 		r.Route("/namespaces/{namespace}/jobs", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", jobHandler.List)
 			// No user-auth POST here: job creation is served by the
 			// self-authenticating top-level route above (runAwareJobCreate),
 			// which authorizes both runs and user callers.
-			// Server-side object-name preview for a display name (the naming
-			// rule lives on the server; clients never duplicate it).
-			r.With(s.authzMiddleware).Post("/name-preview", handlers.HandleNamePreview)
-			r.With(s.authzMiddleware).Get("/{name}", jobHandler.Get)
-			// Display-name-only patch: the object name is immutable, the display
-			// name is the only editable field after creation.
-			r.With(s.authzMiddleware).Patch("/{name}", jobHandler.PatchDisplayName)
-			r.With(s.authzMiddleware).Put("/{name}/access", jobHandler.UpdateAccess)
-			r.With(s.authzMiddleware).Delete("/{name}", jobHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{name}/stop", jobHandler.Stop)
-			r.With(s.authzMiddleware).Get("/{name}/logs", jobHandler.GetLogs)
-
-			// Session proxy — forwards to Agent's OpenCode server
-			r.With(s.authzMiddleware).Get("/{name}/session", jobSessionHandler.GetSession)
-			r.With(s.authzMiddleware).Get("/{name}/session/messages", jobSessionHandler.GetSessionMessages)
-
-			// Imperative job actions
-			r.With(s.authzMiddleware).Post("/{name}/retry", jobActionHandler.Retry)
-			r.With(s.authzMiddleware).Post("/{name}/kill", jobActionHandler.Kill)
-			r.With(s.authzMiddleware).Post("/{name}/commit", jobActionHandler.Commit)
-			r.With(s.authzMiddleware).Post("/{name}/discard", jobActionHandler.Discard)
-			r.With(s.authzMiddleware).Post("/{name}/clean", jobActionHandler.Clean)
-			r.With(s.authzMiddleware).Post("/{name}/review", jobActionHandler.Review)
-			r.With(s.authzMiddleware).Post("/{name}/message", jobActionHandler.Message)
-			r.With(s.authzMiddleware).Post("/{name}/interrupt", jobActionHandler.Interrupt)
-			r.With(s.authzMiddleware).Post("/{name}/pause", jobActionHandler.Pause)
-			r.With(s.authzMiddleware).Post("/{name}/compact", jobActionHandler.Compact)
-			r.With(s.authzMiddleware).Post("/{name}/fork", jobActionHandler.Fork)
-			r.With(s.authzMiddleware).Post("/{name}/revert", jobActionHandler.Revert)
-			r.With(s.authzMiddleware).Post("/{name}/resume", jobActionHandler.Resume)
-			r.With(s.authzMiddleware).Post("/{name}/unrevert", jobActionHandler.Unrevert)
-			r.With(s.authzMiddleware).Post("/{name}/quota-override", jobActionHandler.QuotaOverride)
-			r.With(s.authzMiddleware).Get("/{name}/quota-override/right", jobActionHandler.QuotaOverrideRight)
-
-			// Job streams and inspections
-			r.With(s.authzMiddleware).Get("/{name}/export", jobActionHandler.Export)
-			r.With(s.authzMiddleware).Get("/{name}/diff", jobActionHandler.Diff)
-			r.With(s.authzMiddleware).Get("/{name}/files", jobActionHandler.Files)
-			r.With(s.authzMiddleware).Get("/{name}/cat", jobActionHandler.Cat)
-			r.With(s.authzMiddleware).Get("/{name}/job-log", jobActionHandler.Log)
-			r.With(s.authzMiddleware).Get("/{name}/report", jobActionHandler.Report)
-			r.With(s.authzMiddleware).Get("/{name}/events", jobActionHandler.Events)
-			r.With(s.authzMiddleware).Get("/{name}/todo", jobActionHandler.Todo)
-			r.With(s.authzMiddleware).Get("/{name}/permissions", jobActionHandler.Permissions)
+			registerRunRoutes(r, s.authzMiddleware, jobRoutes(jobHandler, jobSessionHandler, jobActionHandler))
 		})
 
 		// CronJob endpoints
@@ -624,26 +580,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		agentSessionHandler := handlers.NewAgentSessionHandler(s.k8sClient, s.clientset, s.clusterDomain)
 		r.With(s.authzMiddleware).Get("/agentsessions", agentSessionHandler.ListAll)
 		r.Route("/namespaces/{namespace}/agentsessions", func(r chi.Router) {
-			r.With(s.authzMiddleware).Get("/", agentSessionHandler.List)
-			r.With(s.authzMiddleware).Post("/", agentSessionHandler.Create)
-			// Server-side object-name preview for a display name (the naming
-			// rule lives on the server; clients never duplicate it).
-			r.With(s.authzMiddleware).Post("/name-preview", handlers.HandleNamePreview)
-			r.With(s.authzMiddleware).Get("/{name}", agentSessionHandler.Get)
-			r.With(s.authzMiddleware).Patch("/{name}", agentSessionHandler.Patch)
-			r.With(s.authzMiddleware).Put("/{name}/access", agentSessionHandler.UpdateAccess)
-			r.With(s.authzMiddleware).Delete("/{name}", agentSessionHandler.Delete)
-			r.With(s.authzMiddleware).Post("/{name}/start", agentSessionHandler.Start)
-			r.With(s.authzMiddleware).Post("/{name}/stop", agentSessionHandler.Stop)
-			r.With(s.authzMiddleware).Post("/{name}/restart", agentSessionHandler.Restart)
-			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
-			r.With(s.authzMiddleware).Get("/{name}/files", agentSessionHandler.Files)
-			r.With(s.authzMiddleware).Get("/{name}/cat", agentSessionHandler.Cat)
-			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
-			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
-			r.With(s.authzMiddleware).Get("/{name}/share", agentSessionHandler.GetShare)
-			r.With(s.authzMiddleware).Post("/{name}/share", agentSessionHandler.UpdateShare)
-			r.With(s.authzMiddleware).Delete("/{name}/share", agentSessionHandler.DeleteShare)
+			registerRunRoutes(r, s.authzMiddleware, sessionRoutes(agentSessionHandler))
 		})
 
 		// Team endpoints
