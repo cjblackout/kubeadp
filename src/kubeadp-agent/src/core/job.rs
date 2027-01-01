@@ -6639,6 +6639,31 @@ plain line from attempt two
     }
 
     #[test]
+    fn a_stopped_job_no_longer_waits_for_its_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = crate::core::config::Config {
+            state_root: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let mut meta = make_test_metadata("job-await-stop", "workspace", 0);
+        meta.pid = Some(u32::MAX); // a dead pid
+        meta.status = Some(JobStatus::Running);
+        meta.started_at = Some(Utc::now() - Duration::minutes(5));
+        meta.save(tmp.path()).unwrap();
+        crate::core::run_creds::set_job_creds_awaiting(tmp.path(), &meta.job_id);
+
+        let output = crate::core::commands::kill::run_exact(&config, &meta.job_id).unwrap();
+
+        assert_eq!(output.data["terminated"], true);
+        assert!(!crate::core::run_creds::is_job_creds_awaiting(
+            tmp.path(),
+            &meta.job_id
+        ));
+        let stopped = JobMetadata::load(tmp.path(), &meta.job_id).unwrap();
+        assert_eq!(compute_status(&stopped, tmp.path()), JobStatus::Killed);
+    }
+
+    #[test]
     fn compute_status_ends_a_job_awaiting_credentials_past_the_bound() {
         let tmp = tempfile::tempdir().unwrap();
         let state_root = tmp.path();
