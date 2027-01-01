@@ -39,9 +39,10 @@ const TICK_SECS: u64 = 15;
 pub fn start(state_root: PathBuf) {
     let (tx, rx) = mpsc::channel::<String>();
     crate::engine::emulate::queue::set_enqueue_hook(Box::new(move |run_id| {
-        // Best effort: a dropped notification (channel full) is picked up by
-        // the periodic tick.
-        let _ = tx.try_send(run_id.to_string());
+        // Best effort: the channel is unbounded, so a send only fails if the
+        // sweep thread has died, and a lost notification is picked up by the
+        // periodic tick.
+        let _ = tx.send(run_id.to_string());
     }));
     if std::thread::Builder::new()
         .name("queue-supervisor".into())
@@ -206,10 +207,8 @@ mod tests {
     }
 
     fn run_view(state_root: &Path, job_id: &str) -> crate::engine::run::Run {
-        let meta =
-            crate::core::job::JobMetadata::resolve(state_root, job_id).unwrap_or_else(|e| {
-                panic!("job {job_id} must resolve: {e}")
-            });
+        let meta = crate::core::job::JobMetadata::resolve(state_root, job_id)
+            .unwrap_or_else(|e| panic!("job {job_id} must resolve: {e}"));
         crate::engine::run::Run::from_job(
             &meta,
             meta.engine.as_deref().unwrap_or("antigravity"),
@@ -233,7 +232,9 @@ mod tests {
         sweep_run(&state_root, "qs-done");
 
         assert_eq!(crate::engine::emulate::queue::len(&run).unwrap(), 1);
-        assert!(crate::engine::emulate::queue::injected_deliveries(&run, 10).unwrap().is_empty());
+        assert!(crate::engine::emulate::queue::injected_deliveries(&run, 10)
+            .unwrap()
+            .is_empty());
     }
 
     /// A RUNNING opencode job whose conversation is not reachable keeps the
@@ -246,7 +247,7 @@ mod tests {
         crate::state::StateDb::open(&state_root).unwrap();
 
         // A live process the row can point at: a sleep that outlives the test.
-        let child = std::process::Command::new("sleep")
+        let mut child = std::process::Command::new("sleep")
             .arg("30")
             .spawn()
             .unwrap();
@@ -258,7 +259,13 @@ mod tests {
                 crate::core::job::get_process_start_time(pid)
             })
             .unwrap_or_else(|| panic!("no start time for pid {pid}"));
-        persist_job(&state_root, "qs-running", "opencode", Some(pid), Some(start_time));
+        persist_job(
+            &state_root,
+            "qs-running",
+            "opencode",
+            Some(pid),
+            Some(start_time),
+        );
         assert_eq!(
             crate::core::job::compute_status(
                 &crate::core::job::JobMetadata::resolve(&state_root, "qs-running").unwrap(),
@@ -276,7 +283,9 @@ mod tests {
         sweep_run(&state_root, "qs-running");
 
         assert_eq!(crate::engine::emulate::queue::len(&run).unwrap(), 1);
-        assert!(crate::engine::emulate::queue::injected_deliveries(&run, 10).unwrap().is_empty());
+        assert!(crate::engine::emulate::queue::injected_deliveries(&run, 10)
+            .unwrap()
+            .is_empty());
         let _ = child.kill();
         let _ = child.wait();
     }

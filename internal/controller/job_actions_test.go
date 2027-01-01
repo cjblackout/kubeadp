@@ -1137,7 +1137,9 @@ func TestMessageOnInterruptedJobResumesAsRetry(t *testing.T) {
 	if job.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
 		t.Errorf("phase must stay Running, got %s", job.Status.Phase)
 	}
-	if job.Status.StartTime == nil || !job.Status.StartTime.Time.Equal(started.Time) {
+	// The fake client round-trips the object through its codecs on a status
+	// update, which drops the monotonic clock reading: compare in seconds.
+	if job.Status.StartTime == nil || job.Status.StartTime.Unix() != started.Unix() {
 		t.Errorf("the timeout clock must keep running from the original start, got %v", job.Status.StartTime)
 	}
 }

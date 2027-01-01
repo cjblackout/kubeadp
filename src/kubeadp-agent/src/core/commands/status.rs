@@ -85,16 +85,20 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     let run = crate::engine::run::Run::from_job(&meta, &engine_id, &config.state_root);
     if let Ok(pending) = crate::engine::emulate::queue::pending(&run) {
         if !pending.is_empty() {
-            job["queued_messages"] = json!(pending
+            let messages: Vec<serde_json::Value> = pending
                 .iter()
-                .map(|p| { json!({ "message_id": p.message_id, "queued_at": p.queued_at }) }));
+                .map(|p| json!({ "message_id": p.message_id, "queued_at": p.queued_at }))
+                .collect();
+            job["queued_messages"] = json!(messages);
         }
     }
     if let Ok(delivered) = crate::engine::emulate::queue::injected_deliveries(&run, 100) {
         if !delivered.is_empty() {
-            job["delivered_messages"] = json!(delivered
+            let messages: Vec<serde_json::Value> = delivered
                 .iter()
-                .map(|(channel, at)| { json!({ "channel": channel, "at": at }) }));
+                .map(|(channel, at)| json!({ "channel": channel, "at": at }))
+                .collect();
+            job["delivered_messages"] = json!(messages);
         }
     }
 

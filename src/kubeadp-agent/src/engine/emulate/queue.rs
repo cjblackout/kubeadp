@@ -436,11 +436,11 @@ mod tests {
         enqueue(&run, "first").unwrap();
         enqueue(&run, "second").unwrap();
 
-        let pending = pending(&run).unwrap();
-        assert_eq!(pending.len(), 2);
-        assert_eq!(pending[0].message, "first");
-        assert_eq!(pending[1].message, "second");
-        assert_ne!(pending[0].message_id, pending[1].message_id);
+        let queued = pending(&run).unwrap();
+        assert_eq!(queued.len(), 2);
+        assert_eq!(queued[0].message, "first");
+        assert_eq!(queued[1].message, "second");
+        assert_ne!(queued[0].message_id, queued[1].message_id);
         assert_eq!(
             pending_run_ids(state_root.path()),
             vec!["job-qbook".to_string()]
@@ -450,16 +450,16 @@ mod tests {
         let marked = mark_injected_ids(
             state_root.path(),
             &run.id,
-            &[pending[0].message_id.clone()],
+            &[queued[0].message_id.clone()],
             "resume",
         )
         .unwrap();
         assert_eq!(marked, 1);
 
         // It is no longer pending, and the delivery is recorded.
-        let pending = pending(&run).unwrap();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].message, "second");
+        let rest = pending(&run).unwrap();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].message, "second");
         let deliveries = injected_deliveries(&run, 10).unwrap();
         assert_eq!(deliveries.len(), 1);
         assert_eq!(deliveries[0].0, "resume");
@@ -468,7 +468,7 @@ mod tests {
         let marked = mark_injected_ids(
             state_root.path(),
             &run.id,
-            &[pending[0].message_id.clone()],
+            &[rest[0].message_id.clone()],
             "resume",
         )
         .unwrap();
