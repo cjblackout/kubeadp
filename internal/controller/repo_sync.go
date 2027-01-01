@@ -126,7 +126,7 @@ func planRepoSync(workspaceDir string, gms []gitMount) *repoSyncPlan {
 			name: name, url: gm.repository, ref: gm.ref, link: link,
 			root:              path.Join(workspaceDir, ".roots", name),
 			periodSecs:        period,
-			depth:             max(gm.depth, DefaultGitDepth),
+			depth:             gm.depth,
 			recurseSubmodules: gm.recurseSubmodules,
 			gm:                gm,
 		}
