@@ -20,6 +20,7 @@ every check fails - the self-proof.
 """
 from __future__ import annotations
 
+import copy
 import importlib.util
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -42,10 +43,12 @@ def _check_rule(cl, ns, kind, rule):
     (valid accepted, violation refused, names the field, fits the keyword,
     the refusal text)."""
     schema = lr._spec_schema(kind)
-    vrc, _vout = cl.check(lr.valid_object(kind, rule, ns, schema))
     violated, reason = lr.violated_object(kind, rule, ns, schema)
+    if violated == "transition":
+        return ("transition", None)  # the immutable rule: the transition case
     if violated is None:
         return ("open", reason)
+    vrc, _vout = cl.check(lr.valid_object(kind, rule, ns, schema))
     orc, oout = cl.check(violated)
     return (vrc == 0, orc != 0,
             lr.field_name(rule) in oout, lr.expected_message(rule) in oout,
@@ -66,6 +69,8 @@ def _make(kind):
         open_ = []
         for rule in rules:
             res = results[rule["id"]]
+            if res[0] == "transition":
+                continue  # proven by the transition case (J615T)
             if res[0] == "open":
                 open_.append("%s (%s)" % (rule["id"], res[1]))
                 continue
@@ -124,6 +129,60 @@ def _make_default(kind):
     return _run
 
 
+def _changed(value):
+    """A different value of the same shape (the change that breaks an
+    immutable rule, keeping every other constraint satisfied)."""
+    if isinstance(value, dict):
+        return {k: (v + "-b") if isinstance(v, str) else v
+                for k, v in value.items()}
+    return value + "-b"
+
+
+def _check_transition(cl, ns, kind, rule):
+    """The immutable rule, proven by a change to a stored object: create the
+    object, attempt the change (the API server refuses it), read the object
+    back (still unchanged), and delete it."""
+    schema = lr._spec_schema(kind)
+    field = lr.transition_field(rule)
+    obj = lr._base(kind, ns, schema)
+    name = obj["metadata"]["name"]
+    cl.apply(obj)  # store it, so the change has an oldSelf to compare with
+    mod = copy.deepcopy(obj)
+    mod.setdefault("spec", {})[field] = _changed(obj.get("spec", {}).get(field))
+    rc, out = cl.check(mod)
+    after = cl.get(kind, name, ns) or {}
+    cl.delete_kind(kind, name, ns)
+    before = (obj.get("spec", {}) or {}).get(field)
+    after_field = (after.get("spec", {}) or {}).get(field)
+    return (rc != 0, field in out,
+            lr.expected_message(rule) in out, after_field == before, out[:240])
+
+
+def _make_transition(kind):
+    def _run(ctx, engine):
+        ns = ctx.env.namespace
+        cl = ctx.env.cluster
+        rules = lr.transition_rules_of(kind)
+        for rule in rules:
+            rid = rule["id"]
+            refused, named, fit, unchanged, detail = _check_transition(
+                cl, ns, kind, rule)
+            ctx.assert_true("J615T %s: the change is refused" % rid, refused,
+                            detail)
+            ctx.assert_true("J615T %s: the refusal names the field" % rid, named,
+                            "field %r: %s" % (lr.transition_field(rule), detail))
+            ctx.assert_true("J615T %s: the refusal fits the rule" % rid, fit,
+                            "rule %r: %s" % (lr.expected_message(rule), detail))
+            ctx.assert_true("J615T %s: the object is unchanged" % rid, unchanged,
+                            "the change to %r stuck on the stored object"
+                            % lr.transition_field(rule))
+            ctx.prove("crd_rule", rid, refused and named and fit and unchanged,
+                      True, "J615T %s" % rid)
+        ctx.summary = ("%s: %d immutable rules refuse the change to a stored "
+                       "object" % (kind, len(rules)))
+    return _run
+
+
 def _cases():
     out = []
     for kind in lr.KINDS:
@@ -146,6 +205,17 @@ def _cases():
                              "accepted, and the object the API server would "
                              "create carries the default." % kind),
                 run=_make_default(kind),
+                engines=("opencode",)))
+        if lr.transition_rules_of(kind):
+            out.append(CaseSpec(
+                case_id="J615T-%s" % kind,
+                title="%s immutable CRD rules (%d)"
+                % (kind, len(lr.transition_rules_of(kind))),
+                journey="J615",
+                description=("Every %s immutable rule: the change to a stored "
+                             "object is refused, and the object stays "
+                             "unchanged." % kind),
+                run=_make_transition(kind),
                 engines=("opencode",)))
     return out
 

@@ -66,8 +66,12 @@ def parts_of(rule):
 
 def field_name(rule):
     """The last segment of the rule's path (what the refusal must name); a map
-    rule is named after the key that carries its violating value."""
-    last = parts_of(rule)[-1]
+    rule is named after the key that carries its violating value, and a rule
+    on the spec object itself is named after spec."""
+    parts = parts_of(rule)
+    if not parts:
+        return "spec"
+    last = parts[-1]
     if last == "*":
         return _MAP_KEY
     return last[:-2] if last.endswith("[]") else last
@@ -121,20 +125,88 @@ def _number_value(rule, above):
     return limit + 1 if above else limit - 1
 
 
-# CEL rules that a hand-written violating value covers (rule text -> value). A
-# rule not listed here stays open, named with its reason.
-_CEL = {}
+# The CEL rules a hand-written violating value covers: the rule's message -> a
+# value that breaks only that rule. Each value is checked against
+# crd_validate's mirror of the same rule (cv._CEL_MIRRORS), so this is not a
+# second table of what a rule means. A rule not listed stays open, named.
+_CEL_VIOLATE = {
+    "an A2A principal selector must match on at least one field": {},
+    "either configMapRef or secretRef must be specified": {},
+    "only one of configMapRef or secretRef can be specified":
+        {"configMapRef": {"name": "x"}, "secretRef": {"name": "x"}},
+    "keepTokens must be smaller than thresholdTokens":
+        {"keepTokens": 100, "thresholdTokens": 50},
+    "env can only be set when secretRef.key is specified":
+        {"env": [{"name": "X", "value": "1"}]},
+    "portEnd must be >= portStart": {"portStart": 8000, "portEnd": 7000},
+    "at most 100 preview ports": {"portStart": 1000, "portEnd": 9999},
+    "size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set":
+        "abc",
+    "spec.quota.maxJobStarts and spec.quota.windowSeconds must be set together":
+        {"maxJobStarts": 10},
+    "spec.quota requires either the (maxJobStarts, windowSeconds) pair or a provider":
+        {},
+    "exactly one of value or secretKeyRef must be specified":
+        {"value": "x", "secretKeyRef": {"name": "x", "key": "k"}},
+    "grants require sandbox=true": {"grants": [{"roPaths": ["/a"]}], "sandbox": False},
+    "text is required when type is Text": {"type": "Text"},
+    "configMap is required when type is ConfigMap": {"type": "ConfigMap"},
+    "git is required when type is Git": {"type": "Git"},
+    "url is required when type is URL": {"type": "URL"},
+    "skill is required when type is Skill": {"type": "Skill"},
+    "mountPath is required for Git context type": {"type": "Git"},
+    "git source is required": {},
+    "paths must be absolute and must not be /, /proc, /dev or contain ..":
+        ["rel/path"],
+    "exactly one of configMapKeyRef or non-empty text must be specified":
+        {"text": "x", "configMapKeyRef": {"name": "x", "key": "k"}},
+    "endpoint is required when enabled is true": {"enabled": True},
+    "either a non-empty value or valueFrom.secretKeyRef must be specified": {},
+    "at least one of data or dataFrom is required": {},
+}
+# The immutable CEL rules fire on a change to a stored object, not on a dry
+# run: the transition case creates it, changes it, compares it, deletes it.
+# The immutable rules (self == oldSelf): a change to a stored object violates
+# them, so the transition case proves them (create, change, compare, delete).
+_CEL_TRANSITION = frozenset((
+    "agentRef is immutable",
+    "project is immutable",
+))
+# The "is required" and "cannot be added or removed" CEL rules: the field is
+# also in the schema's required list, so the same removal is refused as
+# "Required value", not with the CEL message - they cannot be violated alone.
+_CEL_REQUIRED = frozenset((
+    "agentRef is required: a job runs on an Agent",
+    "project is required: a job runs in a Project",
+    "model is required: a job names its model",
+    "agentRef cannot be added or removed on an existing job",
+    "project cannot be added or removed on an existing job",
+))
 
 
 def _cel_value(rule):
-    key = (rule["meta"].get("rule") or "").strip()
-    return _CEL.get(key)
+    """A value that breaks the rule's CEL, the string "transition" for the
+    immutable rules, or None when no value is known."""
+    msg = rule.get("message") or ""
+    if msg in _CEL_TRANSITION:
+        return "transition"
+    value = _CEL_VIOLATE.get(msg)
+    if value is None:
+        return None
+    pred = cv._CEL_MIRRORS.get(msg)
+    if pred is not None and not pred(copy.deepcopy(value), None):
+        return None
+    return value
 
 
 def _open_reason(rule, kw):
     if kw == "cel":
-        return ("CEL rule: hand-written violating value not provided (%s)"
-                % (rule["meta"].get("rule") or ""))
+        msg = rule.get("message") or ""
+        if msg in _CEL_REQUIRED:
+            return ("the field is also a required rule: its removal is refused "
+                    "as 'Required value', not with the CEL message")
+        return "CEL rule: no hand-written violating value (%s)" % (
+            rule["meta"].get("rule") or "")
     if kw == "pattern":
         return "no string misses the pattern %r" % (rule["meta"].get("pattern") or "")
     return "no value violates %s" % kw
@@ -182,14 +254,41 @@ def _set_leaf(elem, sub, leaf):
         node[sub[-1][:-2] if sub[-1].endswith("[]") else sub[-1]] = leaf
 
 
+def _place_object(rule, value, valid):
+    """(how, value) for a CEL rule's object at its path: the object itself for
+    a plain path, or the base value's list with the object set at the sub-path
+    for a list path."""
+    parts = parts_of(rule)
+    anchor, sub = lv._anchor_and_sub(parts)
+    if anchor is None or not sub:
+        return ("set", copy.deepcopy(value))
+    if not (isinstance(valid, list) and valid and all(isinstance(e, dict) for e in valid)):
+        return (None, "cannot build the violated list from the base value")
+    newlist = copy.deepcopy(valid)
+    for elem in newlist:
+        _set_leaf(elem, sub, copy.deepcopy(value))
+    return ("set", newlist)
+
+
 def violate(rule, valid):
     """(how, value) that violates only `rule`: how is 'set' (place value at the
-    path, the anchor list with the leaf swapped for a rule under a list) or
-    'remove' (a required rule: leave the field out of a parent that is there).
+    path, the anchor list with the leaf swapped for a rule under a list),
+    'remove' (a required rule: leave the field out of a parent that is there)
+    or 'transition' (an immutable CEL rule, proven by the transition case).
     (None, reason) names a rule that cannot be violated alone."""
     kw = keyword_of(rule)
     if kw == "required":
         return ("remove", None)
+    if kw == "cel":
+        # a CEL rule is broken by an object (or a list of them) at its path,
+        # not by a scalar leaf; the immutable ones are proven by the
+        # transition case, not a dry run
+        v = _cel_value(rule)
+        if v == "transition":
+            return ("transition", None)
+        if v is None:
+            return (None, _open_reason(rule, kw))
+        return _place_object(rule, v, valid)
     leaf = _violating_leaf(rule, kw, valid)
     if leaf is None:
         return (None, _open_reason(rule, kw))
@@ -319,12 +418,51 @@ def violated_object(kind, rule, ns, schema):
     how, value = violate(rule, good)
     if how is None:
         return None, value
+    if how == "transition":
+        # The immutable rules fire on a change to a stored object, not a dry
+        # run: the transition case proves them (create, change, compare,
+        # delete). A marker, so the rule sweep skips them and does not name
+        # them open.
+        return "transition", None
     cr = valid_object(kind, rule, ns, schema)
     if how == "remove":
         _remove_at(cr["spec"], parts)
+    elif not parts:
+        # a rule on the spec object itself: merge the violating fields into
+        # the spec, so the golden object stays valid for everything else
+        cr["spec"].update(copy.deepcopy(value))
     else:
         lv._place(cr, parts, anchor, sub, copy.deepcopy(value))
     return cr, None
+
+
+def transition_field(rule):
+    """The field an immutable rule guards (agentRef or project), from the
+    rule's message."""
+    msg = rule.get("message") or ""
+    if "agentRef" in msg:
+        return "agentRef"
+    if "project" in msg:
+        return "project"
+    return None
+
+
+def transition_remove(rule):
+    """True when the rule forbids adding or removing the field (remove it to
+    violate); false when it forbids changing it (change it)."""
+    return "cannot be added or removed" in (rule.get("message") or "")
+
+
+def transition_rules_of(kind):
+    """The kind's immutable rules: the ones that fire on a change to a stored
+    object, so a create + change + compare + delete proves them (not a dry
+    run)."""
+    out = []
+    for rule in rules_of(kind):
+        how, _v = violate(rule, None)
+        if how == "transition":
+            out.append(rule)
+    return out
 
 
 def defaults_of(kind):
