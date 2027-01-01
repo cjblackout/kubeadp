@@ -33,6 +33,7 @@ _mp = str(Path(__file__).resolve().parents[1] / "model")
 if _mp not in sys.path:
     sys.path.insert(0, _mp)
 import contract as c  # noqa: E402
+from rows import support  # noqa: E402
 
 _MODEL = "mock-model-a"
 _TEAM = "journeys"
@@ -47,21 +48,12 @@ def _c():
     return c
 
 
-# The fixed certificate a caBundle value's reference ConfigMaps carry: the
-# probe reads it back from the pod and compares it to this, so a no-op product
-# (which leaves the pod file empty) cannot match. It must equal the constant
-# the live_ca_bundle probe compares against (live_probes.CA_CERT).
-CA_CERT = (
-    "-----BEGIN CERTIFICATE-----\n"
-    "MIIDGTCCAgGgAwIBAgIGGc2v3zLrMA0GCSqGSIb3DQEBCwUAMFMxCzAJBgNVBAYT\n"
-    "AkRFMRAwDgYDVQQIDAdCYXZhcmlhMRgwFgYDVQQKDA9rdWJlYWRwLXRlc3RzLmRl\n"
-    "MRAwDgYDVQQDDAdrdWJlYWRwLTE3OTM2OTA0NjMzNTcwOTA2MzAwMB4XDTI3MDEx\n"
-    "MDEwNTQzNloXDTMwMDkwMTEwNTQzNlowUzELMAkGA1UEBhMCREUxMDAOBgNVBAgM\n"
-    "B0JhdmFyaWExGDAWBgNVBAoMD2t1YmVhZHAtdGVzdHMubWUxEDAOBgNVBAMMB2t1\n"
-    "YmVhZHAxMDIyMDAmGQMRGgMKAOIBAQDXZ9J01V5mG2Z9aWY8mXK3oVQ1pR7tLmN0\n"
-    "sD6bYwE4uI2fJ8gH5kA9cO3vN1mX7zQ4rS8tU5yW6iE0dF2gB3hC4jK5lM6nP7oP8\n"
-    "qR9sT1uV3wX5yZ7aB0cD2eF4gH6iJ8kL0mN1oP2qR3sT4uV5wX6yZ7aB8cD9eF0g\n"
-    "-----END CERTIFICATE-----\n")
+# The certificate a caBundle value's reference ConfigMap carries: the probe
+# reads it back from the pod and compares it to the one shared, openssl-
+# readable constant, so a no-op product (which leaves the pod file empty)
+# cannot match. The same constant the live_ca_bundle probe compares against
+# (support.CA_CERT), not a private copy.
+CA_CERT = support.CA_CERT
 
 
 def _url(w, kind):
