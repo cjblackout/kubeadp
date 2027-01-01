@@ -198,7 +198,10 @@ def _case_template_valid(ctx, engine):
     cluster.delete_kind("project", proj, ns)
 
 
-# J78-10: AgentSession AccessGranted=True/NoAccess (no spec.access requested)
+# J78-10: AgentSession without spec.access gets NO AccessGranted condition
+# (reconcileSessionAccess early-returns when access is disabled and there is no
+# access finalizer or prior access status: agentsession_apply.go:110-114), while
+# remaining a valid, ConfigValid session.
 def _case_session_no_access(ctx, engine):
     ns = _ns(ctx)
     proj = "j78-proj-ag-%s" % engine
@@ -211,9 +214,13 @@ def _case_session_no_access(ctx, engine):
     cluster.apply(_base_agent(agent, ns, team, proj))
 
     cluster.apply(_base_session(sess, ns, agent, proj))
-    _wait_cond(cluster, "agentsession", sess, ns, "AccessGranted", "True", "NoAccess")
+    _wait_cond(cluster, "agentsession", sess, ns, "ConfigValid", "True", "Valid")
+    fresh = cluster.get("agentsession", sess, ns) or {}
+    types = {c.get("type") for c in ((fresh.get("status") or {}).get("conditions") or [])}
+    ctx.assert_not_in("j78.session.access.no_access.accessgranted", "AccessGranted", types,
+                      "a session without spec.access must not carry an AccessGranted condition")
     prove_outcome(ctx, "AgentSession", sess,
-                  conditions=(("AccessGranted", "True", "NoAccess"),),
+                  conditions=(("ConfigValid", "True", "Valid"),),
                   label="j78.session.access.no_access")
     cluster.delete_kind("agentsession", sess, ns)
     cluster.delete_agent(agent, ns)
@@ -389,22 +396,25 @@ def _case_job_agent_ready_states(ctx, engine):
     _ensure_team(cluster, team, ns)
 
     cluster.apply(_base_job(j_miss, ns, "j78-no-such-agent", proj))
-    _wait_cond(cluster, "job", j_miss, ns, "AgentAvailable", "False", "AgentNotFound")
+    # A job referencing a non-existent Agent fails at admission with Ready
+    # False/AgentNotFound (job_controller.go:543-547 -> updateJobFailed:826).
+    # The AgentAvailable condition is emitted only by syncWorkerJob for a
+    # running job that lost its agent (job_sync.go:97-103, JobID != ""), so it
+    # is NOT present on this admission-failure path.
     _wait_cond(cluster, "job", j_miss, ns, "Ready", "False", "AgentNotFound")
     prove_outcome(ctx, "Job", j_miss,
                   conditions=(
-                      ("AgentAvailable", "False", "AgentNotFound"),
                       ("Ready", "False", "AgentNotFound"),
                   ),
                   label="j78.job.agent.not_found")
 
     cluster.apply(_base_agent(sess_only, ns, team, proj, spec={"hosts": ["sessions"]}))
     cluster.apply(_base_job(j_sess, ns, sess_only, proj))
-    _wait_cond(cluster, "job", j_sess, ns, "AgentAvailable", "True", "AgentAvailable")
     _wait_cond(cluster, "job", j_sess, ns, "Ready", "False", "AgentDoesNotHostJobs")
+    # No AgentAvailable condition on this admission-failure path either (see
+    # the comment above): the Agent fails the job up-front.
     prove_outcome(ctx, "Job", j_sess,
                   conditions=(
-                      ("AgentAvailable", "True", "AgentAvailable"),
                       ("Ready", "False", "AgentDoesNotHostJobs"),
                   ),
                   label="j78.job.agent.no_jobs")
@@ -559,9 +569,9 @@ CASES = [
     ),
     CaseSpec(
         case_id="J78-10",
-        title="AgentSession AccessGranted=True/NoAccess when no access requested",
+        title="AgentSession without spec.access stays valid with no AccessGranted condition",
         journey="J78",
-        description="Proves AgentSession AccessGranted=True/NoAccess.",
+        description="Proves a session without spec.access stays ConfigValid=True/Valid with no AccessGranted condition (reconcileSessionAccess early-returns: agentsession_apply.go:110-114).",
         run=_case_session_no_access,
         engines=ENGINES,
     ),
@@ -607,9 +617,9 @@ CASES = [
     ),
     CaseSpec(
         case_id="J78-23",
-        title="Job AgentAvailable and Ready cover missing and session-only Agents",
+        title="Job Ready covers missing and session-only Agents",
         journey="J78",
-        description="Proves AgentAvailable=False/AgentNotFound, True/AgentAvailable, Ready=False/AgentNotFound, AgentDoesNotHostJobs on separate Jobs.",
+        description="Proves Ready=False/AgentNotFound (missing Agent) and Ready=False/AgentDoesNotHostJobs (session-only Agent) on separate Jobs. No AgentAvailable condition is emitted on the admission-failure path (job_sync.go:97-103 only runs for a Job with a JobID).",
         run=_case_job_agent_ready_states,
         engines=ENGINES,
     ),

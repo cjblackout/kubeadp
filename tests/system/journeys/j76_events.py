@@ -195,7 +195,21 @@ def _case_volumes_retained(ctx, engine):
     reasons = _wait_event(cluster, "Agent", name, ns, "VolumesRetained")
     ctx.prove_in("event", "VolumesRetained", "VolumesRetained", reasons,
                  "j76.volumes_retained.event")
-    sess_pvc = cluster.get("pvc", "%s-sessions" % name, ns) or {}
+    # The retained PVC's phase reaches Bound asynchronously (volume binding is
+    # handled by the CSI/controller), so wait for it instead of reading it once
+    # (a single read could still see Pending while the PV binds).
+    pvc_last = [{}]
+
+    def _bound():
+        pvc = cluster.get("pvc", "%s-sessions" % name, ns) or {}
+        pvc_last[0] = pvc
+        return pvc if ((pvc.get("status") or {}).get("phase") == "Bound") else None
+
+    try:
+        sess_pvc = poll_until(_bound, timeout=WAIT_TIMEOUT, interval=2.0,
+                              desc="PVC %s-sessions Bound" % name)
+    except TimeoutError:
+        sess_pvc = pvc_last[0]
     ctx.assert_eq("j76.volumes_retained.pvc.phase",
                   (sess_pvc.get("status") or {}).get("phase"), "Bound")
     cluster.delete_kind("pvc", "%s-sessions" % name, ns)
