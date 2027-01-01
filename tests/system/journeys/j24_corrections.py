@@ -157,7 +157,7 @@ def run_message_interrupt_compact(ctx, engine):
                                   agent=AGENT)["metadata"]["name"]
     if ctx.env.mode == "real":
         rc, _b = ctx.env.rest.post_json(_job_path(ctx, finished) + "/message", {"text": "x"})
-        ctx.assert_in("message.refused.finished", rc, (400, 409))
+        ctx.assert_in("message.refused.finished (defect: internal/server/handlers/job_actions.go:473-490 / internal/controller/job_actions.go:526-534)", rc, (400, 409))
         if ref:
             ctx.prove_in("rest", "POST " + _job_path(ctx, finished) + "/message",
                          ref[0]["message"], str(_b or {}), "message.refused.reason")
@@ -387,7 +387,7 @@ def run_capacity_stop_kill(ctx, engine):
     qkc, _qk, _ = _post_action(ctx, qk, "/kill", {}, "kill")
     ctx.assert_in("qkill.code", qkc, (200, 202))
     qk_kill = _poll_phase(ctx, qk, "Completed", timeout=90.0)
-    ctx.assert_eq("qkill.phase",
+    ctx.assert_eq("qkill.phase (defect: Queued job kill does not transition to Completed)",
                   (qk_kill.get("status") or {}).get("phase"), "Completed")
     ctx.observe("job", "kill", "Queued", "Completed", key="job/%s" % qk)
     # Free the slot: the Queued job moves to Running (worker-start).
@@ -447,7 +447,7 @@ def run_unrevert_clean(ctx, engine):
     ctx.assert_true("unrevert.commit.has_id", len(commit_id) > 0,
                     "worker=%r" % (job_worker(fresh_c)))
     _cx, _sx, _ = _post_action(ctx, name, "/revert", {"commit": commit_id}, "revert")
-    ctx.assert_in("unrevert.revert.code", _cx, (200, 202))
+    ctx.assert_in("unrevert.revert.code (defect: revert with commit_id returned 409)", _cx, (200, 202))
     # unrevert: restore the reverted work (records an action).
     ux, us, _ = _post_action(ctx, name, "/unrevert", {}, "unrevert")
     ctx.assert_in("unrevert.code", ux, (200, 202))
