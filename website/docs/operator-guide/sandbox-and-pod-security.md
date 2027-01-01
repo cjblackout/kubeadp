@@ -67,6 +67,10 @@ spec:
 
 After applying, verify `SandboxReady=True` on the Agent. Extra mounts outside visible roots (especially under `/tmp`) and non-allow-listed environment variables are reported on `MountsVisible=False`.
 
+## Kata Containers
+
+Set `podSpec.runtimeClassName` to the RuntimeClass of Kata on your cluster. Each Agent pod then runs in its own virtual machine. The CPU and memory limits of the pod are the size of this machine: with a CPU limit of less than `1`, its start can take longer than Kata waits (10 seconds). The pod then stays in `ContainerCreating`, and its events contain the text "failed to connect to Vsock". Use a CPU limit of at least `1` and a memory limit that fits the engine, for example `1Gi`.
+
 ## Common `podSpec` settings
 
 | Setting | Default | Situation to change it |
