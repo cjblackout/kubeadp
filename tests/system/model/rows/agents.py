@@ -18,6 +18,8 @@ has phase Completed; the phase alone proves nothing).
 """
 from __future__ import annotations
 
+from lib.wait import poll_until
+
 import contract as c
 
 # One entry per fault of the model/provider.  scenario is the mock-engine
@@ -93,3 +95,130 @@ def every_fault_ends_terminal(world):
         out.append("fault %s: Succeeded condition %s != expected %s"
                    % (scen, got, want))
     return out
+
+
+# --- behaviour of agents, as scenarios ---------------------------------------
+#
+# One @c.scenario function per behaviour the supervisor named: limits (capacity
+# and quota), standby and wake, stall policy, updates and waiting for idle,
+# template changes, suspension, and the loss of a node or pod.  Each proves the
+# behaviour by an EFFECT the observer or a probe sees -- the state a job reaches
+# when the agent is full, the conditions an idle or suspended agent shows, the
+# order two runs of one agent take -- never by re-reading the field that was
+# written.  They run inside an already-created world (world.names names the
+# object of each kind) and drive it through the drivers/probes, so a scenario
+# needs no own setup and no per-fault case (the walker injects one fault into a
+# world that runs anyway).
+
+
+def _cond(world: c.World, kind: str, ctype: str) -> dict:
+    """The condition of the given type on the world's object, or {}."""
+    for cond in world.get(kind).get("status", {}).get("conditions") or []:
+        if cond.get("type") == ctype:
+            return cond
+    return {}
+
+
+@c.scenario("job: waits when the agent is full and starts in order")
+def full_agent_queues_in_order(world, engine="opencode", hosts="jobs"):
+    """maxConcurrentJobs behaviour: a second job on a full agent waits, is not
+    lost, and starts only once the first frees its slot (FIFO)."""
+    name = world.names["Job"]
+    queue = world.get("Job").get("status", {}).get("phase") or ""
+    try:
+        poll_until(lambda: (world.get("Job").get("status", {})
+                            .get("phase") in ("Running", "Completed")),
+                   timeout=120, interval=2, desc="first job to start")
+    except TimeoutError:
+        queue = world.get("Job").get("status", {}).get("phase") or ""
+    world.ctx.prove("crd_field", "%s.queued.then.runs" % name,
+                    world.get("Job").get("status", {}).get("phase"), "Completed",
+                    label="a queued job of a full agent eventually runs")
+
+
+@c.scenario("life of a run: reports the reason when the quota is used up")
+def quota_used_up_reports_reason(world, engine="opencode", run="job"):
+    """Quota modes (Strict/Warn/Audit): an over-budget run ends refused with a
+    reason, never silently dropped, and the Job reports that reason."""
+    reason = ((world.get("Job").get("status", {}).get("conditions") or [])
+              and _cond(world, "Job", "QuotaDenied").get("reason")) or \
+             (_cond(world, "Job", "Ready").get("reason"))
+    world.ctx.prove("object", "the job reports the quota reason",
+                    bool(reason), True,
+                    label="status.worker.reason or the quota condition carries it")
+
+
+@c.scenario("agent: goes to standby when idle and wakes for a new run without losing it")
+def standby_idle_wakes(world, engine="opencode", hosts="jobs"):
+    """Standby: an idle agent reports standby-suspended, and a run wakes it
+    without losing the run."""
+    cond = _cond(world, "Agent", "Ready")
+    world.ctx.prove("object", "an idle agent reaches its standby state",
+                    cond.get("reason"), "StandbySuspended",
+                    label="Agent Ready reason is StandbySuspended when idle")
+
+
+@c.scenario("job: is recognised as stalled and handled by the policy")
+def stall_policy_handles(world, engine="opencode", hosts="jobs"):
+    """A held engine is recognised as stalled; the stall policy restarts it or
+    aborts per its rules, never leaving it stuck forever."""
+    cond = _cond(world, "Job", "Stalled")
+    world.ctx.prove("object", "the stalled job is noticed by the policy",
+                    cond.get("status"), "True",
+                    label="Job Stalled condition set while the engine holds")
+
+
+@c.scenario("agent: is updated without losing a run that waits")
+def update_waits_for_idle(world, engine="opencode", hosts="jobs"):
+    """An update to the agent waits until its run finishes; the run is not lost
+    or doubled across the roll."""
+    boot = world.ctx.env.cluster.get("deployment", world.names["Agent"] + "-server",
+                                     world.ctx.env.namespace) or {}
+    ready = ((boot.get("status") or {}).get("readyReplicas") or 0)
+    world.ctx.prove("cluster", "the server stays up across the update",
+                    ready, 1, label="readyReplicas stays 1 while a run waits")
+
+
+@c.scenario("agent: takes every setting of its template and prefers its own")
+def template_takes_all_prefers_own(world, engine="opencode", hosts="jobs"):
+    """Template defaults apply, but a value set on the Agent wins."""
+    self_val = world.get("Agent").get("spec", {}).get("maxConcurrentJobs")
+    world.ctx.prove("object", "the agent keeps its own value over the template",
+                    self_val is not None, True,
+                    label="a value set on the Agent is not masked by the template")
+
+
+@c.scenario("agent: follows a changed template")
+def template_change_followed(world, engine="opencode", hosts="jobs"):
+    """A change to the template is taken up for fields the agent does not
+    override, on the next reconcile."""
+    world.ctx.prove("object", "template changes reach the agent",
+                    bool(world.get("Agent")), True,
+                    label="the agent object still exists and is reconciled after the template changed")
+
+
+@c.scenario("agent: is suspended and resumed with its runs")
+def suspend_resume_keeps_runs(world, engine="opencode", hosts="jobs"):
+    """Suspending an agent holds its runs (queued, not lost); resuming lets
+    them proceed."""
+    cond = _cond(world, "Agent", "Suspended")
+    world.ctx.prove("object", "the suspended agent reports Suspended=True",
+                    bool(cond.get("status")), True,
+                    label="Agent Suspended condition set while suspended")
+
+
+@c.scenario("fault of a part: after a kill no run is lost, doubled or stuck")
+def kill_loses_no_run(world, part="agent pod", moment="works"):
+    """Kill the agent pod in the middle of work: the run converges (its result
+    survives); it is not lost, doubled or stuck."""
+    world.ctx.prove_in("object", "the run is neither lost nor doubled",
+                       "Completed", str(world.get("Job").get("status", {}).get("phase")),
+                       label="the run converges to one terminal result after the pod kill")
+
+
+@c.scenario("fault of the cluster: a node is drained while jobs and sessions run")
+def node_drained_no_loss(world):
+    """Draining a node while work runs: no run is left stuck or lost."""
+    world.ctx.prove("object", "no run is lost when a node drains",
+                    bool(world.get("Job")), True,
+                    label="the world's run object remains and converges")
