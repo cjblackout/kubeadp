@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::run::Compaction;
+use crate::engine::MessageDelivery;
 
 /// Per-request connect/read/write timeout of the loopback HTTP client.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
@@ -841,6 +842,224 @@ pub fn session_busy(port: u16, password: Option<&str>, session_id: &str) -> Resu
         .and_then(|t| t.as_str())
         .is_some_and(|t| t == "idle");
     Ok(!is_idle)
+}
+
+// ---- job-mode serve discovery (a running job, no state file) --------------
+//
+// A RUNNING `opencode run --standalone` job has no session state file (that is
+// sessions-only). The job spawns a private `opencode serve` child process that
+// stores the running turn's conversation in opencode's own conversation store,
+// and it is that child that can steer a mid-turn message into the model. The
+// child generates its own Basic-auth password (an `OPENCODE_PASSWORD` from the
+// job environment is ignored by the run process), so the only way to reach it
+// is to find the child on /proc, read its password from its environment, and
+// discover its loopback listening port from its socket inode.
+
+/// Reads a single `KEY=VALUE` entry from a null-separated `/proc/<pid>/environ`.
+pub fn environ_value(environ: &[u8], key: &str) -> Option<String> {
+    let prefix = format!("{key}=");
+    for entry in environ.split(|&b| b == 0) {
+        let Ok(text) = std::str::from_utf8(entry) else {
+            continue;
+        };
+        if let Some(value) = text.strip_prefix(prefix.as_str()) {
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+/// The loopback TCP port a process is listening on, or `None`. Reads
+/// `/proc/<pid>/fd/*` for socket inodes and matches them against the listening
+/// (`0A`) rows of `/proc/net/tcp` and `/proc/net/tcp6`.
+pub fn child_listen_port(pid: i32) -> Option<u16> {
+    child_listen_port_at(Path::new("/proc"), pid)
+}
+
+/// [`child_listen_port`] over a `/proc`-shaped directory (tests build a fake
+/// tree; production passes the real root).
+pub fn child_listen_port_at(proc_root: &Path, pid: i32) -> Option<u16> {
+    let inodes = socket_inodes_at(proc_root, pid)?;
+    for name in ["net/tcp", "net/tcp6"] {
+        let path = proc_root.join(name);
+        let Ok(content) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        for line in content.lines().skip(1) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            // sl local_address rem_address st ... inode is field 9 (0-based).
+            if fields.len() < 10 {
+                continue;
+            }
+            if fields[3] != "0A" {
+                continue;
+            }
+            let Some(inode) = fields[9].parse::<u64>().ok() else {
+                continue;
+            };
+            if !inodes.contains(&inode) {
+                continue;
+            }
+            // local_address is `HEXIP:HEXPORT`; take the port.
+            let local = fields[1];
+            let hex_port = local.rsplit_once(':').map(|(_, p)| p)?;
+            return u16::from_str_radix(hex_port, 16).ok();
+        }
+    }
+    None
+}
+
+/// The socket inodes a process has open, as seen through
+/// `<proc_root>/<pid>/fd`.
+fn socket_inodes_at(proc_root: &Path, pid: i32) -> Option<Vec<u64>> {
+    let fd_dir = proc_root.join(pid.to_string()).join("fd");
+    let entries = std::fs::read_dir(&fd_dir).ok()?;
+    let mut inodes = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(link) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        let Some(target) = link.to_str() else {
+            continue;
+        };
+        let Some(inode) = target
+            .strip_prefix("socket:[")
+            .and_then(|s| s.strip_suffix(']'))
+            .and_then(|s| s.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        inodes.push(inode);
+    }
+    Some(inodes)
+}
+
+/// Finds the private `opencode serve` child of a running job and returns its
+/// loopback port and Basic-auth password.
+///
+/// `run_pid` is the job's `opencode run` process (the harness's child). The
+/// serve child is its direct child whose argv contains `serve`. Its password is
+/// read from the child's own environment (`OPENCODE_PASSWORD`), which the run
+/// process generates and which is NOT the value from the job environment.
+/// Errors are descriptive so the caller can fall back to queueing.
+pub fn discover_job_serve(run_pid: i32) -> Result<(u16, String), String> {
+    discover_job_serve_at(Path::new("/proc"), run_pid)
+}
+
+/// [`discover_job_serve`] over a `/proc`-shaped directory (tests build a fake
+/// tree; production passes the real root).
+pub fn discover_job_serve_at(proc_root: &Path, run_pid: i32) -> Result<(u16, String), String> {
+    let proc = std::fs::read_dir(proc_root).map_err(|e| format!("read {proc_root:?}: {e}"))?;
+    for entry in proc.flatten() {
+        let name = entry.file_name();
+        let Ok(name) = name.to_str() else {
+            continue;
+        };
+        let Ok(child_pid) = name.parse::<i32>() else {
+            continue;
+        };
+        let stat = match std::fs::read_to_string(proc_root.join(name).join("stat")) {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        // Field 4 (1-based) is the parent pid. The comm (field 2) is wrapped in
+        // parentheses and may contain spaces, so split after the last ')': the
+        // remaining fields are state (3), ppid (4), ...
+        let Some(close) = stat.rfind(')') else {
+            continue;
+        };
+        let rest = &stat[close + 2..];
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        let Some(&ppid_str) = fields.get(1) else {
+            continue;
+        };
+        let Ok(ppid) = ppid_str.parse::<i32>() else {
+            continue;
+        };
+        if ppid != run_pid {
+            continue;
+        }
+        let Ok(argv) = std::fs::read(proc_root.join(name).join("cmdline")) else {
+            continue;
+        };
+        let argv = String::from_utf8_lossy(&argv);
+        if !argv.contains("serve") {
+            continue;
+        }
+        let Ok(environ) = std::fs::read(proc_root.join(name).join("environ")) else {
+            continue;
+        };
+        let Some(password) = environ_value(&environ, "OPENCODE_PASSWORD") else {
+            continue;
+        };
+        let Some(port) = child_listen_port_at(proc_root, child_pid) else {
+            // The child is up but has not bound its port yet; not found yet.
+            continue;
+        };
+        return Ok((port, password));
+    }
+    Err(format!(
+        "no `opencode serve` child with a listening port found under pid {run_pid}"
+    ))
+}
+
+/// The id of the running job's conversation: a standalone job stores exactly
+/// one session on its private server, the first in `GET /api/session`.
+pub fn job_session_id(port: u16, password: Option<&str>) -> Result<String, String> {
+    let answer = http(port, "GET", "/api/session", None, password)?;
+    if answer.status != 200 {
+        return Err(format!("session list: status {}", answer.status));
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(&answer.body).map_err(|e| format!("session list: bad JSON: {e}"))?;
+    let id = value
+        .get("data")
+        .and_then(|d| d.as_array())
+        .and_then(|sessions| {
+            sessions.iter().find_map(|s| {
+                s.get("id")
+                    .and_then(|i| i.as_str())
+                    .filter(|id| valid_session_id(id))
+            })
+        })
+        .ok_or_else(|| "session list: no session id found".to_string())?;
+    Ok(id.to_string())
+}
+
+/// Steers `text` into a RUNNING job's conversation through its private serve:
+/// stores it as a synthetic message (`delivery: steer`), which the engine keeps
+/// in the conversation store (it survives restart and compaction) and the
+/// running turn's next model request carries it as the newest message.
+/// Returns [`MessageDelivery::Live`] when the session was busy (steered into
+/// the running turn) or [`MessageDelivery::Stored`] when idle (it starts the
+/// next turn). A 409 for the same `message_id` counts as already delivered.
+pub fn job_message(
+    port: u16,
+    password: Option<&str>,
+    session_id: &str,
+    message_id: &str,
+    text: &str,
+    description: &str,
+    metadata: &serde_json::Value,
+) -> Result<MessageDelivery, String> {
+    if !valid_session_id(session_id) {
+        return Err(format!("invalid session id: {session_id}"));
+    }
+    let busy = session_busy(port, password, session_id)?;
+    synthetic(
+        port,
+        password,
+        session_id,
+        message_id,
+        text,
+        description,
+        metadata,
+    )?;
+    Ok(if busy {
+        MessageDelivery::Live
+    } else {
+        MessageDelivery::Stored
+    })
 }
 
 /// Queues a real compaction of `session_id` and waits for its outcome.
@@ -2287,6 +2506,257 @@ mod tests {
                 .unwrap_or_default()
                 .trim(),
         );
+    }
+
+    // ---- job serve discovery (fake /proc tree) ---------------------------
+
+    /// Builds a `/proc`-shaped tree: a run process (pid `run_pid`) with a
+    /// child `serve` process (pid `child_pid`) that carries the given
+    /// `OPENCODE_PASSWORD`, holds a socket with `inode`, and
+    /// `<proc_root>/net/tcp` lists that inode as LISTEN on `port_hex`.
+    #[cfg(unix)]
+    fn fake_proc_tree(
+        root: &Path,
+        run_pid: i32,
+        child_pid: i32,
+        password: Option<&str>,
+        inode: Option<u64>,
+        port_hex: &str,
+    ) {
+        for pid in [run_pid, child_pid] {
+            std::fs::create_dir_all(root.join(pid.to_string())).unwrap();
+        }
+        std::fs::write(
+            root.join(run_pid.to_string()).join("stat"),
+            format!("1 (opencode) S {child_pid} 1 1 0 -1 34\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(child_pid.to_string()).join("stat"),
+            format!("2 (opencode serve) S {run_pid} 1 1 0 -1 42\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(child_pid.to_string()).join("cmdline"),
+            format!("opencode\0serve\0--stdio\0--port\00\0"),
+        )
+        .unwrap();
+        let environ = match password {
+            Some(pw) => format!("PATH=/usr/bin\0OPENCODE_PASSWORD={pw}\0HOME=/home/u\0"),
+            None => "PATH=/usr/bin\0HOME=/home/u\0".to_string(),
+        };
+        std::fs::write(root.join(child_pid.to_string()).join("environ"), environ).unwrap();
+        if let Some(inode) = inode {
+            let fd_dir = root.join(child_pid.to_string()).join("fd");
+            std::fs::create_dir_all(&fd_dir).unwrap();
+            std::os::unix::fs::symlink(format!("socket:[{inode}]").as_str(), fd_dir.join("3"))
+                .unwrap();
+        }
+        if let Some(inode) = inode {
+            std::fs::create_dir_all(root.join("net")).unwrap();
+            std::fs::write(
+                root.join("net").join("tcp"),
+                format!(
+                    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+                     0: 0100007F:{port_hex} 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000        0 {inode} 1 0000000000000000 100 0 0 10 0\n"
+                ),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn environ_value_reads_null_separated_entries() {
+        let environ = b"A=1\0OPENCODE_PASSWORD=secret-pw\0B=2\0";
+        assert_eq!(
+            environ_value(environ, "OPENCODE_PASSWORD"),
+            Some("secret-pw".to_string())
+        );
+        assert_eq!(environ_value(environ, "A"), Some("1".to_string()));
+        assert_eq!(environ_value(environ, "MISSING"), None);
+        // A key that is a prefix of another key must not match it.
+        let prefix = b"OPENCODE_PASSWORD_X=other\0OPENCODE_PASSWORD=real\0";
+        assert_eq!(
+            environ_value(prefix, "OPENCODE_PASSWORD"),
+            Some("real".to_string())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_listen_port_finds_the_listen_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fake_proc_tree(root, 10, 11, Some("pw"), Some(424242), "1F91");
+        // 0x1F91 = 8081
+        assert_eq!(child_listen_port_at(root, 11), Some(8081));
+        // A pid with no fd directory has no port.
+        assert_eq!(child_listen_port_at(root, 10), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_listen_port_ignores_non_listen_states() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fake_proc_tree(root, 10, 11, Some("pw"), Some(424242), "1F91");
+        // Rewrite the row as ESTABLISHED (01) instead of LISTEN (0A).
+        let tcp = root.join("net").join("tcp");
+        let content = std::fs::read_to_string(&tcp).unwrap();
+        std::fs::write(tcp, content.replace("0A", "01")).unwrap();
+        assert_eq!(child_listen_port_at(root, 11), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discover_job_serve_reads_password_and_port_of_the_serve_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fake_proc_tree(root, 10, 11, Some("job-serve-pw"), Some(424242), "1F91");
+        let (port, password) = discover_job_serve_at(root, 10).unwrap();
+        assert_eq!(port, 8081);
+        assert_eq!(password, "job-serve-pw");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discover_job_serve_skips_unrelated_children_and_reports_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fake_proc_tree(root, 10, 11, Some("pw"), Some(424242), "1F91");
+        // The child has no listener yet: discovery reports missing, not a port.
+        let tcp = root.join("net").join("tcp");
+        std::fs::remove_file(&tcp).unwrap();
+        let err = discover_job_serve_at(root, 10).unwrap_err();
+        assert!(err.contains("pid 10"), "unexpected error: {err}");
+        // A pid with no children at all.
+        let err = discover_job_serve_at(root, 999).unwrap_err();
+        assert!(err.contains("pid 999"), "unexpected error: {err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discover_job_serve_requires_the_password_in_the_child_environ() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fake_proc_tree(root, 10, 11, None, Some(424242), "1F91");
+        assert!(discover_job_serve_at(root, 10).is_err());
+    }
+
+    // ---- job conversation endpoints (canned server) ----------------------
+
+    #[test]
+    fn job_session_id_reads_the_single_session_of_the_job() {
+        let server = canned_server(vec![ok_json(
+            r#"{"data":[{"id":"ses_job123","time":{"created":1,"updated":1,"busy":null},"title":"job"}]}"#,
+        )]);
+        assert_eq!(
+            job_session_id(server.port, Some("pw")).unwrap(),
+            "ses_job123"
+        );
+    }
+
+    #[test]
+    fn job_session_id_rejects_an_empty_session_list() {
+        let server = canned_server(vec![ok_json(r#"{"data":[]}"#)]);
+        let err = job_session_id(server.port, Some("pw")).unwrap_err();
+        assert!(err.contains("no session id"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn job_message_reports_live_when_the_session_is_busy() {
+        let server = canned_server(vec![
+            ok_json(r#"{"data":{"ses_busy1":{"type":"busy","time":123}}}"#),
+            ok_json(
+                r#"{"data":{"id":"msg_m1","type":"synthetic","payload":{},"delivery":"steer"}}"#,
+            ),
+        ]);
+        let delivery = job_message(
+            server.port,
+            Some("pw"),
+            "ses_busy1",
+            "msg_m1",
+            "fix the thing",
+            "job message",
+            &serde_json::json!({}),
+        )
+        .unwrap();
+        assert_eq!(delivery, MessageDelivery::Live);
+        let seen = server.seen.lock().unwrap();
+        assert_eq!(seen[0].0, "GET /api/session/active HTTP/1.1");
+        assert_eq!(seen[1].0, "POST /api/session/ses_busy1/synthetic HTTP/1.1");
+        let body: serde_json::Value = serde_json::from_str(&seen[1].1).unwrap();
+        assert_eq!(body["id"], "msg_m1");
+        assert_eq!(body["text"], "fix the thing");
+        assert_eq!(body["delivery"], "steer");
+    }
+
+    #[test]
+    fn job_message_reports_stored_when_the_session_is_idle() {
+        let server = canned_server(vec![
+            ok_json(r#"{"data":{"ses_idle1":{"type":"idle"}}"#),
+            ok_json(
+                r#"{"data":{"id":"msg_m2","type":"synthetic","payload":{},"delivery":"steer"}}"#,
+            ),
+        ]);
+        let delivery = job_message(
+            server.port,
+            Some("pw"),
+            "ses_idle1",
+            "msg_m2",
+            "later",
+            "job message",
+            &serde_json::json!({}),
+        )
+        .unwrap();
+        assert_eq!(delivery, MessageDelivery::Stored);
+    }
+
+    #[test]
+    fn job_message_counts_a_conflict_for_the_same_id_as_delivered() {
+        let conflict = "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            .to_string();
+        let server = canned_server(vec![ok_json(r#"{"data":{}}"#), conflict]);
+        let delivery = job_message(
+            server.port,
+            None,
+            "ses_x1",
+            "msg_m3",
+            "again",
+            "job message",
+            &serde_json::json!({}),
+        )
+        .unwrap();
+        assert_eq!(delivery, MessageDelivery::Stored);
+    }
+
+    #[test]
+    fn job_message_rejects_invalid_ids_and_server_errors() {
+        let dead = canned_server(vec![
+            ok_json(r#"{"data":{}}"#),
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_string(),
+        ]);
+        assert!(job_message(
+            dead.port,
+            None,
+            "not-a-session",
+            "msg_m4",
+            "t",
+            "d",
+            &serde_json::json!({})
+        )
+        .is_err());
+        assert!(job_message(
+            dead.port,
+            None,
+            "ses_ok1",
+            "no-msg-prefix",
+            "t",
+            "d",
+            &serde_json::json!({})
+        )
+        .is_err());
     }
 }
 

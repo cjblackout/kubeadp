@@ -4574,8 +4574,12 @@ mod tests {
             ) -> Result<RunId, EngineError> {
                 Ok("cfg-session".to_string())
             }
-            async fn send_message(&self, _run: &Run, _text: &str) -> Result<(), EngineError> {
-                Ok(())
+            async fn send_message(
+                &self,
+                _run: &Run,
+                _text: &str,
+            ) -> Result<crate::engine::MessageDelivery, EngineError> {
+                Ok(crate::engine::MessageDelivery::Queued)
             }
             async fn stop_session(&self, _run: &Run, _restart: bool) -> Result<(), EngineError> {
                 Ok(())
@@ -4716,7 +4720,8 @@ mod tests {
                 &self,
                 _: &crate::engine::run::Run,
                 _: &str,
-            ) -> Result<(), crate::engine::errors::EngineError> {
+            ) -> Result<crate::engine::MessageDelivery, crate::engine::errors::EngineError>
+            {
                 unimplemented!()
             }
             async fn stop_session(
@@ -4834,7 +4839,8 @@ mod tests {
                 &self,
                 _: &crate::engine::run::Run,
                 _: &str,
-            ) -> Result<(), crate::engine::errors::EngineError> {
+            ) -> Result<crate::engine::MessageDelivery, crate::engine::errors::EngineError>
+            {
                 unimplemented!()
             }
             async fn stop_session(
