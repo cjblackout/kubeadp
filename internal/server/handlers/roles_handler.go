@@ -1091,7 +1091,9 @@ func (h *RolesHandler) getRole(w http.ResponseWriter, r *http.Request, kind, nam
 // createRole creates a role (kind is "Role" or "ClusterRole") as the caller.
 func (h *RolesHandler) createRole(w http.ResponseWriter, r *http.Request, kind, namespace string) {
 	var req types.RoleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidRequest", "invalid role payload: "+err.Error())
 		return
 	}
@@ -1171,7 +1173,9 @@ func (h *RolesHandler) updateRole(w http.ResponseWriter, r *http.Request, kind, 
 		return
 	}
 	var req types.RoleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidRequest", "invalid role payload: "+err.Error())
 		return
 	}
@@ -1306,7 +1310,9 @@ func refuseSystemRole(w http.ResponseWriter, kind, name string, labels map[strin
 // caller does not hold (escalation), which is surfaced as an error.
 func (h *RolesHandler) setRoleAvailable(w http.ResponseWriter, r *http.Request, kind, namespace, name string) {
 	var req types.SetRoleAvailableRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidRequest", "invalid payload: "+err.Error())
 		return
 	}

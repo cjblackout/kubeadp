@@ -209,7 +209,9 @@ func (h *TeamHandler) Create(w http.ResponseWriter, r *http.Request) {
 		A2A         *kubeadpv1alpha1.TeamA2ASpec `json:"a2a,omitempty"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
@@ -242,7 +244,9 @@ func (h *TeamHandler) Update(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "group")
 	var req kubeadpv1alpha1.TeamSpec
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
@@ -303,7 +307,13 @@ func (h *TeamHandler) MoveMember(w http.ResponseWriter, r *http.Request) {
 		TargetTeam string `json:"targetTeam"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.TargetTeam == "" {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if req.TargetTeam == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "targetTeam is required")
 		return
 	}
