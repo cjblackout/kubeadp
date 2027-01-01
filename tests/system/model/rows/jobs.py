@@ -847,3 +847,97 @@ def schedule_summer_time(world, engine=None, **_):
     _cron_seed(world, _engine(world, engine), "dst")
     raise c.NotClaimed("crossing summer time needs a DST-aware time zone and "
                        "wall-clock scheduling across the boundary")
+
+
+# --- drivers: every run-control action in the ways it has --------------------
+# Each way performs the action and then checks its effect: the product records
+# the action in status.actions (or, for export/diff, answers real content).
+# 'stop job' is defined in rows/examples.py and is not redefined here.
+
+def _recorded(world, name: str, atype: str, timeout: float = 120.0) -> bool:
+    """True once status.actions holds a finished entry of the action type."""
+    def seen():
+        return any((a.get("type") or "") == atype and (a.get("result") or a.get("error"))
+                   for a in _actions(world, name))
+    return _within(world, seen, timeout)
+
+
+# (action, recorded-type, rest-payload, job-action-request payload)
+_ACTION_SPECS = [
+    ("kill", "kill", {}, {}),
+    ("interrupt", "interrupt", {}, {}),
+    ("compact", "compact", {}, {}),
+    ("clean", "clean", {}, {}),
+    ("review", "review", {}, {}),
+    ("revert", "revert", {"commit": ""}, {"commit": ""}),
+    ("unrevert", "unrevert", {}, {}),
+    ("fork", "fork", {}, {}),
+    ("pause", "pause", {"paused": True}, {}),
+    ("resume", "resume", {"prompt": "continue"}, {"prompt": "continue"}),
+    ("message", "message", {"text": "continue"}, {"prompt": "continue"}),
+    ("retry", "retry", {"prompt": "continue"}, {"prompt": "continue"}),
+    ("commit", "commit", {"message": "driver commit"}, {"prompt": "driver commit"}),
+    ("discard", "discard", {"files": ["scratch.tmp"]}, {"files": ["scratch.tmp"]}),
+]
+
+
+def _build_drivers() -> None:
+    for action, atype, rest_payload, ard in _ACTION_SPECS:
+        def rest_driver(world, action=action, atype=atype, payload=rest_payload):
+            ctx = world.ctx
+            name = world.names["Job"]
+            code, _ = ctx.env.rest.post_json(_job_path(world, name) + "/" + action, payload)
+            ctx.assert_true("driver.rest.%s" % action, code < 500,
+                            "%s answered without a server error" % action)
+            ctx.assert_true("driver.rest.%s.effect" % action, _recorded(world, name, atype),
+                            "the %s action took effect (recorded)" % action)
+        c.driver(action, "rest")(rest_driver)
+
+        def cli_driver(world, action=action, atype=atype):
+            ctx = world.ctx
+            ns, rest, name = ctx.env.namespace, ctx.env.rest, world.names["Job"]
+            ctx.prove_cli("job %s" % action,
+                          ["job", action, name, "--server", rest.base,
+                           "--token", rest.token, "-n", ns], name)
+            ctx.assert_true("driver.cli.%s.effect" % action, _recorded(world, name, atype),
+                            "the %s action took effect (recorded)" % action)
+        c.driver(action, "cli")(cli_driver)
+
+        def kubectl_driver(world, action=action, atype=atype, ard=ard):
+            ctx = world.ctx
+            ns, name = ctx.env.namespace, world.names["Job"]
+            ctx.env.cluster.apply({
+                "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job",
+                "metadata": {"name": name, "namespace": ns},
+                "spec": {"actionRequests": [{"id": "driver-%s" % action, "type": action, **ard}]},
+            }, server_side=True)
+            ctx.assert_true("driver.kubectl.%s.effect" % action, _recorded(world, name, atype),
+                            "the %s action took effect (recorded)" % action)
+        c.driver(action, "kubectl")(kubectl_driver)
+
+
+def _export_driver(world, action: str) -> None:
+    ctx = world.ctx
+    name = world.names["Job"]
+    code, text = ctx.env.rest.get_text(_job_path(world, name) + "/" + action)
+    ctx.assert_eq("driver.rest.%s.code" % action, code, 200)
+    ctx.assert_true("driver.rest.%s.effect" % action, bool(text and text.strip()),
+                    "%s answered real content, not an empty body" % action)
+
+
+_build_drivers()
+
+
+def _cli_exportdiff_driver(world, action: str) -> None:
+    ctx = world.ctx
+    ns, rest, name = ctx.env.namespace, ctx.env.rest, world.names["Job"]
+    # the cli reads the object through the same route and prints it; the effect
+    # is a returned answer (prove_cli raises if the expected text is absent).
+    ctx.prove_cli("job %s" % action,
+                  ["job", action, name, "--server", rest.base,
+                   "--token", rest.token, "-n", ns], name)
+
+
+for action in ("export", "diff"):
+    c.driver(action, "rest")(lambda world, action=action: _export_driver(world, action))
+    c.driver(action, "cli")(lambda world, action=action: _cli_exportdiff_driver(world, action))
