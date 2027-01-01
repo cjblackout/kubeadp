@@ -126,8 +126,12 @@ def run_queueing_order(ctx, engine):
     observe.prove_outcome(ctx, "job", n2,
                           events=["Queued"],
                           conditions=[("Queued", "True", "AgentAtCapacity")],
-                          finalizers=["kubeadp.io/worker-job"],
                           label="j4.outcome")
+    # WorkerJobFinalizer is added when the job is submitted to a worker
+    # (internal/controller/job_lifecycle.go:58-61), so check it on running n1.
+    observe.prove_outcome(ctx, "job", n1,
+                          finalizers=["kubeadp.io/worker-job"],
+                          label="j4.outcome.n1")
     ctx.assert_eq("j3.phase", _fresh(ctx, n3).get("status", {}).get("phase"), "Queued")
     # Free the running job's slot; the FIRST queued job is admitted (FIFO).
     ctx.env.cluster.free_job(n1, ns)
