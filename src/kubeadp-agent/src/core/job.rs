@@ -26,6 +26,13 @@ pub enum JobStatus {
     /// The log shows a quota/rate-limit exhaustion signal from the upstream
     /// model provider (classified instead of waiting for the print timeout).
     QuotaExhausted,
+    /// The running turn was cut short by an interrupt (the engine emulation
+    /// stopped the process): the worktree and conversation are preserved and
+    /// the job keeps its slot until it is continued with a message or a
+    /// retry. The attempt is over (the process is gone), so the status is
+    /// terminal -- but it is not a finished job: the operator keeps the Job
+    /// Running (unlike every other terminal status).
+    Interrupted,
 }
 
 impl JobStatus {
@@ -39,6 +46,7 @@ impl JobStatus {
             JobStatus::Killed => "killed",
             JobStatus::Incomplete => "incomplete",
             JobStatus::QuotaExhausted => "quota-exhausted",
+            JobStatus::Interrupted => "interrupted",
         }
     }
 
@@ -53,6 +61,7 @@ impl JobStatus {
             "killed" => Some(JobStatus::Killed),
             "incomplete" => Some(JobStatus::Incomplete),
             "quota-exhausted" => Some(JobStatus::QuotaExhausted),
+            "interrupted" => Some(JobStatus::Interrupted),
             _ => None,
         }
     }
@@ -66,11 +75,12 @@ impl JobStatus {
                 | JobStatus::Killed
                 | JobStatus::Incomplete
                 | JobStatus::QuotaExhausted
+                | JobStatus::Interrupted
         )
     }
 
     /// The valid status names, in enum order, for error messages.
-    pub const ALL_NAMES: [&'static str; 8] = [
+    pub const ALL_NAMES: [&'static str; 9] = [
         "running",
         "paused",
         "done",
@@ -79,6 +89,7 @@ impl JobStatus {
         "killed",
         "incomplete",
         "quota-exhausted",
+        "interrupted",
     ];
 }
 
@@ -1817,10 +1828,17 @@ pub fn determine_status_from_signals(exit_code: Option<i32>, log: &str) -> JobSt
         return JobStatus::QuotaExhausted;
     }
 
-    // antigravity terminated pending background tasks on exit, or the engine
-    // emulation interrupted the run: the work is not actually done, so the
-    // job is Incomplete regardless of the recorded exit code or structured status.
-    if pending_bg_task || has_engine_interrupt_signal(current) {
+    // The engine emulation interrupted the run (the operator's interrupt
+    // action): a distinct, non-finished status -- the worktree and
+    // conversation are preserved and the job keeps its slot until it is
+    // continued with a message or a retry.
+    if has_engine_interrupt_signal(current) {
+        return JobStatus::Interrupted;
+    }
+    // antigravity terminated pending background tasks on exit: the work is
+    // not actually done, so the job is Incomplete regardless of the recorded
+    // exit code or structured status.
+    if pending_bg_task {
         return JobStatus::Incomplete;
     }
 
@@ -2195,8 +2213,11 @@ pub fn determine_status_from_claude(exit_code: Option<i32>, log: &str) -> JobSta
         return JobStatus::QuotaExhausted;
     }
 
+    // The engine emulation interrupted the run: a distinct, non-finished
+    // status (the worktree and conversation are preserved; the job keeps its
+    // slot until it is continued with a message or a retry).
     if has_engine_interrupt_signal(last_attempt_log(log)) {
-        return JobStatus::Incomplete;
+        return JobStatus::Interrupted;
     }
 
     match exit_code {
@@ -2260,8 +2281,11 @@ pub fn determine_status_from_opencode(exit_code: Option<i32>, log: &str) -> JobS
         return JobStatus::QuotaExhausted;
     }
 
+    // The engine emulation interrupted the run: a distinct, non-finished
+    // status (the worktree and conversation are preserved; the job keeps its
+    // slot until it is continued with a message or a retry).
     if has_engine_interrupt_signal(current) {
-        return JobStatus::Incomplete;
+        return JobStatus::Interrupted;
     }
 
     // The terminal `error` event (present when opencode exits 1 on a failed
@@ -6462,18 +6486,37 @@ plain line from attempt two
     }
 
     #[test]
-    fn engine_interrupt_marker_classifies_as_incomplete_across_engines() {
+    fn engine_interrupt_marker_classifies_as_interrupted_across_engines() {
         let log = "[engine interrupt] job 'j1' (PID 42) interrupted (engine emulation).\n";
         assert_eq!(
             determine_status_from_signals(Some(143), log),
-            JobStatus::Incomplete
+            JobStatus::Interrupted
         );
         assert_eq!(
             determine_status_from_claude(Some(143), log),
-            JobStatus::Incomplete
+            JobStatus::Interrupted
         );
         assert_eq!(
             determine_status_from_opencode(Some(143), log),
+            JobStatus::Interrupted
+        );
+        // The interrupt status is terminal for the attempt (the process is
+        // gone) but parseable back from its wire form.
+        assert!(JobStatus::Interrupted.is_terminal());
+        assert_eq!(JobStatus::Interrupted.as_str(), "interrupted");
+        assert_eq!(
+            JobStatus::parse("interrupted"),
+            Some(JobStatus::Interrupted)
+        );
+    }
+
+    #[test]
+    fn pending_background_task_still_classifies_as_incomplete() {
+        // The antigravity background-task cutoff signal (distinct from the
+        // engine interrupt) stays Incomplete.
+        let log = "terminating 1 background task(s) on exit\n";
+        assert_eq!(
+            determine_status_from_signals(Some(0), log),
             JobStatus::Incomplete
         );
     }
