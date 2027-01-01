@@ -85,5 +85,54 @@ class Rules(unittest.TestCase):
         self.assertIn("no rule named", detail)
 
 
+class InstallContracts(unittest.TestCase):
+    """The program installs and calls only what the product accepts.
+
+    Every object it installs must pass the CRD validation the server applies,
+    and every REST route it calls must be granted in the RouteAuthzTable, so a
+    manifest or route that is wrong is caught before the day starts.
+    """
+
+    def setUp(self):
+        self.repo = Path(__file__).resolve().parents[3]
+
+    def test_manifests_validate(self):
+        # every object the program installs must pass the CRD validation the
+        # server would apply: the Agent, the Project, the Team, the CronJob
+        # (whose jobTemplate is a real JobSpec), and the Jobs it creates.
+        import crd_validate
+
+        ns = "longrun-ns"
+        agent = "longrun-opencode"
+        crs = [
+            {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
+             "metadata": {"name": agent, "namespace": ns},
+             "spec": lr.agent_spec("opencode", ns)},
+            {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Project",
+             "metadata": {"name": "longrun", "namespace": ns},
+             "spec": {"repos": []}},
+            {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Team",
+             "metadata": {"name": "longrun", "namespace": ns},
+             "spec": {"a2a": {"enabled": True}}},
+            lr.cronjob_manifest(agent, ns),
+            {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Job",
+             "metadata": {"name": "longrun-allday", "namespace": ns},
+             "spec": lr.job_spec(agent, "scenario:j2_stall hold the day")},
+            {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Job",
+             "metadata": {"name": "lr-short-1", "namespace": ns},
+             "spec": lr.job_spec(agent, "scenario:j1_discard short run 1")},
+        ]
+        for cr in crs:
+            with self.subTest(kind=cr["kind"], name=cr["metadata"]["name"]):
+                crd_validate.validate_cr(cr, self.repo)
+
+    def test_routes_in_authz(self):
+        # every REST route the program calls is granted in the RouteAuthzTable
+        authz = (self.repo / "internal" / "server" / "authz.go").read_text()
+        for route in lr.ROUTES:
+            with self.subTest(route=route):
+                self.assertIn(route, authz)
+
+
 if __name__ == "__main__":
     unittest.main()

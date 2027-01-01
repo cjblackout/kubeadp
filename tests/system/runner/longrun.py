@@ -8,16 +8,29 @@ programs.  This is a program of its own:
     python3 tests/system/runner/longrun.py status --namespace NS
     python3 tests/system/runner/longrun.py stop --namespace NS
 
+or, imported (the long-run suite drives it this way):
+
+    import longrun
+    longrun.start(ns, hours=24); longrun.status(ns); longrun.stop(ns)
+
 ``start`` installs, per engine, one agent that carries the day's workloads -- a
-five-minute schedule, a session messaged every fifteen minutes, a job that runs
-all day, a stream of one thousand short jobs, a repository committed every five
-minutes, a viewer on the log stream, an hourly pod replacement in turn, and a
-conversation compacted twenty times -- and runs a sampler DETACHED for the whole
-window.  Every minute it appends one row per signal to ``samples.jsonl``: the
-time, the engine, the signal, the value, and the raw text the value was read
-from.  A reading that fails is written as an error (value null), never as a
-number (RULE 13): a measurement is read from the product, and what cannot be
-read is an error, not a constant.
+five-minute schedule, a session messaged every fifteen minutes and compacted
+twenty times over, a job that runs all day, a stream of short jobs created one
+at a time, and an hourly pod replacement in turn -- and runs a sampler DETACHED
+for the whole window.  Every minute it appends one row per signal to
+``samples.jsonl``: the time, the engine, the signal, the value, and the raw
+text the value was read from.  A reading that fails is written as an error
+(value null), never as a number (RULE 13): a measurement is read from the
+product, and what cannot be read is an error, not a constant.
+
+The signals are read from the REAL product, the way the product exposes them:
+kubeadp Jobs (``jobs.kubeadp.io``, not the batch Job), the agent's sqlite store
+under ``/data/sessions``, the agent pod's own cgroup and /proc, and the server
+REST routes of ``RouteAuthzTable`` (agentsessions, not sessions).  A container
+is named for every exec (the agent pod's ``kubeadp-agent``).  The session
+latency is measured until an ANSWER is present, not until the request is
+accepted.  The number a line compares against (the created total of the short
+jobs) is the count this program made, not a constant.
 
 ``status`` prints the table while it runs, so an error is seen in the first
 hour.  ``stop`` releases the all-day job and kills the sampler.
@@ -40,13 +53,32 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 _HERE = Path(__file__).resolve()
+RUNNER_DIR = _HERE.parent
 DAY_MINUTES = 24 * 60
 ENGINES = ("opencode", "claude-code", "antigravity")
 _SAMPLE_DIR_ENV = "KUBEADP_LONGRUN_DIR"
 _MIN = 60
+_CONTAINER = "kubeadp-agent"  # the agent pod's container (every exec names it)
+_AGENT = "longrun"            # the per-engine agent name prefix
+_TEAM = "longrun"
+_PROJECT = "longrun"
+_MODEL = "mock-model-a"       # the mock model the delivered agent answers with
+
+# Every REST route this program calls, as the server exposes it under
+# /api/v1/namespaces/{namespace}/... . The unit test checks each against the
+# RouteAuthzTable in internal/server/authz.go, so a route that is not granted
+# (or that the server does not mount) is caught before the day starts.
+ROUTES = (
+    "agentsessions",                          # POST: create the session
+    "agentsessions/{name}",                   # GET: the session + its conversation
+    "agentsessions/{name}/message",           # POST: a turn of the session
+    "jobs/{name}/compact",                    # POST: compact the job's conversation
+    "jobs/{name}/job-log",                    # GET: the all-day job's transcript
+)
 
 
 def build_id():
@@ -162,15 +194,22 @@ def evaluate(rule, samples, *, tolerance=0.0, limit=None, every=5):
             "tolerance %.3g)" % (late, early, d, tolerance))
 
     if rule == "oldest-first":
-        # the age of the oldest surviving entry never decreases: entries are
-        # dropped oldest-first, so the survivor at the head of the store only
-        # gets newer over the day.
-        bad = [i for i in range(1, len(vals)) if vals[i] < vals[i - 1]]
-        return not bad, "steps where the oldest survivor got older: %r" % bad[:5]
+        # the store trims FIFO: the identity of the OLDEST surviving entry
+        # only moves forward as older entries are dropped, AND it actually
+        # trims over the span (that identity changes). A store that never
+        # removes keeps the same oldest entry, so the "trimmed" half keeps it
+        # from passing.
+        nonfifo = [i for i in range(1, len(vals)) if vals[i] < vals[i - 1]]
+        trimmed = vals[-1] != vals[0]
+        ok = not nonfifo and trimmed
+        return ok, ("FIFO steps where the oldest got older %r; trimmed=%s "
+                    "(oldest first=%r last=%r)"
+                    % (nonfifo[:5], trimmed, vals[0], vals[-1]))
 
     if rule == "each-ends":
         # a count of finished runs: it only rises (a run never un-finishes)
-        # and ends exactly at the number created, so no run is lost.
+        # and ends exactly at the number created, so no run is lost.  The
+        # ``limit`` is the created total the PROGRAM recorded, not a constant.
         if limit is None:
             return False, "the rule 'each-ends' needs a limit (the created total)"
         nonmono = [i for i in range(1, len(vals)) if vals[i] < vals[i - 1]]
@@ -242,7 +281,7 @@ def drift_bad(n=DAY_MINUTES, base=1024, late=256):
 
 
 def oldest_first_ok(n=DAY_MINUTES, base=0, step=1):
-    """The oldest surviving entry only gets newer (FIFO eviction)."""
+    """The oldest surviving entry's identity only moves forward (FIFO)."""
     return _series(lambda t: base + step * t, n)
 
 
@@ -267,173 +306,266 @@ def each_ends_lost(n=DAY_MINUTES, total=1000):
 # says what failed and the sampler records it as an error row, never as a
 # number.  The raw text is what the value was read from, kept next to it in
 # samples.jsonl so a wrong number is traceable to its source.
+#
+# The reads use the real product surfaces: kubeadp Jobs (kind "job"), the
+# agent's sqlite store under /data/sessions, the agent pod's cgroup and /proc
+# (every exec names the container), and the server REST routes of the
+# RouteAuthzTable.
 
-def _k(ns, *args, timeout=60):
-    """One kubectl call -> (ok, text).  ok is False when it did not happen."""
+def _exec(ctx, cmd, timeout=60):
+    """Run a command in the agent pod (container named) -> (ok, text)."""
     try:
-        proc = subprocess.run(["kubectl", "-n", ns, *args],
-                              capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError) as e:
-        return False, "kubectl: %s" % e
-    if proc.returncode != 0:
-        return False, (proc.stderr or proc.stdout or "rc=%d" % proc.returncode).strip()
-    return True, proc.stdout.strip()
+        out = ctx["cluster"].exec_in_pod(ctx["pod"], ctx["ns"], cmd,
+                                         container=ctx["container"],
+                                         timeout=timeout)
+    except Exception as e:
+        return False, "%s: %s" % (cmd[0] if cmd else "exec", e)
+    return True, (out or "").strip()
 
 
-def _kexec(ns, pod, *cmd, timeout=60):
-    """Run a command in the agent pod -> (out, err); out is None on failure."""
+def _klog(ctx, *extra, timeout=60):
+    """kubectl logs of the agent pod (container named) -> (ok, text)."""
     try:
-        proc = subprocess.run(["kubectl", "-n", ns, "exec", pod, "--", *cmd],
-                              capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError) as e:
-        return None, "exec: %s" % e
-    if proc.returncode != 0:
-        return None, (proc.stderr or "rc=%d" % proc.returncode).strip()
-    return proc.stdout.strip(), None
+        proc = ctx["cluster"]._run(
+            "kubectl", "-n", ctx["ns"], "logs", "-c", ctx["container"],
+            ctx["pod"], *extra, timeout=timeout, allow_fail=True)
+    except Exception as e:
+        return False, "logs: %s" % e
+    return proc.returncode == 0, (proc.stderr or proc.stdout or "").strip()
 
 
-def _http(server, token, path, method="GET", body=None, timeout=120):
-    """One REST call -> (code, text); code is 0 when it did not happen."""
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(server + path, data=data, method=method,
-                                 headers={"Authorization": "Bearer " + token,
-                                          "Content-Type": "application/json"})
+def _restcall(ctx, method, path, body=None):
+    """One REST call -> (code, body); code is 0 when it did not happen."""
+    r = ctx["rest"]
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, r.read().decode("utf-8", "replace")
+        if method == "GET":
+            return r.get_json(path)
+        if method == "POST":
+            return r.post_json(path, body or {})
+        if method == "PUT":
+            return r.put_json(path, body or {})
+        if method == "DELETE":
+            return r.delete(path)
     except urllib.error.HTTPError as e:
-        return e.code, (e.read().decode("utf-8", "replace") if e.fp else "")
-    except (OSError, ValueError) as e:
+        return e.code, ""
+    except Exception as e:
         return 0, str(e)
+    return 0, "no method %s" % method
+
+
+def _session(ctx):
+    return "/api/v1/namespaces/%s/agentsessions/%s" % (ctx["ns"], ctx["session"])
+
+
+def _message_path(ctx):
+    return _session(ctx) + "/message"  # the singular input subresource
+
+
+def _find_msgs(obj, depth=0):
+    """Recursively find the session's conversation: the first list of
+    message-like dicts.  The server's exact shape is not fixed here, so the
+    search is defensive: a list of dicts carrying a text/content field."""
+    if depth > 6:
+        return None
+    if isinstance(obj, list):
+        if obj and all(isinstance(m, dict) for m in obj) and any(
+                any(k in m for k in ("text", "content", "prompt", "body"))
+                for m in obj):
+            return obj
+        return None
+    if isinstance(obj, dict):
+        for key in ("messages", "conversation", "turns", "history", "items"):
+            if isinstance(obj.get(key), list):
+                found = _find_msgs(obj[key], depth + 1)
+                if found is not None:
+                    return found
+        for v in obj.values():
+            if isinstance(v, (dict, list)):
+                found = _find_msgs(v, depth + 1)
+                if found is not None:
+                    return found
+    return None
+
+
+def _conversation_id(body):
+    if isinstance(body, dict):
+        for key in ("conversationId", "conversation", "id"):
+            v = body.get(key)
+            if v:
+                return str(v)
+        spec = body.get("spec") or {}
+        for key in ("conversationId", "conversation"):
+            if isinstance(spec, dict) and spec.get(key):
+                return str(spec[key])
+    return None
+
+
+def _msg_count(body):
+    msgs = _find_msgs(body)
+    return len(msgs) if msgs is not None else 0
+
+
+def _epoch(ts):
+    if isinstance(ts, (int, float)):
+        return int(ts)
+    if isinstance(ts, str):
+        s = ts.replace("Z", "+00:00")
+        try:
+            return int(datetime.fromisoformat(s).timestamp())
+        except ValueError:
+            pass
+    return None
 
 
 def read_memory(ctx):
-    out, err = _kexec(ctx["ns"], ctx["pod"], "cat", "/sys/fs/cgroup/memory.current")
-    if out is None:
-        out, err = _kexec(ctx["ns"], ctx["pod"], "cat",
-                          "/sys/fs/cgroup/memory/memory.usage_in_bytes")
-    if out is None:
-        ok, txt = _k(ctx["ns"], "top", "pod", ctx["pod"], "--no-headers")
-        if not ok:
-            return None, "memory unreadable (cgroup and kubectl top): %s" % err
-        try:
-            return int(txt.split()[1].rstrip("Mi")), "kubectl top: %s" % txt
-        except (IndexError, ValueError):
-            return None, "kubectl top unparseable: %s" % txt
+    ok, out = _exec(ctx, ["sh", "-c",
+                          "cat /sys/fs/cgroup/memory.current 2>/dev/null || "
+                          "cat /sys/fs/cgroup/memory/memory.usage_in_bytes"])
+    if not ok or not out:
+        return None, "memory unreadable (cgroup): %s" % out
     try:
-        return int(out) // (1024 * 1024), out
+        return int(out) // (1024 * 1024), "memory.current=%s" % out
     except ValueError:
-        return None, "memory.current unparseable: %s" % out
+        return None, "memory unparseable: %r" % out
 
 
 def read_restarts(ctx):
-    ok, txt = _k(ctx["ns"], "get", "pod", ctx["pod"], "-o",
-                 "jsonpath={.status.containerStatuses[*].restartCount}")
-    if not ok:
-        return None, "restarts: %s" % txt
     try:
-        return sum(int(x) for x in txt.replace(",", " ").split()), txt
-    except ValueError:
-        return None, "restarts unparseable: %s" % txt
+        pod = ctx["cluster"].get("pod", ctx["pod"], ctx["ns"]) or {}
+    except Exception as e:
+        return None, "restarts: %s" % e
+    cs = (pod.get("status") or {}).get("containerStatuses") or []
+    n = sum(int(c.get("restartCount", 0)) for c in cs)
+    return n, "pod %s restartCount=%d" % (ctx["pod"], n)
 
 
 def read_processes(ctx):
-    out, err = _kexec(ctx["ns"], ctx["pod"], "sh", "-c", "ls /proc | grep -c '^[0-9]'")
-    if out is None:
-        return None, "processes: %s" % err
+    ok, out = _exec(ctx, ["sh", "-c", "ls /proc | grep -c '^[0-9]'"])
+    if not ok:
+        return None, "processes: %s" % out
     try:
         return int(out), out
     except ValueError:
-        return None, "processes unparseable: %s" % out
+        return None, "processes unparseable: %r" % out
 
 
 def read_folders(ctx):
-    out, err = _kexec(ctx["ns"], ctx["pod"], "sh", "-c",
-                      "ls -1d %s/*/ 2>/dev/null | wc -l" % ctx["workspace"])
-    if out is None:
-        return None, "folders: %s" % err
+    ok, out = _exec(ctx, ["sh", "-c", "ls -1d /workspace/*/ 2>/dev/null | wc -l"])
+    if not ok:
+        return None, "folders: %s" % out
     try:
         return int(out), out
     except ValueError:
-        return None, "folders unparseable: %s" % out
+        return None, "folders unparseable: %r" % out
 
 
 def read_db_rows(ctx):
-    # kubeadp keeps no external database: its state is the Job objects in
-    # etcd, so "a database row left behind" is a Job object that stays.
-    ok, txt = _k(ctx["ns"], "get", "jobs", "--no-headers")
+    # kubeadp keeps no external database; the agent keeps its own state in a
+    # sqlite store under /data/sessions.  A "row left behind" is a row that
+    # stays in that store, so count the rows of that store, per table.
+    ok, out = _exec(ctx, ["sh", "-c",
+                          "s=0; for db in /data/sessions/*.db; do "
+                          "[ -f \"$db\" ] || continue; "
+                          "for t in $(sqlite3 \"$db\" \".tables\" 2>/dev/null); do "
+                          "s=$(( s + $(sqlite3 \"$db\" "
+                          "\"select count(*) from \\\"$t\\\"\" 2>/dev/null) )); "
+                          "done; done; echo $s"])
     if not ok:
-        return None, "db_rows: %s" % txt
-    n = len([l for l in txt.splitlines() if l.strip()])
-    return n, "%d Job objects" % n
+        return None, "db_rows (/data/sessions sqlite): %s" % out
+    try:
+        return int(out), "%d rows in /data/sessions" % int(out)
+    except ValueError:
+        return None, "db_rows unparseable: %r" % out
 
 
 def read_open_files(ctx):
-    out, err = _kexec(ctx["ns"], ctx["pod"], "sh", "-c",
-                      "ls -d /proc/[0-9]*/fd/* 2>/dev/null | wc -l")
-    if out is None:
-        return None, "open_files: %s" % err
+    ok, out = _exec(ctx, ["sh", "-c", "ls -d /proc/[0-9]*/fd/* 2>/dev/null | wc -l"])
+    if not ok:
+        return None, "open_files: %s" % out
     try:
         return int(out), out
     except ValueError:
-        return None, "open_files unparseable: %s" % out
+        return None, "open_files unparseable: %r" % out
 
 
 def read_repo_store(ctx):
-    out, err = _kexec(ctx["ns"], ctx["pod"], "sh", "-c",
-                      "du -sb %s 2>/dev/null | cut -f1" % ctx["store"])
-    if out is None or not out:
-        return None, "repo_store: %s" % (err or "empty")
+    ok, out = _exec(ctx, ["sh", "-c", "du -sb /workspace/.roots 2>/dev/null | cut -f1"])
+    if not ok or not out:
+        return None, "repo_store: %s" % (out or "empty")
     try:
         return int(out), out
     except ValueError:
-        return None, "repo_store unparseable: %s" % out
+        return None, "repo_store unparseable: %r" % out
 
 
 def read_log_size(ctx):
-    out, err = _kexec(ctx["ns"], ctx["pod"], "sh", "-c",
-                      "du -sb %s 2>/dev/null | cut -f1" % ctx["logdir"])
-    if out is None or not out:
-        return None, "log_size: %s" % (err or "empty")
+    ok, out = _exec(ctx, ["sh", "-c",
+                          "du -sb /workspace/.logs 2>/dev/null | cut -f1"])
+    if not ok or not out:
+        return None, "log_size: %s" % (out or "empty")
     try:
         return int(out), out
     except ValueError:
-        return None, "log_size unparseable: %s" % out
+        return None, "log_size unparseable: %r" % out
 
 
 def read_oldest_age(ctx):
-    # the age in seconds of the oldest surviving entry of the log history
-    out, err = _kexec(ctx["ns"], ctx["pod"], "sh", "-c",
-                      "f=$(ls -1t %s 2>/dev/null | tail -1); "
-                      "[ -n \"$f\" ] && echo $(( $(date +%s) - $(stat -c %%Y \"$f\") ))"
-                      % ctx["logdir"])
-    if out is None or not out:
-        return None, "oldest_age: %s" % (err or "no entries")
-    try:
-        return int(out), "oldest entry is %ss old" % out
-    except ValueError:
-        return None, "oldest_age unparseable: %s" % out
+    # the creation time of the OLDEST turn still in the session: as the
+    # conversation is compacted and old turns dropped, this identity only
+    # moves forward (FIFO). A store that never drops keeps it constant, so
+    # the "trimmed" half of the rule catches it.
+    code, body = _restcall(ctx, "GET", _session(ctx))
+    if code == 0 or code >= 400:
+        return None, "oldest (session): HTTP %s" % code
+    m = _find_msgs(body)
+    if not m:
+        return None, "oldest: no conversation in the session (%r)" % str(body)[:60]
+    stamps = []
+    for row in m:
+        if isinstance(row, dict):
+            for key in ("createdAt", "timestamp", "time", "sentAt", "at"):
+                e = _epoch(row.get(key))
+                if e is not None:
+                    stamps.append(e)
+                    break
+    if not stamps:
+        return None, "oldest: no timestamps in the conversation (%r)" % str(m[:1])[:60]
+    oldest = min(stamps)
+    return oldest, "oldest surviving turn at %d" % oldest
 
 
 def read_session_latency(ctx):
-    t0 = time.monotonic()
-    code, body = _http(ctx["server"], ctx["token"],
-                       "/api/v1/namespaces/%s/sessions/%s/prompt_async"
-                       % (ctx["ns"], ctx["session"]),
-                       method="POST", body={"prompt": "ping"})
-    lat = int((time.monotonic() - t0) * 1000)
+    # measure until an ANSWER is present: send a turn, then poll the session
+    # until its conversation has advanced past the turn -- not the time the
+    # request is accepted.
+    code, body = _restcall(ctx, "GET", _session(ctx))
     if code == 0 or code >= 400:
-        return None, "session message failed: HTTP %s %s" % (code, body[:80])
-    return lat, "HTTP %d in %dms" % (code, lat)
+        return None, "latency: read before HTTP %s" % code
+    before = _msg_count(body)
+    t0 = time.monotonic()
+    code, body = _restcall(ctx, "POST", _message_path(ctx), body={
+        "text": "ping: scenario:j10_question"})
+    if code == 0 or code >= 400:
+        return None, "latency: the turn was refused, HTTP %s" % code
+    deadline = t0 + 120
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        code, body = _restcall(ctx, "GET", _session(ctx))
+        if code and code < 400 and _msg_count(body) > before:
+            return int((time.monotonic() - t0) * 1000), \
+                "answered; conversation %d -> %d lines" % (before, _msg_count(body))
+    return None, "latency: no answer within 120s (before=%d)" % before
 
 
 def read_schedule_runs(ctx):
-    ok, txt = _k(ctx["ns"], "get", "jobs", "-l", "kubeadp.io/longrun=schedule",
-                 "--no-headers")
-    if not ok:
-        return None, "schedule_runs: %s" % txt
-    n = len([l for l in txt.splitlines() if l.strip()])
-    return n, "%d schedule runs" % n
+    # the jobs the five-minute CronJob has created: kubeadp Jobs (kind "job")
+    # carrying the schedule label, not batch.v1 Jobs.
+    try:
+        jobs = ctx["cluster"].list_labeled("job", ctx["ns"],
+                                           "kubeadp.io/longrun", "schedule")
+    except Exception as e:
+        return None, "schedule_runs: %s" % e
+    return len(jobs or []), "%d schedule runs (kubeadp jobs)" % len(jobs or [])
 
 
 def read_viewer_lines(ctx):
@@ -446,48 +578,58 @@ def read_viewer_lines(ctx):
 
 
 def read_renewals(ctx):
-    ok, txt = _k(ctx["ns"], "logs", ctx["pod"], "--since=15m")
+    ok, txt = _klog(ctx, "--since=15m")
     if not ok:
         return None, "renewals: %s" % txt
     lines = txt.splitlines()
     fails = sum(1 for l in lines
-                if re.search(r"renew|refresh|rotate|sign.in|token|certificate",
-                             l, re.I)
+                if re.search(r"renew|refresh|rotate|sign.in|token|certificate", l, re.I)
                 and re.search(r"fail|error|denied|expired|invalid", l, re.I))
     return fails, "agent log: %d renewal-failure lines of %d" % (fails, len(lines))
 
 
 def read_runs_completed(ctx):
-    ok, txt = _k(ctx["ns"], "get", "jobs", "-l", "kubeadp.io/longrun=short",
-                 "-o", "jsonpath={range .items[*]}{.status.phase}{'\n'}{end}")
-    if not ok:
-        return None, "runs_completed: %s" % txt
-    phases = [l for l in txt.splitlines() if l.strip()]
-    done = sum(1 for p in phases if p in ("Completed", "Failed", "Stopped"))
-    return done, "%d/%d short runs terminal" % (done, len(phases))
+    # the short jobs this program created, counted from the kubeadp Jobs
+    # (kind "job") by their lr-short- name; a doubled or lost run shows here.
+    try:
+        jobs = ctx["cluster"].list("job", ctx["ns"]) or []
+    except Exception as e:
+        return None, "runs_completed: %s" % e
+    short = [j for j in jobs
+             if (j.get("metadata", {}).get("name") or "").startswith("lr-short-")]
+    done = sum(1 for j in short
+               if (j.get("status") or {}).get("phase")
+               in ("Completed", "Failed", "Stopped"))
+    return done, "%d/%d short runs terminal (kubeadp jobs)" % (done, len(short))
 
 
 def read_first_task(ctx):
-    code, body = _http(ctx["server"], ctx["token"],
-                       "/api/v1/namespaces/%s/sessions/%s/messages"
-                       % (ctx["ns"], ctx["session"]))
+    # a continued session recalls the first task: the conversation id is
+    # unchanged from the first turn (the engine conversation was continued,
+    # not restarted). The mock is scripted, so this is the product-level
+    # proof -- conversation continuity -- not a free-form semantic answer.
+    code, body = _restcall(ctx, "GET", _session(ctx))
     if code == 0 or code >= 400:
-        return None, "first_task: HTTP %s" % code
-    present = ctx["first_task"].lower() in body.lower()
-    return (1 if present else 0), "first task present=%s" % present
+        return None, "recall: the session HTTP %s" % code
+    conv = _conversation_id(body)
+    if conv is None:
+        return None, "recall: no conversation id in the session (%r)" % str(body)[:60]
+    if not ctx.get("first_conv"):
+        ctx["first_conv"] = conv
+        return 1, "conversation %s (first turn)" % conv
+    same = (conv == ctx["first_conv"])
+    return (1 if same else 0), \
+        "conversation same=%s (first=%s now=%s)" % (same, ctx["first_conv"], conv)
 
 
 def read_job_intact(ctx):
-    code, body = _http(ctx["server"], ctx["token"],
-                       "/api/v1/namespaces/%s/jobs/%s/job-log"
-                       % (ctx["ns"], ctx["job"]))
+    code, body = _restcall(ctx, "GET",
+                           "/api/v1/namespaces/%s/jobs/%s/job-log"
+                           % (ctx["ns"], ctx["job"]))
     if code == 0 or code >= 400:
-        return None, "job_intact: log HTTP %s" % code
-    try:
-        log = json.loads(body).get("log", "") if body else ""
-    except ValueError:
-        return 0, "job log not json: %r" % body[:80]
-    return (1 if log.strip() else 0), "job log %d chars" % len(log)
+        return None, "job_intact: the log HTTP %s" % code
+    log = body.get("log", "") if isinstance(body, dict) else (body or "")
+    return (1 if str(log).strip() else 0), "job log %d chars" % len(str(log))
 
 
 SIGNALS = {
@@ -512,68 +654,73 @@ SIGNALS = {
 
 # -- the day's workloads (one table) -----------------------------------------
 #
-# install(ctx) creates the workload once at start; tick(ctx, minute) does its
-# periodic part on the sampler's minute.  Every act is a real kubectl or REST
-# call, so a workload that did not appear is visible in samples.jsonl as the
-# reads that then fail.
+# install(ctx) creates the workload once at start, with the real cluster
+# helpers and the server routes; tick(ctx, minute) does its periodic part on
+# the sampler's minute.  Every act is a real Cluster or REST call, so a
+# workload that did not appear is visible in samples.jsonl as the reads that
+# then fail.
 
-def _agent_manifest(engine, ns):
-    return {
-        "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
-        "metadata": {"name": "longrun-%s" % engine, "namespace": ns},
-        "spec": {"engine": engine, "teamRef": {"name": "longrun"},
-                 "projects": [{"name": "longrun"}], "hosts": ["jobs", "sessions"]},
-    }
+def agent_spec(engine, ns):
+    """The Agent the day runs on: the engine under test on the longrun team
+    and project, carrying both job and session hosts."""
+    return {"engine": engine, "teamRef": {"name": _TEAM},
+            "projects": [{"name": _PROJECT}],
+            "hosts": ["jobs", "sessions"]}
 
 
-def _apply_json(obj):
-    try:
-        proc = subprocess.run(["kubectl", "apply", "-f", "-"],
-                              input=json.dumps(obj), capture_output=True,
-                              text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as e:
-        return False, "apply: %s" % e
-    if proc.returncode != 0:
-        return False, (proc.stderr or "rc=%d" % proc.returncode).strip()
-    return True, proc.stdout.strip()
+def job_spec(agent, description):
+    """A Job on the longrun agent: it runs in the longrun project on the mock
+    model, and its description carries the mock scenario."""
+    return {"agentRef": {"name": agent}, "project": _PROJECT,
+            "model": _MODEL, "description": description}
+
+
+def cronjob_manifest(agent, ns):
+    """The five-minute schedule: a kubeadp CronJob whose jobTemplate is a real
+    JobSpec (agentRef/project/model), labelled so its jobs are countable."""
+    return {"apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
+            "metadata": {"name": "longrun-schedule", "namespace": ns,
+                         "labels": {"kubeadp.io/longrun": "schedule"}},
+            "spec": {"schedule": "*/5 * * * *",
+                     "jobTemplate": {
+                         "metadata": {"labels": {"kubeadp.io/longrun": "schedule"}},
+                         "spec": job_spec(agent, "scenario:j1_discard scheduled tick")}}}
+
+
+def _install_team_project(ctx):
+    c = ctx["cluster"]
+    c.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Team",
+             "metadata": {"name": _TEAM, "namespace": ctx["ns"]},
+             "spec": {"a2a": {"enabled": True}}})
+    c.create_project(_PROJECT, ctx["ns"], {"repos": []})
 
 
 def install_agent(ctx):
-    ns, engine = ctx["ns"], ctx["engine"]
-    for obj in ({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Team",
-                  "metadata": {"name": "longrun", "namespace": ns},
-                  "spec": {"a2a": {"enabled": True}}},
-                {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Project",
-                  "metadata": {"name": "longrun", "namespace": ns},
-                  "spec": {"repos": []}},
-                _agent_manifest(engine, ns)):
-        ok, txt = _apply_json(obj)
-        if not ok:
-            return None, "agent %s: %s" % (engine, txt)
-    # the all-day job: a mock run that holds its slot (j2_stall) for the day
-    code, body = _http(ctx["server"], ctx["token"],
-                       "/api/v1/namespaces/%s/jobs" % ns, method="POST",
-                       body={"name": "longrun-allday", "agent": "longrun-%s" % engine,
-                             "scenario": "j2_stall", "prompt": "hold the day",
-                             "timeout": "24h",
-                             "metadata": {"labels": {"kubeadp.io/longrun": "allday"}}})
-    if code == 0 or code >= 300:
-        return None, "all-day job: HTTP %s %s" % (code, body[:80])
-    # the session the line-4 and line-5 work runs in
-    code, body = _http(ctx["server"], ctx["token"],
-                       "/api/v1/namespaces/%s/sessions" % ns, method="POST",
-                       body={"name": "longrun-session", "agent": "longrun-%s" % engine})
-    if code == 0 or code >= 300:
-        return None, "session: HTTP %s %s" % (code, body[:80])
-    # the five-minute schedule (a kubeadp CronJob)
-    ok, txt = _apply_json({
-        "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
-        "metadata": {"name": "longrun-schedule", "namespace": ns,
-                     "labels": {"kubeadp.io/longrun": "schedule"}},
-        "spec": {"schedule": "*/5 * * * *", "agent": "longrun-%s" % engine,
-                 "scenario": "j1_discard", "prompt": "scheduled tick"}})
-    if not ok:
-        return None, "schedule: %s" % txt
+    c, ns, engine = ctx["cluster"], ctx["ns"], ctx["engine"]
+    agent = "%s-%s" % (_AGENT, engine)
+    ctx["agent"] = agent
+    _install_team_project(ctx)
+    c.create_agent(agent, ns, agent_spec(engine, ns))
+    c.wait_agent_ready(agent, ns, timeout=240)
+    pod, cont = c.agent_server_pod(agent, ns)
+    ctx["pod"] = pod or agent
+    ctx["container"] = cont or _CONTAINER
+    # the all-day job: a run that holds its slot for the day (j2_stall)
+    c.create_job("longrun-allday", ns,
+                 job_spec(agent, "scenario:j2_stall hold the day"),
+                 agent=agent, wait_terminal=False)
+    ctx["job"] = "longrun-allday"
+    # the session the line-4 and line-5 work runs in, with its first turn
+    code, body = _restcall(ctx, "POST",
+                           "/api/v1/namespaces/%s/agentsessions" % ns,
+                           body={"name": "longrun-session", "agent": agent})
+    if code == 0 or code >= 400:
+        return None, "session: HTTP %s %s" % (code, str(body)[:80])
+    ctx["session"] = "longrun-session"
+    _restcall(ctx, "POST", _message_path(ctx), body={
+        "text": "scenario:j1_edit set up the workspace"})
+    # the five-minute schedule
+    c.apply(cronjob_manifest(agent, ns))
     return "installed %s agent + allday job + session + 5m schedule" % engine, None
 
 
@@ -586,7 +733,8 @@ def install_viewer(ctx):
         pass
     try:
         ctx["viewer_proc"] = subprocess.Popen(
-            ["kubectl", "-n", ctx["ns"], "logs", "-f", ctx["pod"]],
+            ["kubectl", "-n", ctx["ns"], "logs", "-f", "-c", ctx["container"],
+             ctx["pod"]],
             stdout=open(ctx["viewer"], "ab"), stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
         return None, "viewer: %s" % e
@@ -594,56 +742,58 @@ def install_viewer(ctx):
 
 
 def _short_job(ctx, minute):
-    code, body = _http(ctx["server"], ctx["token"],
-                       "/api/v1/namespaces/%s/jobs" % ctx["ns"], method="POST",
-                       body={"name": "lr-short-%d" % minute,
-                             "agent": "longrun-%s" % ctx["engine"],
-                             "scenario": "j1_discard", "prompt": "short run %d" % minute,
-                             "metadata": {"labels": {"kubeadp.io/longrun": "short"}}})
-    if code == 0 or code >= 300:
-        return "short job %d: HTTP %s" % (minute, code)
+    # one short job, created through the real helper; the created number is
+    # counted by this program (the each-ends limit), not a constant.
+    try:
+        ctx["cluster"].create_job(
+            "lr-short-%d" % minute, ctx["ns"],
+            job_spec(ctx["agent"], "scenario:j1_discard short run %d" % minute),
+            agent=ctx["agent"], wait_terminal=False)
+    except Exception as e:
+        return "short job %d: %s" % (minute, e)
+    ctx["created_total"] = ctx.get("created_total", 0) + 1
     return None
 
 
 def tick_workloads(ctx, minute):
     """The periodic part of the workloads, on the sampler's minute."""
     errors = []
-    # one thousand short jobs, one after another (one per minute until the
-    # thousand is reached)
-    if minute and ctx.get("short_created", 0) < 1000:
+    # the stream of short jobs, one after another (one per minute)
+    if minute and ctx.get("created_total", 0) < ctx.get("short_target", DAY_MINUTES):
         e = _short_job(ctx, minute)
         if e:
             errors.append(e)
-        else:
-            ctx["short_created"] = ctx.get("short_created", 0) + 1
     # a message to the session every quarter of an hour
     if minute and minute % 15 == 0:
-        code, body = _http(ctx["server"], ctx["token"],
-                           "/api/v1/namespaces/%s/sessions/%s/prompt_async"
-                           % (ctx["ns"], ctx["session"]),
-                           method="POST", body={"prompt": "tick %d" % minute})
+        code, body = _restcall(ctx, "POST", _message_path(ctx), body={
+            "text": "tick %d" % minute})
         if code == 0 or code >= 400:
             errors.append("session message %d: HTTP %s" % (minute, code))
-    # compact the conversation twenty times over the day
+    # compact the conversation twenty times over the day (the job's
+    # conversation -- the server's compact route is on jobs, not sessions)
     if minute and minute % (DAY_MINUTES // 20) == 0:
-        code, body = _http(ctx["server"], ctx["token"],
-                           "/api/v1/namespaces/%s/sessions/%s/compact"
-                           % (ctx["ns"], ctx["session"]), method="POST", body={})
+        code, body = _restcall(ctx, "POST",
+                               "/api/v1/namespaces/%s/jobs/%s/compact"
+                               % (ctx["ns"], ctx["job"]))
         if code == 0 or code >= 400:
             errors.append("compact %d: HTTP %s" % (minute, code))
     # once per hour one pod is deleted in turn: the agent, then the control
     # plane -- a run that is in flight must survive each replacement
     if minute and minute % 60 == 0:
         turn = (minute // 60) % 3
-        if turn == 0:
-            ns2, sel = ctx["ns"], "kubeadp.io/agent=longrun-%s" % ctx["engine"]
-        else:
-            ns2, sel = ("kubeadp-system",
-                        "app.kubernetes.io/component="
-                        + ("controller" if turn == 1 else "server"))
-        ok, txt = _k(ns2, "delete", "pod", "-l", sel, "--wait=false")
-        if not ok:
-            errors.append("pod replacement %d: %s" % (minute, txt))
+        try:
+            if turn == 0:
+                ctx["cluster"]._run("kubectl", "-n", ctx["ns"], "delete", "pod",
+                                    "-l", "kubeadp.io/agent=%s" % ctx["agent"],
+                                    "--wait=false", allow_fail=True)
+            else:
+                comp = "controller" if turn == 1 else "server"
+                ctx["cluster"]._run("kubectl", "-n", "kubeadp-system", "delete",
+                                    "pod", "-l",
+                                    "app.kubernetes.io/component=" + comp,
+                                    "--wait=false", allow_fail=True)
+        except Exception as e:
+            errors.append("pod replacement %d: %s" % (minute, e))
     return errors
 
 
@@ -654,40 +804,43 @@ def _record(fh, row):
     fh.flush()
 
 
+def _new_ctx(ns, engine):
+    if str(RUNNER_DIR) not in sys.path:
+        sys.path.insert(0, str(RUNNER_DIR))
+    import truth
+    from rest import make_real_rest
+    return {"ns": ns, "engine": engine, "agent": "", "pod": "",
+            "container": _CONTAINER, "session": "longrun-session",
+            "job": "longrun-allday", "viewer": "", "created_total": 0,
+            "short_target": DAY_MINUTES,
+            "cluster": truth.Cluster(), "rest": make_real_rest()}
+
+
 def _sampler(ns, engines, minutes):
     """The detached loop: install, then one row per signal per minute."""
     d = samples_dir(ns)
     d.mkdir(parents=True, exist_ok=True)
-    server = os.environ.get("KUBEADP_SERVER", "")
-    token = ""
-    tf = os.environ.get("KUBEADP_TOKEN_FILE")
-    if tf and os.path.exists(tf):
-        with open(tf) as fh:
-            token = fh.read().strip()
     fh = open(samples_path(ns), "ab")
     _record(fh, {"t": 0, "build": build_id(), "ns": ns,
                  "engines": list(engines), "start": int(time.time())})
     ctxs = {}
     for engine in engines:
-        c = {"ns": ns, "engine": engine, "server": server, "token": token,
-             "pod": "", "session": "longrun-session", "job": "longrun-allday",
-             "workspace": "/workspace", "store": "/workspace/.roots",
-             "logdir": "/workspace/.logs", "first_task": "the first task",
-             "viewer": ""}
+        c = _new_ctx(ns, engine)
         ok, err = install_agent(c)
         if ok is None:
             _record(fh, {"t": 0, "engine": engine, "signal": "install",
                          "value": None, "raw": "install error: " + err})
             continue
-        pod, _cont = _pod_of(ns, "longrun-%s" % engine)
-        c["pod"] = pod or "longrun-%s" % engine
         install_viewer(c)
         ctxs[engine] = c
     try:
         for minute in range(minutes + 1):
             for engine, c in ctxs.items():
                 for signal, fn in SIGNALS.items():
-                    value, raw = fn(c)
+                    try:
+                        value, raw = fn(c)
+                    except Exception as e:
+                        value, raw = None, "%s: %s" % (signal, e)
                     _record(fh, {"t": minute, "engine": engine,
                                  "signal": signal, "value": value, "raw": raw})
                 for err in tick_workloads(c, minute):
@@ -708,21 +861,24 @@ def _sampler(ns, engines, minutes):
         fh.close()
 
 
-def _pod_of(ns, agent):
-    ok, txt = _k(ns, "get", "pod", "-l", "kubeadp.io/agent=%s" % agent,
-                 "-o", "jsonpath={.items[0].metadata.name}")
-    if not ok:
-        return None, ""
-    return txt, ""
-
-
 def _write_pid(ns, pid):
     (samples_dir(ns) / "sampler.pid").write_text(str(pid))
 
 
-def cmd_start(args):
-    ns = args.namespace
-    minutes = int(args.hours * 60)
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def start(namespace, hours=24):
+    """Install the day and detach the sampler; returns 0 on start."""
+    ns = namespace
+    minutes = int(hours * 60)
     d = samples_dir(ns)
     if d.exists() and (d / "sampler.pid").exists():
         cur = (d / "sampler.pid").read_text().strip()
@@ -747,31 +903,22 @@ def cmd_start(args):
     return 0
 
 
-def _alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def cmd_status(args):
-    path = samples_path(args.namespace)
+def status(namespace, rows=40):
+    """Print the sampled table while the day runs."""
+    path = samples_path(namespace)
     if not path.exists():
         print("no samples yet in %s" % path)
         return 1
-    rows = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
-    head = next((r for r in rows if "start" in r), None)
-    tail = rows[-1]
+    rows_ = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+    head = next((r for r in rows_ if "start" in r), None)
+    tail = rows_[-1]
     build = (head or {}).get("build", "?")
-    errs = [r for r in rows if r.get("value") is None]
-    good = len(rows) - len(errs)
+    errs = [r for r in rows_ if r.get("value") is None]
+    good = len(rows_) - len(errs)
     print("build %s (current %s)  good=%d errors=%d  last t=%s"
           % (build, build_id(), good, len(errs), tail.get("t")))
     print("%-4s %-12s %-22s %12s  %s" % ("t", "engine", "signal", "value", "raw"))
-    for r in rows[-args.rows:]:
+    for r in rows_[-rows:]:
         if "start" in r or "end" in r:
             continue
         print("%-4s %-12s %-22s %12s  %s"
@@ -781,8 +928,9 @@ def cmd_status(args):
     return 0
 
 
-def cmd_stop(args):
-    d = samples_dir(args.namespace)
+def stop(namespace):
+    """Kill the sampler and release the all-day job so it can end."""
+    d = samples_dir(namespace)
     pidfile = d / "sampler.pid"
     if pidfile.exists():
         try:
@@ -790,12 +938,31 @@ def cmd_stop(args):
         except (ValueError, ProcessLookupError, PermissionError):
             pass
         pidfile.unlink()
-    # release the all-day job so it can end (stop annotation)
+    # release the all-day job so it can end (the product's stop annotation)
+    if str(RUNNER_DIR) not in sys.path:
+        sys.path.insert(0, str(RUNNER_DIR))
+    import truth
+    c = truth.Cluster()
     for engine in ENGINES:
-        _k(args.namespace, "annotate", "job", "longrun-allday",
-           "kubeadp.io/stop=true", "--overwrite")
-    print("stopped the sampler in %s" % args.namespace)
+        try:
+            c._run("kubectl", "-n", namespace, "annotate", "job", "longrun-allday",
+                   "kubeadp.io/stop=true", "--overwrite", allow_fail=True)
+        except Exception:
+            pass
+    print("stopped the sampler in %s" % namespace)
     return 0
+
+
+def cmd_start(args):
+    return start(args.namespace, args.hours)
+
+
+def cmd_status(args):
+    return status(args.namespace, args.rows)
+
+
+def cmd_stop(args):
+    return stop(args.namespace)
 
 
 def main(argv=None):
