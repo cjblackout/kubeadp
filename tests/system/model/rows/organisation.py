@@ -1496,7 +1496,9 @@ def _obj_create(ctx, kind, name, ns, way, spec):
         return True, 0, (out or {}).get("stdout", "")
     code, b = rest.post_json("/api/v1/namespaces/%s/%s/" % (ns, _BASE[kind]),
                              _rest_create_body(kind, name, spec))
-    return code in (200, 201), code, _text(b)
+    # Every create route answers exactly 201; an existing object is a
+    # documented 409 and there is no 200 path.
+    return code == 201, code, _text(b)
 
 
 def _obj_read(ctx, kind, name, ns, way):
@@ -3700,7 +3702,13 @@ class _OnceCronTrigger(CronTrigger):
             code, _b = env.rest.post_json(
                 base + "/cronjobs/%s/trigger" % cname, {})
             self.fired.add(cname)
-            if code not in (200, 202):
+            # Trigger answers exactly 200, or the documented 409 'trigger
+            # skipped' while a child is still active; nothing else.
+            if code == 409:
+                self.ledger.note(
+                    "cronjob %s trigger skipped (child active)" % cname)
+                continue
+            if code != 200:
                 if not self.ledger.in_grace():
                     self.ledger.violation(
                         self.name, "trigger-refused",
