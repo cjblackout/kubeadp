@@ -1,0 +1,17 @@
+{
+  "job_id": "job-cl",
+  "stream": [
+    {"plane": "data", "kind": "status", "level": "info", "text": "init", "job_id": "job-cl", "status": "init"},
+    {"plane": "data", "kind": "reasoning", "level": "debug", "text": "Checking files", "job_id": "job-cl"},
+    {"plane": "data", "kind": "assistant", "level": "info", "text": "Reading", "job_id": "job-cl"},
+    {"plane": "data", "kind": "tool_call", "level": "info", "text": "{\"file_path\":\"README.md\"}", "job_id": "job-cl", "tool": "Read", "input": {"file_path": "README.md"}, "step": "t1"},
+    {"plane": "data", "kind": "tool_result", "level": "info", "text": "readme contents", "job_id": "job-cl", "status": "ok", "step": "t1"},
+    {"plane": "data", "kind": "assistant", "level": "info", "text": "Done reading", "job_id": "job-cl"},
+    {"plane": "data", "kind": "final", "level": "info", "text": "All done", "job_id": "job-cl", "status": "success"},
+    {"plane": "control", "kind": "quota", "level": "error", "text": "Rate limit event", "job_id": "job-cl", "status": "rejected"},
+    {"plane": "control", "kind": "provider_error", "level": "error", "text": "Run ended with an error", "job_id": "job-cl", "status": "error_during_execution"},
+    {"plane": "control", "kind": "raw", "level": "warn", "text": "Unrecognized event: unknown_claude_event", "job_id": "job-cl"}
+  ],
+  "todos": [],
+  "usage": null
+}
