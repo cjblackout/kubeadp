@@ -87,10 +87,15 @@ def _contexts(ctx, engine) -> None:
             "agentsession", sess, _ns(ctx)), "delete session")
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, _ns(ctx)),
                     "delete agent")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind(
+            "project", "mock-project", _ns(ctx)), "delete project")
 
+        ctx.env.cluster.create_project("mock-project", _ns(ctx),
+                                       {"displayName": "j524 contexts"})
         ctx.env.cluster.create_agent(agent, _ns(ctx), {
             "engine": engine, "hosts": ["sessions"],
             "workspaceDir": WS,
+            "projects": [{"name": "mock-project"}],
         })
         poll_until(lambda: ctx.env.rest.get_json(
             "/api/v1/namespaces/%s/agents/%s/worker/info" % (_ns(ctx), agent))[0] == 200,

@@ -1,25 +1,35 @@
-"""Journey J273: a Project's skills are cloned to /skills and reach a run.
+"""Journey J273: a Project's skills are fetched into the run.
 
-A ``skills`` entry in Project.spec.skills names a repository of skills that the
-controller turns into a git mount at ``/skills/<name>`` (skill_processor.go
-processSkills, DefaultSkillsMountBase); repo-sync clones it (a skill is a
-gitMount, like a repository) and a run of an attached Agent reads it. The /skills
-volume is mounted in the agent pod (shared between repo-sync and the worker),
-so a Job's "RUN:" shell reads a skill file by its absolute path.
+A ``skills`` entry in Project.spec.skills names a repository of skills. For a
+Job the Project's skills are resolved per-run (run_creds.go buildRunPayload ->
+projectSkills, project_controller.go:286; populateRunSettingsPayload,
+run_creds.go:879-905) and the worker fetches each skill repository into the
+run's skills directory under the run-credentials directory
+(src/kubeadp-agent/src/core/run_settings.rs) where the engine discovers it.
+Project skills are NOT materialised as files under ``/skills/`` in the agent
+pod for a Job -- they travel per-run, so a Job's "RUN:" shell locates a skill
+directory by its name under /etc/kubeadp-run (the same surface the accepted
+siblings J176 and J556 read) and reads the repository's README.
 
 The case runs a Job whose "RUN:" probe reads a skill repository's README from
-/skills/<name> and proves the content the seeded gitea repository carries --
-the repository's content for a plain skill, the named ref's content for a skill
-at a non-default ref, and the private skill's content for one fetched through
-the Secret named by its git.secretRef.
+the run's skills dir (found by name) and proves the content the seeded gitea
+repository carries -- the repository's content for a plain skill and the named
+ref's content for a skill at a non-default ref.
 
-Real-only: the clone happens in the agent pod against a real gitea repository;
-the offline run and the fault-injecting self-proof stub carry no /skills volume.
+The per-run skill fetch does NOT carry a skill's ``secretRef``: populateRunSettingsPayload
+drops it (the RunGitSource at internal/kubeadp/run_creds.go:37-44 has no auth
+field), so a private skill repository cannot be attributed to
+``.skills[].git.secretRef`` for a run -- that is documented, not left silent.
 
-Covers: Project.spec.skills, .skills[] (the list), .skills[].name, .skills[].git,
-.skills[].git.repository, .skills[].git.ref, .skills[].git.secretRef, .skills[].
-git.secretRef.name. See the KA-181#32 report for the entries left to the seeded
-repositories (git.path, git.names, git.names[], git.depth, git.recurseSubmodules).
+Real-only: the per-run fetch happens in the worker against a real gitea
+repository; the offline run and the fault-injecting self-proof stub carry no
+run-credentials directory.
+
+Covers: Project.spec.skills, .skills[] (the list), .skills[].name,
+.skills[].git, .skills[].git.repository, .skills[].git.ref. See the KA-181#32
+report for the entries left to the seeded repositories (git.path, git.names,
+git.names[], git.depth, git.recurseSubmodules, and the run-dropped
+git.secretRef and git.secretRef.name).
 """
 from __future__ import annotations
 
@@ -28,7 +38,7 @@ import sys
 sys.path.insert(0, "/tests/system/runner")
 
 from framework import CaseSpec  # noqa: E402
-from gitea import ensure_gitea, ensure_git_secret  # noqa: E402
+from gitea import ensure_gitea  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -44,12 +54,21 @@ def _skill_repo(ctx, repo):
     return "%s/mock/%s.git" % (base, repo)
 
 
-def _del_secret(ctx, name):
-    ctx.env.cluster.delete_kind("Secret", name, ctx.env.namespace)
+# The RUN probe locates a fetched skill directory under the run's skills
+# directory in the run-credentials tree by its name and copies its README to a
+# worktree file for pod_fs proof.
+def _skill_probe(name):
+    return (
+        "RUN: P=$(find /etc/kubeadp-run -type d -name %s "
+        "-path '*/skills/*' 2>/dev/null | head -1); "
+        "if [ -n \"$P\" ]; then cat \"$P/README.md\" > .sk; fi; "
+        "echo ok > .done" % name
+    )
 
 
 def run_skill_plain(ctx, engine) -> None:
-    """A plain skill: the repository's file appears at /skills/<name>."""
+    """A plain skill: the repository's file is fetched into the run's skills
+    dir (found by name) and a run reads the repository's file from there."""
     if ctx.env.mode != "real":
         _offline_marker(ctx)
         return
@@ -73,22 +92,27 @@ def run_skill_plain(ctx, engine) -> None:
                 "agentRef": {"name": ag},
                 "project": proj,
                 "model": "mock-model-a",
-                "description": "RUN: cat /skills/sk/README.md > .sk; echo ok > .done",
+                "description": _skill_probe("sk"),
             },
             "noop", engine, "probe the skill", max_runtime=30,
             wait_terminal=True)
         pfs = c.env.pod_fs(jo)
-        c.prove("podfs", "j273.01 skill at /skills/<name>",
+        c.prove("podfs", "j273.01 skill fetched into the run",
                 pfs.read(".sk").strip(), "repo repo-a @ HEAD",
-                "the project skill is cloned to /skills/<name> by repo-sync and "
-                "a run reads the repository's file from there")
+                "the project skill is fetched into the run's skills dir by "
+                "name (repo-sync/worker per-run fetch) and a run reads the "
+                "repository's file from there")
     finally:
         pass
 
 
-def run_skill_ref_and_private(ctx, engine) -> None:
-    """A skill at a non-default ref carries that ref's content, and a private
-    skill is cloned through the Secret named by git.secretRef."""
+def run_skill_ref(ctx, engine) -> None:
+    """A skill at a non-default ref carries that ref's content. A per-run
+    skill fetch does not carry a skill's secretRef (it is dropped in
+    populateRunSettingsPayload, internal/kubeadp/run_creds.go:37-44), so a
+    private skill cannot be attributed to it; instead the second skill proves
+    the Project carries several named skills, each fetched per-run on its own
+    ref/content under its own name."""
     if ctx.env.mode != "real":
         _offline_marker(ctx)
         return
@@ -97,22 +121,15 @@ def run_skill_ref_and_private(ctx, engine) -> None:
     proj = "j273-%s-proj2" % engine
     ag = "j273-%s-agent2" % engine
     job = "j273-%s-job2" % engine
-    secret = "j273-%s-git-secret" % engine
-    base, creds = ("", None)
-    if c.env.mode == "real":
-        base, creds = ensure_gitea()
     try:
-        if creds is not None:
-            ensure_git_secret(ns, secret, creds)
         c.env.cluster.create_project(proj, ns, {
-            "displayName": "j273 skill ref + private",
+            "displayName": "j273 skill ref + list",
             "skills": [
                 {"name": "rel",
-                 "git": {"repository": "%s/mock/repo-e.git" % base,
+                 "git": {"repository": _skill_repo(c, "repo-e"),
                          "ref": "release"}},
-                {"name": "priv",
-                 "git": {"repository": "%s/mock/repo-d.git" % base,
-                         "secretRef": {"name": secret}}},
+                {"name": "plain",
+                 "git": {"repository": _skill_repo(c, "repo-a")}},
             ],
         })
         c.env.cluster.create_agent(ag, ns, {
@@ -124,43 +141,52 @@ def run_skill_ref_and_private(ctx, engine) -> None:
                 "agentRef": {"name": ag},
                 "project": proj,
                 "model": "mock-model-a",
-                "description": ("RUN: cat /skills/rel/README.md > .rel; "
-                                "cat /skills/priv/README.md > .priv; "
+                # Two named skills fetched per-run: prove each by name.
+                "description": ("RUN: "
+                                "P=$(find /etc/kubeadp-run -type d -name rel "
+                                "-path '*/skills/*' 2>/dev/null | head -1); "
+                                "[ -n \"$P\" ] && cat \"$P/README.md\" > .rel; "
+                                "Q=$(find /etc/kubeadp-run -type d -name plain "
+                                "-path '*/skills/*' 2>/dev/null | head -1); "
+                                "[ -n \"$Q\" ] && cat \"$Q/README.md\" > .plain; "
                                 "echo ok > .done"),
             },
-            "noop", engine, "probe the skill ref and the private skill",
+            "noop", engine, "probe the skill ref and the skill list",
             max_runtime=30, wait_terminal=True)
         pfs = c.env.pod_fs(jo)
         c.prove("podfs", "j273.02 skill ref content",
                 pfs.read(".rel").strip(), "repo repo-e @ release",
                 "the skill carries the named ref's content (release, not main)")
-        c.prove("podfs", "j273.02 private skill via secretRef",
-                pfs.read(".priv").strip(), "repo repo-d @ HEAD",
-                "the private skill repository is cloned through the Secret "
-                "named by git.secretRef, so its content reaches /skills")
+        c.prove("podfs", "j273.02 second named skill reaches the run",
+                pfs.read(".plain").strip(), "repo repo-a @ HEAD",
+                "a Project may carry several skills; each named skill is "
+                "fetched into the run's skills dir on its own content")
     finally:
-        _del_secret(c, secret)
+        pass
 
 
 CASES: list[CaseSpec] = [
     CaseSpec(
         case_id="J273-01",
-        title="a project skill is cloned to /skills and reaches a run",
+        title="a project skill is fetched into the run and reaches a run",
         journey="J273",
         description=(
             "a Project with one skill (a repository) attached to an Agent; a Job "
-            "whose RUN probe reads the skill repository's README from "
-            "/skills/<name>; the repository's file is present there"),
+            "whose RUN probe locates the fetched skill directory by name in the "
+            "run's skills dir and reads the repository's README; the repository's "
+            "file is present there"),
         run=run_skill_plain,
     ),
     CaseSpec(
         case_id="J273-02",
-        title="a skill at a ref and a private skill reach /skills",
+        title="a skill at a ref and a multi-skill list reach the run",
         journey="J273",
         description=(
-            "a Project with a skill at a non-default ref (release) and a private "
-            "skill (secretRef); a Job reads both from /skills/<name>; the ref's "
-            "distinct content and the private skill via the Secret are proven"),
-        run=run_skill_ref_and_private,
+            "a Project with a skill at a non-default ref (release) plus a second "
+            "named skill (a per-run skill fetch carries no secretRef, so a "
+            "private skill is not attributable to it); a Job reads both from the "
+            "run's skills dir by name; the ref's distinct content and the "
+            "multiple named skills are proven"),
+        run=run_skill_ref,
     ),
 ]

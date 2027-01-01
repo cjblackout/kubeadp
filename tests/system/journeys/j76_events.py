@@ -140,7 +140,7 @@ def _case_user_suspended(ctx, engine):
         cluster, name, ns,
         lambda o: (o.get("status") or {}).get("suspended") is True
         and (o.get("status") or {}).get("ready") is False
-        and _has_cond(o, "Suspended", "True", "UserSuspended")
+        and _has_cond(o, "Suspended", "True", "UserRequested")
         and "UserSuspended" in cluster.events_for("Agent", name, ns),
         "Agent %s UserSuspended" % name,
     )
@@ -149,10 +149,13 @@ def _case_user_suspended(ctx, engine):
               "j76.user_suspended.flag")
     ctx.prove("crd", "Agent.status.ready", st.get("ready"), False,
               "j76.user_suspended.ready")
+    # The Suspended CONDITION reason is UserRequested (agent_controller.go
+    # setAgentCondition Suspended/True/UserRequested); the emitted EVENT name
+    # is UserSuspended. The two are intentionally different strings.
     prove_outcome(
         ctx, "Agent", name,
         events=("UserSuspended",),
-        conditions=(("Suspended", "True", "UserSuspended"),),
+        conditions=(("Suspended", "True", "UserRequested"),),
         label="j76.user_suspended",
     )
     cluster.delete_agent(name, ns)
@@ -192,7 +195,21 @@ def _case_volumes_retained(ctx, engine):
     reasons = _wait_event(cluster, "Agent", name, ns, "VolumesRetained")
     ctx.prove_in("event", "VolumesRetained", "VolumesRetained", reasons,
                  "j76.volumes_retained.event")
-    sess_pvc = cluster.get("pvc", "%s-sessions" % name, ns) or {}
+    # The retained PVC's phase reaches Bound asynchronously (volume binding is
+    # handled by the CSI/controller), so wait for it instead of reading it once
+    # (a single read could still see Pending while the PV binds).
+    pvc_last = [{}]
+
+    def _bound():
+        pvc = cluster.get("pvc", "%s-sessions" % name, ns) or {}
+        pvc_last[0] = pvc
+        return pvc if ((pvc.get("status") or {}).get("phase") == "Bound") else None
+
+    try:
+        sess_pvc = poll_until(_bound, timeout=WAIT_TIMEOUT, interval=2.0,
+                              desc="PVC %s-sessions Bound" % name)
+    except TimeoutError:
+        sess_pvc = pvc_last[0]
     ctx.assert_eq("j76.volumes_retained.pvc.phase",
                   (sess_pvc.get("status") or {}).get("phase"), "Bound")
     cluster.delete_kind("pvc", "%s-sessions" % name, ns)

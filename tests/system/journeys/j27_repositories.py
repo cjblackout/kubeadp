@@ -227,15 +227,17 @@ def run_credentials_correction(ctx, engine):
         return
     # A wrong credential (no api_key) is refused.
     rc, _h, rb = ctx.env.rest.put(
-        _worker_path(ctx, AGENT, "auth/credentials") + "/mock",
+        _worker_path(ctx, AGENT, "auth/credentials"),
         {"provider": "mock"})
     rb = _json_body(rb)
     ctx.assert_in("j27.creds.missing.code", rc, (400, 422))
     detail = (rb or {}).get("message") or (rb or {}).get("error") or str(rb)
     ctx.assert_in("j27.creds.missing.detail", "api_key", detail)
-    # Correct it: provide the api_key.
+    # Correct it: provide the api_key.  The worker route is PUT
+    # /auth/credentials with the provider in the body (DELETE (below) and the
+    # GET use the /{provider} path).
     rc2, _h2, rb2 = ctx.env.rest.put(
-        _worker_path(ctx, AGENT, "auth/credentials") + "/mock",
+        _worker_path(ctx, AGENT, "auth/credentials"),
         {"provider": "mock", "api_key": "correct-key"})
     rb2 = _json_body(rb2)
     ctx.assert_in("j27.creds.correct.code", rc2, (200, 202))

@@ -107,6 +107,24 @@ def _condition(ctx, ctype, name=NAME):
     return None
 
 
+def _wait_config_valid_true(ctx, name=NAME, timeout_s=90.0):
+    """Wait for the session's ConfigValid condition to converge to True/Valid.
+
+    Unlike _wait_status("conditions"), this does not return as soon as ANY
+    condition appears (e.g. AgentReady), but waits for the ConfigValid
+    condition specifically (agentsession_controller.go:187)."""
+    def _check():
+        c = _condition(ctx, "ConfigValid", name)
+        return c if c and c.get("status") == "True" else None
+    try:
+        return poll_until(_check, timeout=timeout_s, interval=1.0,
+                          desc="session %s ConfigValid=True" % name)
+    except TimeoutError:
+        # Mirror _wait_status: fall back to whatever is there so the caller's
+        # assert_eq reports a clean mismatch instead of raising.
+        return None
+
+
 def run_context_options(ctx, engine) -> None:
     ns = ctx.env.namespace
     ctx.env.cluster.create_agent(AGENT, ns, {"hosts": ["sessions"],
@@ -147,8 +165,11 @@ def run_context_options(ctx, engine) -> None:
               "create.echo.agent")
 
     # Effect 1: the optional missing ConfigMap does not block the session --
-    #   ConfigValid is True (agentsession_controller.go:180).
-    _wait_status(ctx, "conditions")
+    #   ConfigValid is True (agentsession_controller.go:180,187). Wait for the
+    #   ConfigValid condition to actually converge to True (the earlier
+    #   _wait_status("conditions") only waits for ANY condition to appear, which
+    #   can be AgentReady before ConfigValid is set).
+    _wait_config_valid_true(ctx)
     cond = _condition(ctx, "ConfigValid")
     ctx.assert_eq("config.valid", (cond or {}).get("status"), "True")
 

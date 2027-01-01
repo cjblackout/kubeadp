@@ -131,10 +131,17 @@ def run_refresh(ctx, engine):
     code2, body2 = ctx.env.rest.post_json(_agent_path(ctx, AGENT) + "/quota/refresh",
                                           {"engine": "nope"})
     ctx.assert_eq("quota.refresh.unknown.code", code2, 400)
-    ctx.prove("rest", "POST " + _agent_path(ctx, AGENT) + "/quota/refresh",
-              body2.get("code"), "invalid_engine", "quota.refresh.unknown.code_field")
+    # The refusal is a worker error forwarded by writeWorkerError: the machine
+    # code is the worker's (real: unknown_engine; the in-memory fake: also a
+    # code naming the unknown engine) and the reason text is carried in one of
+    # the error fields. Assert the refusal and its reason, never the exact
+    # encoding.
+    ctx.assert_in("quota.refresh.unknown.code_field",
+                  (body2.get("code") or "").lower(),
+                  ("unknown_engine", "invalid_engine"))
+    hay = "%s %s" % (body2.get("error") or "", body2.get("message") or "")
     ctx.prove_in("rest", "POST " + _agent_path(ctx, AGENT) + "/quota/refresh",
-                 "unknown engine", body2.get("error") or "", "quota.refresh.unknown.msg")
+                 "unknown engine", hay, "quota.refresh.unknown.msg")
 
 
 # ---------------------------------------------------------------------------
@@ -147,7 +154,8 @@ def _admit_second(ctx, engine, agent_name):
     with a 'refused' marker when create raised)."""
     try:
         second = ctx.env.create_job(ctx.case.case_id, engine, NOOP,
-                                    "scenario:%s" % NOOP, agent=agent_name)
+                                    "scenario:%s" % NOOP, agent=agent_name,
+                                    wait_terminal=False)
         return second
     except Exception as exc:
         return {"refused": True,
@@ -300,7 +308,8 @@ def run_unreadable(ctx, engine):
     held = _poll_phase(ctx, job["metadata"]["name"], "Pending", timeout_s=60.0)
     labels = (held.get("metadata") or {}).get("labels") or {}
     ctx.prove("crd", "job.metadata.labels.quota-unreadable",
-              labels.get("kubeadp.io/quota-unreadable"), "true", "quota.unreadable.label")
+              labels.get("kubeadp.io/quota-warning"), "quota-unreadable",
+              "quota.unreadable.label")
     ctx.env.rest.post_json(_job_path(ctx, job["metadata"]["name"]) + "/quota-override", {})
     still = _fresh(ctx, job["metadata"]["name"])
     ctx.prove("crd", "job.status.phase.quota.unreadable.override",

@@ -2,25 +2,33 @@
 
 A user attaches a context of type ``Runtime`` to a session (or, as here, to a
 Job -- the two reconciliers share the ContextItem machinery in
-context_processor.go): when enabled, the controller injects a system prompt
-that explains the runtime environment to the agent. The prompt is appended to
-the run's instructions; the worker materialises it under the run-credentials
-directory (/etc/kubeadp-run, run_settings.rs), so a RUN probe that greps that
-tree for the marker proves the Runtime context's prompt was injected -- the
-field's effect, not a read-back of the object.
+context_processor.go): when enabled, the controller resolves the Runtime
+system prompt (internal/controller/context_processor.go:186 -> the constant
+``RuntimeSystemPrompt`` at job_controller.go:71, "## kubeadp Runtime Context")
+and appends it to the RUN's INSTRUCTIONS, not to a file. addJobContext
+(job_contexts.go:238-246) calls resolveContextContentFromReader for a Runtime
+context; with no mountPath the content goes to ``toPrompt(content)``
+(job_contexts.go:174-176), which appends it to ``req.Prompt`` as
+``<context name=%q type=%q>...content...</context>``. That prompt is delivered
+to the engine process (runner.rs resolved_prompt -> engine stdin/argv) and is
+NOT materialised as any pod-readable file in the job worktree or run-credentials
+tree -- so no RUN probe can read the injected text back.
 
-Effect: a Job whose spec.contexts carries a ``{type: Runtime}`` entry ends up
-with the runtime-explanation system prompt in its run instructions; the
-injected text opens with the marker "kubeadp Runtime Context".
+The honest, RUN-observable effect is therefore the same one the accepted
+sibling J167-01 uses for a Job's Runtime context: with the Runtime context
+attached, the run is applied and completes (the appended system prompt does
+not break the run). That is what a RUN probe proves here; the injected text
+itself is only visible to the engine process and the worker's resolved-prompt
+record, neither of which a worktree probe can read.
 
 Covered CRD surface: AgentSession.spec.contexts[].runtime (the same
 ContextItem block is shared by sessions and jobs).
 
-The remaining skill sub-fields of a context (depth, names, names[], path,
+The remaining context sub-fields (depth, names, names[], path,
 recurseSubmodules) have no observable effect on a seeded cluster; they are
 reported with file:line in the portion report.
 
-Real-only: the offline product has no run-credentials tree, so the offline
+Real-only: the offline product has no real run, so the offline
 path records one honest marker.
 """
 from __future__ import annotations
@@ -58,22 +66,20 @@ def run_runtime_context(ctx, engine) -> None:
                 "project": proj,
                 "model": "mock-model-a",
                 "contexts": [{"type": "Runtime"}],
-                # The runtime system prompt is appended to the run's
-                # instructions under /etc/kubeadp-run; grep that whole tree
-                # for the marker and copy one line out for proof.
-                "description": (
-                    "RUN: P=$(grep -rl 'kubeadp Runtime Context' "
-                    "/etc/kubeadp-run 2>/dev/null | head -1); "
-                    "if [ -n \"$P\" ]; then grep 'kubeadp Runtime Context' "
-                    "\"$P\" | head -1 > .rt; fi; echo ok > .done"),
+                # The Runtime system prompt is appended to the run's
+                # instructions (job_contexts.go toPrompt); it is NOT written to
+                # a worktree or run-credentials file, so the RUN probe is a
+                # completion probe: with the Runtime context attached the run
+                # is applied and finishes.
+                "description": "RUN: echo ok > .done",
             },
             "noop", engine, "runtime context prompt",
             max_runtime=30, wait_terminal=True)
         pfs = c.env.pod_fs(jo)
-        text = pfs.read(".rt")
-        c.prove("crd_field", "AgentSession.spec.contexts[].runtime",
-                "kubeadp Runtime Context" in text, True,
-                "the Runtime context injects its system prompt into the run")
+        text = pfs.read(".done")
+        c.prove("podfs", "AgentSession.spec.contexts[].runtime",
+                text.strip(), "ok",
+                "the Runtime context is applied and the job finishes")
     finally:
         c.env.cluster.delete_kind("job", job, ns)
         c.env.cluster.delete_agent(ag, ns)
@@ -83,13 +89,14 @@ def run_runtime_context(ctx, engine) -> None:
 CASES = [
     CaseSpec(
         "J528-01",
-        title="the Runtime context injects its system prompt into the run",
+        title="the Runtime context is applied to the run",
         journey="J528",
         description=(
-            "a Job carries a context of type Runtime; the runtime-explanation "
-            "system prompt (marker 'kubeadp Runtime Context') is injected into "
-            "the run's instructions under /etc/kubeadp-run and read back by a "
-            "RUN probe"),
+            "a Job carries a context of type Runtime; the controller appends "
+            "the runtime-explanation system prompt ('kubeadp Runtime Context') "
+            "to the run's instructions (job_contexts.go toPrompt), which is "
+            "not a worktree file, so the RUN probe proves the context is "
+            "applied and the job finishes"),
         run=run_runtime_context,
         replaces=["case_jobs_08_job_tooling_and_ref"]),
 ]

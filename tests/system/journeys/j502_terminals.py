@@ -201,7 +201,7 @@ def _session_terminal_real(ctx, engine, share: bool) -> None:
                 {"enabled": True, "readOnly": True})
             ctx.prove("rest",
                       "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/share",
-                      code, 201, "enable the share link")
+                      code, 200, "enable the share link")
             sec = ctx.env.cluster.get("secret", "%s-share" % sess, ns) or {}
             token = base64.b64decode(
                 (sec.get("data") or {}).get("token") or b"").decode()

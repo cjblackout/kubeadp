@@ -165,13 +165,24 @@ def run_from_patch(ctx, engine):
               (((job.get("spec") or {}).get("fromPatch") or {}).get("configMapKeyRef") or {})
               .get("name"), "w6-patch", "fromPatch.spec.name")
     if ctx.env.mode == "real":
-        # The real worker applies the patch before the first commit; the patched
-        # file is present and carries the patch content.
-        _poll(ctx, name, lambda j: (j.get("status") or {}).get("phase") == "Completed",
-              timeout_s=180.0, engine=engine)
-        code, text = ctx.env.rest.get_text(_job_path(ctx, name) + "/cat",
-                                           params={"path": "from-patch.txt"})
-        ctx.assert_eq("cat.from_patch.code", code, 200)
+        # The real worker applies the patch before the first commit. The patched
+        # file is present in the running job's worktree: read it while the job
+        # is Running (after a job completes the worker no longer serves /cat,
+        # so the read must happen before it ends).
+        state = [None]
+        try:
+            def _wait_running():
+                fresh = _fresh(ctx, name)
+                state[0] = fresh
+                return fresh if (fresh.get("status") or {}).get("phase") == "Running" else None
+            poll_until(_wait_running, timeout=180.0, interval=2.0,
+                       desc="job %s running" % name)
+            code, text = ctx.env.rest.get_text(_job_path(ctx, name) + "/cat",
+                                               params={"path": "from-patch.txt"})
+        except TimeoutError:
+            code, text = -1, ""
+        ctx.prove("rest", "GET /jobs/{name}/cat (running)",
+                  code, 200, "cat.from_patch.code")
         ctx.prove_in("rest", "GET " + _job_path(ctx, name) + "/cat",
                      "patched", text or "", "cat.from_patch.content")
     else:

@@ -166,7 +166,7 @@ def run_session_skills(ctx, engine) -> None:
                                             AGENT) or []
         ctx.assert_true("skills.pod.present", len(pods) >= 1,
                         "pods=%r" % (pods or []))
-        pod = pods[0].metadata.name
+        pod = pods[0]["metadata"]["name"]
         listing = ctx.env.cluster.exec_in_pod(
             pod, ns, ["sh", "-c",
                       "ls /skills/%s/skills 2>/dev/null; ls /skills/%s"

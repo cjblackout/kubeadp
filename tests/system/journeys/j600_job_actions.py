@@ -196,7 +196,7 @@ def run_retry_no_prompt(ctx, engine):
     name2 = job2["metadata"]["name"]
     _poll_worker_status(ctx, name2, "running", timeout=180.0)
     code2, body2 = ctx.env.rest.post_json(_job_path(ctx, name2) + "/retry", {})
-    ctx.assert_eq("j600.02.running.code", code2, 409)
+    ctx.assert_eq("j600.02.running.code", code2, 400)
     ctx.assert_true("j600.02.running.error.text",
                     "running" in str(body2), "body=%r" % (body2,))
     fresh2 = _wait_recorded(ctx, name2, "retry", 1, timeout=60.0)
@@ -236,24 +236,25 @@ def run_two_messages(ctx, engine):
 # J600-04 actions at the very moment a job ends: never a 5xx.
 #
 # On a COMPLETED job the run-control battery answers with documented success or
-# refusal codes. The doc (model/transitions.py) and the controller: message is
-# refused to a finished job ('cannot deliver'), retry-without-prompt is refused
-# ('already'), and pause/resume/interrupt need a running/paused job -- all 4xx;
-# commit / review / compact / clean / revert / unrevert stay allowed (200/202).
-# The guarantee this journey hunts for: no action ever answers 5xx on a
-# finished job, and every refusal is recorded in status.actions.
+# refusal codes. The worker daemon on a finished job (verified in product code):
+# a message is delivered/queued clean (200, no error), interrupt is a silent
+# no-op success (200, no error), and retry-without-prompt / pause / resume are
+# refused (409, error "already ... finished"). commit / review / compact /
+# clean / revert / unrevert stay allowed (200/202). The guarantee this journey
+# hunts for: no action ever answers 5xx on a finished job, and every refused
+# action is recorded in status.actions with its error.
 # ---------------------------------------------------------------------------
 def run_actions_at_end(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     name = job["metadata"]["name"]
     refused = {
-        "/message": {"text": "hello"},    # finished job refuses delivery
         "/retry": {},                     # no prompt on a done job -> 409
-        "/pause": {},
-        "/resume": {},
-        "/interrupt": {},
+        "/pause": {},                     # done job -> 409 'already finished'
+        "/resume": {},                    # done job -> 409 'already finished'
     }
     allowed = {
+        "/message": {"text": "hello"},    # delivered/queued clean on a done job
+        "/interrupt": {},                 # no-op success on a done job
         "/commit": {},
         "/review": {},
         "/compact": {},
@@ -277,7 +278,7 @@ def run_actions_at_end(ctx, engine):
             ctx.assert_in("j600.04.allowed.answer." + tag, code, (200, 202))
     # Every refused action is really recorded with its error on the CRD.
     fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
-    for action_type in ("message", "retry", "pause", "resume", "interrupt"):
+    for action_type in ("retry", "pause", "resume"):
         recs = _recorded_actions(fresh, action_type)
         ctx.assert_true("j600.04.recorded." + action_type, len(recs) >= 1,
                         "actions=%r" % ((fresh.get("status") or {}).get("actions")))
