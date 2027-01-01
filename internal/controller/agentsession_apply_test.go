@@ -316,29 +316,278 @@ func TestAgentSessionReconcileLiveApply(t *testing.T) {
 		t.Fatalf("expected session to be deleted after finalizer removal")
 	}
 
-	// 5. Daemon down at delete -> removes finalizer after 2m timeout with event
+	// 5. Daemon down at delete -> the session stays Pending until the agent
+	// confirms the removal; no timeout releases it.
 	w.Close()
 	if err := cl.Delete(ctx, mig); err != nil {
 		t.Fatalf("delete migrating: %v", err)
 	}
-	if err := cl.Get(ctx, migNN, mig); err != nil {
-		t.Fatalf("get migrating: %v", err)
+	res, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: migNN})
+	if err != nil {
+		t.Fatalf("reconcile delete failed: %v", err)
 	}
-	origTimeout := sessionDeleteTimeout
-	sessionDeleteTimeout = time.Millisecond
-	defer func() { sessionDeleteTimeout = origTimeout }()
-	time.Sleep(2 * time.Millisecond)
-	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: migNN}); err != nil {
-		t.Fatalf("reconcile delete timeout failed: %v", err)
+	if res.RequeueAfter != sessionDeleteWaitRequeue {
+		t.Fatalf("expected requeue after %s while waiting for the agent, got %+v", sessionDeleteWaitRequeue, res)
+	}
+	if err := cl.Get(ctx, migNN, mig); err != nil {
+		t.Fatalf("session must remain while the daemon cannot confirm the removal, got: %v", err)
+	}
+	if !controllerutil.ContainsFinalizer(mig, kubeadpv1alpha1.AgentSessionFinalizer) {
+		t.Fatalf("finalizer must remain while the deletion waits")
+	}
+	if mig.Status.Phase != kubeadpv1alpha1.AgentSessionPhasePending {
+		t.Fatalf("expected phase Pending while the deletion waits, got %s", mig.Status.Phase)
+	}
+	waitCond := meta.FindStatusCondition(mig.Status.Conditions, SessionConditionSupervised)
+	if waitCond == nil || waitCond.Status != metav1.ConditionFalse || waitCond.Reason != SessionReasonDeleteWaitingForAgent {
+		t.Fatalf("expected Supervised=False DeleteWaitingForAgent, got %+v", waitCond)
 	}
 	select {
 	case ev := <-rec.Events:
-		if !strings.Contains(ev, "DeleteSessionTimeout") {
-			t.Fatalf("expected DeleteSessionTimeout event, got %q", ev)
+		if !strings.Contains(ev, "SessionDeleteWaiting") || !strings.Contains(ev, "waits for agent") {
+			t.Fatalf("expected SessionDeleteWaiting event, got %q", ev)
 		}
 	default:
-		t.Fatalf("expected Warning event on delete timeout")
+		t.Fatalf("expected SessionDeleteWaiting event")
 	}
+}
+
+// TestAgentSessionDeletionWaitsForAgent covers the removal of a session while
+// its agent cannot confirm it: the session stays in phase Pending until the
+// agent answers again, and is released at once when the agent is deleted or
+// gone.
+func TestAgentSessionDeletionWaitsForAgent(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	ctx := context.Background()
+	nn := types.NamespacedName{Namespace: "default", Name: "alpha"}
+	agentNN := types.NamespacedName{Namespace: "default", Name: "orch"}
+
+	condFalse := metav1.ConditionFalse
+	condTrue := metav1.ConditionTrue
+
+	// newSetup builds an agent with the sessions.apply feature, a session with
+	// the session finalizer, and reconciler; the agent carries the given
+	// suspend state and WorkerReachable condition (nil: absent).
+	newSetup := func(t *testing.T, suspend bool, reachable *metav1.ConditionStatus, agentFinalized, daemonDown bool) (*fakeworker.Worker, client.Client, *events.FakeRecorder, *AgentSessionReconciler) {
+		t.Helper()
+		w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+		if daemonDown {
+			w.Close()
+		} else {
+			t.Cleanup(w.Close)
+		}
+		agent.Spec.Suspend = suspend
+		if reachable != nil {
+			agent.Status.Conditions = append(agent.Status.Conditions, metav1.Condition{
+				Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
+				Status:  *reachable,
+				Reason:  "WorkerReachable",
+				Message: "test",
+			})
+		}
+		if agentFinalized {
+			agent.Finalizers = append(agent.Finalizers, "test/finalizer")
+		}
+		session := &kubeadpv1alpha1.AgentSession{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:       "alpha",
+				Namespace:  "default",
+				Finalizers: []string{kubeadpv1alpha1.AgentSessionFinalizer},
+			},
+			Spec: kubeadpv1alpha1.AgentSessionSpec{
+				AgentRef:   kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
+				MaxCrashes: ptr.To(int32(3)),
+			},
+			Status: kubeadpv1alpha1.AgentSessionStatus{
+				Phase:   kubeadpv1alpha1.AgentSessionPhaseRunning,
+				WorkDir: "/workspace/sessions/alpha",
+			},
+		}
+		cl := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithStatusSubresource(&kubeadpv1alpha1.AgentSession{}).
+			WithObjects(agent, secret, session).
+			Build()
+		rec := events.NewFakeRecorder(10)
+		return w, cl, rec, &AgentSessionReconciler{Client: cl, Scheme: scheme, Recorder: rec}
+	}
+
+	startDeletion := func(t *testing.T, cl client.Client, r *AgentSessionReconciler) (ctrl.Result, error) {
+		t.Helper()
+		var session kubeadpv1alpha1.AgentSession
+		if err := cl.Get(ctx, nn, &session); err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		if err := cl.Delete(ctx, &session); err != nil {
+			t.Fatalf("delete session: %v", err)
+		}
+		return r.Reconcile(ctx, ctrl.Request{NamespacedName: nn})
+	}
+
+	assertWaiting := func(t *testing.T, cl client.Client, eventsRec *events.FakeRecorder, wantRequeue bool) {
+		t.Helper()
+		var session kubeadpv1alpha1.AgentSession
+		if err := cl.Get(ctx, nn, &session); err != nil {
+			t.Fatalf("session must remain while the deletion waits, got: %v", err)
+		}
+		if !controllerutil.ContainsFinalizer(&session, kubeadpv1alpha1.AgentSessionFinalizer) {
+			t.Fatalf("finalizer must remain while the deletion waits")
+		}
+		if session.Status.Phase != kubeadpv1alpha1.AgentSessionPhasePending {
+			t.Fatalf("expected phase Pending while the deletion waits, got %s", session.Status.Phase)
+		}
+		cond := meta.FindStatusCondition(session.Status.Conditions, SessionConditionSupervised)
+		if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != SessionReasonDeleteWaitingForAgent {
+			t.Fatalf("expected Supervised=False DeleteWaitingForAgent, got %+v", cond)
+		}
+		if wantRequeue {
+			select {
+			case ev := <-eventsRec.Events:
+				if !strings.Contains(ev, "SessionDeleteWaiting") {
+					t.Fatalf("expected SessionDeleteWaiting event, got %q", ev)
+				}
+			default:
+				t.Fatalf("expected SessionDeleteWaiting event")
+			}
+		}
+	}
+
+	assertGone := func(t *testing.T, cl client.Client) {
+		t.Helper()
+		var session kubeadpv1alpha1.AgentSession
+		if err := cl.Get(ctx, nn, &session); err == nil {
+			t.Fatalf("expected the session to be gone")
+		}
+	}
+
+	deleteRequests := func(w *fakeworker.Worker) int {
+		n := 0
+		for _, req := range w.Requests() {
+			if req.Method == http.MethodDelete {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("suspended agent waits", func(t *testing.T) {
+		// A suspended agent's worker is down and reported unreachable.
+		_, cl, rec, r := newSetup(t, true, &condFalse, false, true)
+		res, err := startDeletion(t, cl, r)
+		if err != nil {
+			t.Fatalf("reconcile delete failed: %v", err)
+		}
+		if res.RequeueAfter != sessionDeleteWaitRequeue {
+			t.Fatalf("expected requeue after %s while waiting for the agent, got %+v", sessionDeleteWaitRequeue, res)
+		}
+		assertWaiting(t, cl, rec, true)
+		// Reconciling the same wait again does not emit a second event.
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn}); err != nil {
+			t.Fatalf("reconcile wait failed: %v", err)
+		}
+		select {
+		case ev := <-rec.Events:
+			t.Fatalf("unexpected second event %q", ev)
+		default:
+		}
+	})
+
+	t.Run("unreachable worker waits without a delete call", func(t *testing.T) {
+		// The worker is up, but the agent reports it unreachable; the daemon
+		// must not be asked at all while it is known to be down.
+		w, cl, rec, r := newSetup(t, false, &condFalse, false, false)
+		if _, err := startDeletion(t, cl, r); err != nil {
+			t.Fatalf("reconcile delete failed: %v", err)
+		}
+		assertWaiting(t, cl, rec, true)
+		if n := deleteRequests(w); n != 0 {
+			t.Fatalf("expected no DELETE requests while the worker is unreachable, got %d", n)
+		}
+	})
+
+	t.Run("removed once the agent answers again", func(t *testing.T) {
+		w, cl, rec, r := newSetup(t, false, &condFalse, false, false)
+		if _, err := startDeletion(t, cl, r); err != nil {
+			t.Fatalf("reconcile delete failed: %v", err)
+		}
+		assertWaiting(t, cl, rec, true)
+		// The agent's worker is back: the condition flips to True and the
+		// deletion is confirmed on the next reconcile.
+		var agent kubeadpv1alpha1.Agent
+		if err := cl.Get(ctx, agentNN, &agent); err != nil {
+			t.Fatalf("get agent: %v", err)
+		}
+		for i, cond := range agent.Status.Conditions {
+			if cond.Type == kubeadpv1alpha1.ConditionTypeWorkerReachable {
+				agent.Status.Conditions[i].Status = metav1.ConditionTrue
+			}
+		}
+		if err := cl.Update(ctx, &agent); err != nil {
+			t.Fatalf("update agent: %v", err)
+		}
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: nn}); err != nil {
+			t.Fatalf("reconcile after agent returned failed: %v", err)
+		}
+		assertGone(t, cl)
+		if n := deleteRequests(w); n != 1 {
+			t.Fatalf("expected exactly one DELETE request to confirm the removal, got %d", n)
+		}
+	})
+
+	t.Run("agent being deleted releases the session", func(t *testing.T) {
+		// The agent still exists but is terminating (DeletionTimestamp set);
+		// its sessions must go with it at once.
+		w, cl, rec, r := newSetup(t, false, &condTrue, true, false)
+		var agent kubeadpv1alpha1.Agent
+		if err := cl.Get(ctx, agentNN, &agent); err != nil {
+			t.Fatalf("get agent: %v", err)
+		}
+		if err := cl.Delete(ctx, &agent); err != nil {
+			t.Fatalf("delete agent: %v", err)
+		}
+		res, err := startDeletion(t, cl, r)
+		if err != nil {
+			t.Fatalf("reconcile delete failed: %v", err)
+		}
+		if res.RequeueAfter != 0 || res.Requeue {
+			t.Fatalf("expected no requeue for a released session, got %+v", res)
+		}
+		assertGone(t, cl)
+		if n := deleteRequests(w); n != 0 {
+			t.Fatalf("expected no DELETE requests for a session released with its agent, got %d", n)
+		}
+		select {
+		case ev := <-rec.Events:
+			t.Fatalf("unexpected event %q", ev)
+		default:
+		}
+	})
+
+	t.Run("agent gone releases the session", func(t *testing.T) {
+		// The namespace (and with it the agent) is terminating and the agent is
+		// already gone; the fake client cannot hold it with a
+		// DeletionTimestamp without a finalizer, so its absence covers the same
+		// path: the session is released at once.
+		_, cl, rec, r := newSetup(t, false, &condTrue, false, false)
+		var agent kubeadpv1alpha1.Agent
+		if err := cl.Get(ctx, agentNN, &agent); err != nil {
+			t.Fatalf("get agent: %v", err)
+		}
+		if err := cl.Delete(ctx, &agent); err != nil {
+			t.Fatalf("delete agent: %v", err)
+		}
+		if _, err := startDeletion(t, cl, r); err != nil {
+			t.Fatalf("reconcile delete failed: %v", err)
+		}
+		assertGone(t, cl)
+		select {
+		case ev := <-rec.Events:
+			t.Fatalf("unexpected event %q", ev)
+		default:
+		}
+	})
 }
 
 func TestAgentSessionReconcileOldDaemonFallback(t *testing.T) {

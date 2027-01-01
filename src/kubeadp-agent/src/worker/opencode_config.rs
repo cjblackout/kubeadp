@@ -103,39 +103,25 @@ pub fn plugin_entry(home: &Path) -> String {
 ///
 /// opencode 2.x loads a plugin as a default export with an `id` and a `setup`
 /// function (the 1.x function-with-hooks form is refused with "Plugin must
-/// export a default definition"). `setup` registers the `context` session hook,
-/// which runs before every model request of a session. The plugin drains the
-/// run's A2A inbox (named by `KUBEADP_A2A_INBOX_DIR`) through the harness
-/// `a2a-hook transform` subcommand (which prints the joined framed text and
-/// marks the messages injected once stdout is written), keeps the drained text
-/// per session in memory and appends it to the last user message of this and
-/// every following request of the session, so a message that arrives mid-turn
-/// reaches the model at the next step and stays in its context for the rest of
-/// the turn (verified live on opencode 2.5.1).
+/// export a default definition"). `setup` registers the `context` session
+/// hook, which runs before every model request of a session and records the
+/// real user text of a new turn (`turn-start` memory hook), and the
+/// `experimental.idle` hook, which saves the final assistant answer of the
+/// turn (`turn-end`).
+///
+/// A2A message delivery is NOT done by this plugin: for opencode, A2A messages
+/// are stored in the engine's own conversation as synthetic messages over the
+/// `serve` API by the escalation ladder (the plugin's runs carry
+/// `KUBEADP_A2A_SYNTHETIC`, so the `a2a-hook transform` channel is bypassed),
+/// and the harness delivers them for the other engines.
 ///
 /// The `a2a-hook` subcommand is spawned as a child process (the plugin runs
 /// inside the opencode process and has no other way to reach the harness);
-/// a missing inbox, an empty drain or a failed child is a graceful no-op -- a
-/// hook must never block a prompt.
+/// a failed child is a graceful no-op -- a hook must never block a prompt.
 pub fn plugin_js() -> &'static str {
     r#"import { spawnSync } from "node:child_process";
 
 const HOOK_EXE = () => process.env.KUBEADP_A2A_HOOK_BIN || "kubeadp-agent";
-
-// The harness `a2a-hook transform` event drains the run's A2A inbox
-// (KUBEADP_A2A_INBOX_DIR) and prints the joined framed text; the messages are
-// acknowledged once the text reaches stdout (N10 at-least-once: a crash before
-// ack re-delivers the message after the claim lease).
-function drainInbox() {
-  const r = spawnSync(HOOK_EXE(), ["a2a-hook", "transform"], {
-    encoding: "utf8",
-    timeout: 5000,
-    maxBuffer: 128 * 1024,
-  });
-  if (r.status !== 0 || !r.stdout) return "";
-  const out = r.stdout.trim();
-  return out === "{}" ? "" : out;
-}
 
 function callMemoryHook(event, payload) {
   try {
@@ -180,9 +166,7 @@ function isRealUserMessage(msg) {
 
 // opencode 2.x plugin definition: a default export with an id and a setup
 // function. The `context` session hook runs before every model request of a
-// session (every step of a turn) and may edit the request messages. Drained
-// A2A text is kept per session in memory and appended to the last user message
-// of every following request of that session. Sessions never recall memory; the
+// session (every step of a turn). Sessions never recall memory; the
 // `turn-start` hook only records the real user text so the end-of-turn save can
 // pair it with the assistant answer. Synthetic A2A messages (metadata.source ===
 // "a2a") are never treated as user text. `experimental.idle` saves the final
@@ -190,7 +174,6 @@ function isRealUserMessage(msg) {
 export default {
   id: "kubeadp-a2a",
   setup: async (ctx) => {
-    const delivered = new Map();
     const lastUserKey = new Map();
     const turnUserKey = new Map();
     const isChildSession = new Map();
@@ -237,29 +220,6 @@ export default {
             });
           }
         }
-      }
-
-      const framed = drainInbox();
-      if (framed) {
-        const list = delivered.get(sid) || [];
-        list.push(framed);
-        delivered.set(sid, list);
-      }
-      const texts = delivered.get(sid);
-      if (!texts || texts.length === 0) return;
-      let last = null;
-      for (let i = msgs.length - 1; i >= 0; i--) {
-        if (msgs[i] && msgs[i].role === "user") {
-          last = msgs[i];
-          break;
-        }
-      }
-      if (!last) return;
-      const extra = texts.map((t) => ({ type: "text", text: "\n" + t }));
-      if (typeof last.content === "string") {
-        last.content = [{ type: "text", text: last.content }, ...extra];
-      } else if (Array.isArray(last.content)) {
-        last.content = [...last.content, ...extra];
       }
     });
 

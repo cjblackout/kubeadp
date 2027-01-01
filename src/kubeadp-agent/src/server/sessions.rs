@@ -255,6 +255,11 @@ fn session_json(
     if let Some(ready) = engine_ready {
         value["engine_ready"] = json!(ready);
     }
+    // Additive: only sessions whose workdir carries a note of the
+    // session-clone init container (a changed repository) carry the field.
+    if let Some(note) = &sess.repo_note {
+        value["repo_note"] = json!(note);
+    }
     // Additive: only sessions whose engine reports its remote control carry
     // the field (never OpenCode, never a disabled session).
     if let Some(rc) = &sess.remote_control {
@@ -3495,5 +3500,17 @@ mod tests {
             matches!(out, DeliverOutcome::EngineSetupRequired(ref r) if r.contains("acceptTerms")),
             "expected EngineSetupRequired refusal, got {out:?}"
         );
+    }
+
+    #[test]
+    fn session_json_carries_the_repo_note() {
+        let sess = SessionState::new("sess-a".to_string());
+        let json = session_json("sess-a", &sess, false, true, None);
+        assert!(json.get("repo_note").is_none(), "no note, no field: {json}");
+
+        let mut sess = SessionState::new("sess-a".to_string());
+        sess.repo_note = Some("ref-applied feat".to_string());
+        let json = session_json("sess-a", &sess, false, true, None);
+        assert_eq!(json["repo_note"], "ref-applied feat");
     }
 }

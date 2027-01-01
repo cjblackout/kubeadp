@@ -103,6 +103,8 @@ const (
 	JobDecisionQueued          JobDecisionKind = "Queued"
 	JobDecisionPending         JobDecisionKind = "Pending"
 	JobDecisionSubmitFailed    JobDecisionKind = "SubmitFailed"
+	JobDecisionInterrupted     JobDecisionKind = "Interrupted"
+	JobDecisionWaitingCreds    JobDecisionKind = "WaitingCredentials"
 )
 
 // JobStateDecision is the pure output of decideJobState.
@@ -212,6 +214,45 @@ func decideJobState(in JobStateInput) JobStateDecision {
 			WorkerStatus:    workerStatusPaused,
 			Reason:          "Paused",
 			Message:         "Job is paused",
+			WorkerReachable: boolPtr(true),
+			RequeueAfter:    JobDefaultPollInterval,
+		}
+	}
+
+	// Rule 6c: Worker reports interrupted -> keep the non-terminal Running phase
+	// and the slot. An interrupt cuts the running turn without ending the job:
+	// the worktree and conversation are preserved and the job waits for a message
+	// or a retry (the worker reports the attempt as terminal "interrupted", which
+	// Rule 4 must NOT treat as a finished job, so it is matched here, before the
+	// reachable-running fallback would mark the dead process lost).
+	if in.WorkerStatus == workerStatusInterrupted {
+		return JobStateDecision{
+			Kind:            JobDecisionInterrupted,
+			Phase:           kubeadpv1alpha1.JobPhaseRunning,
+			WorkerStatus:    workerStatusInterrupted,
+			Reason:          "Interrupted",
+			Message:         "The job's running turn was interrupted; it waits for a message or a retry",
+			WorkerReachable: boolPtr(true),
+			RequeueAfter:    JobDefaultPollInterval,
+		}
+	}
+
+	// Rule 6d: Worker reports waiting -> keep the non-terminal Running phase and
+	// the slot. A job that was interrupted by a restart of the agent pod is not
+	// at its end: it is waiting for its per-run credentials to be (re-)delivered,
+	// after which it resumes in the same conversation and worktree. The worker
+	// reports this as the non-terminal status "waiting", which Rule 4 must NOT
+	// treat as a finished job (it is not a terminal worker status) and which must
+	// be matched here, before the reachable-running fallback would mark the dead
+	// process lost. Keeping the Job Running is what keeps the credential
+	// re-delivery in the loop, and the slot stays with the job.
+	if in.WorkerStatus == workerStatusWaiting {
+		return JobStateDecision{
+			Kind:            JobDecisionWaitingCreds,
+			Phase:           kubeadpv1alpha1.JobPhaseRunning,
+			WorkerStatus:    workerStatusWaiting,
+			Reason:          "WaitingCredentials",
+			Message:         "Waiting for per-run credentials after a restart of the agent; the job resumes in the same conversation and worktree",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    JobDefaultPollInterval,
 		}

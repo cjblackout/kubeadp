@@ -288,6 +288,12 @@ pub fn sandboxed_with_policy_tag(
             .ro
             .extend(crate::core::source::borrowed_objects(config, &meta.project));
     }
+    if meta.read_only {
+        // A review runs in the worktree of the job it reviews. The instruction
+        // not to change a file does not hold an agent back; the sandbox does.
+        let worktree_and_repo = std::mem::take(&mut base_policy.rw);
+        base_policy.ro.extend(worktree_and_repo);
+    }
 
     let use_per_job_data =
         crate::core::job_data::should_use_per_job_data_dir(&config.state_root, meta);
@@ -1709,7 +1715,7 @@ pub fn run_internal_runner(
     }
 
     // Compute the final status from the runner's own view of the job, then
-    // persist it with a conditional update that is a no-op if `kubeadp-cli job kill`
+    // persist it with a conditional update that is a no-op if `kubeadp-cli job stop`
     // already wrote `killed` to the same row. The single-row conditional
     // UPDATE closes the TOCTOU race of a re-read-then-unconditional-save
     // atomically in the database.
@@ -1756,6 +1762,35 @@ pub fn run_internal_runner(
     // persisted `exit_code` so readers never observe an untracked child with
     // `exit_code == None`.
     crate::core::reaper::untrack_child(pid);
+    // Record WHY a non-done job ended: the engine's error text, or
+    // `exit code N: last line` for a plain process failure. The recorded
+    // cause travels to the Job CR's terminal condition message (the worker
+    // reports it as the job's `reason`) and is printed by
+    // `kubeadp-cli job result`. A skipped save means the row already carries
+    // `killed` (its reason records the kill) or a newer attempt owns it: in
+    // both cases there is nothing to record.
+    if applied && computed_status != crate::core::job::JobStatus::Done {
+        if let Some(cause) = crate::core::job::extract_failure_cause(
+            meta.engine.as_deref(),
+            &crate::core::job::read_log_tail_pub(&log_path),
+            Some(exit_code),
+        ) {
+            meta.reason = Some(cause.clone());
+            if let Err(e) = crate::core::job::record_job_reason(
+                &config.state_root,
+                &meta.job_id,
+                meta.retry_count,
+                &cause,
+            ) {
+                tracing::warn!(
+                    component = "runner",
+                    job = %meta.job_id,
+                    error = %format!("{e:#}"),
+                    "the recorded cause of the failed job was not saved"
+                );
+            }
+        }
+    }
     // If the update was skipped, the row already carries `killed` (or a newer
     // retry attempt owns it) -- keep the in-memory status consistent with
     // what is on disk for the code below (retain gating, log messages). A
@@ -2237,6 +2272,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         }
     }
 
@@ -2839,7 +2875,7 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(50));
         }
-        // The recovery is also surfaced in the job log for `kubeadp-cli job tail`.
+        // The recovery is also surfaced in the job log for `kubeadp-cli job logs`.
         let log = fs::read_to_string(JobMetadata::log_path(&state_root, &job_id)).unwrap();
         assert!(
             log.contains("Recovered conversation ID"),
@@ -3015,7 +3051,7 @@ mod tests {
         // Spawns and kills a real child; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // The antigravity child is spawned with setsid in the child. Verify the
-        // mechanism the `kubeadp-cli job kill` process-group signalling relies on:
+        // mechanism the `kubeadp-cli job stop` process-group signalling relies on:
         // the child must be the leader of its own new session/process group.
         let mut cmd = Command::new("sleep");
         cmd.arg("30")
@@ -5020,5 +5056,40 @@ mod wiped_state_and_shutdown_tests {
         // Deleting the compaction child's policy file leaves the job's intact.
         let _ = std::fs::remove_file(&compact_policy);
         assert!(std::fs::read(&job_policy).unwrap() == job_policy_bytes);
+    }
+
+    #[test]
+    fn a_read_only_run_cannot_write_its_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt = dir.path().join("wt");
+        let config = Config {
+            state_root: dir.path().join("state"),
+            sandbox_home: dir.path().join("sandbox-home"),
+            ..Default::default()
+        };
+        for path in [&wt, &config.state_root, &config.sandbox_home] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        for read_only in [false, true] {
+            let mut meta = super::tests::test_meta_overrides();
+            meta.job_id = format!("job-read-only-{read_only}");
+            meta.worktree_path = wt.clone();
+            meta.engine = Some("opencode".to_string());
+            meta.read_only = read_only;
+            let plan = crate::engine::LaunchPlan {
+                program: std::path::PathBuf::from("opencode"),
+                args: vec![],
+                env: vec![],
+                stdin: crate::engine::StdinMode::Null,
+                pty: false,
+            };
+            let (_, policy, _) = sandboxed(plan, &config, &meta).unwrap();
+            let policy: crate::sandbox::SandboxPolicy =
+                serde_json::from_slice(&std::fs::read(&policy).unwrap()).unwrap();
+            assert_eq!(policy.rw.contains(&wt), !read_only, "rw: {:?}", policy.rw);
+            assert_eq!(policy.ro.contains(&wt), read_only, "ro: {:?}", policy.ro);
+            // Its own data directory stays writable, the engine needs it.
+            assert!(!policy.rw.is_empty());
+        }
     }
 }

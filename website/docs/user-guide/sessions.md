@@ -76,6 +76,20 @@ Sessions do not recall Hindsight memory for themselves. When the Project has mem
 
 The Session saves to the memory server of its Agent. Its condition `Memory` shows when turns are not saved; see [Memory](../operator-guide/memory.md).
 
+## Changing the repository
+
+`spec.repo`: a changed url keeps the old clone (on `RepositoryInSync`); a changed ref applies when nothing can be lost.
+
+## Deleting a Session
+
+Deleting a Session removes it from the daemon and deletes its folder. The access bindings, the run access token and the share link of the Session are taken away at the moment of the deletion, not when the object finally disappears.
+
+While the Agent is suspended or its worker is unreachable, the daemon cannot confirm the removal. The Session then stays in phase `Pending` with the condition `Supervised=False` and reason `DeleteWaitingForAgent` until the Agent is back and has confirmed the deletion — the Console and `kubeadp-cli session list` show this state. Deleting the Agent releases its Sessions at once, without waiting; a Session whose Agent is gone is removed immediately.
+
+```sh
+kubectl delete agentsessions <name>
+```
+
 ## Most-used settings
 
 | Setting | Default | When to change it |

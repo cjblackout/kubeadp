@@ -141,16 +141,104 @@ func TestJobActionHandler(t *testing.T) {
 
 	// 5. Transcript and report
 	fw.SetLog("job-1", []byte("skipped\nhello\n"))
-	fw.SetResult("job-1", &kubeadp.JobResult{JobID: "job-1", Response: "# All done"})
+	fw.SetResult("job-1", &kubeadp.JobResult{JobID: "job-1", Status: "done", Response: "# All done"})
 	for path, want := range map[string]string{
 		"job-log?format=json&offset=8": `{"entries":[{"kind":"assistant","plane":"data","text":"hello"}],"has_more":false,"next_offset":14}`,
-		"report":                       `{"report":"# All done"}`,
+		"report":                       `{"report":"# All done","status":"done"}`,
 	} {
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/test-job/"+path, nil))
 		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
 			t.Errorf("GET %s = %d %s, want %s", path, rec.Code, got, want)
 		}
+	}
+}
+
+// The report of a job that did not complete carries its terminal state and
+// the recorded cause, so 'kubeadp-cli job result' can say why it failed.
+func TestJobActionHandler_ReportCarriesTheCause(t *testing.T) {
+	fw := fakekubeadp.New("token-123")
+	defer fw.Close()
+
+	fw.AddJob(&kubeadp.Job{
+		JobID:  "job-1",
+		Status: "failed",
+		Engine: "opencode",
+	})
+
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-agent",
+			Namespace: "default",
+		},
+		Status: kubeadpv1alpha1.AgentStatus{
+			URL:   fw.URL(),
+			Ready: true,
+		},
+	}
+
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      controller.KubeadpSecretName("test-agent"),
+			Namespace: "default",
+		},
+		Data: map[string][]byte{
+			controller.KubeadpAPITokenKey: []byte("token-123"),
+		},
+	}
+
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-job",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{
+				Name: "test-agent",
+			},
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{
+			JobID:  "job-1",
+			Worker: &kubeadpv1alpha1.WorkerJobStatus{},
+		},
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(agent, secret, job).Build()
+	handler := NewJobActionHandler(cl, nil, "cluster.local")
+
+	r := chi.NewRouter()
+	r.Get("/namespaces/{namespace}/jobs/{name}/report", handler.Report)
+
+	fw.SetResult("job-1", &kubeadp.JobResult{
+		JobID:  "job-1",
+		Status: "failed",
+		Error:  "Model unavailable: provider/no-such-model",
+		Reason: "Model unavailable: provider/no-such-model",
+	})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/test-job/report", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from report, got %d: %s", rec.Code, rec.Body.String())
+	}
+	want := `{"error":"Model unavailable: provider/no-such-model","reason":"Model unavailable: provider/no-such-model","report":"","status":"failed"}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("GET report = %s, want %s", got, want)
+	}
+
+	// A done job carries the status but no error/reason keys.
+	fw.SetResult("job-1", &kubeadp.JobResult{JobID: "job-1", Status: "done", Response: "ok"})
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/namespaces/default/jobs/test-job/report", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK from report, got %d: %s", rec.Code, rec.Body.String())
+	}
+	want = `{"report":"ok","status":"done"}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("GET report = %s, want %s", got, want)
 	}
 }
 

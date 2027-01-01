@@ -6,5 +6,7 @@ pub mod antigravity_plugin;
 pub mod entry;
 pub mod mcp_servers;
 pub mod opencode_config;
+#[cfg(feature = "engine")]
+pub mod queue_supervisor;
 pub mod recovery;
 pub mod server;

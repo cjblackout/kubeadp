@@ -207,6 +207,10 @@ func TestJobsLifecycle(t *testing.T) {
 	if msgRes == nil || !msgRes.Delivered {
 		t.Fatalf("Message() returned unexpected result: %+v", msgRes)
 	}
+	// The worker's own label is surfaced: a running job's turn is live.
+	if msgRes.Delivery != "live" {
+		t.Fatalf("Message() returned unexpected delivery label: %+v", msgRes)
+	}
 
 	// 8. Wait
 	waitRes, err := c.Wait(ctx, []string{job.JobID}, "10s")

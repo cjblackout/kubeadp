@@ -240,4 +240,4 @@ Inside an Agent, session, or job pod, `kubeadp-cli` automatically reads `KUBEADP
 
 ## Compaction before a retry is on by default
 
-Retries now compact the conversation first unless turned off via `Agent.spec.compaction.beforeRetry` (inherited from template, then `KubeadpConfig.spec.agentDefaults.compaction`), `Job.spec.compaction.beforeRetry`, `compact: false` on a retry request, or `kubeadp.io/retry-compact=false`. If compaction fails, the retry does not start and reports the error. See [Compaction](./compaction.md).
+Retries now compact the conversation first unless turned off via `Agent.spec.compaction.beforeRetry` (inherited from template, then `KubeadpConfig.spec.agentDefaults.compaction`), `Job.spec.compaction.beforeRetry`, `compact: false` on a retry request, or `kubeadp.io/retry-compact=false`. The value is read at retry time (a change to a finished Job is honoured on the next retry). If the compaction is refused, the retry does not start and the job is left in the state it had before the retry (a done job stays done); an antigravity compaction answered as a plain text prompt is retried up to three times first. See [Compaction](./compaction.md).

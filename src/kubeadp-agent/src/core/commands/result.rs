@@ -5,12 +5,12 @@ use std::fs;
 use crate::core::args::ResultArgs;
 use crate::core::config::Config;
 use crate::core::job::{
-    compute_and_persist_status, extract_final_response, structured_value, JobMetadata, JobStatus,
+    compute_and_persist_status, extract_final_response, final_error_text, JobMetadata, JobStatus,
 };
 use crate::core::output::CommandOutput;
 
 // NOTE: result is strictly read-only. Jobs, logs, worktrees and branches are
-// removed ONLY by an explicit `kubeadp-cli job clean <id>` or `kubeadp-cli worker gc`.
+// removed ONLY by an explicit `kubeadp-cli job clean <id>` or `kubeadp-cli agent gc <agent>`.
 
 pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     let mut meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
@@ -24,7 +24,7 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
         return Err(crate::core::error::AgentRunError::invalid(
             "job_running",
             format!(
-                "Job '{}' is still running{}. Use 'kubeadp-cli job wait {}' or 'kubeadp-cli job tail {}' first.",
+                "Job '{}' is still running{}. Use 'kubeadp-cli job wait {}' or 'kubeadp-cli job logs {}' first.",
                 meta.job_id,
                 pid_str,
                 meta.job_id,
@@ -52,8 +52,10 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     } else {
         (extract_final_response(&log), final_error_text(&log), None)
     };
-    let error_text = crate::core::job::not_started_reason(&log)
-        .map(str::to_string)
+    let error_text = meta
+        .reason
+        .clone()
+        .or_else(|| crate::core::job::not_started_reason(&log).map(str::to_string))
         .or(error_text);
 
     // The `data` payload is exactly the object the client pretty-prints for
@@ -66,6 +68,11 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
         "response": response,
         "error": error_text,
     });
+    if let Some(reason) = &meta.reason {
+        if let Some(obj) = data.as_object_mut() {
+            obj.insert("reason".to_string(), serde_json::json!(reason));
+        }
+    }
     if let Some(u) = usage {
         if status.is_terminal() {
             if let Ok(_db) = crate::state::StateDb::open(&config.state_root) {
@@ -113,8 +120,24 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
             ));
         }
     }
+    // A stopped/timed-out job says so: the kill reason recorded on the row,
+    // in place of re-reporting it as an agent error below.
+    let kill_reason_printed = if status == JobStatus::Killed {
+        match meta.reason.as_deref() {
+            Some(reason) => {
+                output.push_err(format!("Job ended: {}", reason));
+                true
+            }
+            None => false,
+        }
+    } else {
+        false
+    };
     if let Some(err) = &error_text {
-        if response
+        if kill_reason_printed {
+            // The reason above already says why the job ended; the generic
+            // agent-error line would repeat it.
+        } else if response
             .as_deref()
             .map(str::trim)
             .is_some_and(|r| !r.is_empty())
@@ -141,53 +164,14 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
         ));
     }
 
-    Ok(output)
-}
+    // A failed outcome is a non-zero exit: callers can branch on it. A job
+    // that finished (done) stays 0, and the still-running error path above
+    // already fails the command.
+    if status.is_terminal() && status != JobStatus::Done {
+        output.exit_code = 1;
+    }
 
-/// Returns the `error` field of the last recognized structured result
-/// (terminal status: SUCCESS / ERROR / FAILED / FAILURE, case-insensitive),
-/// if that result carries one.
-pub fn final_error_text(log: &str) -> Option<String> {
-    let mut last: Option<Option<String>> = None;
-    for line in log.lines() {
-        // A claude stream-json terminal line (`result`/`system` with
-        // `type`), which `structured_value`'s antigravity status-field recognition
-        // would skip: its error text is the `error`/`message` payload.
-        if let Some((st, text)) = crate::core::job::claude_structured_text(line) {
-            last = Some(if matches!(st, crate::core::job::StructuredStatus::Error) {
-                Some(text)
-            } else {
-                None
-            });
-            continue;
-        }
-        let Some((status, v)) = structured_value(line) else {
-            continue;
-        };
-        // Terminal structured statuses: the success token plus the failure
-        // spellings (case-insensitive). Anything else is skipped, keeping
-        // the scan running at earlier lines.
-        match status.to_ascii_uppercase().as_str() {
-            "SUCCESS" | "ERROR" | "FAILED" | "FAILURE" => {}
-            _ => continue,
-        }
-        last = Some(
-            v.get("error")
-                .and_then(|e| e.as_str())
-                .map(|s| s.to_string()),
-        );
-    }
-    let Some(err) = last.and_then(|e| e) else {
-        // Defect 2 fallback (_HL-71 S1_): no terminal error line was found, but
-        // a failed claude job may still carry its reason text in a synthetic
-        // `assistant` message (`model:"<synthetic>"`) or in the plain-text
-        // stderr tail of the log. Surface that instead of an empty `error`.
-        return crate::core::job::claude_fallback_error_text(log);
-    };
-    if err.trim().is_empty() {
-        return crate::core::job::claude_fallback_error_text(log);
-    }
-    Some(err)
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -367,6 +351,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(state_root).unwrap();
         // The log carries a complete structured terminal line, so the job is
@@ -569,10 +554,10 @@ mod tests {
             },
         )
         .unwrap();
-        // The command does not fail just because the job errored.
+        // A failed job is a non-zero exit: the command reports the outcome.
         assert_eq!(
             output.exit_code,
-            0,
+            1,
             "stderr: {:?}",
             output.stderr_lines.join(" | ")
         );
@@ -630,9 +615,10 @@ mod tests {
             },
         )
         .unwrap();
+        // A failed job is a non-zero exit.
         assert_eq!(
             output.exit_code,
-            0,
+            1,
             "stderr: {:?}",
             output.stderr_lines.join(" | ")
         );
@@ -709,9 +695,10 @@ mod tests {
                 },
             )
             .unwrap();
+            // Non-done terminal statuses are non-zero exits.
             assert_eq!(
                 output.exit_code,
-                0,
+                1,
                 "{job_id} stderr: {:?}",
                 output.stderr_lines.join(" | ")
             );
@@ -780,5 +767,94 @@ mod tests {
             JobMetadata::load(&config.state_root, "cleanme1").is_err(),
             "job must be removed by clean"
         );
+    }
+
+    #[test]
+    fn test_result_failed_job_carries_the_recorded_cause() {
+        // A failed job: the command exits 1 and both the stderr line and the
+        // machine payload carry the recorded cause (the engine error text).
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            ..Default::default()
+        };
+        let err_log = r#"{"conversation_id":"c1","status":"ERROR","response":"","error":"Model unavailable: provider/no-such-model","duration_seconds":1.0}
+"#;
+        save_read_only_job_with_log(&config.state_root, "causejob1", Some(1), err_log);
+
+        let output = run(
+            &config,
+            &ResultArgs {
+                job_id: "causejob1".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            output.exit_code,
+            1,
+            "a failed job must be a non-zero exit: {:?}",
+            output.stderr_lines.join(" | ")
+        );
+        let stderr = output.stderr_lines.join("\n");
+        assert!(
+            stderr.contains("Error reported by agent: Model unavailable: provider/no-such-model"),
+            "the recorded cause must be printed: {stderr}"
+        );
+        assert_eq!(
+            output.data["status"].as_str(),
+            Some("failed"),
+            "machine payload must carry the status: {}",
+            output.data
+        );
+        assert_eq!(
+            output.data["reason"].as_str(),
+            Some("Model unavailable: provider/no-such-model"),
+            "machine payload must carry the recorded cause: {}",
+            output.data
+        );
+    }
+
+    #[test]
+    fn test_result_stopped_job_says_so() {
+        // A stopped job: the command exits 1 and says why (the kill reason),
+        // without repeating the reason as an agent error.
+        let temp = tempdir().unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            ..Default::default()
+        };
+        save_read_only_job_with_log(&config.state_root, "stopjob01", Some(137), "");
+        crate::core::job::mark_job_killed(
+            &config.state_root,
+            "stopjob01",
+            0,
+            Some("stopped by user"),
+        )
+        .unwrap();
+
+        let output = run(
+            &config,
+            &ResultArgs {
+                job_id: "stopjob01".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            output.exit_code,
+            1,
+            "a stopped job must be a non-zero exit: {:?}",
+            output.stderr_lines.join(" | ")
+        );
+        let stderr = output.stderr_lines.join("\n");
+        assert!(
+            stderr.contains("Job ended: stopped by user"),
+            "the kill reason must be printed: {stderr}"
+        );
+        assert!(
+            !stderr.contains("Error reported by agent: stopped by user"),
+            "the kill reason must not be repeated as an agent error: {stderr}"
+        );
+        assert_eq!(output.data["status"].as_str(), Some("killed"));
+        assert_eq!(output.data["reason"].as_str(), Some("stopped by user"));
     }
 }
