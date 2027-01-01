@@ -189,6 +189,99 @@ SCENARIOS = {
         "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
         "model": "mock-model-a",
     },
+    # The run's own environment, as the command line sees it: the daemon
+    # gives each run its server, namespace and token file (KUBEADP_*); the
+    # probe leaves them for a case to read.
+    "cmd_cred_probe": {
+        "description": "report the run's KUBEADP_* env and the CLI's source",
+        "files": [],
+        "shell": r"""
+{
+  printf 'server %s\n' "${KUBEADP_SERVER:-missing}"
+  printf 'namespace %s\n' "${KUBEADP_NAMESPACE:-missing}"
+  printf 'token_file %s\n' "${KUBEADP_TOKEN_FILE:-missing}"
+  if [ -r "${KUBEADP_TOKEN_FILE:-/nonexistent}" ] \
+     && [ -s "${KUBEADP_TOKEN_FILE:-/nonexistent}" ]; then
+    printf 'token_file_readable yes\n'
+  else
+    printf 'token_file_readable no\n'
+  fi
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    kubeadp-cli auth token 2>&1 | head -1 | sed 's/^/auth /'
+  else
+    printf 'bin no\n'
+  fi
+} > .cred-probe.txt 2>&1
+""",
+        "result_text": "credential probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # What the command line promises for follow and wait: its help texts and
+    # the documented exit codes, checked from inside a run.
+    "cmd_fw_probe": {
+        "description": "report job wait/logs help and the documented exit codes",
+        "files": [],
+        "shell": r"""
+{
+  printf 'server %s\n' "${KUBEADP_SERVER:-missing}"
+  printf 'namespace %s\n' "${KUBEADP_NAMESPACE:-missing}"
+  printf 'token_file %s\n' "${KUBEADP_TOKEN_FILE:-missing}"
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    kubeadp-cli auth token 2>&1 | head -1 | sed 's/^/auth /'
+    kubeadp-cli job wait --help >/dev/null 2>&1
+    printf 'wait_help_rc %d\n' "$?"
+    printf 'wait_sentence %d\n' \
+      "$(kubeadp-cli job wait --help 2>&1 | grep -c '0 = Completed, 2 = other terminal, 3 = timeout')"
+    kubeadp-cli job logs --help >/dev/null 2>&1
+    printf 'logs_help_rc %d\n' "$?"
+    printf 'logs_sentence %d\n' \
+      "$(kubeadp-cli job logs --help 2>&1 | grep -c '0 = Completed, 2 = other terminal, 3 = timeout')"
+  else
+    printf 'bin no\n'
+  fi
+} > .fw-probe.txt 2>&1
+""",
+        "result_text": "follow/wait probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
+    # The --json set, run from inside a run: each command's --json output
+    # must parse as JSON (ok/bad lines for a case to read).
+    "cmd_json_probe": {
+        "description": "check --json of the server-less commands in the run",
+        "files": [],
+        # The outputs stay in the worktree (.jsonp/N.out); the case reads
+        # them and parses the JSON on its own side (the run image carries no
+        # JSON parser the case may rely on).
+        "shell": r"""
+cfg="$PWD/.probe-cfg.toml"
+printf 'current_context = "c1"\n\n[contexts.c1]\nserver = "http://c1.example"\nnamespace = "n1"\n' > "$cfg"
+export KUBEADP_CLI_CONFIG="$cfg"
+{
+  if command -v kubeadp-cli >/dev/null 2>&1; then
+    printf 'bin yes\n'
+    mkdir -p .jsonp
+    kubeadp-cli version --json > .jsonp/1.out 2>&1; printf 'rc 1 %s\n' "$?"
+    kubeadp-cli completion --json > .jsonp/2.out 2>&1; printf 'rc 2 %s\n' "$?"
+    kubeadp-cli config context list --json > .jsonp/3.out 2>&1; printf 'rc 3 %s\n' "$?"
+    kubeadp-cli config view --json > .jsonp/4.out 2>&1; printf 'rc 4 %s\n' "$?"
+    kubeadp-cli job start --agent demo-agent --model mock-model-a \
+      demo "fix the bug" --dry-run --json > .jsonp/5.out 2>&1; printf 'rc 5 %s\n' "$?"
+  else
+    printf 'bin no\n'
+  fi
+} > .json-probe.txt 2>&1
+""",
+        "result_text": "json probe written",
+        "status": "success",
+        "usage": {"input_tokens": 400, "output_tokens": 40, "total_tokens": 440},
+        "model": "mock-model-a",
+    },
     # J3: sub-task spawn - report that a sub task was started.
     "j3_subtask": {
         "description": "spawn a sub task and report its id",

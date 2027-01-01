@@ -1732,6 +1732,16 @@ class FakeCluster:
         env["MOCK_ENGINE_HOLD_S"] = "0"
         env["HOME"] = os.path.join(self.root, "home", name)
         os.makedirs(env["HOME"], exist_ok=True)
+        # Run-environment fidelity: the real agent daemon gives each run its
+        # own server, namespace and a short-lived token file; the fake run
+        # carries the same three (the token is a fixed fake value).
+        ns = job["metadata"]["namespace"]
+        tok_file = os.path.join(env["HOME"], ".kubeadp-token")
+        with open(tok_file, "w") as fh:
+            fh.write("fake-run-token\n")
+        env["KUBEADP_SERVER"] = "http://kubeadp-server.%s.svc:2746" % ns
+        env["KUBEADP_NAMESPACE"] = ns
+        env["KUBEADP_TOKEN_FILE"] = tok_file
         try:
             proc = subprocess.run(argv, input=(stdin_line + "\n") if stdin_line else "",
                                   capture_output=True, text=True, cwd=wt.root, env=env, timeout=60)

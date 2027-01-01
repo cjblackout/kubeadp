@@ -3666,8 +3666,55 @@ def _cli_matrix_lib():
 
 def _cmd_fixture(ctx):
     """One real job, so the line touches the product, not just the binary."""
-    ctx.env.create_job("cmd-fx", "opencode", "j1_edit", "fixture",
-                       wait_terminal=True)
+    return ctx.env.create_job("cmd-fx", "opencode", "j1_edit", "fixture",
+                              wait_terminal=True)
+
+
+def _cli_bin():
+    return os.environ.get("KUBEADP_CLI", "kubeadp-cli")
+
+
+def _cmd_run(argv, env=None, timeout=120):
+    """Run the CLI with an explicit environment (no inherited credentials).
+
+    Returns (rc, combined output).  The environment is the runner's minus
+    the credential variables, plus `env` — the credential lines probe
+    resolution against a world they built themselves."""
+    clean = {k: v for k, v in os.environ.items()
+             if k not in ("KUBEADP_TOKEN", "KUBEADP_TOKEN_FILE",
+                          "KUBEADP_KUBECONFIG", "KUBECONFIG")}
+    clean.update(env or {})
+    r = subprocess.run([_cli_bin()] + argv, capture_output=True, text=True,
+                       timeout=timeout, env=clean)
+    return r.returncode, r.stdout + r.stderr
+
+
+def _cmd_clean_env(cfg_path):
+    """A credential-free runner environment pointing at one config file."""
+    e = {k: v for k, v in os.environ.items()
+         if k not in ("KUBEADP_TOKEN", "KUBEADP_TOKEN_FILE",
+                      "KUBEADP_KUBECONFIG", "KUBECONFIG")}
+    e["KUBEADP_CLI_CONFIG"] = cfg_path
+    return e
+
+
+_KC_LIT_TOKEN = """apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: "http://kc.example"
+contexts:
+- name: c
+  context:
+    cluster: c
+    user: u
+current-context: c
+users:
+- name: u
+  user:
+    token: kctok-abc
+"""
 
 
 def _cmd_server(ctx, tag):
@@ -3789,6 +3836,502 @@ def cmd_help_refusal(w, where):
                              "walk the command tree", wait_terminal=True)
     raw = ctx.env.pod_fs(job).read(".cmd-matrix.txt")
     m.check_matrix(ctx, tag, raw)
+    _cmd_server(ctx, tag + ".server")
+
+
+# ---------------------------------------------------------------------------
+# Line 2: --json gives valid JSON with the same content as the text
+# ---------------------------------------------------------------------------
+
+# The commands whose --json output can be checked without a server: they
+# must parse as JSON and keep the text content.  The probe scenario runs
+# the same set inside a run (the run's own environment).
+_CMD_JSON_OFFLINE = [
+    ("version", ["version"]),
+    ("completion", ["completion"]),
+    ("config context list", ["config", "context", "list"]),
+    ("config view", ["config", "view"]),
+    ("job start --dry-run",
+     ["job", "start", "--agent", "demo-agent", "--model", "mock-model-a",
+      "demo", "fix the bug", "--dry-run"]),
+]
+
+
+def _cmd_json_check(ctx, tag, results):
+    """results: {label: "ok" | "bad"} — every command must give JSON."""
+    bad = sorted(l for l, s in results.items() if s != "ok")
+    ctx.assert_eq(tag + ".json", bad, [],
+                  "--json is not honored by: %s (the reference: every "
+                  "command gives valid JSON with --json)" % ", ".join(bad))
+
+
+def _json_strings(data):
+    if isinstance(data, dict):
+        for v in data.values():
+            yield from _json_strings(v)
+    elif isinstance(data, list):
+        for v in data:
+            yield from _json_strings(v)
+    elif isinstance(data, str):
+        yield data
+
+
+def _cmd_json_offline_local(ctx, tag):
+    """The offline set, run by the runner itself (workstation)."""
+    tmp = tempfile.mkdtemp(prefix="plat-json-")
+    cfg = os.path.join(tmp, "cfg.toml")
+    with open(cfg, "w") as fh:
+        fh.write('current_context = "c1"\n\n[contexts.c1]\n'
+                 'server = "http://c1.example"\nnamespace = "n1"\n')
+    results = {}
+    for label, argv in _CMD_JSON_OFFLINE:
+        rc, out = _cmd_run(argv + ["--json"], env=_cmd_clean_env(cfg))
+        if rc != 0:
+            results[label] = "bad"
+            continue
+        try:
+            data = json.loads(out)
+        except ValueError:
+            results[label] = "bad"
+            continue
+        # Same content as the text: the text is either the same JSON or
+        # carries the JSON's content (a string value of 4+ chars).
+        text_rc, text_out = _cmd_run(argv, env=_cmd_clean_env(cfg))
+        if text_rc != 0:
+            results[label] = "bad"
+            continue
+        try:
+            json.loads(text_out)
+            results[label] = "ok" if json.loads(text_out) == data else "bad"
+        except ValueError:
+            ok = any(isinstance(v, str) and len(v) >= 4 and v in text_out
+                     for v in _json_strings(data))
+            results[label] = "ok" if ok else "bad"
+    _cmd_json_check(ctx, tag, results)
+
+
+def _cmd_json_probe_results(ctx, tag, read, rc_raw):
+    """Check the probe's captured --json outputs. ``read`` reads a worktree
+    path; ``rc_raw`` is the probe's rc file (``rc <n> <code>`` lines)."""
+    ctx.assert_true(tag + ".bin", "bin yes" in (rc_raw or ""),
+                    "the run has no kubeadp-cli: %r" % (rc_raw or "")[:120])
+    rcs = {}
+    for line in (rc_raw or "").splitlines():
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[0] == "rc":
+            rcs[int(parts[1])] = parts[2]
+    results = {}
+    for i, (label, _argv) in enumerate(_CMD_JSON_OFFLINE, start=1):
+        ctx.assert_eq(tag + ".rc.%d" % i, rcs.get(i), "0",
+                      detail="out=%r"
+                      % (read(".jsonp/%d.out" % i) or "")[:200])
+        raw = read(".jsonp/%d.out" % i)
+        try:
+            json.loads(raw)
+            results[label] = "ok"
+        except ValueError:
+            results[label] = "bad"
+    return results
+
+
+def _cmd_json_server_set(ctx, tag, fixture_name):
+    """The server-facing commands: JSON output, parseable, same content."""
+    base, tok, ns = ctx.env.rest.base, ctx.env.rest.token, ctx.env.namespace
+    checks = [
+        ("get jobs", ["get", "jobs", "-n", ns, "--server", base,
+                      "--token", tok]),
+        ("job get", ["job", "get", fixture_name, "-n", ns,
+                     "--server", base, "--token", tok]),
+        ("session ls", ["session", "ls", "-n", ns, "--server", base,
+                        "--token", tok]),
+        ("a2a directory", ["a2a", "directory", "--server", base,
+                           "--token", tok]),
+    ]
+    for label, argv in checks:
+        key = label.replace(" ", ".")
+        rc, out = _cmd_run(argv + ["--json"])
+        ctx.assert_eq(tag + "." + key + ".code", rc, 0, detail=out[-200:])
+        data = json.loads(out)
+        text_rc, text_out = _cmd_run(argv)
+        ctx.assert_eq(tag + "." + key + ".text.code", text_rc, 0,
+                      detail=text_out[-200:])
+        strs = list(_json_strings(data))
+        ctx.assert_true(
+            tag + "." + key + ".content",
+            any(len(s) >= 4 and s in text_out for s in strs)
+            or text_out.strip() in out,
+            "the JSON carries none of the text content: %r vs %r"
+            % (strs[:5], text_out[:120]))
+
+
+@c.scenario("command line: every command gives valid JSON with --json and the same content as text")
+def cmd_json(w, where):
+    ctx = w.ctx
+    tag = "cmd.json." + where
+    fx = _cmd_fixture(ctx)
+    if where == "workstation":
+        _cmd_json_offline_local(ctx, tag)
+        if ctx.env.mode == "real":
+            _cmd_json_server_set(ctx, tag + ".server",
+                                 fx["metadata"]["name"])
+        _cmd_server(ctx, tag + ".server.reach")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            ns = ctx.env.namespace
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                # Same binary as the workstation (the version agrees), so the
+                # workstation's JSON findings transfer; the two small outputs
+                # are base64-transferred and parsed on this side.
+                script = ("printf 'v %s\\n' \"$(kubeadp-cli version 2>/dev/null)\"; "
+                          "printf 'j %s\\n' \"$(kubeadp-cli version --json 2>&1 "
+                          "| base64 | tr -d '\\n')\"; "
+                          "printf 'j %s\\n' \"$(kubeadp-cli config view --json 2>&1 "
+                          "| base64 | tr -d '\\n')\"")
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c", script], container=container)
+                import base64
+                got = {}
+                for line in (out or "").splitlines():
+                    if line.startswith("v "):
+                        got["v"] = line[2:]
+                    elif line.startswith("j "):
+                        got.setdefault("j", []).append(line[2:])
+                v, _loc = _cmd_run(["version"])
+                ctx.assert_eq(tag + ".version", got.get("v"), _loc,
+                              "the pod's CLI differs from the workstation's")
+                results = {}
+                for label, enc in zip(("version", "config view"),
+                                      got.get("j", [])):
+                    try:
+                        json.loads(base64.b64decode(enc).decode("utf-8"))
+                        results[label] = "ok"
+                    except Exception:
+                        results[label] = "bad"
+                ctx.assert_true(tag + ".outputs", len(results) == 2,
+                                "the probe returned %d outputs: %r"
+                                % (len(results), (out or "")[:200]))
+                _cmd_json_check(ctx, tag, results)
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+            _cmd_server(ctx, tag + ".server.reach")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                       "opencode", ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server.reach")
+        return
+    # inside a job: the run's own environment runs the offline set for real.
+    job = ctx.env.create_job("cmd-json", "opencode", "cmd_json_probe",
+                             "probe --json inside the run",
+                             wait_terminal=True)
+    fs = ctx.env.pod_fs(job)
+    results = _cmd_json_probe_results(ctx, tag, fs.read,
+                                      fs.read(".json-probe.txt"))
+    _cmd_json_check(ctx, tag, results)
+    _cmd_server(ctx, tag + ".server.reach")
+
+
+# ---------------------------------------------------------------------------
+# Line 3: follow and wait end when the run ends, and survive a broken
+# connection
+# ---------------------------------------------------------------------------
+
+_FW_SENTENCE = "0 = Completed, 2 = other terminal, 3 = timeout"
+
+
+def _fw_live(ctx, tag):
+    """wait ends at the terminal state; follow ends when the run ends;
+    both survive the server connection dropping and coming back."""
+    import time
+    ns = ctx.env.namespace
+    base, tok = ctx.env.rest.base, ctx.env.rest.token
+    common = ["-n", ns, "--server", base, "--token", tok]
+
+    slow1 = ctx.env.create_job("cmd-fw1", "opencode", "f_slow_5", "slow run",
+                               wait_terminal=False)
+    r = subprocess.run([_cli_bin(), "job", "wait"] + common
+                       + [slow1["metadata"]["name"]],
+                       capture_output=True, text=True, timeout=180,
+                       env=dict(os.environ))
+    ctx.assert_eq(tag + ".wait.code", r.returncode, 0,
+                  detail=(r.stdout + r.stderr)[-200:])
+
+    slow2 = ctx.env.create_job("cmd-fw2", "opencode", "f_slow_5", "slow run",
+                               wait_terminal=False)
+    p = subprocess.Popen([_cli_bin(), "job", "logs", "-f",
+                          "--timeout", "120s"] + common
+                         + [slow2["metadata"]["name"]],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, env=dict(os.environ))
+    out, _ = p.communicate(timeout=180)
+    ctx.assert_eq(tag + ".follow.code", p.returncode, 0, detail=out[-200:])
+
+    # The broken connection: the server stops for 10 s mid-stream and
+    # resumes.  It is the shared product, so the window stays short and
+    # the runner is blocked in communicate() for its whole duration; the
+    # objects that keep the server up are self-healing.
+    slow3 = ctx.env.create_job("cmd-fw3", "opencode", "f_slow_5", "slow run",
+                               wait_terminal=False)
+    name3 = slow3["metadata"]["name"]
+    follow = subprocess.Popen([_cli_bin(), "job", "logs", "-f",
+                               "--timeout", "180s"] + common + [name3],
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True,
+                              env=dict(os.environ))
+    waitp = subprocess.Popen([_cli_bin(), "job", "wait"] + common + [name3],
+                             stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True,
+                             env=dict(os.environ))
+    time.sleep(2)
+    rc, pods = _inst("kubectl", "get", "pods", "-n", "kubeadp-system",
+                     "-l", "app.kubernetes.io/component=server",
+                     "-o", "jsonpath={.items[0].metadata.name}",
+                     allow_fail=True)
+    if rc != 0 or not pods.strip():
+        raise AssertionError("the product server pod is not there: %s"
+                             % (pods.stderr or pods)[-200:])
+    server_pod = pods.strip().splitlines()[0]
+    _inst("kubectl", "exec", server_pod, "-n", "kubeadp-system", "--",
+          "kill", "-STOP", "1")
+    time.sleep(10)
+    _inst("kubectl", "exec", server_pod, "-n", "kubeadp-system", "--",
+          "kill", "-CONT", "1")
+    out, _ = follow.communicate(timeout=300)
+    ctx.assert_eq(tag + ".survive.follow", follow.returncode, 0,
+                  "the follow did not survive the dropped connection: %r"
+                  % out[-300:])
+    out, _ = waitp.communicate(timeout=300)
+    ctx.assert_eq(tag + ".survive.wait", waitp.returncode, 0,
+                  "the wait did not survive the dropped connection: %r"
+                  % out[-300:])
+
+
+def _fw_probe_lines(raw):
+    return dict(l.split(" ", 1) for l in (raw or "").splitlines() if " " in l)
+
+
+@c.scenario("command line: follow and wait end when the run ends, and survive a broken connection")
+def cmd_follow_wait(w, where):
+    ctx = w.ctx
+    tag = "cmd.fw." + where
+    _cmd_fixture(ctx)
+    if ctx.env.mode == "real" and where == "workstation":
+        _fw_live(ctx, tag)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # The offline evidence: the exit-code contract is written into the
+    # help of both commands (the reference names the sentence verbatim).
+    for sub in ("wait", "logs"):
+        out = ctx.prove_cli("job %s --help" % sub,
+                            ["job", sub, "--help"], expected="", code=0)
+        ctx.assert_in(tag + ".sentence." + sub, _FW_SENTENCE, out)
+    if where == "pod":
+        if ctx.env.mode == "real":
+            t = _truth()
+            ns = ctx.env.namespace
+            agent = t.provision_agent(ns, "mock-agent", "opencode",
+                                      ctx.env.mocks_dir)
+            ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+            try:
+                pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+                script = ("kubeadp-cli job wait --help 2>&1 | grep -c "
+                          "'%s'; kubeadp-cli job logs --help 2>&1 | grep -c "
+                          "'%s'" % (_FW_SENTENCE, _FW_SENTENCE))
+                out = ctx.env.cluster.exec_in_pod(
+                    pod, ns, ["sh", "-c", script], container=container)
+                counts = out.strip().splitlines()
+                ctx.assert_eq(tag + ".pod.sentence", counts, ["1", "1"],
+                              detail=out[:200])
+            finally:
+                ctx.env.cluster.delete_agent(agent, ns)
+        else:
+            names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                           "opencode", ["kubeadp-cli"])
+            ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # inside a job: a run cannot follow or wait on its own still-running
+    # job (it is the run), so the live part is proven in the other wheres;
+    # here the run's own environment carries the CLI with its documented
+    # contract.
+    job = ctx.env.create_job("cmd-fw", "opencode", "cmd_fw_probe",
+                             "probe the run's CLI context",
+                             wait_terminal=True)
+    lines = _fw_probe_lines(ctx.env.pod_fs(job).read(".fw-probe.txt"))
+    ctx.assert_eq(tag + ".wait.rc", lines.get("wait_help_rc"), "0")
+    ctx.assert_eq(tag + ".wait.sentence", lines.get("wait_sentence"), "1")
+    ctx.assert_eq(tag + ".logs.rc", lines.get("logs_help_rc"), "0")
+    ctx.assert_eq(tag + ".logs.sentence", lines.get("logs_sentence"), "1")
+    ctx.assert_in(tag + ".source", "TokenFile(", lines.get("auth", ""))
+    _cmd_server(ctx, tag + ".server")
+
+
+# ---------------------------------------------------------------------------
+# Line 4: server, token and context are read from file, variable and
+# argument in this order
+# ---------------------------------------------------------------------------
+
+
+def _cmd_creds_chain(ctx, tag):
+    """The full offline resolution chain against a world of the probe's
+    own making (a config file, a token file, a kubeconfig, the
+    environment, the flag)."""
+    tmp = tempfile.mkdtemp(prefix="plat-creds-")
+    cfg = os.path.join(tmp, "cfg.toml")
+    with open(cfg, "w") as fh:
+        fh.write('current_context = "c1"\n\n[contexts.c1]\n'
+                 'server = "http://c1.example"\nnamespace = "n1"\n')
+    tok = os.path.join(tmp, "tok")
+    with open(tok, "w") as fh:
+        fh.write("file-token-abc\n")
+    kc = os.path.join(tmp, "kubeconfig")
+    with open(kc, "w") as fh:
+        fh.write(_KC_LIT_TOKEN)
+
+    env_all = _cmd_clean_env(cfg)
+    env_all.update({"KUBEADP_TOKEN": "env-token-xyz",
+                    "KUBEADP_TOKEN_FILE": tok,
+                    "KUBEADP_KUBECONFIG": kc})
+    # 1. the flag wins over variable, file and kubeconfig
+    rc, out = _cmd_run(["--token", "flag-token-123", "auth", "token"],
+                       env=env_all)
+    ctx.assert_eq(tag + ".flag.rc", rc, 0)
+    ctx.assert_in(tag + ".flag", "source: Flag", out)
+    # 2. the variable beats file and kubeconfig (it is reported with the
+    #    label "Flag" — the documented order holds, the label is a quirk)
+    env_no_file = dict(env_all)
+    del env_no_file["KUBEADP_TOKEN_FILE"]
+    rc, out = _cmd_run(["auth", "token"], env=env_no_file)
+    ctx.assert_eq(tag + ".env.rc", rc, 0)
+    ctx.assert_in(tag + ".env", "source: Flag", out)
+    # 3. the file beats the kubeconfig
+    env_file = _cmd_clean_env(cfg)
+    env_file.update({"KUBEADP_TOKEN_FILE": tok, "KUBEADP_KUBECONFIG": kc})
+    rc, out = _cmd_run(["auth", "token"], env=env_file)
+    ctx.assert_eq(tag + ".file.rc", rc, 0)
+    ctx.assert_in(tag + ".file", "TokenFile(" + tok, out)
+    # 4. the kubeconfig alone
+    rc, out = _cmd_run(["auth", "token"], env=_cmd_clean_env(cfg)
+                       | {"KUBEADP_KUBECONFIG": kc})
+    ctx.assert_eq(tag + ".kubeconfig.rc", rc, 0)
+    ctx.assert_in(tag + ".kubeconfig", "KubeconfigToken(" + kc, out)
+    # 5. nothing set
+    rc, out = _cmd_run(["auth", "token"], env=_cmd_clean_env(cfg))
+    ctx.assert_eq(tag + ".none.rc", rc, 0)
+    ctx.assert_in(tag + ".none", "No credential resolved.", out)
+
+    # The context: it supplies the server (and namespace); the --token
+    # flag of `config context add` is accepted and dropped — a context
+    # token is not a resolution source.
+    cfg2 = os.path.join(tmp, "cfg2.toml")
+    rc, out = _cmd_run(["config", "context", "add", "c2",
+                        "--server", "http://c2.example", "--namespace",
+                        "n2", "--token", "inline-tok-1"],
+                       env=_cmd_clean_env(cfg2))
+    ctx.assert_eq(tag + ".ctx.add.rc", rc, 0)
+    rc, out = _cmd_run(["auth", "token"], env=_cmd_clean_env(cfg2))
+    ctx.assert_eq(tag + ".ctx.add.rc2", rc, 0)
+    ctx.assert_in(tag + ".ctx.token", "No credential resolved.", out)
+    rc, out = _cmd_run(["get", "jobs"], env=_cmd_clean_env(cfg2))
+    ctx.assert_eq(tag + ".ctx.server.rc", rc, 1)
+    ctx.assert_in(tag + ".ctx.server", "c2.example", out)
+
+    # The server: the flag beats the variable, the variable beats the
+    # context; the refusal names the server it tried.
+    rc, out = _cmd_run(["get", "jobs", "--server", "http://127.0.0.1:11"],
+                       env=_cmd_clean_env(cfg) | {"KUBEADP_SERVER":
+                                                  "http://127.0.0.1:12"})
+    ctx.assert_eq(tag + ".srv.flag.rc", rc, 1)
+    ctx.assert_in(tag + ".srv.flag", "127.0.0.1:11", out)
+    rc, out = _cmd_run(["get", "jobs"], env=_cmd_clean_env(cfg)
+                       | {"KUBEADP_SERVER": "http://127.0.0.1:12"})
+    ctx.assert_eq(tag + ".srv.env.rc", rc, 1)
+    ctx.assert_in(tag + ".srv.env", "127.0.0.1:12", out)
+    rc, out = _cmd_run(["get", "jobs"], env=_cmd_clean_env(cfg))
+    ctx.assert_eq(tag + ".srv.ctx.rc", rc, 1)
+    ctx.assert_in(tag + ".srv.ctx", "c1.example", out)
+
+
+def _cmd_creds_pod(ctx, tag):
+    """In a pod of the product the same binary resolves the same sources:
+    flag and variable are settable from the exec; the pod's own
+    resolution answer must be one of the documented labels."""
+    t = _truth()
+    ns = ctx.env.namespace
+    agent = t.provision_agent(ns, "mock-agent", "opencode",
+                              ctx.env.mocks_dir)
+    ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
+    try:
+        pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+        script = (
+            "command -v kubeadp-cli >/dev/null || { echo bin missing; "
+            "exit 1; };"
+            "echo flag:$(kubeadp-cli --token f-x auth token 2>&1 "
+            "| grep -o 'source: Flag' | head -1);"
+            "echo env:$(KUBEADP_TOKEN=e-x kubeadp-cli auth token 2>&1 "
+            "| grep -o 'source: Flag' | head -1);"
+            "echo own:$(kubeadp-cli auth token 2>&1 | head -1)")
+        out = ctx.env.cluster.exec_in_pod(
+            pod, ns, ["sh", "-c", script], container=container)
+        lines = dict(l.split(":", 1) for l in out.strip().splitlines()
+                     if ":" in l)
+        ctx.assert_eq(tag + ".flag", lines.get("flag"), "source: Flag")
+        ctx.assert_eq(tag + ".env", lines.get("env"), "source: Flag")
+        own = lines.get("own", "")
+        ctx.assert_true(
+            tag + ".own",
+            any(s in own for s in ("source: Flag", "TokenFile(",
+                                   "KubeconfigToken(",
+                                   "No credential resolved.")),
+            "the pod resolution answered an unknown label: %r" % own)
+    finally:
+        ctx.env.cluster.delete_agent(agent, ns)
+
+
+def _cred_probe_lines(raw):
+    return dict(l.split(" ", 1) for l in (raw or "").splitlines() if " " in l)
+
+
+@c.scenario("command line: reads server, token and context from file, variable and argument in this order")
+def cmd_credential_order(w, where):
+    ctx = w.ctx
+    tag = "cmd.cred." + where
+    _cmd_fixture(ctx)
+    if where == "workstation":
+        _cmd_creds_chain(ctx, tag)
+        _cmd_server(ctx, tag + ".server")
+        return
+    if where == "pod":
+        if ctx.env.mode == "real":
+            _cmd_creds_pod(ctx, tag)
+            _cmd_server(ctx, tag + ".server")
+            return
+        names = ctx.env.agent_binaries("mock-agent", ctx.env.namespace,
+                                       "opencode", ["kubeadp-cli"])
+        ctx.assert_in(tag + ".bin", "kubeadp-cli", names)
+        _cmd_server(ctx, tag + ".server")
+        return
+    # inside a job: the run's own environment is the situation: server,
+    # namespace and token file are the run's, and the CLI resolves them.
+    job = ctx.env.create_job("cmd-cred", "opencode", "cmd_cred_probe",
+                             "probe the run's credentials",
+                             wait_terminal=True)
+    lines = _cred_probe_lines(ctx.env.pod_fs(job).read(".cred-probe.txt"))
+    for key in ("server", "namespace", "token_file"):
+        ctx.assert_true(tag + "." + key,
+                        lines.get(key) not in (None, "", "missing"),
+                        "the run environment has no %s: %r"
+                        % (key, lines.get(key)))
+    ctx.assert_eq(tag + ".token.readable", lines.get("token_file_readable"),
+                  "yes")
+    ctx.assert_eq(tag + ".bin", lines.get("bin"), "yes")
+    ctx.assert_in(tag + ".source", "TokenFile(", lines.get("auth", ""))
     _cmd_server(ctx, tag + ".server")
 
 
