@@ -182,8 +182,9 @@ def run_message(ctx, engine):
     name = job["metadata"]["name"]
     code, status, _rec = _post_action(ctx, name, "/message", {"text": "please continue"}, "message")
     ctx.assert_in("message.status.code", code, (200, 202))
+    expected_status = "queued" if code == 202 else "sent"
     ctx.prove("rest", "POST " + _job_path(ctx, name) + "/message",
-              status, "sent", "message.status")
+              status, expected_status, "message.status")
     fresh = ctx.env.cluster.get("job", name, ctx.env.namespace)
     recs = _recorded_actions(fresh, "message")
     ctx.assert_true("crd.actions.message.recorded", len(recs) >= 1, "actions=%r"

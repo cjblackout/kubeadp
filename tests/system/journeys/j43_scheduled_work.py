@@ -63,19 +63,27 @@ def _cron_sub(ctx, name, sub) -> str:
 
 
 def _seed_agent(ctx, engine: str) -> str:
-    """One agent that all J43 CronJobs run on."""
+    """One agent (and its attached project) that all J43 CronJobs run on."""
+    ns = _ns(ctx)
+    proj = "j43-project-%s" % engine
+    if ctx.env.cluster.get("project", proj, ns) is None:
+        ctx.env.cluster.create_project(proj, ns, {"displayName": proj})
     name = "j43-agent-%s" % engine
-    if ctx.env.cluster.get("agent", name, _ns(ctx)) is None:
-        ctx.env.cluster.create_agent(name, _ns(ctx), {"engine": engine})
+    if ctx.env.cluster.get("agent", name, ns) is None:
+        ctx.env.cluster.create_agent(name, ns, {
+            "engine": engine,
+            "projects": [{"name": proj}],
+        })
     return name
 
 
 def _make_cron_body(ctx, name, agent, schedule="0 0 1 1 *", **kw) -> dict:
+    engine = agent.rsplit("-", 1)[-1]
     body = {
         "name": name,
         "schedule": kw.pop("schedule", schedule),
         "agentRef": {"name": agent},
-        "project": kw.pop("project", "default"),
+        "project": kw.pop("project", "j43-project-%s" % engine),
         "model": kw.pop("model", "mock/mock-model"),
     }
     for k, v in kw.items():

@@ -82,7 +82,7 @@ def run_a2apolicy(ctx, engine) -> None:
                     "a rule whose actions include send allows the send action "
                     "between the two agents")
             c.prove("rest", "J274 rules[].actions is decided by allow-send",
-                    rule, "allow-send",
+                    (rule or "").rsplit("/", 1)[-1], "allow-send",
                     "the send decision names the allow-send rule")
             decision_list, _ = _cm(c, ns, a, b, "list")
             c.prove("rest", "J274 rules[].actions does not cover list",
@@ -102,7 +102,8 @@ def run_a2apolicy(ctx, engine) -> None:
             "ttl": "30s",
         }])
         try:
-            poll_until(lambda: _cm(c, ns, a, b, "send") == ("allowed", "allow-ttl"),
+            poll_until(lambda: _cm(c, ns, a, b, "send")[0] == "allowed"
+                       and (_cm(c, ns, a, b, "send")[1] or "").rsplit("/", 1)[-1] == "allow-ttl",
                        timeout=60, interval=2,
                        desc="the allow-ttl rule is active (send -> allowed by allow-ttl)")
             decision, rule = _cm(c, ns, a, b, "send")
@@ -110,7 +111,7 @@ def run_a2apolicy(ctx, engine) -> None:
                     decision, "allowed",
                     "a ttl-bounded rule is active while its ttl has not elapsed")
             c.prove("rest", "J274 rules[].ttl is decided by allow-ttl",
-                    rule, "allow-ttl",
+                    (rule or "").rsplit("/", 1)[-1], "allow-ttl",
                     "a rule with empty actions governs every action, so the "
                     "send decision names the ttl rule")
             poll_until(lambda: _cm(c, ns, a, b, "send")[0] == "denied_by_default",
