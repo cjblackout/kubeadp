@@ -131,6 +131,12 @@ const (
 	// a restart of the agent. The first startTime, the timeout and the stall
 	// state are kept; only the worker-side start is renewed.
 	ReasonJobResumed = "JobResumed"
+	// ReasonJobPaused is set while the worker job is paused: the slot is freed
+	// and the Job waits for a resume, with held messages intact.
+	ReasonJobPaused = "JobPaused"
+	// ReasonJobInterrupted is set when the worker's running turn was interrupted:
+	// the Job stays Running and holds its slot, waiting for a message or a retry.
+	ReasonJobInterrupted = "JobInterrupted"
 
 	// ReasonSubmitFailed is set when the worker did not accept the job
 	ReasonSubmitFailed = "SubmitFailed"
@@ -817,7 +823,7 @@ type WorkerJobStatus struct {
 	// worker (a status written before that would be rejected by the enum below and block every
 	// later status update of the Job).
 	// +optional
-	// +kubebuilder:validation:Enum=running;paused;done;failed;self-terminated;killed;incomplete;quota-exhausted;lost
+	// +kubebuilder:validation:Enum=running;paused;interrupted;done;failed;self-terminated;killed;incomplete;quota-exhausted;lost
 	Status string `json:"status,omitempty"`
 
 	// Engine executing this job (e.g. opencode, antigravity, claude-code).
@@ -908,6 +914,38 @@ type WorkerJobStatus struct {
 	// Live summarizes the worker's liveness evidence for this job.
 	// +optional
 	Live *WorkerJobLiveness `json:"live,omitempty"`
+
+	// QueuedMessages are messages queued for this job that have not yet been
+	// injected into a turn; they are delivered at the next resume or retry.
+	// +optional
+	QueuedMessages []WorkerQueuedMessage `json:"queuedMessages,omitempty"`
+
+	// DeliveredMessages records the recent queue messages that were injected
+	// into a turn, with the channel they went out on and when.
+	// +optional
+	DeliveredMessages []WorkerDeliveredMessage `json:"deliveredMessages,omitempty"`
+}
+
+// WorkerQueuedMessage is a message queued for a job, awaiting its next turn.
+type WorkerQueuedMessage struct {
+	// MessageID is the queue entry id minted by the worker.
+	// +required
+	MessageID string `json:"messageId"`
+
+	// QueuedAt is the Unix seconds the message was queued.
+	// +required
+	QueuedAt int64 `json:"queuedAt"`
+}
+
+// WorkerDeliveredMessage is a queue message that was injected into a turn.
+type WorkerDeliveredMessage struct {
+	// Channel is how the message reached the engine (store, resume, drain, turn).
+	// +required
+	Channel string `json:"channel"`
+
+	// At is the Unix seconds the message was injected.
+	// +required
+	At int64 `json:"at"`
 }
 
 // JobExecutionStatus defines the observed state of Job

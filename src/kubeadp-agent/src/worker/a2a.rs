@@ -605,38 +605,33 @@ impl JobMessageSink {
         let Some(pid) = meta.pid else {
             return ApplyOutcome::Held;
         };
-        let Ok((port, password, session_id)) = crate::engine::opencode::serve::job_conversation(
+        let messages = claimed
+            .iter()
+            .map(|m| {
+                (
+                    format!(
+                        "msg_{}",
+                        crate::core::a2a::inject::sanitize_synthetic_id(&m.message_id)
+                    ),
+                    m.framed.clone(),
+                    format!("A2A from {} (hop {})", m.sender, m.hop),
+                    serde_json::json!({
+                        "source": "a2a",
+                        "sender": m.sender,
+                        "message_id": m.message_id,
+                        "hop": m.hop,
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        match crate::engine::opencode::serve::store_messages(
             pid as i32,
             meta.conversation_id.as_deref(),
-        ) else {
-            return ApplyOutcome::Held;
-        };
-        for m in claimed {
-            let id = format!(
-                "msg_{}",
-                crate::core::a2a::inject::sanitize_synthetic_id(&m.message_id)
-            );
-            let metadata = serde_json::json!({
-                "source": "a2a",
-                "sender": m.sender,
-                "message_id": m.message_id,
-                "hop": m.hop,
-            });
-            if crate::engine::opencode::serve::job_message(
-                port,
-                Some(password.as_str()),
-                &session_id,
-                &id,
-                &m.framed,
-                &format!("A2A from {} (hop {})", m.sender, m.hop),
-                &metadata,
-            )
-            .is_err()
-            {
-                return ApplyOutcome::Held;
-            }
+            &messages,
+        ) {
+            Ok(()) => ApplyOutcome::Applied,
+            Err(_) => ApplyOutcome::Held,
         }
-        ApplyOutcome::Applied
     }
 
     /// Resumes the job for the `claimed` messages (stopping a running attempt).
@@ -822,7 +817,8 @@ impl JobMessageSink {
         // monitor thread that reaps the stopped child writes its final status
         // guarded by `retry_count`; `retry::run` bumps `retry_count` before it
         // launches, so that stale save is a no-op and cannot mark the job killed.
-        let is_running = compute_status(meta, &config.state_root) == JobStatus::Running;
+        let status = compute_status(meta, &config.state_root);
+        let is_running = status == JobStatus::Running;
         if let (true, Some(pid)) = (is_running, meta.pid) {
             if let Err(e) = crate::core::commands::kill::terminate_process_to(
                 config,
@@ -871,6 +867,13 @@ impl JobMessageSink {
             model: None,
             job_id: meta.job_id.clone(),
             prompt: Some(prompt.to_string()),
+            // A job whose turn was interrupted is resumed as-is: its context
+            // is preserved for the new turn and never compacted on the resume.
+            compact_before_retry: if status == JobStatus::Interrupted {
+                Some(crate::core::args::CompactFlag::Off)
+            } else {
+                None
+            },
             ..Default::default()
         };
         let _out = retry::run(config, &args).map_err(|e| {

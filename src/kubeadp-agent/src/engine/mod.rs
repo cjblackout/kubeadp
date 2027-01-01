@@ -278,6 +278,10 @@ pub enum MessageDelivery {
     /// The engine stored the message in the run's conversation; the model
     /// sees it as the newest message at the next step or turn.
     Stored,
+    /// The harness consumed the queued message(s) and started a new turn of
+    /// the run with them (an interrupted job resumed by its message). The
+    /// message is part of the conversation from the new turn on.
+    Turn,
     /// The harness queued the message for the run; it is delivered at the
     /// next resume or retry. Not delivered yet.
     Queued,
@@ -289,6 +293,7 @@ impl MessageDelivery {
         match self {
             MessageDelivery::Live => "live",
             MessageDelivery::Stored => "stored",
+            MessageDelivery::Turn => "turn",
             MessageDelivery::Queued => "queued",
         }
     }

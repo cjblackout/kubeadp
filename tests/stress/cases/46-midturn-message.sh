@@ -66,3 +66,82 @@ EOF
   fi
   return 0
 }
+# A message to an INTERRUPTED job resumes the job with the message as the new
+# turn's newest user message (no compaction), so the recorded result is
+# "delivered" and the model's next request carries the message's text.
+case_midturn_02_message_to_interrupted_job_resumes_with_it() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local name="stress-midturn-msg-2"
+  cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  ensure_worker_agent "stress-worker" || return $?
+  require_agent_ready "stress-worker" || return $?
+
+  local marker="MIDTURN-M2-$(date +%s%N)"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: { timeout 20 tail -f /dev/null; echo done; }'
+EOF
+
+  _mt2_phase_running() {
+    [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]
+  }
+  _mt2_worker_interrupted() {
+    [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.worker.status}' 2>/dev/null || true)" == "interrupted" ]]
+  }
+  _mt2_worker_running() {
+    [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.worker.status}' 2>/dev/null || true)" == "running" ]]
+  }
+  poll_until 150 3 "job ${name} phase Running" _mt2_phase_running || return 1
+
+  # Interrupt the running turn; the worker settles to "interrupted" and the
+  # Job stays Running (the slot is held, no timeout pause).
+  kctl -n "$STRESS_NS" patch jobs.kubeadp.io "$name" --type merge -p \
+    '{"spec":{"actionRequests":[{"id":"mt2-int","type":"interrupt","by":"stress"}]}}' \
+    >/dev/null 2>&1 || { fail_case "midturn interrupt patch" "error" "patch actionRequests"; return 1; }
+  poll_until 90 3 "worker status interrupted" _mt2_worker_interrupted || return 1
+
+  # Baseline: model requests seen so far, so the marker check only looks at
+  # requests after the message was sent.
+  local before
+  before="$(kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null | wc -l | tr -d ' ')"
+
+  # Message the interrupted job: the operator resumes it through the retry
+  # path (compaction off) and records the truthful result.
+  kctl -n "$STRESS_NS" patch jobs.kubeadp.io "$name" --type merge -p \
+    "{\"spec\":{\"actionRequests\":[{\"id\":\"mt2-msg\",\"type\":\"message\",\"prompt\":\"${marker} please note this\",\"by\":\"stress\"}]}}" \
+    >/dev/null 2>&1 || { fail_case "midturn message patch" "error" "patch actionRequests"; return 1; }
+
+  local result=""
+  _mt2_msg_recorded() {
+    result="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.actions[?(@.type=="message")].result}' 2>/dev/null || true)"
+    [[ -n "$result" ]]
+  }
+  poll_until 60 2 "message action result recorded" _mt2_msg_recorded || return 1
+  case "$result" in
+    delivered) : ;;
+    *) fail_case "message to an interrupted job resumes it (recorded delivered)" "${result:-absent}" \
+      "want delivered (the retry path starts the turn with the message)"; return 1 ;;
+  esac
+
+  # The job is running again with the new turn.
+  poll_until 60 2 "worker running after the message" _mt2_worker_running || return 1
+
+  # The new turn's prompt carries the message to the model.
+  wait_job_phase "$name" "Completed" 180 || return 1
+  local after_text
+  after_text="$(kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/req.log 2>/dev/null | tail -n +"$((before + 1))")"
+  if ! printf '%s' "$after_text" | jq -es --arg m "$marker" '[.[] | (.full_text // "")] | any(contains($m))' >/dev/null 2>&1; then
+    fail_case "resumed turn reaches the model with the message" "marker not in any later request" "mock-llm req.log full_text"
+    return 1
+  fi
+  return 0
+}
