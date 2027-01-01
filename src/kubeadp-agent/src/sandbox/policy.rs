@@ -2320,6 +2320,19 @@ mod tests {
     }
 
     #[test]
+    fn default_policy_grants_the_opencode_deps_tree_read_only() {
+        // The prebaked @opencode/plugin tree ships in the agent image and the
+        // seeded opencode config dir links into it, so every sandboxed engine
+        // must be able to read it (runc, gVisor and Kata alike).
+        assert!(
+            SandboxPolicy::default()
+                .ro
+                .contains(&PathBuf::from("/opt/opencode-deps")),
+            "the shipped opencode deps tree must be readable in every sandbox"
+        );
+    }
+
+    #[test]
     fn one_command_policy_without_a_repository_grants_the_place_only() {
         let root = Path::new("/w");
         let dir = root.join("sessions/s1");
