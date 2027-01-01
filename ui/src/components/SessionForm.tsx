@@ -66,6 +66,7 @@ export default function SessionForm({
   const [original] = useState(spec);
   const [showValidation, setShowValidation] = useState(false);
   const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
+  const patch = (part: Partial<AgentSessionRawSpec>) => setSpec({ ...spec, ...part });
 
   const { data: agent } = useQuery({
     queryKey: ['agent', namespace, agentName],
@@ -76,8 +77,7 @@ export default function SessionForm({
   const wrongAgent = agent ? !agentHostsSessions(agent) : false;
 
   const clean = (s: AgentSessionRawSpec): AgentSessionRawSpec => {
-    const cleaned = cleanSpec(s);
-    const { hindsight, claudeArgs, ...rest } = cleaned;
+    const { hindsight, claudeArgs, ...rest } = cleanSpec(s);
     return {
       ...rest,
       agentRef: { name: agentName },
@@ -99,20 +99,10 @@ export default function SessionForm({
   const mutation = useMutation({
     mutationFn: () =>
       initial
-        ? api.patchAgentSession(initial.namespace, initial.name, {
-            generation: initial.generation,
-            spec: specPatch(clean(original), clean(spec)),
-          })
-        : api.createAgentSession(namespace, {
-            name: name.trim(),
-            displayName: (spec.displayName ?? '').trim(),
-            agentName,
-            spec: clean(spec),
-          }),
+        ? api.patchAgentSession(initial.namespace, initial.name, { generation: initial.generation, spec: specPatch(clean(original), clean(spec)) })
+        : api.createAgentSession(namespace, { name: name.trim(), displayName: (spec.displayName ?? '').trim(), agentName, spec: clean(spec) }),
     onSuccess: (saved) => {
-      for (const key of ['agentsessions', 'agentsession', 'agent-sessions']) {
-        queryClient.invalidateQueries({ queryKey: [key] });
-      }
+      for (const key of ['agentsessions', 'agentsession', 'agent-sessions']) queryClient.invalidateQueries({ queryKey: [key] });
       addToast(`Session "${saved.displayName || saved.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(saved);
     },
@@ -122,9 +112,7 @@ export default function SessionForm({
   const errors: Record<string, string> = {};
   if (!isEdit && !(spec.displayName ?? '').trim()) errors.displayName = 'Display name is required.';
   if (!isEdit && nameError(name)) errors.name = nameError(name)!;
-  if (!isEdit && name.trim() && existingNames?.includes(name.trim())) {
-    errors.name = `A session named "${name.trim()}" already exists on this agent.`;
-  }
+  if (!isEdit && name.trim() && existingNames?.includes(name.trim())) errors.name = `A session named "${name.trim()}" already exists on this agent.`;
   if (!agentName) errors.agent = 'Agent is required.';
   if (!spec.project) errors.project = 'Project is required.';
   if (!(spec.model ?? '').trim()) errors.model = 'Model is required.';
@@ -134,8 +122,7 @@ export default function SessionForm({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setShowValidation(true);
-    if (Object.keys(errors).length > 0) return;
-    confirmAccess(spec.access ?? {}, namespace, initial?.access, () => mutation.mutate());
+    if (Object.keys(errors).length === 0) confirmAccess(spec.access ?? {}, namespace, initial?.access, () => mutation.mutate());
   };
 
   const f = specFields({ spec, onChange: setSpec, namespace, idPrefix: 'session-' });
@@ -149,13 +136,7 @@ export default function SessionForm({
     sandbox: {
       setCount: countSet(!spec.sandbox),
       fields: (
-        <Checkbox
-          id="session-sandbox"
-          checked={Boolean(spec.sandbox)}
-          onChange={(sandbox) => setSpec({ ...spec, sandbox })}
-          label="Run in Sandbox"
-          hint="When disabled, the session has access to the complete agent pod."
-        />
+        <Checkbox id="session-sandbox" checked={Boolean(spec.sandbox)} onChange={(sandbox) => patch({ sandbox })} label="Run in Sandbox" hint="When disabled, the session has access to the complete agent pod." />
       ),
     },
   });
@@ -173,77 +154,27 @@ export default function SessionForm({
             {isEdit ? (
               f.text({ path: 'displayName', label: 'Display Name', hint: `Name: ${initial?.name ?? ''}` })
             ) : (
-              <NameField
-                id="session-displayName"
-                nameId="session-name"
-                resource="agentsessions"
-                namespace={namespace}
-                agent={agentName}
-                displayName={spec.displayName ?? ''}
-                onDisplayNameChange={(displayName) => setSpec({ ...spec, displayName })}
-                name={name}
-                onNameChange={setName}
-                required
-                placeholder="Login refactoring"
-                taken={existingNames}
-                error={shown.displayName}
-                nameError={shown.name}
-              />
+              <NameField id="session-displayName" nameId="session-name" resource="agentsessions" namespace={namespace} agent={agentName} displayName={spec.displayName ?? ''} onDisplayNameChange={(displayName) => patch({ displayName })} name={name} onNameChange={setName} required placeholder="Login refactoring" taken={existingNames} error={shown.displayName} nameError={shown.name} />
             )}
             {isEdit ? (
-              <FormField
-                id="session-agent"
-                label="Agent"
-                hint={[engine && engineDisplayName(engine), 'immutable after creation'].filter(Boolean).join(' · ')}
-              >
+              <FormField id="session-agent" label="Agent" hint={[engine && engineDisplayName(engine), 'immutable after creation'].filter(Boolean).join(' · ')}>
                 <input id="session-agent" type="text" value={agentName} disabled readOnly className={monoInputClass} />
               </FormField>
-            ) : (
-              !fixedAgent && (
-                <AgentPicker
-                  id="session-agent"
-                  hosts="sessions"
-                  namespace={agentNamespace}
-                  value={agentKey}
-                  onChange={(next) => {
-                    setAgentKey(next);
-                    if (next !== agentKey) setSpec({ ...spec, project: '', repository: '', baseBranch: '', model: '' });
-                  }}
-                  error={shown.agent}
-                />
-              )
+            ) : !fixedAgent && (
+              <AgentPicker id="session-agent" hosts="sessions" namespace={agentNamespace} value={agentKey} onChange={(next) => { setAgentKey(next); if (next !== agentKey) patch({ project: '', repository: '', baseBranch: '', model: '' }); }} error={shown.agent} />
             )}
             {isEdit ? (
               <FormField id="project" label="Project" hint="Project, context and branch are immutable after creation.">
                 <input id="project" type="text" value={spec.project ?? ''} disabled readOnly className={monoInputClass} />
               </FormField>
             ) : (
-              <SourcePicker
-                branchId="session-branch"
-                namespace={namespace}
-                agent={agentName ? agent : undefined}
-                value={{ project: spec.project ?? '', repository: spec.repository ?? '', branch: spec.baseBranch ?? '' }}
-                onChange={({ project, repository, branch }) => setSpec({ ...spec, project, repository, baseBranch: branch })}
-                projectError={shown.project}
-              />
+              <SourcePicker branchId="session-branch" namespace={namespace} agent={agentName ? agent : undefined} value={{ project: spec.project ?? '', repository: spec.repository ?? '', branch: spec.baseBranch ?? '' }} onChange={({ project, repository, branch }) => patch({ project, repository, baseBranch: branch })} projectError={shown.project} />
             )}
-            <ModelPicker
-              id="session-model"
-              namespace={namespace}
-              agent={agentName}
-              value={spec.model ?? ''}
-              onChange={(model) => setSpec({ ...spec, model })}
-              error={shown.model}
-            />
+            <ModelPicker id="session-model" namespace={namespace} agent={agentName} value={spec.model ?? ''} onChange={(model) => patch({ model })} error={shown.model} />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <Checkbox
-                id="session-acceptTerms"
-                checked={Boolean(spec.acceptTerms)}
-                onChange={(acceptTerms) => setSpec({ ...spec, acceptTerms })}
-                label={<>Accept Terms of Service <span className="text-red-500">*</span></>}
-              />
+              <Checkbox id="session-acceptTerms" checked={Boolean(spec.acceptTerms)} onChange={(acceptTerms) => patch({ acceptTerms })} label={<>Accept Terms of Service <span className="text-red-500">*</span></>} />
               <EngineTermsLink engine={engine} />
             </div>
             {shown.acceptTerms && <p className={errorClass}>{shown.acceptTerms}</p>}
@@ -322,13 +253,7 @@ export default function SessionForm({
         kind="session"
         mode={mode}
         title={isEdit ? `Edit ${spec.displayName || initial?.name || 'Session'}` : 'New Session'}
-        subtitle={
-          isEdit
-            ? 'Changes to the model, context or command-line arguments restart the session.'
-            : fixedAgent
-              ? `Interactive terminal on agent ${fixedAgent}.`
-              : 'Interactive terminal on an agent.'
-        }
+        subtitle={isEdit ? 'Changes to the model, context or command-line arguments restart the session.' : fixedAgent ? `Interactive terminal on agent ${fixedAgent}.` : 'Interactive terminal on an agent.'}
         breadcrumbs={breadcrumbs}
         sections={sections}
         onSubmit={handleSubmit}
@@ -338,14 +263,7 @@ export default function SessionForm({
         submitDisabled={wrongAgent}
         isDirty={isEdit ? changes.length > 0 : !!(spec.displayName || name)}
         changes={changes}
-        open={openFields(errors, {
-          displayName: ['session-displayName', 'Display Name'],
-          name: ['session-name', 'Name'],
-          agent: ['session-agent', 'Agent'],
-          project: ['project', 'Project'],
-          model: ['session-model', 'Model'],
-          acceptTerms: ['session-acceptTerms', 'Terms of Service'],
-        })}
+        open={openFields(errors, { displayName: ['session-displayName', 'Display Name'], name: ['session-name', 'Name'], agent: ['session-agent', 'Agent'], project: ['project', 'Project'], model: ['session-model', 'Model'], acceptTerms: ['session-acceptTerms', 'Terms of Service'] })}
         formError={mutation.error ? message(mutation.error) : null}
         compact={compact}
       />
