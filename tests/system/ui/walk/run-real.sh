@@ -24,10 +24,10 @@
 # Required env: KUBECONFIG, BASE_URL (console URL to walk), KUBEADP_API_BASE
 #               (REST base), KUBEADP_API_TOKEN (to stage fixtures).
 # Optional env: TEST_NAMESPACE, WALK_ROLES, WALK_WORKERS (1 shard per process),
-#               WALK_STRICT=1 to make any control without an effect-table entry
-#               fail by name (the 100%-coverage gate; set once the table is
-#               fully populated. Default 0 reports gaps without failing so the
-#               walk starts and completes first time).
+#               WALK_TOLERATE_OPEN=1 to not fail while controls are OPEN. By
+#               default every control without an effect-table entry is reported
+#               OPEN by name and counted, and the exit code is 1 while >0 are
+#               open (the rules: openness must not be hidden).
 #
 # Run:  tests/system/ui/walk/run-real.sh
 
@@ -86,7 +86,7 @@ for role in $ROLES; do
   PIDS=()
   for s in 1 2 3 4; do
     ( cd "$UI_DIR" && \
-        SHARD="$s" ROLE="$role" STRICT_GAPS="${WALK_STRICT:-0}" npx playwright test \
+        SHARD="$s" ROLE="$role" ${WALK_TOLERATE_OPEN:+WALK_TOLERATE_OPEN=$WALK_TOLERATE_OPEN} npx playwright test \
         "walk/walk.spec.js" --config="walk/playwright.walk.config.js" \
         --workers="${WALK_WORKERS:-2}" \
         >>"$REPORT_DIR/points-${role}.log" 2>&1 ) &

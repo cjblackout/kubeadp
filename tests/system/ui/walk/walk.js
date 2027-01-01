@@ -153,7 +153,11 @@ class Walk {
   async _captureBefore(entry) {
     if (entry.kind === 'object') {
       try {
-        return await this._apiGet(entry.api);
+        const obj = await this._apiGet(entry.api);
+        // Deep-snapshot: the object returned by the API helper may be a live
+        // reference that the operation then mutates in place, which would make
+        // "before" equal "after". before must be a frozen copy at capture time.
+        return obj === null || obj === undefined ? obj : JSON.parse(JSON.stringify(obj));
       } catch (e) {
         return { __err: String(e.message) };
       }
@@ -187,16 +191,26 @@ class Walk {
         return true;
       }
       case 'object': {
-        const after = await this._apiGet(entry.api).catch((e) => ({ __err: String(e.message) }));
-        const bv = readPath(after, entry.changed);
+        // The BEFORE object is the independent baseline. Without it the entry
+        // proves nothing: fail when the object is not there, or when the field
+        // already equals the wanted value before operating (no change to see).
+        if (before === null || before === undefined || typeof before !== 'object') {
+          this._fail({ route, state, control: id, expected: `object present (${entry.api?.fn}) to change ${entry.changed}`, seen: before?.__err ? `object read error: ${before.__err}` : 'object not there' });
+        }
         if (entry.to !== undefined) {
+          const bvBefore = readPath(before, entry.changed);
+          if (String(bvBefore) === String(entry.to)) {
+            this._fail({ route, state, control: id, expected: `field ${entry.changed} differ before`, seen: `before already == ${entry.to}; entry proves nothing` });
+          }
+          const after = await this._apiGet(entry.api).catch((e) => ({ __err: String(e.message) }));
+          if (after === null || after === undefined || after.__err) {
+            this._fail({ route, state, control: id, expected: 'object still present after operating', seen: after?.__err ? after.__err : 'object gone' });
+          }
+          const bv = readPath(after, entry.changed);
           if (String(bv) !== String(entry.to)) {
             this._fail({ route, state, control: id, expected: `field ${entry.changed} == ${entry.to}`, seen: `field == ${bv}` });
           }
         }
-        // object change: the before object must exist and the field must
-        // actually differ (or the API must have been asked to change it).
-        // A "control did nothing" is a failure.
         return true;
       }
       case 'action': {
@@ -260,7 +274,12 @@ class Walk {
       const h = (req) => {
         const method = req.method().toUpperCase();
         const url = req.url();
-        const path = url.split('?')[0];
+        // Match against the URL PATHNAME, never the whole URL string: a path
+        // rule like "regex:^/api/..." must anchor on the pathname, not on
+        // "http://host/api/...". (Correction: a regex ^ anchor against the full
+        // URL never matched.)
+        let path;
+        try { path = new URL(url).pathname; } catch { path = String(url).split('?')[0]; }
         const pathOk = pathRe ? pathRe.test(path) : path.endsWith(wanted.path);
         let bodyOk = true;
         if (wanted.body !== undefined) {

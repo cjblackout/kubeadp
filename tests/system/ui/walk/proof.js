@@ -47,6 +47,20 @@ function spec() {
   };
 }
 
+function spec_alt() {
+  // A variant where the object field is ALREADY the wanted 'to' value before
+  // operating (see object-before-already fault below).
+  return {
+    jobs: [
+      { name: 'migrate-database', displayName: undefined, namespace: 'staging' },
+      { name: 'fix-auth-bug', displayName: 'Auth hotfix v2', namespace: 'default', phase: 'Running' },
+      { name: 'deploy-staging', displayName: undefined, namespace: 'platform' },
+    ],
+    filterName: null,
+    toastText: null,
+  };
+}
+
 function rowsFor(s) {
   let jobs = s.jobs.slice();
   if (s.filterName) jobs = jobs.filter((j) => j.name.includes(s.filterName) || (j.displayName || '').includes(s.filterName));
@@ -102,9 +116,10 @@ class FakeLocator {
 }
 
 class FakePage {
-  // faultKey: one of the FAULTS keys, or null for happy path.
-  constructor(faultKey) {
-    this.s = spec();
+  // faultKey: one of the FAULTS keys, specFn: spec() factory (default) or
+  // spec_alt() to seed the object field == 'to' before operating.
+  constructor(faultKey, specFn) {
+    this.s = (specFn || spec)();
     this.listeners = { request: [] };
     this.elements = ELEMENTS.map((e) => ({ ...e, visible: true, value: '' }));
     this.faultKey = faultKey || null;
@@ -178,8 +193,8 @@ function makeApi(page) {
   };
 }
 
-async function run(faultKey) {
-  const page = new FakePage(faultKey);
+async function run(faultKey, specFn) {
+  const page = new FakePage(faultKey, specFn);
   const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {} });
   const out = [];
   for (const entry of table.entries) {
@@ -223,6 +238,32 @@ async function main() {
     const r = res.find((x) => !x.ok);
     const msg = r && (r.error || '');
     check(!!msg && /page:/.test(msg) && /state:/.test(msg) && /control:/.test(msg) && /expected:/.test(msg) && /seen:/.test(msg), `fault ${key} names all five fields`, msg || '');
+  }
+
+  console.log('== 4. one planted fault per RULE (component) ==');
+  // action rule -> button sends no request
+  {
+    const res = await run('noRequest');
+    const r = res.find((x) => x.id.includes('ActionIconButtons'));
+    check(!!r && !r.ok && /no matching request/.test(r.error || ''), 'rule action: no-request fault fails by name', r && r.error);
+  }
+  // object rule -> save does not store the field
+  {
+    const res = await run('notStored');
+    const r = res.find((x) => x.id.includes('EditIconButton'));
+    check(!!r && !r.ok && /expected: field displayName/.test(r.error || ''), 'rule object: field-not-stored fault fails by name', r && r.error);
+  }
+  // object rule (correction 2) -> field ALREADY equals the wanted value before
+  {
+    const res = await run(null, spec_alt);
+    const r = res.find((x) => x.id.includes('EditIconButton'));
+    check(!!r && !r.ok && /before already ==/.test(r.error || ''), 'rule object: before-already-equal fault fails by name', r && r.error);
+  }
+  // filter-sort rule -> Apply does not filter
+  {
+    const res = await run('filterNoop');
+    const r = res.find((x) => x.id.includes('ResourceFilter'));
+    check(!!r && !r.ok && /rows equal listJobsQ/.test(r.error || ''), 'rule filter-sort: filter-noop fault fails by name', r && r.error);
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
