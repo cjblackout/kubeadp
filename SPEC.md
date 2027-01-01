@@ -425,7 +425,20 @@ A new run (`run`) starts from a clean installation of the release candidate:
 - At the end the release candidate stays installed, with the saved values and foreign objects put back.
 - Results belong to the build: a new installation of the same build does not discard them.
 
-### 12.4 Helm lifecycle
+### 12.4 Any Kubernetes cluster
+
+The tests assume a Kubernetes cluster (version as in §11.1) and an account that may install the product. Nothing else: no name of a cluster, node, domain, storage class, runtime or release stands in a test. Everything further is added when a selected test needs it.
+
+- **Declared needs.** A test declares what it needs (`needs`): a service, or an ability of the cluster. The command adds up the needs of the selection, provides them before the first test and removes them at the end.
+- **Services** are provided by the command in a namespace of their own: model endpoint, OpenID Connect provider, memory server, Git server, webhook receiver, container registry, MCP server. Each is a stand-in by default; the environment file can name a real one instead. Tests get the address as input and do not know which it is.
+- **Abilities of the cluster** are detected, never assumed: storage class and its access modes, volume expansion, gVisor or another runtime class, enforced network policies, metrics, processor architecture, number of nodes, quota, egress. What can be added without changing a node, the command adds when it is needed and permitted; the rest is reported by `doctor`.
+- **A missing ability** is never a silent skip: the tests that need it are listed as not run, with the ability. A release needs every test to have passed; the results of several clusters for the same build count together.
+- **Environment file** (`--env`, optional): Helm values of the cluster, real services, image mirror, limits. Without one the command uses the defaults of the chart and what it detects. `env import` writes one from an existing installation. It lies outside the repository and refers to secrets (environment variable, file, Secret on the cluster), it never contains them.
+- **Order of the Helm values**: defaults of the chart, environment file, values that a test group declares. Image versions always come from the selected release candidate.
+- **Secrets** appear in no log, result or state folder. A Secret that exists only on the cluster stays there during a new installation.
+- **Dependencies of the environment** are pinned by version and digest and can all be taken from a mirror.
+
+### 12.5 Helm lifecycle
 
 The suite `lifecycle` covers every stage of Helm and runs before all other suites. The command carries out the stages: installation of the previous release, upgrade while a job and a session work, rollback, second upgrade, uninstall with objects present, new installation of the candidate. After each stage it runs the same stateless checks; what was there before the stage is handed to them as input.
 
@@ -433,7 +446,7 @@ The suite `lifecycle` covers every stage of Helm and runs before all other suite
 - Wrong values are refused with a clear message and leave nothing half installed.
 - The candidate stays installed at the end; the other suites run on this installation. After a failure or a stop it is installed again, or the run ends with exit code `3` and says so.
 
-### 12.5 Condition for a release
+### 12.6 Condition for a release
 
 A release candidate passes the lifecycle, every other suite and the long run on the deployed candidate. A failing case blocks the release. No case is skipped without a named, open issue.
 
