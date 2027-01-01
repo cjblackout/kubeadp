@@ -4,16 +4,10 @@ import { useSearchParams } from 'react-router-dom';
 import api, { type Job } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
+import { JOB_SPEC_FIELDS, cleanJobSpec, jobSections, jobSpecErrors, type JobSpecInput } from '../forms/jobSections';
 import { useAccessConfirm } from './AccessFormSection';
 import { useAgent } from './AgentPicker';
 import FormShell, { openFields } from './FormShell';
-import {
-  JOB_SPEC_FIELDS,
-  jobSpecErrors,
-  jobSpecFromStored,
-  jobSpecSections,
-  jobSpecToRequest,
-} from './JobSpecForm';
 import NameField, { nameError } from './NameField';
 
 export interface JobFormProps {
@@ -28,11 +22,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const agentNamespace = searchParams.get('namespace') ?? (isAllNamespaces ? '' : filter);
 
   const [name, setName] = useState('');
-  const [state, setState] = useState(() => ({ ...jobSpecFromStored(), agent: searchParams.get('agent') ?? '' }));
+  const [agentKey, setAgentKey] = useState(() => searchParams.get('agent') ?? '');
+  const [spec, setSpec] = useState<JobSpecInput>({});
   const [showValidation, setShowValidation] = useState(false);
   const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
-  const { agent } = useAgent(state.agent);
-  const [namespace, agentName = ''] = state.agent.split('/');
+  const { agent } = useAgent(agentKey);
+  const [namespace, agentName = ''] = agentKey.split('/');
 
   const rerunName = searchParams.get('rerun');
   const { data: rerun } = useQuery({
@@ -42,21 +37,18 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   });
   useEffect(() => {
     if (!rerun) return;
-    setState((s) => ({
+    if (rerun.agentRef) setAgentKey(`${rerun.namespace}/${rerun.agentRef.name}`);
+    setSpec((s) => ({
       ...s,
-      prompt: rerun.description ?? s.prompt,
-      agent: rerun.agentRef ? `${rerun.namespace}/${rerun.agentRef.name}` : s.agent,
-      options: {
-        ...s.options,
-        project: rerun.project ?? '',
-        repository: rerun.repository ?? '',
-        model: rerun.model || rerun.worker?.model || '',
-      },
+      description: rerun.description ?? s.description,
+      project: rerun.project ?? '',
+      repository: rerun.repository ?? '',
+      model: rerun.model || rerun.worker?.model || '',
     }));
   }, [rerun]);
 
   const createMutation = useMutation({
-    mutationFn: () => api.createJob(namespace, { name: name.trim() || undefined, ...jobSpecToRequest(state) }),
+    mutationFn: () => api.createJob(namespace, { ...cleanJobSpec(spec, agentName), name: name.trim() || undefined }),
     onSuccess: (job) => {
       addToast(`Job "${job.displayName || job.name}" created`, 'success');
       onSuccess(job);
@@ -64,7 +56,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     onError: (err: Error) => addToast(`Failed to create job: ${err.message}`, 'error'),
   });
 
-  const errors = jobSpecErrors(state);
+  const errors = jobSpecErrors(spec, agentKey);
   const wrongName = nameError(name);
   if (wrongName) errors.name = wrongName;
   const shown: Record<string, string> = showValidation ? errors : {};
@@ -73,12 +65,14 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     e.preventDefault();
     setShowValidation(true);
     if (Object.keys(errors).length > 0) return;
-    confirmAccess(state.inputs.access, namespace, undefined, () => createMutation.mutate());
+    confirmAccess(spec.access ?? {}, namespace, undefined, () => createMutation.mutate());
   };
 
-  const { task, agent: agentSection, optional } = jobSpecSections({
-    value: state,
-    onChange: setState,
+  const { task, agent: agentSection, optional } = jobSections({
+    spec,
+    onChange: setSpec,
+    agentKey,
+    onAgentKeyChange: setAgentKey,
     agentNamespace,
     agent,
     errors: shown,
@@ -91,8 +85,8 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
           resource="jobs"
           namespace={namespace}
           agent={agentName}
-          displayName={state.displayName}
-          onDisplayNameChange={(displayName) => setState({ ...state, displayName })}
+          displayName={spec.displayName ?? ''}
+          onDisplayNameChange={(displayName) => setSpec({ ...spec, displayName })}
           name={name}
           onNameChange={setName}
           placeholder="Login fix"
@@ -115,7 +109,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
         onCancel={onCancel}
         submitLabel="Create"
         isSubmitting={createMutation.isPending}
-        isDirty={!!(name || state.prompt || state.displayName)}
+        isDirty={!!(name || spec.description || spec.displayName)}
         open={openFields(errors, { ...JOB_SPEC_FIELDS, name: ['name', 'Name'] })}
         formError={createMutation.error?.message ?? null}
       />
