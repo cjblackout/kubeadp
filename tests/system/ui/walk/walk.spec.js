@@ -80,23 +80,38 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
       const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
       const entered = onRoute.filter((c) => { const e = walk.entryFor(c.id); return e && applies(e); });
       const gaps = onRoute.filter((c) => !walk.entryFor(c.id) || !applies(walk.entryFor(c.id)));
-      if (process.env.STRICT_GAPS === '1' && gaps.length && !process.env.PROOF) {
-        const names = gaps.map((g) => g.id).join(', ');
-        const err = new Error(`route ${route}: ${gaps.length} control(s) without an effect-table entry: ${names}`);
-        await page.screenshot({ path: testInfo.outputPath('gap.png'), fullPage: true }).catch(() => {});
-        throw err;
-      }
+
+      // OPEN reporting (correction): every control without an entry is named
+      // and counted; the exit code is 1 while one is open, by default.
+      const openIds = gaps.map((g) => g.id);
+      for (const g of openIds) console.log(`OPEN ${g} (route ${route})`);
+      const tolerateOpen = process.env.WALK_TOLERATE_OPEN === '1' || process.env.PROOF === '1';
+
+      // Order inside a case follows a page (correction): destructive controls
+      // (delete/stop) come last so earlier controls still run against the
+      // object; a failed entry does NOT stop the others of its route - collect
+      // all, report all.
+      const destructive = (e) => e && e.kind === 'action' && /DELETE|\/stop\b/i.test(`${e.method} ${e.path || ''}`);
+      entered.sort((a, b) => (destructive(walk.entryFor(a.id)) ? 1 : 0) - (destructive(walk.entryFor(b.id)) ? 1 : 0));
+
+      const routeFailures = [];
       for (const c of entered) {
         const entry = walk.entryFor(c.id);
         try {
           await walk.operate(entry, { route, state: `${device}/${theme}/${role}` });
         } catch (e) {
+          routeFailures.push(String((e && e.message) || e));
           await page.screenshot({ path: testInfo.outputPath(`fail-${c.id.replace(/[^\w]+/g, '-')}.png`), fullPage: true }).catch(() => {});
-          throw e;
         }
       }
       runner.assertClean();
       await page.screenshot({ path: testInfo.outputPath(`route-${route.replace(/[^\w]+/g, '-')}.png`), fullPage: true }).catch(() => {});
+      if (routeFailures.length) {
+        throw new Error(`route ${route}: ${routeFailures.length} control failure(s):\n${routeFailures.join('\n')}`);
+      }
+      if (openIds.length && !tolerateOpen) {
+        throw new Error(`route ${route}: ${openIds.length} control(s) OPEN (no effect-table entry): ${openIds.join(', ')}`);
+      }
     });
   }
 });
@@ -107,4 +122,19 @@ if (require.main === module) {
   console.log('shards:', packResult.map((b) => `${b.shard}:${b.routes.length} routes/${b.total} controls`).join('  '));
   const missing = crossCheck(table, map);
   console.log('cross-check missing:', missing.length ? missing : 'none');
+  // OPEN count: every control without an effect-table entry, by route.
+  const openByRoute = {};
+  for (const route of routeList(map)) {
+    const onRoute = controlsForRoute(map, route);
+    const applies = (e) => !e.routes || e.routes.length === 0 || e.routes.includes(route);
+    const open = [];
+    for (const c of onRoute) {
+      const e = table.entries.find((x) => x.id === c.id);
+      if (!e || !applies(e)) open.push(c.id);
+    }
+    if (open.length) openByRoute[route] = open;
+  }
+  const nOpen = Object.values(openByRoute).reduce((a, b) => a + b.length, 0);
+  console.log(`OPEN controls: ${nOpen} across ${Object.keys(openByRoute).length} routes (exit 1 in the real walk while >0)`);
+  for (const [r, o] of Object.entries(openByRoute)) console.log(`  OPEN ${r}: ${o.length}`);
 }
