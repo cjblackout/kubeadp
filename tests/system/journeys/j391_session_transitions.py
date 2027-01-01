@@ -140,7 +140,8 @@ def _submit_phase(ctx, sess):
             poll_until(_has_started, timeout=60.0, interval=2.0,
                        desc="session %s started event in log" % sess)
         except TimeoutError:
-            pass
+            _c, log_text = ctx.env.rest.get_text(_sess_base(ctx, sess) + "/log")
+            events = _log_events(log_text)
     else:
         _c, log_text = ctx.env.rest.get_text(_sess_base(ctx, sess) + "/log")
         events = _log_events(log_text)
