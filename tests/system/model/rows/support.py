@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import contract as c
 from lib.wait import poll_until
-from rows.shared import within as _within  # the shared poll helper
+from rows.shared import snapshot as _snapshot, within as _within  # the shared poll helper
 
 _TUNING = (
     ("readinessPollSecs", (30, 45)),
