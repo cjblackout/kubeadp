@@ -65,6 +65,7 @@ functions below); each runs a world through the line and proves the exact
 point string of ``model/scenarios.py``.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -3279,6 +3280,172 @@ def inst_wrong_value(w, way):
     _product_healthy(tag + ".after")
     _inst_prove(ctx, way, "with a wrong value is refused before anything is changed",
                 "render-refusal=names-field api-refusal=names-field rest=none")
+
+
+@c.scenario("installation: twice in one cluster in two namespaces does not collide")
+def inst_two_ns(w, way):
+    ctx = w.ctx
+    tag = "inst.twons." + way
+    _inst_gate(ctx, tag)
+    ns_a = ctx.env.namespace
+    ns_b = "inst-b-" + way.replace(" ", "-")
+    base = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False}}
+    _product_healthy(tag + ".before")
+    ctx.env.cluster.claim_namespace(ns_b)
+    try:
+        _inst_sync("inst-a", ns_a, base, way, None, tag + ".a")
+        _inst_sync("inst-b", ns_b, base, way, None, tag + ".b")
+        _inst_healthy(ctx, "inst-a", ns_a, ["controller", "server"], tag + ".a")
+        _inst_healthy(ctx, "inst-b", ns_b, ["controller", "server"], tag + ".b")
+        _inst_console(ctx, ns_a, "inst-a", tag + ".a", want_auth=True)
+        _inst_console(ctx, ns_b, "inst-b", tag + ".b", want_auth=True)
+        # each controller leads the election of its own namespace
+        # (LeaderElectionID without a namespace): two leases, two holders
+        holder_a = _inst("kubectl", "get", "lease", "kubeadp.io", "-n", ns_a,
+                         "-o", "jsonpath={.spec.holderIdentity}",
+                         allow_fail=True)
+        holder_b = _inst("kubectl", "get", "lease", "kubeadp.io", "-n", ns_b,
+                         "-o", "jsonpath={.spec.holderIdentity}",
+                         allow_fail=True)
+        assert (holder_a.stdout or "").strip() and \
+            (holder_b.stdout or "").strip(), \
+            tag + ": a controller did not take its lease"
+        assert holder_a.stdout.strip() != holder_b.stdout.strip(), \
+            tag + ": both controllers hold the same lease"
+        # each install actually runs work, one agent at a time
+        _inst_job(ctx, ns_a, tag + ".a", "inst-two-a", "inst-two-a-job")
+        _inst_job(ctx, ns_b, tag + ".b", "inst-two-b", "inst-two-b-job")
+        # and nothing collided: both controllers still lead after the work
+        _inst_healthy(ctx, "inst-a", ns_a, ["controller"], tag + ".a.after")
+        _inst_healthy(ctx, "inst-b", ns_b, ["controller"], tag + ".b.after")
+    finally:
+        _inst_uninstall("inst-a", ns_a, way, tag + ".a")
+        _inst_uninstall("inst-b", ns_b, way, tag + ".b")
+        ctx.env.cluster._run("kubectl", "delete", "namespace", ns_b,
+                             "--ignore-not-found", "--wait=false",
+                             allow_fail=True)
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "twice in one cluster in two namespaces does not collide",
+                "leases=2 holders=2 jobs=2 product=untouched")
+
+
+def _authed_info(base, token):
+    """The answer of /api/v1/info with a bearer token (the documented
+    bootstrap check of an installed server)."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(base + "/api/v1/info",
+                                 headers={"Authorization": "Bearer " + token})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+
+
+@c.scenario("installation: with only the rights of the documentation is possible")
+def inst_doc_rights(w, way):
+    ctx = w.ctx
+    tag = "inst.docrights." + way
+    _inst_gate(ctx, tag)
+    ns = ctx.env.namespace
+    release = "inst"
+    fn = _inst_fullname(release)
+    # the documented bootstrap (operator-guide/install.md, "Sign in the
+    # first user") uses the release's starter admin role and namespace
+    values = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False},
+              "rbac": {"examples": {"enabled": True}}}
+    base_url = "http://" + fn + "-server." + ns + ".svc:2746"
+    _product_healthy(tag + ".before")
+    try:
+        _inst_sync(release, ns, values, way, None, tag)
+        _inst_healthy(ctx, release, ns, ["controller", "server"], tag)
+        # the documented starter roles are the rights the flow may use
+        for name in ("admin", "operator", "viewer"):
+            _inst_obj_present("clusterrole", fn + "-" + name, None, tag)
+        # the documented flow, verbatim (modulo the release's names)
+        _inst("kubectl", "create", "serviceaccount", "kubeadp-bootstrap",
+              "-n", ns)
+        _inst("kubectl", "create", "clusterrolebinding", "kubeadp-bootstrap",
+              "--clusterrole=" + fn + "-admin",
+              "--serviceaccount=" + ns + ":kubeadp-bootstrap")
+        token = _inst("kubectl", "create", "token", "kubeadp-bootstrap",
+                      "-n", ns).strip()
+        assert token, tag + ": no token for the documented bootstrap"
+        # only the documented objects were created
+        crb = json.loads(_inst("kubectl", "get", "clusterrolebinding",
+                               "kubeadp-bootstrap", "-o", "json"))
+        ref = crb.get("roleRef") or {}
+        if ref.get("name") != fn + "-admin" or ref.get("kind") != "ClusterRole":
+            raise AssertionError(tag + ": the binding does not use the "
+                               "documented admin role: " + str(ref))
+        # the token authenticates against the installed server
+        code, _ = _authed_info(base_url, token)
+        if code != 200:
+            raise AssertionError(tag + ": the documented token does not "
+                               "authenticate: " + str(code))
+        # the documented removal: the rights go away with it
+        _inst("kubectl", "delete", "clusterrolebinding", "kubeadp-bootstrap",
+              "--ignore-not-found")
+        _inst("kubectl", "delete", "serviceaccount", "kubeadp-bootstrap",
+              "-n", ns, "--ignore-not-found")
+        code, _ = _authed_info(base_url, token)
+        if code not in (401, 403):
+            raise AssertionError(tag + ": the token still works after the "
+                               "documented removal: " + str(code))
+    finally:
+        _inst("kubectl", "delete", "clusterrolebinding", "kubeadp-bootstrap",
+              "--ignore-not-found", allow_fail=True)
+        _inst("kubectl", "delete", "serviceaccount", "kubeadp-bootstrap",
+              "-n", ns, "--ignore-not-found", allow_fail=True)
+        _inst_uninstall(release, ns, way, tag)
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "with only the rights of the documentation is possible",
+                "bootstrap=200-then-refused rights=starter-roles-only")
+
+
+@c.scenario("installation: is removed without a rest except what the documentation names")
+def inst_remove(w, way):
+    ctx = w.ctx
+    tag = "inst.remove." + way
+    _inst_gate(ctx, tag)
+    ns = ctx.env.namespace
+    release = "inst"
+    base = {"kubeadpConfig": {"create": False}, "webhook": {"enabled": False}}
+    uid0 = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                 "-o", "jsonpath={.metadata.uid}", allow_fail=True)
+    assert (uid0.stdout or "").strip(), tag + ": no product KubeadpConfig"
+    assert _inst("kubectl", "get", "crd", "jobs.kubeadp.io", "-o", "name",
+                 allow_fail=True).returncode == 0, \
+        tag + ": the cluster's CRDs are not there"
+    _product_healthy(tag + ".before")
+    try:
+        prev = _inst_sync(release, ns, base, way, None, tag)
+        # the pre-delete hook is the documented removal path
+        assert _hook_docs(prev, "pre-delete"), \
+            tag + ": the default render lost the pre-delete hook"
+        _inst_healthy(ctx, release, ns, ["controller", "server"], tag)
+        _inst_job(ctx, ns, tag, "inst-remove", "inst-remove-job")
+    finally:
+        _inst_uninstall(release, ns, way, tag)
+    # no rest in the namespace
+    out = _inst("kubectl", "get", "all,secret,serviceaccount,configmap",
+                "-l", "app.kubernetes.io/instance=" + release, "-n", ns,
+                allow_fail=True)
+    assert out.returncode == 0 and not (out.stdout or "").strip(), \
+        tag + ": the uninstall left objects: " + (out.stdout or "")[:200]
+    # the documented rest: the cluster-scoped CRDs stay (the uninstall
+    # never manages them) and the product's singleton is untouched
+    assert _inst("kubectl", "get", "crd", "jobs.kubeadp.io", "-o", "name",
+                 allow_fail=True).returncode == 0, \
+        tag + ": the uninstall removed the cluster's CRDs"
+    uid1 = _inst("kubectl", "get", "kubeadpconfig", "cluster",
+                 "-o", "jsonpath={.metadata.uid}", allow_fail=True)
+    assert (uid1.stdout or "").strip() == (uid0.stdout or "").strip(), \
+        tag + ": the uninstall touched the product's KubeadpConfig"
+    _product_healthy(tag + ".after")
+    _inst_prove(ctx, way, "is removed without a rest except what the documentation names",
+                "ns=empty crds=kept config=untouched product=healthy")
 
 
 # ---------------------------------------------------------------------------
