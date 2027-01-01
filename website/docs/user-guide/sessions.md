@@ -76,6 +76,10 @@ Sessions do not recall Hindsight memory for themselves. When the Project has mem
 
 The Session saves to the memory server of its Agent. Its condition `Memory` shows when turns are not saved; see [Memory](../operator-guide/memory.md).
 
+## Changing the repository
+
+`spec.repo`: a changed url keeps the old clone (named on `Supervised`); a changed ref applies when nothing is lost.
+
 ## Deleting a Session
 
 Deleting a Session removes it from the daemon and deletes its folder. The access bindings, the run access token and the share link of the Session are taken away at the moment of the deletion, not when the object finally disappears.
