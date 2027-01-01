@@ -1,7 +1,9 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
+import { markControls } from './test/mark-controls';
 
 export default defineConfig({
+  plugins: [markControls()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
