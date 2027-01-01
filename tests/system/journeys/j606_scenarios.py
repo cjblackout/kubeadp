@@ -36,9 +36,10 @@ def _run(line, dims):
         world = c.World(ctx, settings, {k: "scn-" + k.lower() for k in kinds})
         try:
             c.SCENARIOS[line](world)
-        except c.NotClaimed:
+        except c.NotClaimed as open_part:
             if ctx.env.mode == "real" or line.split(":")[0] not in c.CLUSTER_AREAS:
-                raise
+                ctx._fail("open", str(open_part))
+                return
             # Offline this case only shows that the cluster is asked for.
             ctx.assert_eq("scenario.cluster-only", ctx.env.mode, "fake")
             return

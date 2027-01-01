@@ -32,6 +32,12 @@ class StubCluster:
         # offline, the way it would on the cluster - it cannot hide.
         self._store: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
 
+    def role_token(self, role: str, namespace: str) -> str:
+        return "stub-token-" + role
+
+    def sa_token(self, name: str, namespace: str) -> str:
+        return "stub-token-" + name
+
     def get(self, kind: str, name: str, namespace: str) -> Optional[Dict[str, Any]]:
         if kind.lower() in ("job", "jobs"):
             return {
