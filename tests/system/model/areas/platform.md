@@ -3,7 +3,7 @@
 The platform slice of the coverage model: the helm chart values of the kubeadp
 chart (what each value renders into), the sandbox isolation of a run (ten lines
 of scenarios of use), and the upgrade of the installation (nine lines of
-scenarios of use). Points come from `tests/system/model/scenarios.py` (GROUPS
+scenarios of use). Points come from `tests/system/model/scenario_lines.py` (GROUPS
 `isolation`, `upgrade`) and `tests/system/coverage.py`
 (`universe()["helm"]`, the 228 chart-value keys in catalogue order). A point is
 covered when a passing case proves its effect: for the chart values the sweep

@@ -16,6 +16,7 @@ from __future__ import annotations
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
+from truth import job_state
 
 ENGINES = ["opencode"]
 _BASE = "/api/v1/namespaces/%s/jobs/%s"
@@ -24,8 +25,7 @@ _STALL_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 1,
 
 
 def _phase(ctx, name):
-    obj = ctx.env.cluster.get("job", name, ctx.env.namespace) or {}
-    return (obj.get("status") or {}).get("phase") or ""
+    return job_state(ctx.env.cluster.get("job", name, ctx.env.namespace))
 
 
 def _poll_phase(ctx, name, want, timeout=180.0):

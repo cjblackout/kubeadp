@@ -92,6 +92,10 @@ class Context:
         self.surfaces = SurfaceRecorder()
         self.plan = list(getattr(env, "plan", None) or [])
         self._failed = False
+        # One sentence the case fills while it walks: what was set, what was
+        # done, what was expected, what was seen. The report carries it for
+        # every case, so a world case says in one line what its walk did.
+        self.summary = ""
 
     def prove(self, kind: str, surface: str, actual: Any, expected: Any,
               label: str = "") -> None:
@@ -158,7 +162,7 @@ class Context:
         """The case walked a scenario of use and asserted its effect:
         cover the scenario point for the combination it ran under.
 
-        `line` is the exact "<area>: <line>" of model/scenarios.py and
+        `line` is the exact "<area>: <line>" of model/scenario_lines.py and
         the keyword arguments are ALL of the group's dimensions with the
         values the run carried -- the model repeats every line for the
         product of its group's dimensions, so the point the case proves
@@ -248,17 +252,27 @@ class Context:
             self._fail(label, msg)
         self.recorder.record(label, ok, "" if ok else msg)
 
-    def assert_in(self, label: str, needle: Any, haystack: Any) -> None:
+    def assert_in(self, label: str, needle: Any, haystack: Any,
+                  detail: str = "") -> None:
         ok = needle in haystack
+        extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r not in %r" % (needle, _short(haystack)))
-        self.recorder.record(label, ok, "" if ok else "%r not in %r" % (needle, _short(haystack)))
+            self._fail(label, "%r not in %r%s" % (needle, _short(haystack), extra))
+        self.recorder.record(label, ok,
+                             "" if ok else
+                             "%r not in %r%s" % (needle, _short(haystack), extra))
 
-    def assert_not_in(self, label: str, needle: Any, haystack: Any) -> None:
+    def assert_not_in(self, label: str, needle: Any, haystack: Any,
+                      detail: str = "") -> None:
         ok = needle not in haystack
+        extra = " (%s)" % detail if detail else ""
         if not ok:
-            self._fail(label, "%r unexpectedly in %r" % (needle, _short(haystack)))
-        self.recorder.record(label, ok, "" if ok else "%r unexpectedly in %r" % (needle, _short(haystack)))
+            self._fail(label, "%r unexpectedly in %r%s"
+                       % (needle, _short(haystack), extra))
+        self.recorder.record(label, ok,
+                             "" if ok else
+                             "%r unexpectedly in %r%s"
+                             % (needle, _short(haystack), extra))
 
     def assert_true(self, label: str, cond: Any, detail: str = "") -> None:
         ok = bool(cond)
@@ -305,6 +319,8 @@ class CaseResult:
     # started_a_pod); a case that starts no pod is not re-run on the
     # second runtime, there is nothing to observe there.
     pods_started: bool = False
+    # One sentence from the case: what was set, done, expected, seen.
+    summary: str = ""
 
     @property
     def case_name(self) -> str:
@@ -329,6 +345,7 @@ class CaseResult:
             # expected) in the same order the case compared them.
             "first_failure": self.failures[0] if self.failures else "",
             "error": self.error,
+            "summary": self.summary,
             # The surfaces this run recorded, pass or fail: the gate reads
             # the failing ones for the 'not passed' state and --by-case
             # reads the passing ones as the case's evidence.
@@ -385,7 +402,7 @@ _SCENARIO_INFO = None
 
 def _scenario_info():
     """The model's scenarios of use as data (one place:
-    model/scenarios.py): (area, line) -> the group's dimensions, and the
+    model/scenario_lines.py): (area, line) -> the group's dimensions, and the
     set of the ids scenarios() yields.
 
     The runner has its own scenarios.py (the mock catalog) and it may
@@ -396,7 +413,7 @@ def _scenario_info():
         import importlib.util
 
         path = (pathlib.Path(__file__).resolve().parents[1]
-                / "model" / "scenarios.py")
+                / "model" / "scenario_lines.py")
         spec = importlib.util.spec_from_file_location(
             "_model_scenarios", str(path))
         mod = importlib.util.module_from_spec(spec)
@@ -474,6 +491,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
                 surfaces=ctx.surfaces.dump(),
                 runtime=runtime,
                 pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
             )
         failures = ctx.recorder.failures
         return CaseResult(
@@ -487,6 +505,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
     except CaseError as e:
         return CaseResult(
@@ -500,6 +519,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
     except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a skip
         return CaseResult(
@@ -514,6 +534,7 @@ def run_case(case: CaseSpec, engine: str, env: Any) -> CaseResult:
             surfaces=ctx.surfaces.dump(),
             runtime=runtime,
             pods_started=started_a_pod(ctx.surfaces),
+            summary=ctx.summary,
         )
 
 

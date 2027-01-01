@@ -9,6 +9,7 @@ detect a product that does nothing).
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -24,6 +25,13 @@ STUB_WORKDIR = "/workspace/job"
 
 
 class StubCluster:
+    def __init__(self) -> None:
+        # The API server STORES every accepted write: the stub does too, so
+        # the read path answers the stored value (object-root spec). A
+        # broken read path (reading spec.spec.x) then reads the wrong value
+        # offline, the way it would on the cluster - it cannot hide.
+        self._store: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+
     def get(self, kind: str, name: str, namespace: str) -> Optional[Dict[str, Any]]:
         if kind.lower() in ("job", "jobs"):
             return {
@@ -39,6 +47,9 @@ class StubCluster:
                     "actions": [],
                 },
             }
+        stored = self._store.get((kind.lower(), namespace, name))
+        if stored is not None:
+            return stored
         return {"metadata": {"name": name, "namespace": namespace}, "spec": {}}
 
     def list(self, kind: str, namespace: str) -> List[Dict[str, Any]]:
@@ -75,18 +86,20 @@ class StubCluster:
 
     def delete_kind(self, kind: str, name: str, namespace: str,
                     wait: bool = True) -> None:
-        # Nothing was stored; nothing to delete.
         del wait
-        return None
+        self._store.pop((kind.lower(), namespace, name), None)
 
     def put(self, obj: Dict[str, Any]) -> Dict[str, Any]:
-        # The broken product does not persist the write: a later get still
-        # answers an empty object, so a case asserting on it fails.
+        # The API server persists every accepted write: the stub stores it
+        # (a later get answers the stored object, object-root spec).
+        meta = obj.get("metadata") or {}
+        key = (str(obj.get("kind", "")).lower(),
+               meta.get("namespace", ""), meta.get("name", ""))
+        self._store[key] = copy.deepcopy(obj)
         return obj
 
     def delete(self, kind: str, name: str, namespace: str) -> None:
-        # The broken product does not delete: a later get still answers.
-        return None
+        self._store.pop((kind.lower(), namespace, name), None)
 
     def create_job(self, name: str, namespace: str, spec: Dict[str, Any],
                    scenario: str, engine: str, prompt: str,
@@ -102,21 +115,30 @@ class StubCluster:
     # assertion about these, not error on a missing method (which would break
     # --self-proof, where a case that raises is not a pass).
     def create_project(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
-        return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
-                "status": {"secrets": [], "agents": [], "conditions": []}}
+        obj = {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Project",
+               "metadata": {"name": name, "namespace": namespace,
+                            "uid": "stub-uid", "generation": 1},
+               "spec": dict(spec or {}),
+               "status": {"secrets": [], "agents": [], "conditions": []}}
+        self.put(obj)
+        return obj
 
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any],
                      wait_ready: bool = True) -> Dict[str, Any]:
         del wait_ready
-        return {"metadata": {"name": name, "namespace": namespace}, "spec": {},
-                "status": {"conditions": []}}
+        obj = {"apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
+               "metadata": {"name": name, "namespace": namespace,
+                            "uid": "stub-uid", "generation": 1},
+               "spec": dict(spec or {}),
+               "status": {"conditions": []}}
+        self.put(obj)
+        return obj
 
     def delete_agent(self, name: str, namespace: str) -> None:
-        # The broken product does not delete: the object still answers.
-        return None
+        self._store.pop(("agent", namespace, name), None)
 
     def delete_project(self, name: str, namespace: str) -> None:
-        return None
+        self._store.pop(("project", namespace, name), None)
 
     def created_agents(self, namespace: str) -> List[str]:
         return []
@@ -252,6 +274,9 @@ class StubPodFS(PodFS):
 
 class StubREST(RESTMixin):
     """Every J1 route answers with empty/zero values (a product that does nothing)."""
+    base = "http://127.0.0.1:9"  # nothing listens here
+    token = "stub"  # the CLI way carries it like the real client
+
 
     def __init__(self, cluster: StubCluster, namespace: str) -> None:
         self.cluster = cluster
@@ -354,9 +379,30 @@ class StubREST(RESTMixin):
             return code, {}, b""
         return code, {"Content-Type": "application/json"}, json.dumps(obj).encode("utf-8")
 
-    def _r_j10(self, method: str, path: str) -> Tuple[int, Dict[str, str], bytes]:
+    def _r_patch_agent(self, path: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, str], bytes]:
+        # The API server accepts and STORES a valid change (RFC 7386 merge,
+        # object-root spec). The stub does the same, so a wrong read path
+        # reads the wrong value offline, the way it would on the cluster.
+        m = re.match(r"^/api/v1/namespaces/([^/]+)/agents/([^/]+)$", path)
+        if not m:
+            return self._empty_json()
+        ns, name = m.group(1), m.group(2)
+        obj = dict(self.cluster.get("agent", name, ns) or {})
+        spec = dict(obj.get("spec") or {})
+        for k, v in (body.get("spec") or {}).items():
+            if v is None:
+                spec.pop(k, None)
+            else:
+                spec[k] = v
+        obj["spec"] = spec
+        self.cluster.put(obj)
+        return self._empty_json()
+
+    def _r_j10(self, method: str, path: str,
+               body: Optional[Any] = None) -> Tuple[int, Dict[str, str], bytes]:
         """J10 routes -> broken answers: share /s/ + agent-share 404, role-gated
-        mutations 403, everything else empty, so J10 assertions fail cleanly."""
+        mutations 403, a valid agent patch stored like the real server,
+        everything else empty, so J10 assertions fail cleanly."""
         if re.match(r"^/s/[^/]+/info$", path):
             return 404, {"Content-Type": "application/json"}, b'{}'
         if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+/share$", path):
@@ -365,6 +411,8 @@ class StubREST(RESTMixin):
             return 403, {"Content-Type": "application/json"}, b'{}'
         if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+$", path) and method in ("PUT", "DELETE"):
             return 403, {"Content-Type": "application/json"}, b'{}'
+        if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+$", path) and method == "PATCH":
+            return self._r_patch_agent(path, body or {})
         if re.match(r"^/api/v1/namespaces/[^/]+/jobs/?$", path) and method == "POST":
             return 403, {"Content-Type": "application/json"}, b'{}'
         return self._empty_json()
@@ -394,7 +442,7 @@ class StubREST(RESTMixin):
         if re.match(r"^/api/v1/namespaces/[^/]+/agents/?$", path) and method in ("GET", "POST"):
             return self._r_j10(method, path)
         if re.match(r"^/api/v1/namespaces/[^/]+/agents/[^/]+$", path):
-            return self._r_j10(method, path)
+            return self._r_j10(method, path, body)
         if re.match(r"^/api/v1/namespaces/[^/]+/jobs/?$", path) and method == "POST":
             return self._r_j10(method, path)
         if "/cronjobs" in path:

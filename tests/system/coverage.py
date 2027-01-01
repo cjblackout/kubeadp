@@ -3,7 +3,7 @@
 
 One universe, one place: every point the product has, read from the code
 (tests/coverage/surfaces.py), from the console source (ui/src), from the
-command line source (src/kubeadp-agent) and from model/scenarios.py --
+command line source (src/kubeadp-agent) and from model/scenario_lines.py --
 routes, daemon routes, commands, spec fields, defaults, rules, conditions,
 events, metrics, kubeadp.io keys, chart values, console pages, A2A policy
 actions, pairs of settings, transitions and pairs of transitions, and their
@@ -20,6 +20,9 @@ gate exits 1 while any point is open.
 Each open point has a state:
   proven            a passing real run proved it (never open, shown in --by-case)
   not passed        a case proves it, but the latest run of it did not pass
+  applied           a run carried the value and the product stored it, but
+                    no passing run has shown its effect yet (the case must
+                    read the settings back, ctx.prove_run)
   no case           no present case proves it; one has to be written
 
 Usage:
@@ -128,13 +131,13 @@ def cli_flags() -> list[str]:
 
 
 def _scenario_ids() -> list[str]:
-    """Every scenario of use, from model/scenarios.py (one universe, one place)."""
+    """Every scenario of use, from model/scenario_lines.py (one universe, one place)."""
     model_dir = pathlib.Path(__file__).resolve().parents[1] / "system" / "model"
     if str(model_dir) not in sys.path:
         sys.path.insert(0, str(model_dir))
-    import scenarios
+    import scenario_lines
 
-    return scenarios.scenarios()
+    return scenario_lines.scenarios()
 
 
 def triples() -> list[str]:
@@ -395,10 +398,14 @@ def covered_of(kind: str, wanted: str,
     return wanted in covered
 
 
-def _state_token(kind: str, surface: str, failed: dict) -> str:
+def _state_token(kind: str, surface: str, failed: dict,
+                 applied: dict) -> str:
     cases = sorted("%s/%s" % c for c in failed.get(kind, {}).get(surface, ()))
     if cases:
         return "not passed: %s" % ", ".join(cases)
+    if covered_of(kind, surface, applied.get(kind, set())):
+        # Stored by an accepted object, no passing run has shown the effect.
+        return "applied"
     return "no case"
 
 
@@ -459,15 +466,19 @@ def main() -> int:
         a = sum(1 for s in surfaces_u if covered_of(kind, s, applied.get(kind, set())))
         u = sum(1 for s in surfaces_u if covered_of(kind, s, used.get(kind, set())))
         # States of the open points: not passed = a present case proves it
-        # and has not passed yet; no case = nothing present proves it.
-        not_passed = no_case = 0
+        # and has not passed yet; applied = the product stored the value but
+        # no passing run has shown its effect yet; no case = nothing present
+        # proves it.
+        not_passed = applied_open = no_case = 0
         for s in open_list:
             if failed.get(kind, {}).get(s):
                 not_passed += 1
+            elif covered_of(kind, s, applied.get(kind, set())):
+                applied_open += 1
             else:
                 no_case += 1
         rows.append((kind, label, n, c, a, u, exc_used, len(open_list),
-                     open_list, not_passed, no_case))
+                     open_list, not_passed, applied_open, no_case))
         total_open += len(open_list)
 
     if unknown_exc:
@@ -476,11 +487,11 @@ def main() -> int:
             + "\n  ".join(sorted(unknown_exc)))
 
     print("counted mode: %s (%d record file(s))" % (wanted_mode, counted))
-    print("%-26s %7s %8s %8s %6s %9s %6s %9s %7s %7s"
+    print("%-26s %7s %8s %8s %6s %9s %6s %9s %7s %8s %7s"
           % ("kind", "total", "covered", "applied", "used", "excepted",
-             "open", "not-pass", "no-case", "percent"))
-    gt = gc = ga = gu = ge = go = gn = gw = 0
-    for _kind, label, n, c, a, u, e, o, _open_list, np2, nc2 in rows:
+             "open", "not-pass", "appl-open", "no-case", "percent"))
+    gt = gc = ga = gu = ge = go = gn = gao = gw = 0
+    for _kind, label, n, c, a, u, e, o, _open_list, np2, ao2, nc2 in rows:
         gt += n
         gc += c
         ga += a
@@ -488,19 +499,20 @@ def main() -> int:
         ge += e
         go += o
         gn += np2
+        gao += ao2
         gw += nc2
         pct = ("%.1f%%" % (100.0 * c / (n - e))) if n > e else "-"
-        print("%-26s %7d %8d %8d %6d %9d %6d %9d %7d %7s"
-              % (label, n, c, a, u, e, o, np2, nc2, pct))
+        print("%-26s %7d %8d %8d %6d %9d %6d %9d %7d %8d %7s"
+              % (label, n, c, a, u, e, o, np2, ao2, nc2, pct))
     pct = ("%.1f%%" % (100.0 * gc / (gt - ge))) if gt > ge else "-"
-    print("%-26s %7d %8d %8d %6d %9d %6d %9d %7d %7s"
-          % ("TOTAL", gt, gc, ga, gu, ge, go, gn, gw, pct))
+    print("%-26s %7d %8d %8d %6d %9d %6d %9d %7d %8d %7s"
+          % ("TOTAL", gt, gc, ga, gu, ge, go, gn, gao, gw, pct))
 
     if args.open:
-        for kind, _label, _n, _c, _a, _u, _e, _o, open_list, _np, _nc in rows:
+        for kind, _label, _n, _c, _a, _u, _e, _o, open_list, _np, _ao, _nc in rows:
             for s in open_list:
                 print("OPEN %-26s %s [%s]"
-                      % (_label, s, _state_token(kind, s, failed)))
+                      % (_label, s, _state_token(kind, s, failed, applied)))
 
     if args.by_case:
         for (case, engine), per in sorted(passed.items()):

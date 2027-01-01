@@ -129,7 +129,7 @@ class Environment:
         # capacity admission the queueing cases rely on).
         global _JOB_SEQ
         _JOB_SEQ += 1
-        name = "sys-%s-%s-%d-%d" % (case_id.lower().replace("-", ""), engine,
+        name = "sys-%s-%s-%d-%d" % (re.sub(r"[^a-z0-9]", "", case_id.lower()), engine,
                                     int(time.time()) % 100000, _JOB_SEQ)
         # Real mode is self-contained: the mock-engine Agents are not
         # pre-installed. Provision the Agent for this (agent, engine) once, and
@@ -282,6 +282,21 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     return args
 
 
+def skip_waiting() -> None:
+    """Waiting takes no time from here on: a sleep only moves the clock.
+
+    The stub never changes its answers, so a wait there always runs to its
+    limit, and hundreds of cases with limits of minutes add up to hours."""
+    real_monotonic, real_time, skipped = time.monotonic, time.time, [0.0]
+
+    def sleep(seconds: float) -> None:
+        skipped[0] += max(0.0, seconds)
+
+    time.sleep = sleep
+    time.monotonic = lambda: real_monotonic() + skipped[0]
+    time.time = lambda: real_time() + skipped[0]
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv if argv is not None else sys.argv[1:])
     os.makedirs(args.workdir, exist_ok=True)
@@ -297,8 +312,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     from plan import plan_stats as plan_world_stats
     record_dir = os.path.join(ROOT, "tests", "system", "reports", "surfaces")
     plan_worlds: list = []
+    seed = int(os.environ.get("KUBEADP_PLAN_SEED", "42"))
     if not args.no_plan:
-        seed = int(os.environ.get("KUBEADP_PLAN_SEED", "42"))
         plan_worlds = draw_plan_worlds(seed, [record_dir], max_worlds=96)
         total_open, carried = plan_world_stats(plan_worlds, [record_dir])
         with open(os.path.join(args.report_dir, "plan.json"), "w") as fh:
@@ -311,6 +326,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     # every Agent it applies), so it is stripped from the worlds.
     plan_worlds = [{k: v for k, v in world.items() if k != "runtime"}
                    for world in plan_worlds]
+    # The sweep journeys build one case per drawn world at import; the plan
+    # is published to them here, so they read it instead of redrawing it.
+    # With --no-plan the plan is empty and they run their baseline world.
+    os.environ["KUBEADP_PLAN_JSON"] = json.dumps(plan_worlds)
+    os.environ["KUBEADP_PLAN_SEED"] = str(seed)
 
     journey_modules = load_journeys()
     all_cases = discover_cases(journey_modules)
@@ -330,6 +350,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     results: List[CaseResult] = []
+    if args.self_proof:
+        skip_waiting()
     mode = "self-proof" if args.self_proof else ("fake" if args.fake else "real")
     if args.lanes:
         return run_lanes(args)

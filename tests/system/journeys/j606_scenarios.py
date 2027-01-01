@@ -1,11 +1,12 @@
 """Journey J606: every registered scenario of use, in every combination of its
 dimensions.
 
-The cases are generated: one per line of model/scenarios.py that has a function
+The cases are generated: one per line of model/scenario_lines.py that has a function
 (@contract.scenario in model/rows/) and per combination of the dimensions of its
 group. The id names the area, the number of the line in the area and the
 combination: J606-isolation-02-gvisor. The engine is the lane. A line counts
-only when its function returns; on a cluster, NotClaimed fails the case.
+only when its function returns and names no unproven part; on a cluster,
+NotClaimed fails the case.
 """
 
 from __future__ import annotations
@@ -40,6 +41,8 @@ def _run(line, dims):
                 raise
             # Offline this case only shows that the cluster is asked for.
             ctx.assert_eq("scenario.cluster-only", ctx.env.mode, "fake")
+            return
+        if line in c.UNPROVEN:
             return
         names = [name for name, _ in _dimensions(line)]
         ctx.scenario(line, **{name: settings[name] for name in names})

@@ -141,6 +141,18 @@ SCENARIOS = {
         "usage": {"input_tokens": 100, "output_tokens": 0},
         "model": "mock-model-a",
     },
+    # J4: timeout that first wrote a file - the same long-running silent job,
+    # but it wrote notes/before-limit.txt first, so a case can compare the
+    # content of a file written before the limit after the job is stopped.
+    "j4_timeout_file": {
+        "description": "write a file, then run long (silent) and outlive the timeout",
+        "files": [["notes/before-limit.txt", "# Plan\n\n- written before the limit\n"]],
+        "result_text": None,
+        "status": "stall",
+        "stall_after_ms": 1500,
+        "usage": {"input_tokens": 100, "output_tokens": 0},
+        "model": "mock-model-a",
+    },
     # J5: model 500 error.
     "j5_model_error": {
         "description": "fail with a provider 500",

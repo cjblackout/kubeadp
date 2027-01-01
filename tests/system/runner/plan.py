@@ -305,3 +305,57 @@ def plan_stats(worlds, record_dirs):
         {("triple", t) for t in open_pts["triple"]}
     have = {pt for w in worlds for pt in points_of(w)} & want
     return total, len(have)
+
+
+def _transitions():
+    model()  # tests/system/model on the path
+    import transitions as t
+
+    return t
+
+
+# The life's actions, by the moment they are due. The live ones disturb
+# the run while it is in a non-terminal state; the end ones act on the
+# finished run; the session ones on the world's session. stop, kill and
+# interrupt are not in the life: they end the run with a worker state
+# (stopped, killed, incomplete) that the walk's terminal check - the
+# worker done - does not expect, and their transitions are the job of
+# the dedicated journeys. A pause in the drawn life always gets its
+# resume right after it, so the run still reaches its end.
+_LIFE_LIVE = ("message", "pause")
+_LIFE_END = ("retry", "fork", "review")
+_LIFE_SESSION = ("start session", "stop session", "message session")
+
+
+def life(seed: int, index: int, settings: dict, driver_names) -> dict:
+    """The order of one world's life, drawn with the seed from the
+    transition table (model/transitions.py): the table's actions that
+    have a registered driver, in a deterministic order (the same seed
+    and index repeat it). Returns the live actions, the end actions and
+    the session actions, each in the drawn order. The walker performs
+    each action when the product's state makes it due and notes the
+    ones whose moment never came."""
+    import random
+
+    t = _transitions()
+    have = set(driver_names)
+    tab = {a["action"] for a in t.ALLOWED + t.TRANSITIONS
+           if a["resource"] == "job"}
+    rng = random.Random("life %d %d" % (seed, index))
+    live = [a for a in _LIFE_LIVE if a in tab and a in have]
+    rng.shuffle(live)
+    if "pause" in live:
+        if "resume" in have:
+            live.insert(live.index("pause") + 1, "resume")
+        else:
+            live.remove("pause")  # a paused run never reaches its end
+    end = [a for a in _LIFE_END if a in tab and a in have]
+    rng.shuffle(end)
+    sess = []
+    if settings.get("hosts", "both") in ("sessions", "both"):
+        stabs = {a["action"] for a in t.ALLOWED + t.TRANSITIONS
+                 if a["resource"] == "session"}
+        sess = [a for a in _LIFE_SESSION
+                if a.split()[0] in stabs and a in have]
+        rng.shuffle(sess)
+    return {"live": live, "end": end, "session": sess}
