@@ -140,7 +140,7 @@ def _case_user_suspended(ctx, engine):
         cluster, name, ns,
         lambda o: (o.get("status") or {}).get("suspended") is True
         and (o.get("status") or {}).get("ready") is False
-        and _has_cond(o, "Suspended", "True", "UserSuspended")
+        and _has_cond(o, "Suspended", "True", "UserRequested")
         and "UserSuspended" in cluster.events_for("Agent", name, ns),
         "Agent %s UserSuspended" % name,
     )
@@ -149,10 +149,13 @@ def _case_user_suspended(ctx, engine):
               "j76.user_suspended.flag")
     ctx.prove("crd", "Agent.status.ready", st.get("ready"), False,
               "j76.user_suspended.ready")
+    # The Suspended CONDITION reason is UserRequested (agent_controller.go
+    # setAgentCondition Suspended/True/UserRequested); the emitted EVENT name
+    # is UserSuspended. The two are intentionally different strings.
     prove_outcome(
         ctx, "Agent", name,
         events=("UserSuspended",),
-        conditions=(("Suspended", "True", "UserSuspended"),),
+        conditions=(("Suspended", "True", "UserRequested"),),
         label="j76.user_suspended",
     )
     cluster.delete_agent(name, ns)
