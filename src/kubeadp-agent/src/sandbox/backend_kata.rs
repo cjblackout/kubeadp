@@ -284,32 +284,6 @@ pub fn access_flags_for_fd(
     })
 }
 
-/// Calls `add_fn(allowed)`. If it fails with `EINVAL` and `fallback_file_mask`
-/// removes at least one bit (directory-only flags rejected on a non-directory),
-/// retries once with `allowed & mask`.
-fn apply_with_einval_fallback<F>(
-    allowed: u64,
-    fallback_file_mask: Option<u64>,
-    mut add_fn: F,
-) -> Result<(), std::io::Error>
-where
-    F: FnMut(u64) -> Result<(), std::io::Error>,
-{
-    match add_fn(allowed) {
-        Ok(()) => Ok(()),
-        Err(err) if err.raw_os_error() == Some(libc::EINVAL) => {
-            if let Some(mask) = fallback_file_mask {
-                let masked = allowed & mask;
-                if masked != allowed {
-                    return add_fn(masked);
-                }
-            }
-            Err(err)
-        }
-        Err(err) => Err(err),
-    }
-}
-
 /// Kubernetes ServiceAccount token directory, mounted by kubelet into every
 /// pod that runs with a service account. An agent must never be able to read
 /// it (it carries the cluster credential), so the Kata backend DENYs it even
@@ -1251,7 +1225,7 @@ fn kata_unshare_private_net() -> Result<(), String> {
 /// Applies the Landlock domain ruleset to the current process.
 pub fn apply_landlock_domain(
     policy: &SandboxPolicy,
-    abi: u32,
+    _abi: u32,
     private_tmp: Option<&Path>,
 ) -> Result<(), String> {
     // Note: `abi` is retained in the signature for the caller, but the crate's
@@ -1310,13 +1284,12 @@ pub fn apply_landlock_domain(
             if writable {
                 AccessFs::from_all(ABI::V6)
             } else {
-                (AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir).into()
+                AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir
             }
         } else if writable {
-            (AccessFs::Execute | AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::Truncate)
-                .into()
+            AccessFs::Execute | AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::Truncate
         } else {
-            (AccessFs::Execute | AccessFs::ReadFile).into()
+            AccessFs::Execute | AccessFs::ReadFile
         };
         let pb = PathBeneath::new(pathfd, access);
         ruleset
@@ -3014,22 +2987,5 @@ mod tests {
         unsafe { libc::close(dir_fd) };
         assert_eq!(ro_dir, landlock_ro_fs_flags(KATA_MIN_LANDLOCK_ABI));
         assert_eq!(rw_dir, landlock_rw_fs_flags(KATA_MIN_LANDLOCK_ABI));
-    }
-
-    #[test]
-    fn test_apply_with_einval_fallback_masks_dir_bits_for_file() {
-        let dir_rw = landlock_rw_fs_flags(KATA_MIN_LANDLOCK_ABI);
-        let file_rw = file_allowed_mask(true);
-        let mut seen = Vec::new();
-        let res = apply_with_einval_fallback(dir_rw, Some(file_rw), |flags| {
-            seen.push(flags);
-            if flags & !file_rw != 0 {
-                Err(std::io::Error::from_raw_os_error(libc::EINVAL))
-            } else {
-                Ok(())
-            }
-        });
-        assert!(res.is_ok());
-        assert_eq!(seen, vec![dir_rw, dir_rw & file_rw]);
     }
 }
