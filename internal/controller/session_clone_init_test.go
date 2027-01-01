@@ -472,7 +472,10 @@ func TestSessionCloneScriptMovedAsideSurvivesRefNotes(t *testing.T) {
 	}
 }
 
-func TestSessionCloneScriptInterruptedCloneIsRepaired(t *testing.T) {
+// A workdir with .git that is still comparable to the spec is only compared,
+// never repaired: a damaged comparable clone is left alone (a clone cut off
+// in the middle cannot reach the workdir, the fresh clone is moved in).
+func TestSessionCloneScriptDamagedComparableCloneIsUntouched(t *testing.T) {
 	dir := t.TempDir()
 	remote := makeRemoteBare(t, dir, "remote.git", "a.txt")
 	workdir := filepath.Join(dir, "ws", "sessions", "s1")
@@ -488,23 +491,59 @@ func TestSessionCloneScriptInterruptedCloneIsRepaired(t *testing.T) {
 	if out, err := exec.Command("git", "-C", workdir, "rev-parse", "-q", "--verify", "HEAD^{commit}").CombinedOutput(); err == nil {
 		t.Fatalf("test setup: the clone is still healthy:\n%s", out)
 	}
+	writeFile(t, filepath.Join(workdir, "scratch.txt"), "work")
 
 	if err := runCloneScript(t, cloneEnv(workdir, remote, ""), dir, script); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(workdir, ".git", "refs", "heads", "main")); err != nil {
-		t.Fatalf("the repair lost the branch: %v", err)
+	if _, err := os.Stat(filepath.Join(workdir, "a.txt")); err != nil {
+		t.Fatalf("the workdir lost its content: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "scratch.txt")); err != nil {
+		t.Fatalf("the workdir lost its work: %v", err)
+	}
+	if got := runGit(t, workdir, "config", "--get", "kubeadp.appliedRef"); got != "" {
+		t.Fatalf("appliedRef = %q, want unchanged (empty)", got)
 	}
 	if note := readNote(t, workdir); note != "" {
 		t.Fatalf("note = %q, want none", note)
 	}
-	if _, err := os.Stat(filepath.Join(workdir, "a.txt")); err != nil {
-		t.Fatalf("the workdir lost its content: %v", err)
-	}
 	for _, name := range siblings(t, workdir) {
 		if strings.Contains(name, ".broken.") || strings.Contains(name, ".kept.") {
-			t.Fatalf("a repair moved the workdir aside: %s", name)
+			t.Fatalf("the workdir was moved aside: %s", name)
 		}
+	}
+}
+
+// A checkout whose HEAD has no commit yet (an orphan branch) with valid work
+// in it is comparable while the marker matches and is left alone; the marker
+// records the requested ref, not the branch name.
+func TestSessionCloneScriptOrphanHeadIsUntouched(t *testing.T) {
+	dir := t.TempDir()
+	remote := makeRemoteBare(t, dir, "remote.git", "a.txt")
+	workdir := filepath.Join(dir, "ws", "sessions", "s1")
+	script := renderedCloneScript(t)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remote, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, workdir, "checkout", "-q", "--orphan", "wip")
+	writeFile(t, filepath.Join(workdir, "wip.txt"), "work")
+
+	if err := runCloneScript(t, cloneEnv(workdir, remote, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "wip.txt")); err != nil {
+		t.Fatalf("the workdir lost its work: %v", err)
+	}
+	if got := runGit(t, workdir, "rev-parse", "--abbrev-ref", "HEAD"); got != "wip" {
+		t.Fatalf("HEAD = %q, want the untouched orphan branch wip", got)
+	}
+	if got := runGit(t, workdir, "config", "--get", "kubeadp.appliedRef"); got != "" {
+		t.Fatalf("appliedRef = %q, want unchanged (empty)", got)
+	}
+	if note := readNote(t, workdir); note != "" {
+		t.Fatalf("note = %q, want none", note)
 	}
 }
 
@@ -528,6 +567,205 @@ func TestSessionCloneScriptLegacyCloneWithoutAppliedRef(t *testing.T) {
 	}
 	if note := readNote(t, workdir); note != "" {
 		t.Fatalf("note = %q, want none", note)
+	}
+}
+
+// A clone made by 2026.12.x has no kubeadp.appliedRef. The first start after
+// the upgrade records the requested ref and touches nothing: nobody changed
+// anything, so there is neither a switch (a clean session on its own pushed
+// work branch) nor a blocked note (a session with open changes).
+func TestSessionCloneScriptLegacyCloneWithSetRef(t *testing.T) {
+	dir := t.TempDir()
+	remote := makeRemoteBare(t, dir, "remote.git", "a.txt")
+	work := filepath.Join(dir, "remote.git-work")
+	pushBranch(t, work, "feat", "f.txt")
+	workdir := filepath.Join(dir, "ws", "sessions", "s1")
+	script := renderedCloneScript(t)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remote, "main"), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	// A clone from before the marker existed, with the session on its own
+	// pushed work branch.
+	runGit(t, workdir, "config", "--unset", "kubeadp.appliedRef")
+	runGit(t, workdir, "checkout", "-q", "feat")
+	before := headOf(t, workdir)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remote, "main"), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, workdir); got != before {
+		t.Fatalf("the legacy clone was switched: %q -> %q", before, got)
+	}
+	if got := runGit(t, workdir, "config", "--get", "kubeadp.appliedRef"); got != "main" {
+		t.Fatalf("appliedRef = %q, want the recorded spec ref main", got)
+	}
+	if note := readNote(t, workdir); note != "" {
+		t.Fatalf("note = %q, want none", note)
+	}
+
+	// A legacy session with open changes is not reported blocked either.
+	runGit(t, workdir, "config", "--unset", "kubeadp.appliedRef")
+	writeFile(t, filepath.Join(workdir, "a.txt"), "dirty")
+	if err := runCloneScript(t, cloneEnv(workdir, remote, "main"), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, workdir); got != before {
+		t.Fatalf("the legacy clone was switched: %q -> %q", before, got)
+	}
+	if note := readNote(t, workdir); note != "" {
+		t.Fatalf("note = %q, want none", note)
+	}
+}
+
+// A ref switch resets the local branch of the checked-out ref. The check must
+// cover that branch, not only HEAD: a local branch with commits no remote
+// branch has blocks the switch, for a set ref and for the default branch.
+func TestSessionCloneScriptBlockedByUnpushedTargetBranch(t *testing.T) {
+	dir := t.TempDir()
+	remote := makeRemoteBare(t, dir, "remote.git", "a.txt")
+	work := filepath.Join(dir, "remote.git-work")
+	pushBranch(t, work, "feat", "f.txt")
+	workdir := filepath.Join(dir, "ws", "sessions", "s1")
+	script := renderedCloneScript(t)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remote, "main"), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	// A local branch with the target name that has a commit no remote has.
+	runGit(t, workdir, "checkout", "-qb", "work")
+	runGit(t, workdir, "commit", "-q", "--allow-empty", "-m", "local only")
+	runGit(t, workdir, "branch", "-m", "work", "feat")
+	runGit(t, workdir, "checkout", "-q", "main")
+	localFeat := runGit(t, workdir, "rev-parse", "refs/heads/feat")
+	before := headOf(t, workdir)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remote, "feat"), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, workdir); got != before {
+		t.Fatalf("the checkout changed: %q -> %q", before, got)
+	}
+	if got := runGit(t, workdir, "rev-parse", "refs/heads/feat"); got != localFeat {
+		t.Fatalf("the local branch feat was reset: %q, want %q", got, localFeat)
+	}
+	note := readNote(t, workdir)
+	if !strings.Contains(note, "ref-blocked feat: ") ||
+		!strings.Contains(note, "the local branch feat has commits that no remote branch has") ||
+		!strings.Contains(note, "way out:") {
+		t.Fatalf("note = %q", note)
+	}
+
+	// The default branch is the reset target when no ref is set: HEAD stays
+	// on a clean pushed branch while the local default branch has a commit
+	// no remote has.
+	runGit(t, workdir, "checkout", "-q", "main")
+	runGit(t, workdir, "commit", "-q", "--allow-empty", "-m", "local only on main")
+	localMain := runGit(t, workdir, "rev-parse", "refs/heads/main")
+	runGit(t, workdir, "checkout", "-q", "feat")
+	before = headOf(t, workdir)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remote, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	if got := headOf(t, workdir); got != before {
+		t.Fatalf("the checkout changed: %q -> %q", before, got)
+	}
+	if got := runGit(t, workdir, "rev-parse", "refs/heads/main"); got != localMain {
+		t.Fatalf("the local branch main was reset: %q, want %q", got, localMain)
+	}
+	note = readNote(t, workdir)
+	if !strings.Contains(note, "ref-blocked : ") ||
+		!strings.Contains(note, "the local branch main has commits that no remote branch has") {
+		t.Fatalf("note = %q", note)
+	}
+}
+
+// A changed address is cloned before the old workdir is moved aside: when
+// the clone fails the session keeps its workdir, and the note of an earlier
+// moved-aside survives every retry.
+func TestSessionCloneScriptFailedCloneKeepsTheWorkdir(t *testing.T) {
+	dir := t.TempDir()
+	remoteA := makeRemoteBare(t, dir, "a.git", "a.txt")
+	remoteB := makeRemoteBare(t, dir, "b.git", "b.txt")
+	workdir := filepath.Join(dir, "ws", "sessions", "s1")
+	script := renderedCloneScript(t)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remoteA, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing", "nope.git")
+
+	if err := runCloneScript(t, cloneEnv(workdir, missing, ""), dir, script); err == nil {
+		t.Fatal("a clone of a missing repository must fail")
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "a.txt")); err != nil {
+		t.Fatalf("the failed clone left the session without its workdir: %v", err)
+	}
+	if note := readNote(t, workdir); note != "" {
+		t.Fatalf("note = %q, want none", note)
+	}
+	for _, name := range siblings(t, workdir) {
+		if strings.Contains(name, ".broken.") || strings.Contains(name, ".kept.") || strings.HasSuffix(name, ".tmp") {
+			t.Fatalf("a failed clone left %s behind", name)
+		}
+	}
+
+	// The next start with a working address does the move.
+	if err := runCloneScript(t, cloneEnv(workdir, remoteB, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	kept := keptDir(t, workdir)
+	if _, err := os.Stat(filepath.Join(kept, "a.txt")); err != nil {
+		t.Fatalf("the kept clone lost its content: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "b.txt")); err != nil {
+		t.Fatalf("the new clone is missing: %v", err)
+	}
+	note := readNote(t, workdir)
+	if !strings.HasPrefix(note, "moved-aside ") || !strings.Contains(note, kept) || !strings.Contains(note, remoteA) {
+		t.Fatalf("note = %q", note)
+	}
+
+	// A later failed retry keeps both the workdir and the note.
+	if err := runCloneScript(t, cloneEnv(workdir, missing, ""), dir, script); err == nil {
+		t.Fatal("a clone of a missing repository must fail")
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "b.txt")); err != nil {
+		t.Fatalf("the retry left the session without its workdir: %v", err)
+	}
+	if got := readNote(t, workdir); got != note {
+		t.Fatalf("the note did not survive the retry: %q -> %q", note, got)
+	}
+}
+
+// An address can carry credentials as a user part (http(s) addresses of
+// private repositories); it must never reach the note that conditions and
+// events are built from.
+func TestSessionCloneScriptCredentialsStrippedFromNote(t *testing.T) {
+	dir := t.TempDir()
+	remoteA := makeRemoteBare(t, dir, "a.git", "a.txt")
+	remoteB := makeRemoteBare(t, dir, "b.git", "b.txt")
+	workdir := filepath.Join(dir, "ws", "sessions", "s1")
+	script := renderedCloneScript(t)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remoteA, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	// The recorded address carries a user part.
+	runGit(t, workdir, "remote", "set-url", "origin", "file://user:token@"+remoteA)
+
+	if err := runCloneScript(t, cloneEnv(workdir, remoteB, ""), dir, script); err != nil {
+		t.Fatal(err)
+	}
+	note := readNote(t, workdir)
+	for _, secret := range []string{"user:token@", "user", "token"} {
+		if strings.Contains(note, secret) {
+			t.Fatalf("note = %q carries the credentials of the old address", note)
+		}
+	}
+	if !strings.Contains(note, keptDir(t, workdir)) {
+		t.Fatalf("note = %q does not name the kept folder", note)
 	}
 }
 
