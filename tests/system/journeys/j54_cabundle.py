@@ -163,16 +163,17 @@ def run_secret_and_refusal(ctx, engine):
     # The CRD admits only one source per caBundle: an object naming both a
     # ConfigMap and a Secret is refused at admission (agent_types.go:1261-1262
     # XValidation "only one of configMapRef or secretRef can be specified").
-    rc, _out = ctx.env.cluster.check_create({
+    rc, out = ctx.env.cluster.check_create({
         "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
         "metadata": {"name": "j54-both", "namespace": ns},
         "spec": {"engine": engine,
                  "caBundle": {"configMapRef": {"name": "x", "key": key},
                               "secretRef": {"name": sec, "key": key}}}})
     ctx.assert_true("j54.caBundle.both.refused", rc != 0,
-                    "check_create rc=%r" % rc)
-    ctx.prove("crd_field", "Agent.spec.caBundle", rc != 0, True,
-              "j54.caBundle.exclusive.refused")
+                    "check_create rc=%r out=%r" % (rc, out))
+    ctx.prove_in("crd_field", "Agent.spec.caBundle",
+                 "only one of configMapRef or secretRef", out or "",
+                 "j54.caBundle.exclusive.refused")
     ctx.env.cluster.delete_agent(agent, ns)
 
 

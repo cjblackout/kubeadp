@@ -279,7 +279,6 @@ PRESENCE = {
     "j509_daemon_jobs.py:run_daemon_jobs": 1,
     "j521_agent_pod_settings.py:run_agent_pod_settings": 1,
     "j524_agent_contexts.py:_contexts": 2,
-    "j54_cabundle.py:run_secret_and_refusal": 1,
     "j593_run_apply.py:run_apply": 1,
     "j594_rollout_hashes.py:_run_rollout": 2,
     "j611_route_roles.py:_prove_allowed": 8,
