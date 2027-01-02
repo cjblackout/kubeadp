@@ -53,7 +53,7 @@ def _del_secret(ctx, name):
 
 def run_project_repos_and_skills(ctx, engine) -> None:
     """A Project with one repository and one skill; the Job pod sees both the
-    repo checkout under contexts/ and the skill files under /skills."""
+    repository in its worktree and the skill files under /skills."""
     if ctx.env.mode != "real":
         _offline_marker(ctx)
         return
@@ -123,15 +123,14 @@ def run_project_repos_and_skills(ctx, engine) -> None:
                 "project": proj,
                 "model": "mock-model-a",
                 "description": ("RUN: cat /skills/j560-skill/README.md > .sk; "
-                                "find /workspace/%s/contexts/j560-repo/ -maxdepth 1 "
-                                "-name README.md > .rp; echo ok > .done" % proj),
+                                "cat README.md > .rp; echo ok > .done"),
             },
             "noop", engine, "probe the project repo and skill",
             max_runtime=30, wait_terminal=True)
         pfs = c.env.pod_fs(jo)
 
         skill_ok = pfs.exists(".sk") and pfs.read(".sk").strip() == "repo repo-a @ HEAD"
-        repo_ok = pfs.exists(".rp") and pfs.read(".rp").strip() != ""
+        repo_ok = pfs.exists(".rp") and pfs.read(".rp").strip() == "repo repo-a @ HEAD"
 
         def P(leaf, actual, label):
             c.prove("crd_field", "Project.spec.repos[].%s" % leaf, actual, True,
@@ -219,8 +218,7 @@ def run_project_repo_ready_promise(ctx, engine) -> None:
                 "agentRef": {"name": ag},
                 "project": proj,
                 "model": "mock-model-a",
-                "description": ("RUN: cat /workspace/%s/contexts/j560b-repo/README.md "
-                                "> .rp; echo ok > .done" % proj),
+                "description": ("RUN: cat README.md > .rp; echo ok > .done"),
             },
             "noop", engine, "read the project repo at once after Ready",
             max_runtime=30, wait_terminal=True)
@@ -245,8 +243,8 @@ CASES: list[CaseSpec] = [
             "depth/path/recurseSubmodules/secretRef/sync) and one skill "
             "(name, git repository/ref/depth/path/names/recurseSubmodules/"
             "secretRef) attached to an Agent; a Job whose RUN probe reads the "
-            "skill from /skills/<name> and checks the repo checkout under "
-            "contexts/; every Project.spec.repos[] and Project.spec.skills[] "
+            "skill from /skills/<name> and the repository from its own "
+            "worktree; every Project.spec.repos[] and Project.spec.skills[] "
             "field is proven by that effect read through the pod. Real only."),
         run=run_project_repos_and_skills,
     ),
@@ -257,7 +255,7 @@ CASES: list[CaseSpec] = [
         description=(
             "a Project with one repository attached to a new Agent; a Job "
             "started at once after the Agent is Ready (no wait) reads the "
-            "checkout under contexts/; the documented promise is that the "
+            "repository in its worktree; the documented promise is that the "
             "repo-sync init container cloned the repository before the "
             "worker became ready (SPEC.md:262, private-repositories.md:56). "
             "Real only."),
