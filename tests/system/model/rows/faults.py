@@ -663,7 +663,7 @@ def _repo_chart_version() -> str:
 def _helm_get_values(ctx, rel, ns_op) -> str:
     """The complete release values (`helm get values -o yaml`). Unreadable is
     NotClaimed: the case refuses to uninstall a release it cannot put back."""
-    rc, out, err = _helm(ctx, "get", "get", "values", rel, "-n", ns_op,
+    rc, out, err = _helm(ctx, "get-values", "get", "values", rel, "-n", ns_op,
                          "-o", "yaml")
     if rc != 0:
         raise c.NotClaimed("could not read the operator release values "
@@ -675,7 +675,7 @@ def _installed_chart_version(ctx, rel, ns_op) -> str:
     """The chart version of the installed release (helm list -o json field
     `chart`, which is '<name>-<version>'); NotClaimed when unreadable or the
     release is not there."""
-    rc, out, err = _helm(ctx, "list", "list", "-n", ns_op, "-o", "json")
+    rc, out, err = _helm(ctx, "chart-list", "list", "-n", ns_op, "-o", "json")
     if rc != 0:
         raise c.NotClaimed("could not list the operator releases "
                            "(helm list rc=%s): %s" % (rc, err.strip()))
@@ -686,6 +686,27 @@ def _installed_chart_version(ctx, rel, ns_op) -> str:
                 raise c.NotClaimed("release %s reports no chart version" % rel)
             return chart.rpartition("-")[2]
     raise c.NotClaimed("release %s was not found to uninstall" % rel)
+
+
+def _helm_uninstall_release(ctx, rel, ns_op):
+    """helm uninstall the operator release (the make() of the reinstall)."""
+    return _helm(ctx, "uninstall-release", "uninstall", rel, "-n", ns_op)
+
+
+def _helm_install_release(ctx, rel, chart, values_file, ns_op):
+    """helm install the operator release from the repository chart, applying
+    the exact values read before via -f (the undo() of the reinstall, retried
+    by the caller)."""
+    return _helm(ctx, "install-release", "install", rel, chart, "-n", ns_op,
+                 "-f", values_file, "--wait")
+
+
+def _helm_values_differ(ctx, rel, ns_op, before) -> bool:
+    """True when `helm get values` of the release now differs from `before`
+    (the values read before the fault); also records helm's own failure."""
+    rc, out, _e = _helm(ctx, "get-values-after", "get", "values", rel,
+                        "-n", ns_op, "-o", "yaml")
+    return rc != 0 or out.split() != (before or "").split()
 
 
 def _write_values_file(ctx, text) -> str:
@@ -1252,7 +1273,7 @@ def cluster_operator_reinstall(w, engine="opencode"):
         def make():
             _touch(ctx)
             if real and dep and ns0:
-                _helm(ctx, "uninstall", "uninstall", rel, "-n", ns_op)
+                _helm_uninstall_release(ctx, rel, ns_op)
         def in_effect():
             return operator_gone()
         def undo():
@@ -1262,14 +1283,12 @@ def cluster_operator_reinstall(w, engine="opencode"):
             for _ in (0, 1):
                 if not operator_gone():
                     break
-                _helm(ctx, "install", "install", rel, _repo_chart(), "-n",
-                      ns_op, "-f", state["values_file"], "--wait")
+                _helm_install_release(ctx, rel, _repo_chart(),
+                                      state["values_file"], ns_op)
             if state.get("values") is not None:
-                _rc, out, _e = _helm(ctx, "get", "get", "values", rel,
-                                     "-n", ns_op, "-o", "yaml")
                 ctx.assert_true(
                     "cluster.operator.values-restored",
-                    out.split() == state["values"].split(),
+                    not _helm_values_differ(ctx, rel, ns_op, state["values"]),
                     "the operator release values after reinstall differ from "
                     "what was read before")
         with w.fault("cluster.operator.reinstall", make, undo, in_effect):
