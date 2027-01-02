@@ -280,7 +280,6 @@ PRESENCE = {
     "j521_agent_pod_settings.py:run_agent_pod_settings": 1,
     "j524_agent_contexts.py:_contexts": 2,
     "j593_run_apply.py:run_apply": 1,
-    "j594_rollout_hashes.py:_run_rollout": 2,
     "j611_route_roles.py:_prove_allowed": 8,
     "j611_route_roles.py:_prove_job_action": 1,
     "j611_route_roles.py:_prove_worker": 2,

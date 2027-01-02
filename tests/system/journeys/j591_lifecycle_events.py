@@ -18,6 +18,7 @@ so every state is polled with a bounded wait that reports the last state seen.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 
@@ -219,6 +220,81 @@ def _case_worker_job_not_cleaned(ctx, engine):
                   "the job is deleted anyway after the failed clean")
 
 
+def _case_pending_job_cleanup_and_events(ctx, engine):
+    if ctx.env.mode != "real":
+        ctx.assert_eq("j591.3.offline.skipped", ctx.env.mode, "fake")
+        return
+    """Deleting a job while its agent is suspended queues cleanup until resume."""
+    ns = _ns(ctx)
+    agent = "j591-clean-%s" % engine
+    with CleanupStack() as cleanup:
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns), "agent " + agent)
+        job = ctx.env.create_job(
+            ctx.case.case_id, engine, BUSY, "scenario:%s" % BUSY, agent=agent,
+            wait_terminal=False)
+        name = job["metadata"]["name"]
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", name, ns), "job " + name)
+        _wait_phase(ctx, "job", name, "Running", 180, "j591-03 job running")
+        _wait_event(ctx, "agent", agent, "Ready", 120, "j591-03 agent ready")
+        fresh_job = ctx.env.cluster.get("job", name, ns) or {}
+        worker_id = ((fresh_job.get("status") or {}).get("jobId") or "")
+        ctx.assert_eq("j591-03 worker jobId recorded", worker_id != "", True,
+                      detail="expected status.jobId on %s" % name)
+
+        # Suspend the agent so deleting the job cannot reach the worker and
+        # must enqueue the worker job id in kubeadp.io/pending-job-cleanups
+        # (job_lifecycle.go:33,357).
+        ag = ctx.env.cluster.get("agent", agent, ns)
+        ag.setdefault("spec", {})["suspend"] = True
+        ctx.env.cluster.put(ag)
+
+        def _no_pods():
+            return not ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent)
+
+        poll_until(_no_pods, timeout=120, interval=5.0,
+                   desc="j591-03 agent pods gone (suspended)")
+        _wait_event(ctx, "agent", agent, "NotReady", 120, "j591-03 agent not ready")
+
+        code, _headers, body = ctx.env.rest.delete(
+            "/api/v1/namespaces/%s/jobs/%s" % (ns, name))
+        ctx.assert_eq("j591-03 job delete", code, 204,
+                      body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else str(body))
+        _wait_gone(ctx, "job", name, 120, "j591-03 job")
+
+        pending_key = "kubeadp.io/pending-job-cleanups"
+
+        def _queued():
+            a = ctx.env.cluster.get("agent", agent, ns) or {}
+            raw = ((a.get("metadata") or {}).get("annotations") or {}).get(pending_key, "")
+            if not raw:
+                return None
+            ids = json.loads(raw)
+            return ids if worker_id in ids else None
+
+        queued_ids = poll_until(_queued, timeout=120, interval=5.0,
+                                desc="j591-03 pending-job-cleanups annotation")
+        ctx.prove_in("kubeadp_io", pending_key, worker_id, queued_ids,
+                     label="j591-03.pending-job-cleanups")
+
+        # Resume the agent: the controller drains the queued cleanup and emits
+        # WorkerJobCleaned (job_lifecycle.go:439,479), then deletes the annotation.
+        ag = ctx.env.cluster.get("agent", agent, ns)
+        ag.setdefault("spec", {})["suspend"] = False
+        ctx.env.cluster.put(ag)
+        _wait_event(ctx, "agent", agent, "WorkerJobCleaned", 240,
+                    "j591-03 worker job cleaned")
+
+        def _cleared():
+            a = ctx.env.cluster.get("agent", agent, ns) or {}
+            return ((a.get("metadata") or {}).get("annotations") or {}).get(pending_key, "") == ""
+
+        cleared = poll_until(_cleared, timeout=60, interval=5.0,
+                             desc="j591-03 pending-job-cleanups cleared")
+        ctx.assert_eq("j591-03.pending-job-cleanups.cleared", cleared, True,
+                      detail="pending-job-cleanups annotation was not cleared after drain")
+
+
 CASES = [
     CaseSpec(case_id="J591-01", title="A session delete that cannot reach the worker times out",
              journey="J591",
@@ -234,4 +310,11 @@ CASES = [
                          "controller records the WorkerJobNotCleaned event and the "
                          "job is deleted anyway.",
              run=_case_worker_job_not_cleaned),
+    CaseSpec(case_id="J591-03", title="A job deleted while its agent is suspended is cleaned on resume",
+             journey="J591",
+             description="Deleting a running job while its agent is suspended records "
+                         "the worker job id in kubeadp.io/pending-job-cleanups; "
+                         "resuming the agent drains the cleanup, emits "
+                         "WorkerJobCleaned and clears the annotation.",
+             run=_case_pending_job_cleanup_and_events),
 ]
