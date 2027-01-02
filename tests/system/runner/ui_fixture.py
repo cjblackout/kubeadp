@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -30,12 +31,25 @@ DEFAULT_WORKDIR = "/workspace"
 SMALL_VOLUMES = {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}}
 
 
+class _FixtureClient(rest_mod.RestClient):
+    """The client that builds the fixture. It proves nothing about the product,
+    so a read survives a dropped connection (the port-forward of the runner)."""
+
+    def get_json(self, *args, **kwargs):
+        for _ in range(3):
+            try:
+                return super().get_json(*args, **kwargs)
+            except rest_mod.RestError:
+                time.sleep(3)
+        return super().get_json(*args, **kwargs)
+
+
 def _rest_client() -> rest_mod.RestClient:
     base = os.environ.get("KUBEADP_API_BASE", "").strip()
     if not base:
         raise SystemExit("KUBEADP_API_BASE is required")
     token = os.environ.get("KUBEADP_API_TOKEN", "").strip()
-    return rest_mod.RestClient(base, token)
+    return _FixtureClient(base, token)
 
 
 def _read_worktree_files(
