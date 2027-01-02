@@ -99,7 +99,6 @@ def run_submit_retry(ctx, engine):
                 "project": proj,
                 "model": "mock-model-a",
                 "description": "j453 submit retry",
-                "prompt": "scenario:noop",
             },
         })
         stored_j = ((cluster.get("job", job, ns) or {}).get("spec") or {})
@@ -193,7 +192,6 @@ def run_cron_trigger_annotation(ctx, engine):
                     "project": proj,
                     "model": "mock-model-a",
                     "description": "j453 triggered child",
-                    "prompt": "scenario:noop",
                 }},
             },
         })

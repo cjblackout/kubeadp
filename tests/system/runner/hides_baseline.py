@@ -161,7 +161,6 @@ HIDES = frozenset((
     "jobs.py:schedule_on_time_timezone",
     "organisation.py:_job_gone",
     "organisation.py:_obj_read",
-    "organisation.py:_run_state",
     "organisation.py:_text",
     "organisation.py:clean_backlog",
     "organisation.py:clean_report",

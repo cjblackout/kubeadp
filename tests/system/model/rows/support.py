@@ -55,18 +55,7 @@ DYU5W/cJyP7Y0TKO6os7VyJsYtog7xdUWA==
 
 # Read one daemon session (its applied configuration among the fields) from
 # inside the agent's server container: the bearer token never leaves the pod.
-# The session name is filled with a token replace (the source carries % signs).
-
-_SESSION_GET_SRC = (
-    "import json, os, urllib.request\n"
-    "port = (os.environ.get('AGENT_RUN_API_LISTEN') or '')"
-    ".rsplit(':', 1)[-1]\n"
-    "url = 'http://127.0.0.1:' + port + '/api/v1/sessions/@NAME@'\n"
-    "req = urllib.request.Request(\n"
-    "    url,\n"
-    "    headers={'Authorization': 'Bearer '\n"
-    "             + open('/etc/kubeadp/api-token').read().strip()})\n"
-    "print(urllib.request.urlopen(req, timeout=10).read().decode())\n")
+# curl (in the image; python3 is not) does the GET, the port from the env var.
 
 def _status(world) -> dict:
     return world.get("AgentSession").get("status") or {}
@@ -86,10 +75,12 @@ def _daemon_session(world) -> dict:
     configuration it actually runs the session with (config_hash) and the
     live session fields beside it."""
     pod, container = _agent_pod(world)
+    name = world.names["AgentSession"]
     out = world.ctx.env.cluster.exec_in_pod(
         pod, world.ctx.env.namespace,
-        ["python3", "-c",
-         _SESSION_GET_SRC.replace("@NAME@", world.names["AgentSession"])],
+        ["sh", "-c",
+         "curl -s -H \"Authorization: Bearer $(cat /etc/kubeadp/api-token)\" "
+         "http://127.0.0.1:${AGENT_RUN_API_LISTEN##*:}/api/v1/sessions/" + name],
         container)
     try:
         return json.loads(out or "{}") or {}
@@ -354,17 +345,8 @@ def _access_binding(world, kind=None, name_has=None, reason_has=None):
 # bearer token never leaves the pod).
 
 _SESSION_LIST_SRC = (
-    "import json, os, urllib.request\n"
-    "port = (os.environ.get('AGENT_RUN_API_LISTEN') or '')"
-    ".rsplit(':', 1)[-1]\n"
-    "url = 'http://127.0.0.1:' + port + '/api/v1/sessions'\n"
-    "req = urllib.request.Request(\n"
-    "    url,\n"
-    "    headers={'Authorization': 'Bearer '\n"
-    "             + open('/etc/kubeadp/api-token').read().strip()})\n"
-    "data = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())\n"
-    "items = data if isinstance(data, list) else (data.get('sessions') or [])\n"
-    "print(json.dumps([e.get('name') for e in items if isinstance(e, dict)]))\n")
+    "curl -s -H \"Authorization: Bearer $(cat /etc/kubeadp/api-token)\" "
+    "http://127.0.0.1:${AGENT_RUN_API_LISTEN##*:}/api/v1/sessions")
 
 def _stays(fn, timeout, interval=2.0, world=None) -> bool:
     """True while fn() holds for the WHOLE window (a quiet leg: the first
@@ -418,7 +400,9 @@ def _daemon_named(world, agent, name) -> dict:
     """The daemon entry of any session of the given agent (the bearer token
     never leaves the pod)."""
     out = _exec_in(world, agent,
-                   ["python3", "-c", _SESSION_GET_SRC.replace("@NAME@", name)])
+                   ["sh", "-c",
+                    "curl -s -H \"Authorization: Bearer $(cat /etc/kubeadp/api-token)\" "
+                    "http://127.0.0.1:${AGENT_RUN_API_LISTEN##*:}/api/v1/sessions/" + name])
     try:
         return json.loads(out or "{}") or {}
     except ValueError:
@@ -540,36 +524,29 @@ def _pod_uids(world, agent) -> list:
                       "pod", world.ctx.env.namespace, "kubeadp.io/agent", agent))
 
 _BRIDGE_SRC = (
-    "import json, os, sys\n"
-    "hits = []\n"
-    "for root in ['/home', '/tmp', '/root', '/workspace']:\n"
-    "    if not os.path.isdir(root):\n"
-    "        continue\n"
-    "    for base, dirs, _ in os.walk(root):\n"
-    "        if base.endswith('/.claude/sessions'):\n"
-    "            dirs[:] = []\n"
-    "            hits += [os.path.join(base, f) for f in os.listdir(base)"
-    " if f.endswith('.json')]\n"
-    "for f in hits:\n"
-    "    d = json.load(open(f))\n"
-    "    if d.get('sessionId'):\n"
-    "        (d.pop('bridgeSessionId', None) if sys.argv[1] == 'off'"
-    " else d.update(bridgeSessionId=sys.argv[1]))\n"
-    "        json.dump(d, open(f, 'w'))\n"
-    "print('ok' if hits else 'none')\n")
+    "const fs=require('fs'),path=require('path');\n"
+    "const hits=[];\n"
+    "function walk(base){let es;try{es=fs.readdirSync(base,{withFileTypes:true})}catch(e){return}\n"
+    "  for(const e of es){const f=path.join(base,e.name);\n"
+    "    if(e.isDirectory()){if(!base.endsWith('/.claude/sessions'))walk(f)}\n"
+    "    else if(base.endsWith('/.claude/sessions')&&e.name.endsWith('.json'))hits.push(f)}}\n"
+    "for(const r of ['/home','/tmp','/root','/workspace']){if(fs.existsSync(r))walk(r)}\n"
+    "for(const f of hits){let d;try{d=JSON.parse(fs.readFileSync(f))}catch(e){continue}\n"
+    "  if(d.sessionId){if(process.argv[1]==='off')delete d.bridgeSessionId;\n"
+    "    else d.bridgeSessionId=process.argv[1];\n"
+    "    fs.writeFileSync(f,JSON.stringify(d))}}\n"
+    "console.log(hits.length?'ok':'none')\n")
 
 def _touch_bridge(world, agent, bridge) -> str:
     return _exec_in(world, agent,
-                    ["python3", "-c", _BRIDGE_SRC, bridge or "off"])
+                    ["node", "-e", _BRIDGE_SRC, bridge or "off"])
 
 _CREDS_SRC = (
-    "import json, os, sys\n"
-    "os.makedirs(os.path.join(sys.argv[1], '.claude'), exist_ok=True)\n"
-    "json.dump({'claudeAiOauth': {'accessToken': 'cov-at',"
-    " 'refreshToken': 'cov-rt', 'expiresAt': 4102444800000}},\n"
-    "          open(os.path.join(sys.argv[1], '.claude',"
-    " '.credentials.json'), 'w'))\n"
-    "print('written')\n")
+    "const fs=require('fs'),h=process.argv[1];\n"
+    "fs.mkdirSync(h+'/.claude',{recursive:true});\n"
+    "fs.writeFileSync(h+'/.claude/.credentials.json',JSON.stringify({claudeAiOauth:"
+    "{accessToken:'cov-at',refreshToken:'cov-rt',expiresAt:4102444800000}}));\n"
+    "console.log('written')\n")
 
 def _engine_home(world, agent, name) -> str:
     pid = _daemon_named(world, agent, name).get("pid")
@@ -586,4 +563,47 @@ def _write_creds(world, agent, name) -> bool:
     if not home:
         return False
     return "written" in _exec_in(
-        world, agent, ["python3", "-c", _CREDS_SRC, home])
+        world, agent, ["node", "-e", _CREDS_SRC, home])
+
+
+def read_pod_file(p, path, container=None):
+    """Copy a pod file out to the runner: node base64-encodes it in the pod
+    (the image has node, not base64/python3/sqlite3) and the runner decodes.
+    Returns b'' when the file is absent (the stub answers nothing)."""
+    out = p.exec(["node", "-e",
+                  "try{process.stdout.write(require('fs').readFileSync('%s').toString('base64'))}"
+                  "catch(e){}" % path],
+                 container=container) or ""
+    return base64.b64decode(out) if out else b""
+
+
+def pod_sqlite_row(p, db_path, sql, params=(), container=None):
+    """Read one row from a pod's sqlite database on the RUNNER side: the .db
+    (plus its -wal/-shm journals, when present) is copied out with node, then
+    opened with the runner's sqlite3 -- the pod has no python3/sqlite3, the
+    runner does. Returns None when the db is absent (the stub) or the query
+    matches nothing."""
+    import os
+    import shutil
+    import sqlite3
+    import tempfile
+    data = read_pod_file(p, db_path, container=container)
+    if not data:
+        return None
+    d = tempfile.mkdtemp()
+    try:
+        dst = os.path.join(d, os.path.basename(db_path))
+        with open(dst, "wb") as f:
+            f.write(data)
+        for suf in ("-wal", "-shm"):
+            extra = read_pod_file(p, db_path + suf, container=container)
+            if extra:
+                with open(dst + suf, "wb") as f:
+                    f.write(extra)
+        con = sqlite3.connect(dst)
+        try:
+            return con.execute(sql, params).fetchone()
+        finally:
+            con.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)

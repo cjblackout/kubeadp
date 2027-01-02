@@ -983,7 +983,7 @@ def schedule_concurrency_policy(world, engine=None, **_):
     rv = "RUN: sleep 30\n"  # a still-running child the next trigger meets
     for policy, expect_active, expect_total in (
             ("Forbid", 1, 1), ("Allow", 2, 2), ("Replace", 1, 2)):
-        cname, agent = _cron_seed(world, engine, "pol%s" % policy, policy=policy)
+        cname, agent = _cron_seed(world, engine, "pol%s" % policy.lower(), policy=policy)
         try:
             _trigger(world, cname)
             ctx.assert_true("schedule-pol.%s.first" % policy,

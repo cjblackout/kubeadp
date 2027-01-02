@@ -197,8 +197,10 @@ def agent_deletion_cascades_to_its_sessions(world, **_):
             try:
                 pod, container = cluster.agent_server_pod(agent, ns)
                 out = cluster.exec_in_pod(
-                    pod, ns, ["python3", "-c", _SESSION_LIST_SRC], container)
-                return json.loads(out or "[]")
+                    pod, ns, ["sh", "-c", _SESSION_LIST_SRC], container)
+                data = json.loads(out or "{}")
+                items = data if isinstance(data, list) else (data.get("sessions") or [])
+                return [e.get("name") for e in items if isinstance(e, dict)]
             except Exception:
                 return None
 

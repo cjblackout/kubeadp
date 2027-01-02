@@ -62,10 +62,18 @@ class TestRuleOneStrictObject(unittest.TestCase):
         self.assertTrue(any("RFC 1123" in e for e in errors), errors)
 
     def test_bad_label_value_is_refused(self):
+        # a label value may not start with a dash (unlike a name, which may
+        # contain dots); uppercase, '-', '_', '.' are all fine in a value
         errors = _rfc_errors({"metadata": {"name": "good",
-                                           "labels": {"k": "Bad"}}})
-        self.assertTrue(any("RFC 1123" in e and "Bad" in e for e in errors),
+                                           "labels": {"k": "-bad"}}})
+        self.assertTrue(any("label value" in e and "-bad" in e for e in errors),
                         errors)
+
+    def test_uppercase_label_value_is_allowed(self):
+        # k8s label values allow upper case (a name does not); e.g. the
+        # concurrency policy used as a value
+        self.assertEqual(_rfc_errors({"metadata": {"name": "good",
+                                                   "labels": {"k": "Forbid"}}}), [])
 
     def test_clean_name_and_labels_pass(self):
         self.assertEqual(_rfc_errors({"metadata": {"name": "good-name-1",

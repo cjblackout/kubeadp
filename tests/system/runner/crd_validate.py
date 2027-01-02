@@ -796,6 +796,10 @@ def _cel_mirror_errors(kind, spec, existing, repo_root, errors):
 # RoleBinding) that breaks these is refused the way the server refuses it.
 _RFC1123_SUBDOMAIN = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
 _RFC1123_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+# A label VALUE (unlike names and keys) may carry upper case, '_' and '.'; it
+# must be at most 63 characters and, if non-empty, begin and end with an
+# alphanumeric character.
+_LABEL_VALUE = re.compile(r"^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$")
 
 
 def _rfc_errors(cr, errors):
@@ -825,13 +829,13 @@ def _rfc_errors(cr, errors):
                 bad_key = True
             if bad_key:
                 errors.append('metadata.labels: invalid key "%s"' % key)
-            if not isinstance(value, str) or len(value) > 63 \
-                    or (value and not _RFC1123_LABEL.match(value)):
+            if (not isinstance(value, str) or len(value) > 63
+                    or (value and not _LABEL_VALUE.match(value))):
                 errors.append(
-                    'metadata.labels["%s"]: Invalid value: "%s": a lowercase RFC '
-                    "1123 label must consist of lower case alphanumeric "
-                    "characters, '-' or '.', and must start and end with an "
-                    "alphanumeric character" % (key, value))
+                    'metadata.labels["%s"]: Invalid value: "%s": a valid label '
+                    "value may consist of upper and lower case alphanumeric "
+                    "characters, '-', '_' or '.', and must begin and end with "
+                    "an alphanumeric character (length limited to 63)" % (key, value))
 
 
 def validate_cr(cr, repo_root, existing=None):

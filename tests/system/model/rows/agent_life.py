@@ -578,8 +578,8 @@ def agent_pod_spec_settings(world, engine=None, **_):
                 "resources": {"requests": {"cpu": "50m", "memory": "128Mi"},
                               "limits": {"cpu": "500m", "memory": "1Gi"}},
                 "extraVolumes": [{"name": "alife-cfg", "configMap": {"name": cm}}],
-                "extraVolumeMounts": [{"name": "alife-cfg", "mountPath": "/etc/alife"}]},
-            "lifecycle": {"postStart": {"exec": {"command": ["sh", "-c", "touch /alife-sidecar; true"]}}}},
+                "extraVolumeMounts": [{"name": "alife-cfg", "mountPath": "/etc/alife"}],
+                "lifecycle": {"postStart": {"exec": {"command": ["sh", "-c", "touch /alife-sidecar; true"]}}}}},
             wait_ready=False)
         ctx.assert_true("agent-podspec.staged", _within(world, lambda: _podspec_staged(world, agent, "1Gi", "alife-cfg"), 180.0), "the deployment carries the podSpec settings")
         ctx.assert_true("agent-podspec.ready", _wait_ready(world, agent), "the agent became ready with the podSpec settings")
