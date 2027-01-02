@@ -76,12 +76,103 @@ SIDEBAR_NAV_RE = re.compile(
 METRIC_NAME_RE = re.compile(r'Name:\s*"(kubeadp_[a-z0-9_]+)"')
 EVENT_RE = re.compile(
     r'(?:Eventf\([^;{]*?|\.Event\([^,]+,)\s*(?:corev1\.)?EventType(?:Normal|'
-    r'Warning),\s*"([A-Za-z0-9._-]+)"'
+    r'Warning),\s*"([A-Za-z0-9._-]+)"(?!\s*\+)'
 )
 KUBEADP_IO_RE = re.compile(r'"(kubeadp\.io/[a-zA-Z0-9._-]+)"')
-CONDITION_CONST_RE = re.compile(
-    r'\b(\w*(?:[Cc]ondition|[Rr]eason)\w*)\s*=\s*"([A-Za-z0-9.]+)"'
+_CONST_LINE_RE = re.compile(
+    r'^\s*(?:const\s+)?([A-Za-z_]\w*)(?:\s+[\w.*]+)?\s*=\s*"([A-Za-z0-9._-]+)"'
 )
+
+
+def _go_string_consts(text: str) -> dict[str, str]:
+    """Extract string constants declared with Go's ``const`` keyword only.
+
+    Ignoring bare variable/field assignments prevents local names like
+    ``reason = "JobStalled"`` or ``cond.Reason = "ProviderQuotaOK"`` from
+    polluting the global constant table.
+    """
+    out: dict[str, str] = {}
+    # Single-line const declarations: const Name [Type] = "value"
+    for m in re.finditer(
+        r'^\s*const\s+([A-Za-z_]\w*)(?:\s+[\w.*]+)?\s*=\s*"([A-Za-z0-9._-]+)"',
+        text, re.M
+    ):
+        out[m.group(1)] = m.group(2)
+    # Grouped const ( ... ) blocks
+    for m in re.finditer(r'^\s*const\s*\((.*?)\n\s*\)', text, re.M | re.S):
+        for line in m.group(1).splitlines():
+            line = line.split("//", 1)[0].strip()
+            if not line:
+                continue
+            lm = _CONST_LINE_RE.match(line)
+            if lm:
+                out[lm.group(1)] = lm.group(2)
+    return out
+
+
+def _pair_var_assignments(
+    fn_body: str, status_var: str, reason_var: str,
+    consts: dict[str, str], helpers: dict[str, set[str]],
+    var_values: dict[str, set[str]] | None = None,
+) -> list[tuple[set[str], set[str]]]:
+    """Pair assignments to (status_var, reason_var) per branch instead of
+    taking the Cartesian product across the whole function.
+    """
+    assign_re = re.compile(
+        r'(?<![\w.])(' + re.escape(status_var) + '|' + re.escape(reason_var)
+        + r')\s*:?=\s*(?!=)([^\n]+)'
+    )
+    depth = 0
+    top_s: set[str] = set()
+    top_r: set[str] = set()
+    branches: list[tuple[set[str], set[str], bool, bool]] = []
+    cur_s: set[str] = set()
+    cur_r: set[str] = set()
+    saw_s = False
+    saw_r = False
+    in_branch = False
+    branch_start_depth = 0
+    for line in fn_body.splitlines():
+        code = line.split("//", 1)[0]
+        opens = code.count("{")
+        closes = code.count("}")
+        if not in_branch and depth == 1 and re.match(r'\s*(?:if\b|else\b|\}\s*else\b)', code):
+            in_branch = True
+            branch_start_depth = depth
+            cur_s, cur_r, saw_s, saw_r = set(), set(), False, False
+        elif in_branch and re.match(r'\s*\}\s*else\b', code) and depth == branch_start_depth + 1:
+            if saw_s or saw_r:
+                branches.append((cur_s, cur_r, saw_s, saw_r))
+            cur_s, cur_r, saw_s, saw_r = set(), set(), False, False
+        for m in assign_re.finditer(code):
+            vals = _value_set(m.group(2), consts, helpers, var_values)
+            target = m.group(1)
+            if in_branch:
+                if target == status_var:
+                    saw_s = True
+                    cur_s.update(vals)
+                else:
+                    saw_r = True
+                    cur_r.update(vals)
+            elif depth == 1:
+                (top_s if target == status_var else top_r).update(vals)
+        depth += opens - closes
+        if in_branch and depth <= branch_start_depth:
+            if saw_s or saw_r:
+                branches.append((cur_s, cur_r, saw_s, saw_r))
+            cur_s, cur_r, saw_s, saw_r = set(), set(), False, False
+            in_branch = False
+    if not branches:
+        return [(top_s, top_r)] if (top_s and top_r) else []
+    pairs: list[tuple[set[str], set[str]]] = []
+    if top_s and top_r:
+        pairs.append((top_s, top_r))
+    for bs, br, bsaw, rsaw in branches:
+        sv = bs if bsaw else top_s
+        rv = br if rsaw else top_r
+        if sv and rv:
+            pairs.append((sv, rv))
+    return pairs
 
 # Controller source files whose conditions apply to another resource than the
 # kind their name suggests.
@@ -935,8 +1026,7 @@ def load_condition_types() -> list[dict[str, str]]:
     texts: dict[pathlib.Path, str] = {}
     for p in files:
         texts[p] = read_text(p)
-        for m in CONDITION_CONST_RE.finditer(texts[p]):
-            consts[m.group(1)] = m.group(2)
+        consts.update(_go_string_consts(texts[p]))
     go = _go_api_types()
     structs = go["structs"]
     # Owner map: nested (status) struct -> root resource kind, built by
@@ -1208,7 +1298,17 @@ def load_condition_types() -> list[dict[str, str]]:
                                                           consts, helpers)))
                         i += 1
                 if not combos:
-                    combos = [(base_status, base_reason)]
+                    if (status_raw and reason_raw
+                            and re.fullmatch(r"\w+", status_raw)
+                            and re.fullmatch(r"\w+", reason_raw)
+                            and status_raw not in _META_STATUS_CONSTS
+                            and status_raw not in consts
+                            and reason_raw not in consts):
+                        paired = _pair_var_assignments(
+                            fn_body, status_raw, reason_raw, consts, helpers, var_values)
+                        combos = paired if paired else [(base_status, base_reason)]
+                    else:
+                        combos = [(base_status, base_reason)]
                 resolved = False
                 for s_vals, r_vals in combos:
                     s_vals = (s_vals or base_status) & {"True", "False",
