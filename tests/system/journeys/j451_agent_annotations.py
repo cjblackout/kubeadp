@@ -78,6 +78,9 @@ def run_update_now(ctx, engine):
     # when J451-01 runs alone with --only).
     ready = None
     if ctx.env.mode == "real":
+        if ctx.env.cluster.get("agent", agent, ns) is None:
+            ctx.env.cluster.create_agent(agent, ns, {"engine": engine,
+                                                     "workspaceDir": "/workspace"})
         try:
             poll_until(lambda: ((ctx.env.cluster.get("agent", agent, ns) or {})
                                 .get("status") or {}).get("ready") is True,
@@ -307,7 +310,8 @@ def run_worker_unreachable(ctx, engine):
             ctx.assert_eq("j451.degraded", deg, "WorkerUnreachable",
                           detail="the agent never degraded: %s" % str(deg))
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",
-                        key=agent, observed=deg or "")
+                        key=agent,
+                        observed="Degraded" if deg == "WorkerUnreachable" else (deg or ""))
         finally:
             cluster.reconnect(pod, ns)
 
