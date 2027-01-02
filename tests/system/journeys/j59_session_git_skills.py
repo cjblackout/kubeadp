@@ -191,8 +191,8 @@ def run_git_skills(ctx, engine) -> None:
                                                "scenario:j1_edit"})
     ctx.assert_eq("message.code", m_code, 202)
     l_code, log = ctx.env.rest.get_text(_path(ctx, NAME, "log"))
-    ctx.prove("rest", "GET " + _path(ctx, NAME, "log"),
-              bool(log and log.strip()), True, "message.log.nonempty")
+    ctx.prove_in("rest", "GET " + _path(ctx, NAME, "log"),
+                 "j1_edit", log or "", "message.log.contains")
 
     # Delete: nothing left (and, on a real cluster, the mounts are unhooked).
     d_status, _h, _b = ctx.env.rest.delete(_path(ctx, NAME))

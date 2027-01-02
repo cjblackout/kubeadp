@@ -797,9 +797,9 @@ def run_change_matrix(ctx, engine) -> None:
         # (appliedSessionAnnotation, agentsession_apply.go:345).
         applied = ((_crd(ctx, s1).get("metadata") or {}).get("annotations")
                    or {})
-        ctx.prove("key", "kubeadp.io/applied-session",
-                  bool(applied.get("kubeadp.io/applied-session")), True,
-                  "the controller records the accepted configuration")
+        ctx.prove_in("key", "kubeadp.io/applied-session",
+                     s1, applied.get("kubeadp.io/applied-session") or "",
+                     "the controller records the accepted configuration")
 
         ctx.assert_eq("j601-04.witness.phase", _phase(ctx, s2), "Running")
         ctx.assert_eq("j601-04.witness.restartCount",

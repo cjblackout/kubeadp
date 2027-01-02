@@ -150,9 +150,13 @@ def _case_lists(ctx, engine):
             names = _names(body)
             ctx.assert_true("storageclasses.shape", isinstance(body, (list, dict)),
                             "list route shape %r" % type(body).__name__)
+            k8s_sc = sorted(
+                ((it.get("metadata") or {}).get("name") or "")
+                for it in (ctx.env.cluster.list("storageclass", "") or [])
+                if (it.get("metadata") or {}).get("name"))
             ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/storageclasses",
-                      len(names) > 0, True,
-                      "the cluster storage classes are listed")
+                      sorted(names), k8s_sc,
+                      "the cluster storage classes match Kubernetes")
     ctx.summary = "J617-01: cluster and namespaced list routes show the objects they list"
 
 
