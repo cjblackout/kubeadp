@@ -331,6 +331,111 @@ class AgentLiveTests(unittest.TestCase):
         )
         self.assertEqual(errs, [])
 
+    def test_server_assigned_fields_ignored_and_real_diff_printed(self) -> None:
+        objs_a = {
+            "service": [
+                {
+                    "metadata": {"name": "live-agent-a-svc", "resourceVersion": "10"},
+                    "spec": {
+                        "clusterIP": "10.96.0.10",
+                        "clusterIPs": ["10.96.0.10"],
+                        "healthCheckNodePort": 31001,
+                        "ports": [{"name": "http", "port": 4096, "nodePort": 30001}],
+                    },
+                }
+            ],
+            "pvc": [
+                {
+                    "metadata": {
+                        "name": "live-agent-a-ws",
+                        "annotations": {
+                            "pv.kubernetes.io/bind-completed": "yes",
+                            "pv.kubernetes.io/bound-by-controller": "yes",
+                            "volume.beta.kubernetes.io/storage-provisioner": "rancher.io/local-path",
+                        },
+                    },
+                    "spec": {"volumeName": "pvc-1111", "resources": {"requests": {"storage": "1Gi"}}},
+                }
+            ],
+            "serviceaccount": [
+                {
+                    "metadata": {"name": "kubeadp-agent-live-agent-a"},
+                    "secrets": [{"name": "kubeadp-agent-live-agent-a-token-aaa"}],
+                }
+            ],
+            "deployment": [
+                {
+                    "metadata": {
+                        "name": "live-agent-a-server",
+                        "annotations": {"deployment.kubernetes.io/revision": "1"},
+                    },
+                    "spec": {"replicas": 1},
+                }
+            ],
+            "secret": [
+                {
+                    "metadata": {"name": "live-agent-a-tok"},
+                    "data": {"token": "aaa", "ca.crt": "bbb", "namespace": "ns-a"},
+                }
+            ],
+        }
+        objs_b = {
+            "service": [
+                {
+                    "metadata": {"name": "live-agent-b-svc", "resourceVersion": "20"},
+                    "spec": {
+                        "clusterIP": "10.96.0.20",
+                        "clusterIPs": ["10.96.0.20"],
+                        "healthCheckNodePort": 31002,
+                        "ports": [{"name": "http", "port": 4096, "nodePort": 30002}],
+                    },
+                }
+            ],
+            "pvc": [
+                {
+                    "metadata": {
+                        "name": "live-agent-b-ws",
+                        "annotations": {
+                            "pv.kubernetes.io/bind-completed": "yes",
+                            "pv.kubernetes.io/bound-by-controller": "yes",
+                            "volume.kubernetes.io/storage-provisioner": "ebs.csi.aws.com",
+                            "volume.kubernetes.io/selected-node": "node-2",
+                        },
+                    },
+                    "spec": {"volumeName": "pvc-2222", "resources": {"requests": {"storage": "1Gi"}}},
+                }
+            ],
+            "serviceaccount": [
+                {
+                    "metadata": {"name": "kubeadp-agent-live-agent-b"},
+                    "secrets": [{"name": "kubeadp-agent-live-agent-b-token-bbb"}],
+                }
+            ],
+            "deployment": [
+                {
+                    "metadata": {
+                        "name": "live-agent-b-server",
+                        "annotations": {"deployment.kubernetes.io/revision": "7"},
+                    },
+                    "spec": {"replicas": 1},
+                }
+            ],
+            "secret": [
+                {
+                    "metadata": {"name": "live-agent-b-tok"},
+                    "data": {"token": "zzz", "ca.crt": "yyy", "namespace": "ns-b"},
+                }
+            ],
+        }
+        na = agent_live.normalize_objects(objs_a, "live-agent-a")
+        nb = agent_live.normalize_objects(objs_b, "live-agent-b")
+        self.assertEqual(agent_live.diff_objects(na, nb), [])
+
+        objs_b["deployment"][0]["spec"]["replicas"] = 2
+        nb2 = agent_live.normalize_objects(objs_b, "live-agent-b")
+        diffs = agent_live.diff_objects(na, nb2)
+        self.assertEqual(diffs, ["deployment[0].spec.replicas: 1 != 2"])
+
     def test_planted_defect_fed9a607_detected_by_rule_b(self) -> None:
         cluster = FakeAgentCluster(defect="fed9a607")
         adapter = agent_live.AgentAdapter(cluster, "kubeadp-trial-b", max_rps=1000.0, settle_s=0.0)

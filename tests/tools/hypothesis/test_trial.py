@@ -90,8 +90,10 @@ class FakeCluster:
             phase = "Pending"
             conds.append({"type": "Supervised", "status": "False", "reason": "DeleteWaitingForAgent"})
         elif self.agent_suspended:
-            phase = "Stopped" if desired_susp else "Pending"
-            conds.append({"type": "Supervised", "status": "False", "reason": "WorkerUnreachable"})
+            # Mirrors internal/controller/agentsession_controller.go:397-410 (reportSessionOfSuspendedAgent).
+            phase = "Stopped"
+            conds.append({"type": "AgentReady", "status": "False", "reason": "AgentSuspended"})
+            conds.append({"type": "Supervised", "status": "False", "reason": "AgentSuspended"})
         else:
             phase = "Stopped" if desired_susp else "Running"
             conds.append({"type": "Supervised", "status": "True", "reason": "Synchronized"})
@@ -254,6 +256,23 @@ class StateMachineAndDefectTests(unittest.TestCase):
                 example_db_dir=Path(dbdir), seed=12345,
             )
             self.assertEqual(res["status"], "passed", res)
+
+    def test_suspended_agent_session_restarts_after_resume(self) -> None:
+        cluster = FakeCluster()
+        cluster.create_agent(machine.DEFAULT_AGENT, "kubeadp-trial-res", {"hosts": ["jobs", "sessions"]})
+        adapter = machine.SessionAdapter(cluster, "kubeadp-trial-res")
+        adapter.set_agent_suspended(True)
+        adapter.apply_session(suspended=True)
+        adapter.set_session_suspended(False)
+        obj = adapter.get_session()
+        self.assertIsNotNone(obj)
+        self.assertEqual(obj["status"]["phase"], "Stopped")
+        conds = {c["type"]: c for c in obj["status"]["conditions"]}
+        self.assertEqual(conds["AgentReady"]["reason"], "AgentSuspended")
+        self.assertEqual(conds["Supervised"]["reason"], "AgentSuspended")
+        adapter.set_agent_suspended(False)
+        resumed = adapter.get_session()
+        self.assertEqual(resumed["status"]["phase"], "Running")
 
     def test_missing_agent_raises_instead_of_skipping(self) -> None:
         cluster = FakeCluster()

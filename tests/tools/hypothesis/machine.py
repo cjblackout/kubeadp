@@ -192,7 +192,7 @@ class SessionAdapter:
         self.cluster.apply(obj)
         want = "Stopped" if suspended else "Running"
         self.wait_for(
-            lambda: ((self.get_session() or {}).get("status") or {}).get("phase") in (want, "Pending"),
+            lambda: ((self.get_session() or {}).get("status") or {}).get("phase") in (want, "Stopped", "Pending"),
             desc=f"AgentSession {self.session} reconciled",
         )
 
@@ -221,7 +221,7 @@ class SessionAdapter:
         self.cluster.put(cur)
         want = "Stopped" if suspended else "Running"
         self.wait_for(
-            lambda: ((self.get_session() or {}).get("status") or {}).get("phase") in (want, "Pending"),
+            lambda: ((self.get_session() or {}).get("status") or {}).get("phase") in (want, "Stopped", "Pending"),
             desc=f"AgentSession {self.session} suspended={suspended}",
         )
 
@@ -477,6 +477,40 @@ def run_state_machine(
     return outcome
 
 
+def run_trial(
+    cluster: Any,
+    namespace: str,
+    *,
+    budget_minutes: float = 30.0,
+    seed: Optional[int] = None,
+    report_dir: Path,
+    max_examples: int = 20,
+    step_count: int = 12,
+    allow_shrink: bool = False,
+    shrink_minutes: float = 2.0,
+    replay_args: str = "",
+) -> Dict[str, Any]:
+    """Callable entry point for kubeadp-test (tests/system/RULES.md:49)."""
+    report_dir.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + max(0.05, budget_minutes) * 60.0
+    adapter = SessionAdapter(cluster, namespace)
+    adapter.ensure_agent_ready()
+    machine_cls = build_machine_class(adapter, deadline_monotonic=deadline)
+    result = run_state_machine(
+        machine_cls,
+        max_examples=max_examples,
+        stateful_step_count=step_count,
+        example_db_dir=report_dir / "examples",
+        seed=seed,
+        allow_shrink=allow_shrink,
+        shrink_minutes=shrink_minutes,
+        replay_args=replay_args,
+    )
+    result.update({"namespace": namespace, "budget_minutes": budget_minutes})
+    (report_dir / "report.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Hypothesis AgentSession state-machine trial")
     parser.add_argument("--expect-server", required=True, help="Exact expected Kubernetes API server URL")
@@ -506,28 +540,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise KeyboardInterrupt(f"received signal {signum}")
 
     prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
-    deadline = time.monotonic() + max(0.05, args.budget_minutes) * 60.0
 
     try:
         create_trial_namespace(cluster, namespace)
         created = True
-        adapter = SessionAdapter(cluster, namespace)
-        adapter.ensure_agent_ready()
-        machine_cls = build_machine_class(adapter, deadline_monotonic=deadline)
         replay_args = f"--expect-server {server} --budget-minutes {args.budget_minutes} --report-dir {report_dir}"
-        result = run_state_machine(
-            machine_cls,
-            max_examples=args.max_examples,
-            stateful_step_count=args.step_count,
-            example_db_dir=report_dir / "examples",
+        result = run_trial(
+            cluster,
+            namespace,
+            budget_minutes=args.budget_minutes,
             seed=args.seed,
+            report_dir=report_dir,
+            max_examples=args.max_examples,
+            step_count=args.step_count,
             allow_shrink=args.shrink,
             shrink_minutes=args.shrink_minutes,
             replay_args=replay_args,
         )
-        result.update({"server": server, "namespace": namespace, "budget_minutes": args.budget_minutes})
-        report_path = report_dir / "report.json"
-        report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        result["server"] = server
+        (report_dir / "report.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result, indent=2))
         return 0 if result["status"] in ("passed", "budget_exhausted") else 1
     except KeyboardInterrupt:

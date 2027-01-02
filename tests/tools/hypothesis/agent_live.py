@@ -62,6 +62,34 @@ MANAGED_KINDS = (
     "rolebinding",
     "serviceaccount",
 )
+# One list of API-server-assigned fields stripped before end-state comparison (not documented).
+SERVER_ASSIGNED_FIELDS: Dict[str, Tuple[str, ...]] = {
+    "service": (
+        "spec.clusterIP",
+        "spec.clusterIPs",
+        "spec.healthCheckNodePort",
+        "spec.ports[].nodePort",
+    ),
+    "pvc": (
+        "spec.volumeName",
+        "metadata.annotations.pv.kubernetes.io/bind-completed",
+        "metadata.annotations.pv.kubernetes.io/bound-by-controller",
+        "metadata.annotations.volume.beta.kubernetes.io/storage-provisioner",
+        "metadata.annotations.volume.kubernetes.io/storage-provisioner",
+        "metadata.annotations.volume.kubernetes.io/selected-node",
+    ),
+    "persistentvolumeclaim": (
+        "spec.volumeName",
+        "metadata.annotations.pv.kubernetes.io/bind-completed",
+        "metadata.annotations.pv.kubernetes.io/bound-by-controller",
+        "metadata.annotations.volume.beta.kubernetes.io/storage-provisioner",
+        "metadata.annotations.volume.kubernetes.io/storage-provisioner",
+        "metadata.annotations.volume.kubernetes.io/selected-node",
+    ),
+    "serviceaccount": ("secrets",),
+    "deployment": ("metadata.annotations.deployment.kubernetes.io/revision",),
+    "secret": ("data.token", "data.ca.crt", "data.namespace"),
+}
 FORBIDDEN_FIELDS = frozenset(
     {
         "privileged",
@@ -225,17 +253,41 @@ def _strip_value(obj: Any, agent_name: str) -> Any:
     return obj
 
 
+def _drop_server_assigned(item: Dict[str, Any], kind: str) -> None:
+    """Remove per-object fields assigned by the Kubernetes API server."""
+    for path in SERVER_ASSIGNED_FIELDS.get(kind.lower(), ()):
+        if path.startswith("metadata.annotations."):
+            ann_key = path[len("metadata.annotations."):]
+            anns = (item.get("metadata") or {}).get("annotations")
+            if isinstance(anns, dict):
+                anns.pop(ann_key, None)
+        elif path == "spec.ports[].nodePort":
+            ports = (item.get("spec") or {}).get("ports")
+            if isinstance(ports, list):
+                for p in ports:
+                    if isinstance(p, dict):
+                        p.pop("nodePort", None)
+        elif "." in path:
+            parent_key, child_key = path.split(".", 1)
+            parent = item.get(parent_key)
+            if isinstance(parent, dict):
+                parent.pop(child_key, None)
+        else:
+            item.pop(path, None)
+
+
 def normalize_objects(
     objs: Dict[str, List[Dict[str, Any]]],
     agent_name: str,
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Canonicalize managed objects by removing names, times, statuses, and hashes."""
+    """Canonicalize managed objects by removing names, times, statuses, hashes, and server-assigned fields."""
     out: Dict[str, List[Dict[str, Any]]] = {}
     for kind in sorted(objs):
         norm = []
         for item in objs[kind]:
             c = copy.deepcopy(item)
             c.pop("status", None)
+            _drop_server_assigned(c, kind)
             meta = c.get("metadata") or {}
             for dk in DROP_META_KEYS:
                 meta.pop(dk, None)
@@ -248,6 +300,43 @@ def normalize_objects(
             norm.append(_strip_value(c, agent_name))
         out[kind] = sorted(norm, key=lambda x: json.dumps(x, sort_keys=True))
     return out
+
+
+def diff_objects(left: Any, right: Any, path: str = "", limit: int = 10) -> List[str]:
+    """Return human-readable diffs showing object kind, JSON path, and both values."""
+    diffs: List[str] = []
+
+    def _walk(a: Any, b: Any, p: str) -> None:
+        if len(diffs) >= limit:
+            return
+        if type(a) is not type(b):
+            diffs.append(f"{p or '<root>'}: {a!r} != {b!r}")
+            return
+        if isinstance(a, dict):
+            for key in sorted(set(a) | set(b)):
+                if len(diffs) >= limit:
+                    return
+                sub = f"{p}.{key}" if p else key
+                if key not in a:
+                    diffs.append(f"{sub}: <missing> != {b[key]!r}")
+                elif key not in b:
+                    diffs.append(f"{sub}: {a[key]!r} != <missing>")
+                else:
+                    _walk(a[key], b[key], sub)
+            return
+        if isinstance(a, list):
+            if len(a) != len(b):
+                diffs.append(f"{p}.length: {len(a)} != {len(b)}")
+            for idx in range(min(len(a), len(b))):
+                if len(diffs) >= limit:
+                    return
+                _walk(a[idx], b[idx], f"{p}[{idx}]")
+            return
+        if a != b:
+            diffs.append(f"{p or '<root>'}: {a!r} != {b!r}")
+
+    _walk(left, right, path)
+    return diffs
 
 
 class AgentAdapter:
@@ -395,6 +484,7 @@ def check_rules(
     errs: List[str] = []
 
     if not apply_accepted:
+        # SPEC.md:328 (unknown/invalid field refused by API server without changing object)
         if not _mentions_field_or_value(apply_error, changed_fields, patch):
             errs.append(
                 f"(a) API server refused apply without naming field/value for {changed_fields}: {apply_error}"
@@ -404,15 +494,18 @@ def check_rules(
             adapter.agent_name,
         )
         if prev_norm is not None and cur_norm != prev_norm:
-            errs.append(f"(a) refused apply still changed managed objects for {changed_fields}")
+            details = "; ".join(diff_objects(cur_norm, prev_norm))
+            errs.append(f"(a) refused apply still changed managed objects for {changed_fields}: {details}")
         return errs
 
     try:
+        # internal/controller/agent_controller.go (not documented: wait until observedGeneration catches up)
         ag_a = adapter.wait_observed(adapter.agent_name)
     except TimeoutError as exc:
         return [f"(a) timed out waiting for observedGeneration on {adapter.agent_name}: {exc}"]
 
     conds = (ag_a.get("status") or {}).get("conditions") or []
+    # website/docs/reference/conditions-and-reasons.md:18 (Ready names cause when not Ready)
     ready = any(c.get("type") == "Ready" and c.get("status") == "True" for c in conds)
     if not ready:
         not_ready_msgs = [
@@ -429,6 +522,7 @@ def check_rules(
         adapter.managed_objects(adapter.agent_name),
         adapter.agent_name,
     )
+    # Product rule (not documented): live-updated Agent must match a fresh Agent with the same spec.
     ok_b, err_b = adapter.apply_agent(adapter.fresh_name, spec)
     if not ok_b:
         errs.append(f"(b) fresh Agent {adapter.fresh_name} refused spec that live Agent accepted: {err_b}")
@@ -443,11 +537,15 @@ def check_rules(
             adapter.fresh_name,
         )
         if norm_a != norm_b:
-            errs.append(f"(b) end-state mismatch vs fresh Agent for {changed_fields}")
+            details = "; ".join(diff_objects(norm_a, norm_b))
+            errs.append(f"(b) end-state mismatch vs fresh Agent for {changed_fields}: {details}")
 
+    # Product rule (not documented): reverting a change must restore the prior managed state.
     if is_revert and prev_norm is not None and norm_a != prev_norm:
-        errs.append(f"(c) reverted state differs from state before {changed_fields}")
+        details = "; ".join(diff_objects(norm_a, prev_norm))
+        errs.append(f"(c) reverted state differs from state before {changed_fields}: {details}")
 
+    # internal/controller/agent_controller.go:1068,1393,1513 (not documented: no writes of unchanged objects)
     changed_rvs = adapter.wait_stable(adapter.agent_name)
     if changed_rvs:
         errs.append(f"(d) resourceVersion kept changing during settle window: {changed_rvs}")
@@ -609,6 +707,85 @@ def build_agent_machine(
     return AgentLiveMachine
 
 
+def run_live(
+    cluster: Any,
+    namespace: str,
+    *,
+    budget_minutes: float = 30.0,
+    seed: Optional[int] = None,
+    report_dir: Path,
+    max_rps: float = 5.0,
+    settle_seconds: float = 20.0,
+    wait_timeout: float = 180.0,
+    max_examples: int = 15,
+    step_count: int = 8,
+    allow_shrink: bool = False,
+) -> Dict[str, Any]:
+    """Callable entry point for kubeadp-test (tests/system/RULES.md:49)."""
+    report_dir.mkdir(parents=True, exist_ok=True)
+    chosen_seed = secrets.randbits(63) if seed is None else int(seed)
+    deadline = time.monotonic() + max(0.05, budget_minutes) * 60.0
+    phases = [Phase.explicit, Phase.reuse, Phase.generate, Phase.target]
+    if allow_shrink:
+        phases.append(Phase.shrink)
+
+    strategies, stats = load_agent_field_strategies()
+    adapter = AgentAdapter(
+        cluster,
+        namespace,
+        max_rps=max_rps,
+        settle_s=settle_seconds,
+        wait_timeout=wait_timeout,
+    )
+    base = adapter.provision_base_agent()
+    cls = build_agent_machine(adapter, strategies, base, deadline)
+    cls.TestCase.settings = settings(
+        max_examples=max_examples,
+        stateful_step_count=step_count,
+        deadline=None,
+        database=DirectoryBasedExampleDatabase(str(report_dir / "examples")),
+        phases=phases,
+        suppress_health_check=[
+            HealthCheck.too_slow,
+            HealthCheck.filter_too_much,
+            HealthCheck.data_too_large,
+        ],
+        print_blob=True,
+    )
+    cls.TestCase.runTest = hyp_seed(chosen_seed)(cls.TestCase.runTest)
+    out: Dict[str, Any] = {
+        "status": "passed",
+        "seed": chosen_seed,
+        "namespace": namespace,
+        "budget_minutes": budget_minutes,
+        "total_top_fields": len(strategies),
+        "schema_stats": stats,
+    }
+    try:
+        cls.TestCase("runTest").runTest()
+    except BudgetExhausted:
+        out["status"] = "budget_exhausted"
+    except (AssertionError, Flaky, StopTest) as exc:
+        out["status"] = "failed"
+        out["error"] = str(exc)
+        out["failure_steps"] = list(cls.metrics.get("failure_steps") or [])
+    m = cls.metrics
+    avg_s = sum(m["step_times"]) / len(m["step_times"]) if m["step_times"] else 0.0
+    out.update(
+        {
+            "api_calls": adapter.limiter.calls,
+            "fields_reached": len(m["fields_reached"]),
+            "avg_step_s": round(avg_s, 3),
+            "est_steps_30m": int(1800 / avg_s) if avg_s > 0 else 0,
+        }
+    )
+    (report_dir / "agent_live_report.json").write_text(
+        json.dumps(out, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return out
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Hypothesis live Agent change state machine")
     ap.add_argument("--expect-server", required=True)
@@ -633,7 +810,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    chosen_seed = secrets.randbits(63) if args.seed is None else int(args.seed)
     ns = make_trial_namespace()
     created = False
 
@@ -641,70 +817,38 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise KeyboardInterrupt(f"received signal {signum}")
 
     prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
-    deadline = time.monotonic() + max(0.05, args.budget_minutes) * 60.0
-    phases = [Phase.explicit, Phase.reuse, Phase.generate, Phase.target]
-    if args.shrink:
-        phases.append(Phase.shrink)
 
     try:
         create_trial_namespace(cluster, ns)
         created = True
-        strategies, stats = load_agent_field_strategies()
-        adapter = AgentAdapter(
+        out = run_live(
             cluster,
             ns,
+            budget_minutes=args.budget_minutes,
+            seed=args.seed,
+            report_dir=report_dir,
             max_rps=args.max_rps,
-            settle_s=args.settle_seconds,
+            settle_seconds=args.settle_seconds,
             wait_timeout=args.wait_timeout,
-        )
-        base = adapter.provision_base_agent()
-        cls = build_agent_machine(adapter, strategies, base, deadline)
-        cls.TestCase.settings = settings(
             max_examples=args.max_examples,
-            stateful_step_count=args.step_count,
-            deadline=None,
-            database=DirectoryBasedExampleDatabase(str(report_dir / "examples")),
-            phases=phases,
-            suppress_health_check=[
-                HealthCheck.too_slow,
-                HealthCheck.filter_too_much,
-                HealthCheck.data_too_large,
-            ],
-            print_blob=True,
+            step_count=args.step_count,
+            allow_shrink=args.shrink,
         )
-        cls.TestCase.runTest = hyp_seed(chosen_seed)(cls.TestCase.runTest)
-        cls.TestCase("runTest").runTest()
-        m = cls.metrics
-        avg_s = sum(m["step_times"]) / len(m["step_times"]) if m["step_times"] else 0.0
-        out = {
-            "status": "passed",
-            "seed": chosen_seed,
-            "server": server,
-            "namespace": ns,
-            "api_calls": adapter.limiter.calls,
-            "fields_reached": len(m["fields_reached"]),
-            "total_top_fields": len(strategies),
-            "avg_step_s": round(avg_s, 3),
-            "est_steps_30m": int(1800 / avg_s) if avg_s > 0 else 0,
-            "schema_stats": stats,
-        }
+        out["server"] = server
         (report_dir / "agent_live_report.json").write_text(
             json.dumps(out, indent=2) + "\n",
             encoding="utf-8",
         )
         print(json.dumps(out, indent=2))
+        if out["status"] == "failed":
+            replay = (
+                f"python3 tests/tools/hypothesis/agent_live.py "
+                f"--expect-server {server} --budget-minutes {args.budget_minutes} "
+                f"--report-dir {report_dir} --seed {out['seed']}"
+            )
+            print(f"Replay: {replay}", file=sys.stderr)
+            return 1
         return 0
-    except BudgetExhausted:
-        print(f"BUDGET EXHAUSTED (seed={chosen_seed})", file=sys.stderr)
-        return 0
-    except (AssertionError, Flaky, StopTest) as exc:
-        replay = (
-            f"python3 tests/tools/hypothesis/agent_live.py "
-            f"--expect-server {server} --budget-minutes {args.budget_minutes} "
-            f"--report-dir {report_dir} --seed {chosen_seed}"
-        )
-        print(f"FAILURE (seed={chosen_seed}):\n{exc}\nReplay: {replay}", file=sys.stderr)
-        return 1
     except KeyboardInterrupt:
         print(f"INTERRUPTED: cleaning up {ns}", file=sys.stderr)
         return 130

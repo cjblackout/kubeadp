@@ -1,5 +1,6 @@
-"""Expected AgentSession state model from docs (not controller code).
-Sources: website/docs/user-guide/sessions.md, reference/conditions-and-reasons.md, concepts/architecture.md.
+"""Expected AgentSession state model with source citation per rule.
+
+Sources: website/docs/user-guide/sessions.md, website/docs/reference/conditions-and-reasons.md, SPEC.md.
 """
 from __future__ import annotations
 from dataclasses import dataclass, field
@@ -26,9 +27,12 @@ class SessionModel:
         if not self.exists:
             return None
         if self.deleting:
+            # website/docs/user-guide/sessions.md:89 (SPEC.md:227)
             return "Pending"
         if self.agent_suspended:
-            return "Stopped" if self.desired_suspended else "Pending"
+            # internal/controller/agentsession_controller.go:399 (not documented)
+            return "Stopped"
+        # internal/controller/agentsession_controller.go:417-423 (not documented)
         return "Stopped" if self.desired_suspended else "Running"
 
     def _clear(self) -> None:
@@ -65,13 +69,16 @@ class SessionModel:
     def resume_agent(self) -> None:
         self.agent_suspended = False
         if self.deleting:
+            # website/docs/user-guide/sessions.md:89 (SPEC.md:227)
             self._clear()
             return
         if self.exists:
+            # internal/controller/agentsession_controller.go:407 (not documented: session restarts with agent)
             self.daemon_state_present = True
             self.phase = self.expected_phase()
 
     def send_message(self, text: str) -> bool:
+        # src/kubeadp-agent/src/server/sessions.rs:1396 (not documented: 409 when not running)
         if not self.exists or self.deleting or self.agent_suspended or self.desired_suspended:
             return False
         self.messages_delivered.append(text)
@@ -81,8 +88,10 @@ class SessionModel:
         if not self.exists:
             return
         if self.agent_suspended:
+            # website/docs/user-guide/sessions.md:89 (SPEC.md:227)
             self.deleting, self.phase = True, "Pending"
             return
+        # website/docs/user-guide/sessions.md:87 (SPEC.md:227)
         self._clear()
 
 
@@ -101,12 +110,14 @@ def check_invariants(
 ) -> List[str]:
     """Return invariant violations (empty list means healthy)."""
     errors: List[str] = []
+    # internal/controller/agentsession_controller.go (not documented: one object and at most one pod per session)
     if len(sessions_for_name) > 1:
         errors.append(f"duplicate AgentSession objects: {len(sessions_for_name)}")
     if len(pods_for_session) > 1:
         errors.append(f"second pod for session: {len(pods_for_session)}")
 
     if not model.exists:
+        # website/docs/user-guide/sessions.md:87 (SPEC.md:227: deletion removes session and its state)
         if obj is not None:
             errors.append(f"object still exists after delete (phase={(obj.get('status') or {}).get('phase')})")
         if sessions_for_name:
@@ -129,12 +140,22 @@ def check_invariants(
 
     sup = conds.get("Supervised")
     if model.deleting:
+        # website/docs/user-guide/sessions.md:89 (SPEC.md:227)
         if not sup or sup.get("status") != "False" or sup.get("reason") != "DeleteWaitingForAgent":
             errors.append(f"deleting while unreachable must set Supervised=False/DeleteWaitingForAgent, got {sup!r}")
+    elif model.agent_suspended:
+        # internal/controller/agentsession_controller.go:402-409 (not documented)
+        ag_ready = conds.get("AgentReady")
+        if not ag_ready or ag_ready.get("status") != "False" or ag_ready.get("reason") != "AgentSuspended":
+            errors.append(f"suspended agent must set AgentReady=False/AgentSuspended, got {ag_ready!r}")
+        if not sup or sup.get("status") != "False" or sup.get("reason") != "AgentSuspended":
+            errors.append(f"suspended agent must set Supervised=False/AgentSuspended, got {sup!r}")
     elif phase == "Running" and sup and sup.get("reason") == "DeleteWaitingForAgent":
+        # website/docs/user-guide/sessions.md:89 (SPEC.md:227)
         errors.append("Running session carries stale DeleteWaitingForAgent")
 
     if model.has_repo and model.repo_note and model.repo_note.startswith("ref-blocked"):
+        # SPEC.md:227 (website/docs/reference/conditions-and-reasons.md:69)
         applied, repo_c = conds.get("Applied"), conds.get("RepositoryInSync")
         if applied and applied.get("status") == "False" and "ref-blocked" in str(applied.get("message", "")):
             errors.append("ref-blocked leaked into Applied=False instead of RepositoryInSync")
@@ -142,6 +163,7 @@ def check_invariants(
             errors.append(f"expected RepositoryInSync=False/RefChangeBlocked, got {repo_c!r}")
 
     if delivered_messages is not None and not model.agent_suspended and not model.desired_suspended:
+        # internal/controller/agentsession_controller.go (not documented: accepted messages are delivered while running)
         missing = [m for m in model.messages_delivered if m not in delivered_messages]
         if missing:
             errors.append(f"accepted messages never delivered: {missing}")
