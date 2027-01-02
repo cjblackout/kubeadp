@@ -274,7 +274,13 @@ def live_daemon_answer(world, row, value):
             found = [w for w in want_names if any(n == "%s/%s/%s" % (ns, pol, w) or n == w for n in names)]
             return found, want_names
         return rules, value
-    seen = _exec(world, "curl -s http://127.0.0.1:4096/healthz")
+    if row.kind == "Job" and "actionRequests" in row.path:
+        job = _get(world, "Job", _job(world))
+        actions = (job.get("status") or {}).get("actions") or []
+        return actions, value
+    seen = _exec(world, 'TOK=""; [ -r "$KUBEADP_API_TOKEN_FILE" ] && TOK="$(cat "$KUBEADP_API_TOKEN_FILE")"; '
+                        'curl -sf -H "Authorization: Bearer $TOK" '
+                        '"http://127.0.0.1:${AGENT_RUN_API_LISTEN##*:}/healthz"')
     return seen, value
 
 
@@ -304,10 +310,23 @@ def live_ca_bundle(world, row, value):
 @c.probe("live_add_dir")
 def live_add_dir(world, row, value):
     """The addDirs of a run: each is granted to the sandbox and passed to the
-    engine as --add-dir. The engine's command line is in /proc of the agent pod."""
+    engine as --add-dir. Read from the persisted mock invocation log argv
+    (never from ps, since the engine exits before the probe runs after
+    _wait_job_terminal)."""
     dirs = list(value) if isinstance(value, (list, tuple)) else [str(value)]
-    psargs = _exec(world, "ps -o args=")
-    present = [d for d in dirs if ("--add-dir %s" % d) in psargs]
+    raw = _exec(world, 'tail -n 120 "$HOME/.kubeadp-mock/invocations.jsonl" 2>&-')
+    present = []
+    for line in (raw or "").splitlines():
+        try:
+            rec = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        argv = rec.get("argv") or []
+        for i, a in enumerate(argv):
+            if a == "--add-dir" and i + 1 < len(argv):
+                d = argv[i + 1]
+                if d in dirs and d not in present:
+                    present.append(d)
     return (",".join(present) if present else ""), (",".join(str(d) for d in dirs))
 
 
