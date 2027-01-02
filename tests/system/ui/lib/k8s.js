@@ -182,6 +182,57 @@ const k8s = {
     return json(['-n', ns, 'get', `agentsession.kubeadp.io/${name}`, '-o', 'json']);
   },
 
+  // Generic API-server object read for any console form kind (kubeadp CRDs
+  // and Kubernetes Role). Used by 75-form-fields.spec.js so comparisons read
+  // the real API server object, never the console's own REST view.
+  async resourceCR(kind, ns, name) {
+    const map = {
+      Team: { res: 'team.kubeadp.io', rest: 'teams', namespaced: true },
+      Project: { res: 'project.kubeadp.io', rest: 'projects', namespaced: true },
+      Agent: { res: 'agent.kubeadp.io', rest: 'agents', namespaced: true },
+      AgentTemplate: { res: 'agenttemplate.kubeadp.io', rest: 'agenttemplates', namespaced: true },
+      Job: { res: 'job.kubeadp.io', rest: 'jobs', namespaced: true },
+      CronJob: { res: 'cronjob.kubeadp.io', rest: 'cronjobs', namespaced: true },
+      AgentSession: { res: 'agentsession.kubeadp.io', rest: 'agentsessions', namespaced: true },
+      A2APolicy: { res: 'a2apolicy.kubeadp.io', rest: 'a2apolicies', namespaced: true },
+      KubeadpConfig: { res: 'kubeadpconfig.kubeadp.io', rest: 'config', namespaced: false },
+      Role: { res: 'role.rbac.authorization.k8s.io', rest: 'roles', namespaced: true },
+    };
+    const info = map[kind];
+    if (!info) throw new Error(`k8s.resourceCR: unknown kind ${kind}`);
+    if (env.offline) {
+      const p = info.namespaced ? `${info.rest}/${name}` : info.rest;
+      const o = await stubObject(ns, p);
+      if (!o) throw new Error(`${kind} ${ns}/${name} not found in the stub`);
+      return o;
+    }
+    if (env.selfProof) {
+      return { apiVersion: 'kubeadp.io/v1alpha1', kind, metadata: { name, namespace: info.namespaced ? ns : undefined }, spec: {} };
+    }
+    if (!info.namespaced) {
+      return json(['get', `${info.res}/${name}`, '-o', 'json']);
+    }
+    return json(['-n', ns, 'get', `${info.res}/${name}`, '-o', 'json']);
+  },
+
+  deleteResource(kind, ns, name) {
+    if (env.offline || env.selfProof) return;
+    const map = {
+      Team: 'team.kubeadp.io',
+      Project: 'project.kubeadp.io',
+      Agent: 'agent.kubeadp.io',
+      AgentTemplate: 'agenttemplate.kubeadp.io',
+      Job: 'job.kubeadp.io',
+      CronJob: 'cronjob.kubeadp.io',
+      AgentSession: 'agentsession.kubeadp.io',
+      A2APolicy: 'a2apolicy.kubeadp.io',
+      Role: 'role.rbac.authorization.k8s.io',
+    };
+    const res = map[kind];
+    if (!res) return;
+    runKubectl(['-n', ns, 'delete', `${res}/${name}`, '--ignore-not-found=true']);
+  },
+
   // Read a file from the worktree on the agent pod — filesystem truth.
   async podFile(ns, podName, filePath) {
     if (env.offline || env.selfProof) return 'STUB FILE CONTENT\n';
