@@ -85,6 +85,7 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 		wantConds         []condExpect
 		wantEventSubstr   string
 		wantErr           bool
+		wantRequeue       bool
 	}{
 		{
 			name: "empty jobID is no-op",
@@ -542,9 +543,10 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
 				}
 			},
-			wantErr:    true,
-			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
-			wantWrites: 1,
+			wantErr:     false,
+			wantPhase:   kubeadpv1alpha1.JobPhaseRunning,
+			wantWrites:  1,
+			wantRequeue: true,
 		},
 	}
 
@@ -597,9 +599,12 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 				Clock:    &fakePassiveClock{now: now},
 			}
 
-			_, err := r.syncWorkerJob(context.Background(), job)
+			res, err := r.syncWorkerJob(context.Background(), job)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("syncWorkerJob error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if tc.wantRequeue && !res.Requeue {
+				t.Errorf("syncWorkerJob requeue = false, want requeue")
 			}
 			got := getTestJob(t, cl, job.Name)
 			if got.Status.Phase != tc.wantPhase {
