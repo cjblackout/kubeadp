@@ -310,6 +310,10 @@ def _three(world, engine=None, **_):
         conv = (st1.get("session") or {}).get("id") or ""
         ctx.assert_true("update.conv", bool(conv), "the status names no conversation")
         _update(ctx, world, agent, new_image)
+        ctx.assert_true("update.version.changed",
+                        _wait(world, lambda: _worker_status(world, agent).get("version")
+                              and _worker_status(world, agent).get("version") != old_version),
+                        "the status never named a new worker version")
         new_version = _worker_status(world, agent).get("version") or ""
         ctx.assert_true("update.version.new", bool(new_version) and new_version != old_version,
                         "the status still names %r" % old_version)
@@ -438,10 +442,11 @@ def _two(world, engine=None, **_):
         cluster.free_job(a0, ns)
         b0 = _run_name(env, "jusr2b0", agent_b, eng, "noop",
                        "RUN: echo %s > %s.txt" % (marker, marker))
-        st = (cluster.get("job", b0, ns) or {}).get("status") or {}
+        b0obj = cluster.get("job", b0, ns) or {}
+        st = b0obj.get("status") or {}
         ctx.assert_eq("sees.marker.phase", st.get("phase"), "Completed")
-        ctx.prove("job", "files", env.pod_fs(cluster.get("job", b0, ns)).read(marker + ".txt")
-                  or "", marker + "\n", label="sees.marker.planted")
+        ctx.prove("job", "files", env.pod_fs(b0obj).read(marker + ".txt") or "",
+                  marker + "\n", label="sees.marker.planted")
         b1 = _run_name(env, "jusr2b1", agent_b, eng, "j4_busy")
         ctx.assert_true("slows.b-full",
                         _wait(world, lambda: _phase(cluster, b1, ns) == "Running"),
