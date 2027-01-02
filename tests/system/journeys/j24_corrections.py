@@ -436,8 +436,13 @@ def run_unrevert_clean(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                              agent=AGENT)
     name = job["metadata"]["name"]
-    # commit a snapshot so revert has a target, then revert to it: revert with
-    # a real commit id sets the preserved pre-revert work that unrevert restores.
+    # Emulated revert resets to refs/engine-checkpoints/<run id> (ignoring the
+    # commit SHA passed in the body), which is created on resume/retry, not by
+    # /commit (emulate.rs:741-779, :908). Run one retry turn so a checkpoint
+    # exists before reverting.
+    _rx, _rs, _ = _post_action(ctx, name, "/retry", {"prompt": "scenario:%s" % EDIT}, "retry")
+    ctx.assert_in("unrevert.retry.code", _rx, (200, 202))
+    _poll_phase(ctx, name, "Completed", timeout=90.0)
     _post_action(ctx, name, "/commit", {"message": "W2 base"}, "commit")
     fresh_c = _fresh(ctx, name)
     commit_id = (job_worker(fresh_c).get("commit") or "").strip()

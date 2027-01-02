@@ -123,19 +123,19 @@ def run_url_skills(ctx, engine) -> None:
     ctx.prove("rest", "POST " + _base(ctx), (resp or {}).get("agentName"),
               AGENT, "create.echo.agent")
 
-    # The URL context (no mountPath) is referenced by a note in the applied
-    # instructions: the note names the target file under .kubeadp/contexts.
-    instr = _wait_status(ctx, "lastAppliedInstructions", 90.0)
-    ctx.assert_in("url.note.present", "The content is in the file",
-                  instr or "")
-    ctx.assert_in("url.note.target", ".kubeadp/contexts/j160-docs",
-                  instr or "")
-
-    # Start the session and confirm it reaches Running.
+    # Start the session and confirm it reaches Running and is Applied (which
+    # runs buildSessionContexts for the URL and skill contexts).
+    # status.lastAppliedInstructions only records spec.instructions (encoded
+    # name/key/optional selector), never URL context notes.
     s_code, _ = _retry_transient(ctx.env.rest.post_json, _path(ctx, NAME, "start"))
     ctx.assert_eq("start.code", s_code, 200, )
     phase = _wait_status(ctx, "phase", 120.0)
     ctx.prove("cluster", "start effect", phase, "Running", "start.phase.running")
+    conds = {c.get("type"): c for c in (_status(ctx).get("conditions") or [])}
+    applied = conds.get("Applied") or {}
+    ctx.prove_condition("session", "Applied",
+                        applied.get("status"), applied.get("reason"),
+                        applied, "url.contexts.applied")
 
     # Cleanup.
     d_status, _h, _b = ctx.env.rest.delete(_path(ctx, NAME))

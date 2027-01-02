@@ -1013,6 +1013,9 @@ def run_port_profile_proxy(ctx, engine):
     try:
         ctx.env.cluster.create_agent(agent, ns, {
             "engine": engine,
+            # spec.port applies to agents that host only jobs; with the default
+            # [jobs, sessions] the agent listens on spec.sessions.a2a.port (8002).
+            "hosts": ["jobs"],
             "workspaceDir": "/ws",
             "port": 5200,
             "profile": "j20-h-profile",
