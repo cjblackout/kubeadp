@@ -55,11 +55,12 @@ def _skill_repo(ctx, repo):
 
 
 # The RUN probe locates a fetched skill directory under the run's skills
-# directory in the run-credentials tree by its name and copies its README to a
-# worktree file for pod_fs proof.
+# directory in the access root (${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent},
+# src/kubeadp-agent/src/core/access_token.rs:110-114) by its name and copies
+# its README to a worktree file for pod_fs proof.
 def _skill_probe(name):
     return (
-        "RUN: P=$(find /etc/kubeadp-run -type d -name %s "
+        "RUN: P=$(find \"${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}\" -type d -name %s "
         "-path '*/skills/*' 2>/dev/null | head -1); "
         "if [ -n \"$P\" ]; then cat \"$P/README.md\" > .sk; fi; "
         "echo ok > .done" % name

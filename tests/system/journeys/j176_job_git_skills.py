@@ -80,10 +80,10 @@ def run_git_skills(ctx, engine) -> None:
                     },
                 }],
                 # The worker fetches the skill repository into the run's skills
-                # directory under /etc/kubeadp-run; locate it by the skill name
-                # and read the repository's README.
+                # directory under the access root (access_token.rs:110-114);
+                # locate it by the skill name and read the repository's README.
                 "description": (
-                    "RUN: P=$(find /etc/kubeadp-run -type d -name %s "
+                    "RUN: P=$(find \"${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}\" -type d -name %s "
                     "-path '*/skills/*' 2>/dev/null | head -1); "
                     "cat \"$P/README.md\" > .sk 2>/dev/null; "
                     "echo ok > .done" % skill
