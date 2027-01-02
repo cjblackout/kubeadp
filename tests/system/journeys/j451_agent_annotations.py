@@ -138,7 +138,7 @@ def run_update_now(ctx, engine):
                       detail="the pod template never changed (before=%s)" % before)
         ctx.prove('kubeadp_io', _BASE + "update-now", after != before, True,
                   label="j451.update-now.effect")
-        ctx.prove('kubeadp_io', _BASE + "pod-template-hash", after != "", True,
+        ctx.prove('kubeadp_io', _BASE + "pod-template-hash", after != before, True,
                   label="j451.pod-template-hash.effect")
     finally:
         if hname:
