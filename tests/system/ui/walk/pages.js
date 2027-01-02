@@ -11,12 +11,15 @@
 //
 // The DETAIL routes are PATTERNS (/jobs/:ns/:name), not concrete addresses. The
 // control map (ui/test/control-map.json) stays untouched and records concrete
-// routes; patternOf() maps each concrete route back to its pattern here, so the
-// generator and the walk both key the table by pattern. Only the NAME is filled
-// in at navigation time (fill/fillRoute): the pattern is static, the address is
-// concrete. Today (A3a) the patterns are filled with the same fixture objects
-// the A2 walk created (FILL); A3b replaces those names with the walk's own
-// run-created objects.
+// routes; patternOf() maps a concrete route back to its pattern STRUCTURALLY
+// (base + two segments), so the generator and the walk both key the table by
+// pattern. The concrete object that fills a pattern is the walk's OWN run-
+// created object (A3b): createRunObjects() builds one object per kind from
+// export_objects.py, prefixed with the run id, and `objects` (kind -> {ns,
+// name}) goes to fill() at navigation time. The table therefore contains NO
+// names: wherever a concrete object would appear it carries the {ns} / {name} /
+// {prefix} placeholders that the walk materializes against `objects` when it
+// uses the entry (pages.js and the generator only write placeholders).
 //
 // Most facts are the SAME FUNCTION of the resource kind (list page = row
 // delete + name filter; detail page = avoid-the-request + object rename), so
@@ -26,6 +29,12 @@
 
 const fs = require('fs');
 const path = require('path');
+
+// Placeholders the walk materializes at use time (A3b): the effect table and
+// the generator carry these, never a concrete object name.
+const NS = '{ns}';
+const NAME = '{name}';
+const PREFIX = '{prefix}';
 
 // The PATTERN each kind's detail page is keyed by.
 const DETAIL_PATTERN = {
@@ -39,20 +48,6 @@ const DETAIL_PATTERN = {
   agenttemplate: '/templates/:ns/:name',
 };
 
-// The object that fills each detail pattern at navigation time *today* (A3a):
-// the same fixture objects the A2 walk created. Keyed by kind. A3b replaces the
-// names with the walk's own run-created objects (export_objects.py).
-const FILL = {
-  job: { ns: 'default', name: 'fix-auth-bug' },
-  agent: { ns: 'default', name: 'opencode-agent' },
-  cronjob: { ns: 'default', name: 'daily-vuln-scan' },
-  agentsession: { ns: 'test', name: 's1' },
-  project: { ns: 'default', name: 'web' },
-  team: { ns: 'default', name: 'platform' },
-  role: { ns: 'default', name: 'configmap-reader' },
-  agenttemplate: { ns: 'default', name: 'standard-base' },
-};
-
 // One entry per resource kind. `list` gives the concrete list/create routes;
 // `detail` gives the PATTERN of the detail page (and the /edit page). `rest`
 // names the independent read/list helpers when they exist.
@@ -60,7 +55,7 @@ const KINDS = [
   {
     id: 'job', noun: 'job',
     list: '/jobs', listKey: 'jobs', listApi: 'listJobsQ',
-    filter: { placeholder: 'Filter jobs by name', value: 'fix' },
+    filter: { placeholder: 'Filter jobs by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.job },
     rest: { item: { fn: 'job' }, list: 'listJobsQ' },
     // Row delete on the list page (ActionIconButtons). The request path is the
@@ -70,7 +65,7 @@ const KINDS = [
   {
     id: 'agent', noun: 'agent',
     list: '/agents', listKey: 'agents', // no queryable list fn in rest.js
-    filter: { placeholder: 'Filter agents by name', value: 'open' },
+    filter: { placeholder: 'Filter agents by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.agent },
     rest: { item: { fn: 'agent' } },
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
@@ -78,7 +73,7 @@ const KINDS = [
   {
     id: 'cronjob', noun: 'cron job',
     list: '/cronjobs', listKey: 'cronjobs',
-    filter: { placeholder: 'Filter cron jobs by name', value: 'daily' },
+    filter: { placeholder: 'Filter cron jobs by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.cronjob },
     rest: { item: { fn: 'cronJob' } },
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
@@ -86,7 +81,7 @@ const KINDS = [
   {
     id: 'agentsession', noun: 'session',
     list: '/sessions', listKey: 'sessions',
-    filter: { placeholder: 'Filter sessions by name', value: 'research' },
+    filter: { placeholder: 'Filter sessions by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.agentsession },
     rest: { item: { fn: 'agentSession' } },
     // Sessions row action is a RowActionButton; the ActionIconButtons control on
@@ -96,7 +91,7 @@ const KINDS = [
   {
     id: 'project', noun: 'project',
     list: '/projects', listKey: 'projects',
-    filter: { placeholder: 'Filter projects by name', value: 'web' },
+    filter: { placeholder: 'Filter projects by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.project },
     rest: null, // no project read in rest.js -> object effect cannot be asserted
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
@@ -104,7 +99,7 @@ const KINDS = [
   {
     id: 'team', noun: 'team',
     list: '/teams', listKey: 'teams',
-    filter: { placeholder: 'Filter teams by name', value: 'platform' },
+    filter: { placeholder: 'Filter teams by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.team },
     rest: null,
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
@@ -112,7 +107,7 @@ const KINDS = [
   {
     id: 'role', noun: 'role',
     list: '/roles', listKey: 'roles',
-    filter: { placeholder: 'Filter roles by name', value: 'configmap' },
+    filter: { placeholder: 'Filter roles by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.role },
     rest: null,
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
@@ -120,7 +115,7 @@ const KINDS = [
   {
     id: 'agenttemplate', noun: 'agent template',
     list: '/templates', listKey: 'templates',
-    filter: { placeholder: 'Filter templates by name', value: 'standard' },
+    filter: { placeholder: 'Filter templates by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.agenttemplate },
     rest: null,
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
@@ -132,13 +127,13 @@ const KINDS_BY_ID = Object.fromEntries(KINDS.map((k) => [k.id, k]));
 // The resource DELETE request path as a regex string (matched against the URL
 // PATHNAME by the walk), of the KIND-function form the supervisor described:
 // /api/v1/namespaces/NS/KINDs/NAME with the concrete names unknown at generate
-// time (the walk deletes the first fixture row).
+// time (the walk deletes the run-created row).
 const deletePath = (resourcePlural, methodPath = resourcePlural) =>
   `regex:^/api/v1/namespaces/[^/]+/${methodPath}/[^/]+$`;
 
 const TITLE_DELETE = 'Delete';
 
-// Substitute :ns / :name in a pattern to get the concrete address.
+// Substitute :ns / :name in a pattern to get the concrete address of `obj`.
 function fill(pattern, obj) {
   return pattern.replace(':ns', obj.ns).replace(':name', obj.name);
 }
@@ -153,28 +148,51 @@ function patternKind(pattern) {
   return null;
 }
 
-// Map a concrete control-map route back to its pattern: a route that equals the
-// filled detail (or detail edit) pattern of a kind collapses to that pattern;
-// any other route (list, create, cluster role, non-object) stays as it is.
+// Map a concrete control-map route back to its pattern STRUCTURALLY: a route of
+// the shape `/<base>/<seg>/<seg>` (a detail) or `/<base>/<seg>/<seg>/edit` (its
+// edit page) collapses to the kind's detail pattern, regardless of the concrete
+// names (the walk fills them at navigation with run-created objects, so the
+// recorded concrete names can never be matched by equality). Two kinds are kept
+// CONCRETE by the shape itself: list/create routes (one extra segment) and the
+// cluster-scoped role page `/roles/cluster/<name>`, whose `cluster` segment is
+// the reserved pseudo-namespace for scope='cluster' roles — it has no pattern
+// (the cluster-role view/edit stay OPEN, they never collapse to a namespaced
+// detail).
 function patternOf(route) {
   for (const k of KINDS) {
     const p = k.detail && k.detail.pattern;
     if (!p) continue;
-    if (fill(p, FILL[k.id]) === route) return p;
-    if (fill(p + '/edit', FILL[k.id]) === route) return p + '/edit';
+    if (route === p) return p; // already a pattern
+    if (route === p + '/edit') return p + '/edit';
+    const base = p.slice(0, p.indexOf('/:ns')); // e.g. /jobs
+    const seg = new RegExp('^' + base + '/([^/]+)/([^/]+)$');
+    const edit = new RegExp('^' + base + '/([^/]+)/([^/]+)/edit$');
+    const dm = route.match(seg);
+    const em = route.match(edit);
+    if (dm || em) {
+      const ns = (dm || em)[1];
+      if (k.id === 'role' && ns === 'cluster') continue; // cluster role: stays concrete (OPEN)
+      return em ? p + '/edit' : p;
+    }
   }
   return route;
 }
 
-// The concrete URL to navigate for a (possibly pattern) route: fills detail
-// patterns with today's FILL object; non-pattern routes pass through.
-function fillRoute(route) {
+// The concrete URL to navigate for a (possibly pattern) route: fills a detail
+// pattern with its kind's run-created object from `objects`; non-detail routes
+// (list/create/cluster-role) pass through unchanged.
+function fillRoute(route, objects) {
   const kind = patternKind(route);
-  return kind ? fill(route, FILL[kind]) : route;
+  const obj = kind && objects && objects[kind];
+  return kind && obj ? fill(route, obj) : route;
 }
 
 // Build the PAGES route catalog from KINDS. Returns the object loadTable and
 // the generator consume: route -> page facts (routes are PATTERNS for detail).
+// Wherever a concrete object name would be placed (object read, concrete delete
+// path, filter value) the fact carries the {ns} / {name} / {prefix} PLACEHOLDER
+// (A3b): the walk materializes them from its run-created `objects` when it uses
+// the entry, so the catalogue and the committed table contain no fixture names.
 function buildPages() {
   const PAGES = {};
 
@@ -195,16 +213,17 @@ function buildPages() {
           : null, // no independent queryable list API -> filter stays OPEN
       };
       if (k.rowDelete) {
-        const f = FILL[k.id] || {};
         // Concrete delete path + object read for the refused (viewer) proof and
-        // for a real 404-after-delete assertion: the row object is read by kind.
+        // for a real 404-after-delete assertion: the row object is the walk's
+        // run-created object, so the path and read carry PLACEHOLDERS that the
+        // walk fills against `objects` at use time (A3b).
         listFacts.destructive = {
           titlePrefix: TITLE_DELETE,
           confirm: k.rowDelete.confirm,
           method: k.rowDelete.method,
           path: deletePath(resourcePlural),
-          pathConcrete: `/api/v1/namespaces/${f.ns || 'default'}/${resourcePlural}/${f.name || ''}`,
-          get: k.detail ? { kind: k.id, arg: { ns: f.ns, name: f.name } } : null,
+          pathConcrete: `/api/v1/namespaces/${NS}/${resourcePlural}/${NAME}`,
+          get: k.detail ? { kind: k.id, arg: { ns: NS, name: NAME } } : null,
           answer: k.rowDelete.answer,
           note: `Row delete on ${k.list}: confirm, assert a ${k.rowDelete.method} ${resourcePlural} request went out and the toast answer is shown.`,
         };
@@ -214,7 +233,6 @@ function buildPages() {
 
     // -- detail page (keyed by PATTERN) --------------------------------
     if (k.detail && k.detail.pattern) {
-      const f = FILL[k.id] || {};
       const detail = {
         noun: k.noun,
         resourcePlural,
@@ -222,7 +240,7 @@ function buildPages() {
         // exists for the kind and the detail actually offers the inline editor.
         object: k.rest && k.rest.item
           ? {
-              get: { kind: k.id, arg: { ns: f.ns, name: f.name } },
+              get: { kind: k.id, arg: { ns: NS, name: NAME } },
               // displayName is the only field every detail's inline editor edits.
               changed: 'displayName',
               to: 'Renamed via walk',
@@ -261,7 +279,9 @@ module.exports = {
   buildPages,
   KINDS,
   DETAIL_PATTERN,
-  FILL,
+  NS,
+  NAME,
+  PREFIX,
   fill,
   patternKind,
   patternOf,
