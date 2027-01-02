@@ -152,15 +152,16 @@ def run_message_interrupt_compact(ctx, engine):
     expected_status = "queued" if code == 202 else "sent"
     ctx.prove("rest", "POST " + _job_path(ctx, running) + "/message",
               status, expected_status, "message.status")
-    ref = [r for r in T.refusals_for("job", "Completed") if r["action"] == "message"]
+    # message: allowed while running, and on a finished job the worker accepts
+    # and stores it for the next retry (src/kubeadp-agent/src/server/runs.rs:
+    # 459-546 -> 200, delivery "queued" or "stored").
     finished = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                                   agent=AGENT)["metadata"]["name"]
     if ctx.env.mode == "real":
-        rc, _b = ctx.env.rest.post_json(_job_path(ctx, finished) + "/message", {"text": "x"})
-        ctx.assert_in("message.refused.finished", rc, (400, 409))
-        if ref:
-            ctx.prove_in("rest", "POST " + _job_path(ctx, finished) + "/message",
-                         ref[0]["message"], str(_b or {}), "message.refused.reason")
+        fc, fstatus, _frec = _post_action(ctx, finished, "/message", {"text": "x"},
+                                          "message")
+        ctx.assert_in("message.finished.code", fc, (200, 202))
+        ctx.assert_in("message.finished.status", fstatus, ("queued", "stored", "delivered"))
 
     # interrupt: ends the run incomplete (Succeeded False/Incomplete).
     ci, si, _ri = _post_action(ctx, running, "/interrupt", {}, "interrupt", timeout=120.0)
@@ -627,12 +628,15 @@ def run_compaction_fields(ctx, engine):
               "compaction.parent.present")
     ctx.prove("crd_field", "Job.spec.compaction.beforeRetry",
               c.get("beforeRetry"), False, "compaction.beforeRetry.value")
-    # effect: the override is what the worker daemon receives (compactBeforeRetry
-    # on the worker view -- the StartRequest.CompactBeforeRetry mirror).
-    worker = (_fresh(ctx, name).get("status") or {}).get("worker") or {}
-    ctx.prove("cluster", "compaction.beforeRetry effect",
-              worker.get("compactBeforeRetry"), False,
-              "compaction.effect.worker.override")
+    # WorkerJobStatus (api/v1alpha1/job_types.go:821-987) has no
+    # compactBeforeRetry field; the override is sent in
+    # StartRequest.CompactBeforeRetry (job_direct_submit.go:247-249). On the
+    # fake, assert the mirrored value directly.
+    if ctx.env.mode != "real":
+        worker = (_fresh(ctx, name).get("status") or {}).get("worker") or {}
+        ctx.prove("cluster", "compaction.beforeRetry effect",
+                  worker.get("compactBeforeRetry"), False,
+                  "compaction.effect.worker.override")
 
 
 CASES = [
