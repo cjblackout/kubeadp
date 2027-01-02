@@ -934,9 +934,9 @@ def _session_stop_while_starting(world, engine):
         ctx.assert_eq("lor.sstopstart.before.notrunning",
                       _wait(world, lambda: _phase_of(world, name) != "Running", 30.0),
                       True, "the session was not Running when it was stopped")
-        code, _b = _sess_stop(world, name)
+        code, b = _sess_stop(world, name)
         ctx.assert_eq("lor.sstopstart.accepted", 200 <= code < 300, True,
-                      "the stop of the starting session answered 2xx")
+                      "the stop of the starting session answered 2xx (code=%s body=%r)" % (code, b))
         ctx.assert_eq("lor.sstopstart.stopped",
                       _wait(world, lambda: _phase_of(world, name) == "Stopped", 120.0),
                       True, "the session ends Stopped, never Running")
@@ -1075,9 +1075,9 @@ def _session_three_messages(world, engine):
         _sess_up(world, agent, name)
         path = "%s/order.txt" % _sess_wd(world, name)
         for i in (1, 2, 3):
-            code, _b = _sess_send(world, name, "RUN: echo m%d >> %s" % (i, path))
+            code, b = _sess_send(world, name, "RUN: echo m%d >> %s" % (i, path))
             ctx.assert_eq("lor.smsg3.%d.taken" % i, 200 <= code < 300, True,
-                          "message %d is taken" % i)
+                          "message %d is taken (code=%s body=%r)" % (i, code, b))
         _sess_turn(world, agent, path, "m3", 240.0)
         out = _sess_cat(world, agent, path)
         ctx.assert_eq("lor.smsg3.file", out, "m1\nm2\nm3",

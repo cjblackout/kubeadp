@@ -125,9 +125,12 @@ def run_submit_retry(ctx, engine):
         # leaves a stopped daemon behind.
         cluster.reconnect(pod, ns)
 
+        jobj = cluster.get("job", job, ns) or {}
         ctx.assert_eq("j453.submit.attempts", attempts != "", True,
-                      detail="the submit never retried: annotations=%s"
-                             % str(_annotations(ctx, "job", job, ns))[-300:])
+                      detail="the submit never retried: annotations=%s phase=%r conds=%s"
+                             % (str(_annotations(ctx, "job", job, ns))[-300:],
+                                (jobj.get("status") or {}).get("phase"),
+                                str((jobj.get("status") or {}).get("conditions") or [])[-300:]))
         ctx.prove('kubeadp_io', _BASE + "submit-attempts", attempts != "", True,
                   label="j453.submit-attempts.effect")
         shape = len(nxt) == 20 and nxt[4] == "-" and nxt[10] == "T"

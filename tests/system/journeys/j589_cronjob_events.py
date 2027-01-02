@@ -171,8 +171,16 @@ def _case_run_skipped(ctx, engine):
                 "j589-02 first scheduled job", False,
                 "timed out waiting for the first scheduled job to finish; "
                 "jobs so far: %r" % (last[0],))
-        # The next run is created with the ledger over budget: the admission
-        # webhook refuses it and the controller records the skip.
+        # The next run is created with the ledger over budget. The controller
+        # only refreshes held-Job quota snapshots every 10m
+        # (internal/controller/quota_gate.go:32 heldQuotaRefreshInterval), so
+        # trigger an explicit refresh through the product API first.
+        rc, rb = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/agents/%s/quota/refresh" % (ns, agent), {})
+        ctx.assert_true("j589-02 quota refresh", 200 <= rc < 300,
+                        "quota refresh failed (code=%s body=%r)" % (rc, rb))
+        # The next scheduled run is then refused by the admission webhook and
+        # the controller records RunSkipped (cronjob_controller.go:270-285).
         _wait_event(ctx, "cronjob", cron, "RunSkipped", 300, "j589-02 run skipped")
         last = [None]
 
