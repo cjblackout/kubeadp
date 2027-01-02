@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 _SYSTEM_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 if _SYSTEM_DIR not in sys.path:
@@ -345,6 +345,17 @@ def delete_branch(base_url: str, creds, org_repo: str, branch: str) -> None:
     if code not in (200, 204):
         raise RuntimeError("failed to delete branch %s on %s: status=%d"
                            % (branch, org_repo, code))
+
+
+def list_branches(base_url: str, creds, org_repo: str) -> List[str]:
+    """The branch names of <org_repo>, read from the git host (an independent
+    source: a branch a run pushed appears here only if the push landed)."""
+    code, body = _api_request(base_url, "/api/v1/repos/%s/branches" % org_repo,
+                              _auth(creds))
+    if code != 200:
+        raise RuntimeError("failed to list branches of %s: status=%d"
+                           % (org_repo, code))
+    return [b.get("name") for b in (body or []) if isinstance(b, dict)]
 
 
 def ensure_gitea() -> Tuple[str, Optional[Tuple[str, str]]]:
