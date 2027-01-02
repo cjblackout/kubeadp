@@ -662,13 +662,40 @@ def _values(rows, index):
     return {r.point: _pair_for(r, index) for r in rows}
 
 
+def _repo_url(ctx=None):
+    """Return a reachable repo-a git URL in real mode, placeholder offline."""
+    if ctx is not None and getattr(ctx.env, "mode", "") == "real":
+        try:
+            from gitea import ensure_gitea  # noqa: E402
+            base, _creds = ensure_gitea()
+            return "%s/mock/repo-a.git" % base
+        except (ImportError, RuntimeError, OSError):
+            pass
+    return "https://git.example/mock/repo-a.git"
+
+
+def _rewrite_repo_urls(obj, repo_url):
+    """Replace placeholder git.example repo-a URLs with the cluster gitea URL."""
+    if isinstance(obj, dict):
+        return {k: (v.replace("https://git.example/mock/repo-a", repo_url[:-4])
+                    if isinstance(v, str) and "git.example/mock/repo-a" in v
+                    else _rewrite_repo_urls(v, repo_url))
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_rewrite_repo_urls(x, repo_url) for x in obj]
+    return obj
+
+
 def _apply(ctx, w, kind, index, rows, engine, names, ns, fake):
     """One apply of the whole group at its index-th value: a PATCH of the
     anchor for the persisted objects, a fresh run for the job (whose fields
     ride on the run)."""
+    patch_spec = _group_spec(rows, index)
+    if not fake:
+        patch_spec = _rewrite_repo_urls(patch_spec, _repo_url(ctx))
     if kind == "Job":
         job = "%s-v%d" % (names["Job"], index)
-        spec = _merge_spec(_base("Job", engine, names), _group_spec(rows, index))
+        spec = _merge_spec(_base("Job", engine, names), patch_spec)
         # Never overwrite Job.spec.agentRef or project with generic placeholder "one".
         if (spec.get("agentRef") or {}).get("name") in ("", "one"):
             spec["agentRef"] = {"name": names["Agent"]}
@@ -682,7 +709,7 @@ def _apply(ctx, w, kind, index, rows, engine, names, ns, fake):
             ctx.fail("%s did not reach terminal phase in 180s" % job, stuck)
     else:
         code, _h, _raw = ctx.env.rest.request(
-            "PATCH", _url(w, kind), {"spec": _group_spec(rows, index)})
+            "PATCH", _url(w, kind), {"spec": patch_spec})
         # recorded, not asserted: the stub answers 501 for these routes, and
         # the proof is the probe (the value at its place), which the cluster
         # answers with the delivered value and the stub with absence.
