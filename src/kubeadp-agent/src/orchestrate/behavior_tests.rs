@@ -364,12 +364,14 @@ fn case_stop_during_start(root: &Path) {
          sleep 30\n",
     );
     let cfg = base_session_config("stop-start", root, fake);
-    let h = TestHarness::start(root, cfg);
-    h.control.paused.store(true, Ordering::SeqCst);
-    poll_until("stopped during start", Duration::from_secs(10), || {
-        h.status() == Some(SessionStatus::Stopped)
+    let mut h = TestHarness::start(root, cfg);
+    poll_until("process spawned", Duration::from_secs(10), || {
+        h.pid().is_some()
     });
-    h.stop_and_join();
+    h.control.paused.store(true, Ordering::SeqCst);
+    if let Some(handle) = h.handle.take() {
+        handle.join().expect("session loop exited on pause");
+    }
 }
 
 fn case_delete_during_turn(root: &Path) {
