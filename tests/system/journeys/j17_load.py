@@ -360,7 +360,7 @@ def run_busy_day(ctx, engine) -> None:
     observe.prove_outcome(ctx, "job", "", label="load.metrics",
                           before=metric_before,
                           metrics=(("controller", "kubeadp_jobs_total", len(submitted) - len(dropped)),
-                                   ("server", "kubeadp_job_state_decisions_total", len(submitted) - len(dropped)),
+                                   ("controller", "kubeadp_job_state_decisions_total", len(submitted) - len(dropped)),
                                    ("agent", "agent_requests_total", len(ran))),
                           agent=agents[0], engine=engine)
     ctx.assert_eq("load.actor.errors",
