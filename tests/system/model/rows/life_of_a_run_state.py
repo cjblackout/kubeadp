@@ -731,7 +731,8 @@ def _skill_file(world, agent, skill_name):
                    ["sh", "-c",
                     "f=$(find /run/kubeadp-agent -maxdepth 12 -type f "
                     "-path '*skills/%s/SKILL.md' | head -1); "
-                    "printf '%%s\\n' \"$f\"; cat \"$f\" 2>&-" % skill_name])
+                    "printf '%%s\\n' \"$f\"; "
+                    "if [ -n \"$f\" ]; then cat \"$f\" 2>&-; fi" % skill_name])
     parts = (out or "").split("\n", 1)
     path = (parts[0] or "").strip()
     return path, (parts[1] if len(parts) > 1 else "")
