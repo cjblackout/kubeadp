@@ -315,6 +315,7 @@ class Fx:
         self.agent3 = ""
         self.job = ""
         self.job2 = ""
+        self.job_run = ""
         self.session = ""
         self.session2 = ""
         self.cronjob = ""
@@ -499,6 +500,35 @@ def _fx_job(ctx, fx: Fx) -> None:
         fx.job = job
 
 
+def _fx_job_running(ctx, fx: Fx) -> None:
+    """The probe job that stays running: the live-action routes (display-name
+    PATCH, kill) act on a running job, not the finished probe. The j4_busy
+    scenario keeps its RUN command alive so the job stays Running. The stub
+    cannot keep a job running, so the fixture degrades to the finished probe."""
+    desc = "j611 route sweep busy; RUN: echo %s > probe.txt" % fx.tag
+    with ctx.part("fixture: job (running)"):
+        name = ctx.case.case_id + "-run"
+        job = ctx.env.create_job(name, fx.engine, "j4_busy", desc,
+                                 agent=fx.agent, description=desc,
+                                 wait_terminal=False)
+        job = (job.get("metadata") or {}).get("name") or ""
+        fx.job_run = job
+        try:
+            running = _wait_until(
+                ctx, fx,
+                lambda: (ctx.env.cluster.get("job", job, fx.ns) or {})
+                .get("status", {}).get("phase") == "Running",
+                180, "job %s reaches Running" % job)
+        except Exception:  # noqa: BLE001 - the stub serves no live run
+            running = False
+        if not running:
+            # The live routes need a real running job; the stub cannot
+            # provide one, so they degrade to the finished probe.
+            fx.job_run = ""
+        ctx.assert_true("fixture job %s: running" % job, running,
+                        "the job did not reach Running")
+
+
 def _fx_job2(ctx, fx: Fx) -> None:
     name = fx.name("job2")
     with ctx.part("fixture: job %s (delete target)" % name):
@@ -668,6 +698,7 @@ def _s_jobs(ctx, fx: Fx) -> None:
     _fx_project(ctx, fx, "project")
     _fx_agent(ctx, fx, ["jobs"])
     _fx_job(ctx, fx)
+    _fx_job_running(ctx, fx)
     _fx_job2(ctx, fx)
 
 
@@ -715,6 +746,12 @@ def _s_cluster(ctx, fx: Fx) -> None:
 def _primary_name(route, fx: Fx) -> str:
     """Which fixture stands for the {name} of this route."""
     method, pattern, resource, verb, sub, public = route
+    if resource == "jobs":
+        # Live-action routes act on a running job (the finished probe would
+        # answer 409 or record no action); everything else reads the probe.
+        if (verb == "update" and method == "PATCH") or sub == "kill":
+            live = getattr(fx, "job_run")
+            return live if live != "" else getattr(fx, "job")
     if method == "DELETE":
         attr = {"jobs": "job2", "cronjobs": "cronjob2",
                 "agenttemplates": "template2", "agentsessions": "session2",
@@ -1156,19 +1193,20 @@ def _action_error_status(err: str) -> int:
     return 409
 
 
-def _recorded(ctx, fx: Fx, action_type: str, action_id: Optional[str]):
+def _recorded(ctx, fx: Fx, job_name: str, action_type: str,
+              action_id: Optional[str]):
     """The status.actions entry of the action: the authoritative outcome."""
     if not _real(ctx):
         return None
     return ctx.env.cluster.wait_recorded_action(
-        fx.job, fx.ns, action_type, action_id, timeout=60) or None
+        job_name, fx.ns, action_type, action_id, timeout=60) or None
 
 
 def _prove_job_action(ctx, fx: Fx, point: str, sub: str, code: int, text: str,
-                      parsed: Any) -> None:
+                      parsed: Any, job_name: str) -> None:
     action_id = parsed.get("actionId") if isinstance(parsed, dict) else None
     if code == 200:
-        entry = _recorded(ctx, fx, sub, action_id)
+        entry = _recorded(ctx, fx, job_name, sub, action_id)
         ctx.prove(KIND, point, entry.get("error", "<no entry>") if entry
                   else "<no entry>", "")
         if entry and action_id:
@@ -1176,7 +1214,7 @@ def _prove_job_action(ctx, fx: Fx, point: str, sub: str, code: int, text: str,
     elif code == 202:
         ctx.prove(KIND, point, parsed.get("status") if isinstance(parsed, dict)
                   else None, "queued")
-        got = _job_obj(ctx, fx)
+        got = _obj(ctx, fx, "job", job_name)
         reqs = got.get("spec", {}).get("actionRequests") or []
         ctx.prove(KIND, point,
                   any(r.get("id") == action_id for r in reqs
@@ -1184,7 +1222,7 @@ def _prove_job_action(ctx, fx: Fx, point: str, sub: str, code: int, text: str,
     else:
         ctx.prove(KIND, point, parsed.get("error") if isinstance(parsed, dict)
                   else None, "ActionFailed")
-        entry = _recorded(ctx, fx, sub, action_id)
+        entry = _recorded(ctx, fx, job_name, sub, action_id)
         err = entry.get("error", "") if entry else ""
         ctx.prove(KIND, point, err != "", True)
         ctx.prove(KIND, point, code, _action_error_status(err))
@@ -1373,7 +1411,7 @@ def _prove_allowed(ctx, fx: Fx, route, role: str, code: int, text: str,
                           "Job is finished")
             elif method == "PATCH":
                 _code(ctx, point, code, 200)
-                got = _job_obj(ctx, fx)
+                got = _obj(ctx, fx, "job", _primary_name(route, fx))
                 ctx.prove(KIND, point,
                           (got.get("spec") or {}).get("displayName"), fx.tag)
             elif sub == "stop":
@@ -1384,7 +1422,8 @@ def _prove_allowed(ctx, fx: Fx, route, role: str, code: int, text: str,
                 ann = (got.get("metadata") or {}).get("annotations") or {}
                 ctx.prove(KIND, point, "kubeadp.io/stop" in ann, False)
             else:
-                _prove_job_action(ctx, fx, point, sub, code, text, parsed or {})
+                _prove_job_action(ctx, fx, point, sub, code, text, parsed or {},
+                                  _primary_name(route, fx))
         elif verb == "delete":
             _code(ctx, point, code, 204)
             ctx.prove(KIND, point, _wait_gone(ctx, fx, "job", fx.job2), True)
@@ -1855,7 +1894,7 @@ def _sweep_family(ctx, fx: Fx, engine: str, routes) -> int:
 
 _CLEANUP = [
     ("agent", "agent"), ("agent", "agent2"), ("agent", "agent3"),
-    ("job", "job"), ("job", "job2"),
+    ("job", "job"), ("job", "job2"), ("job", "job_run"),
     ("agentsession", "session"), ("agentsession", "session2"),
     ("cronjob", "cronjob"), ("cronjob", "cronjob2"),
     ("agenttemplate", "template"), ("agenttemplate", "template2"),
