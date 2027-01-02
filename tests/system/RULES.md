@@ -44,6 +44,13 @@ The job answers them for each scenario before it delivers, the reviewer again:
 - The state named in the line is really there when the test acts: "while it
   starts" is seen before the action, not assumed.
 
+## External test tools
+
+- `tests/kubeadp-test` is the only command that runs tests on a cluster. An
+  external tool is a library or program behind one of its sections: pinned
+  version, installed by `kubeadp-test`, namespace, limits and report folder
+  given by it, results as cases that `catalogue.py` counts.
+
 ## How a test job works
 
 - `python3 tests/system/job_prompt.py <group>...` prints the instructions of a
