@@ -1,81 +1,69 @@
-// Copyright Contributors to the kubeadp project
-
 package kubeadp
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
+	"unicode/utf8"
 )
 
-// EngineSetupInfo reports the engine setup state returned by GET /api/v1/info.
-// State is one of "ready", "required", or "blocked".
 type EngineSetupInfo struct {
 	State  string `json:"state,omitempty"`
 	Reason string `json:"reason,omitempty"`
 }
 
-// ServerInfo represents the server snapshot returned by GET /api/v1/info.
 type ServerInfo struct {
-	BootID       string         `json:"boot_id,omitempty"`
-	Server       map[string]any `json:"server,omitempty"`
-	Config       map[string]any `json:"config,omitempty"`
-	Capacity     map[string]any `json:"capacity,omitempty"`
-	Disk         map[string]any `json:"disk,omitempty"`
-	Storage      map[string]any `json:"storage,omitempty"`
-	Auth         map[string]any `json:"auth,omitempty"`
-	Toolchains   map[string]any `json:"toolchains,omitempty"`
-	Sandbox      map[string]any `json:"sandbox,omitempty"`
-	Instructions map[string]any `json:"instructions,omitempty"`
-	Features     []string       `json:"features,omitempty"`
-	// EngineSetup reports the engine's interactive setup status ("ready",
-	// "required", or "blocked") with an optional reason. Nil on older daemons.
-	EngineSetup *EngineSetupInfo `json:"engine_setup,omitempty"`
-	// HindsightMemory mirrors the worker's `hindsight_memory` info section.
-	HindsightMemory map[string]any  `json:"hindsight_memory,omitempty"`
-	Raw             json.RawMessage `json:"-"`
+	BootID          string           `json:"boot_id,omitempty"`
+	Server          map[string]any   `json:"server,omitempty"`
+	Config          map[string]any   `json:"config,omitempty"`
+	Capacity        map[string]any   `json:"capacity,omitempty"`
+	Disk            map[string]any   `json:"disk,omitempty"`
+	Storage         map[string]any   `json:"storage,omitempty"`
+	Auth            map[string]any   `json:"auth,omitempty"`
+	Toolchains      map[string]any   `json:"toolchains,omitempty"`
+	Sandbox         map[string]any   `json:"sandbox,omitempty"`
+	Instructions    map[string]any   `json:"instructions,omitempty"`
+	Features        []string         `json:"features,omitempty"`
+	EngineSetup     *EngineSetupInfo `json:"engine_setup,omitempty"`
+	HindsightMemory map[string]any   `json:"hindsight_memory,omitempty"`
+	Raw             json.RawMessage  `json:"-"`
 }
 
 func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 	s.Raw = append(s.Raw[:0], b...)
-	type Alias ServerInfo
-	var aux Alias
-	if err := json.Unmarshal(b, &aux); err != nil {
+	type alias ServerInfo
+	var aux alias
+	if err := json.Unmarshal(b, &aux); err == nil {
+		*s = ServerInfo(aux)
+		s.Raw = append([]byte(nil), b...)
+		return nil
+	} else {
 		var top map[string]json.RawMessage
-		if topErr := json.Unmarshal(b, &top); topErr != nil {
+		if json.Unmarshal(b, &top) != nil {
 			return err
 		}
-		decodeMap := func(key string, dst any) {
-			raw, ok := top[key]
-			if !ok || len(raw) == 0 || string(raw) == "null" {
-				return
-			}
-			if uErr := json.Unmarshal(raw, dst); uErr != nil {
-				TolerantDecodeFallbacks.Add(1)
-			}
-		}
-		decodeMap("boot_id", &s.BootID)
-		decodeMap("server", &s.Server)
-		decodeMap("config", &s.Config)
-		decodeMap("capacity", &s.Capacity)
-		decodeMap("disk", &s.Disk)
-		decodeMap("storage", &s.Storage)
-		decodeMap("auth", &s.Auth)
-		decodeMap("toolchains", &s.Toolchains)
-		decodeMap("sandbox", &s.Sandbox)
-		decodeMap("instructions", &s.Instructions)
-		decodeMap("features", &s.Features)
-		decodeMap("engine_setup", &s.EngineSetup)
-		decodeMap("hindsight_memory", &s.HindsightMemory)
+		decodeTolerantFields(top, map[string]any{
+			"boot_id":          &s.BootID,
+			"server":           &s.Server,
+			"config":           &s.Config,
+			"capacity":         &s.Capacity,
+			"disk":             &s.Disk,
+			"storage":          &s.Storage,
+			"auth":             &s.Auth,
+			"toolchains":       &s.Toolchains,
+			"sandbox":          &s.Sandbox,
+			"instructions":     &s.Instructions,
+			"features":         &s.Features,
+			"engine_setup":     &s.EngineSetup,
+			"hindsight_memory": &s.HindsightMemory,
+		})
 		return nil
 	}
-	*s = ServerInfo(aux)
-	s.Raw = append([]byte(nil), b...)
-	return nil
 }
 
-// ModelEntry represents a model listed by GET /api/v1/models.
 type ModelEntry struct {
 	ID          string `json:"id"`
 	Label       string `json:"label,omitempty"`
@@ -84,12 +72,10 @@ type ModelEntry struct {
 	Description string `json:"description,omitempty"`
 }
 
-// ModelsResponse is the response of GET /api/v1/models.
 type ModelsResponse struct {
 	Models []ModelEntry `json:"models"`
 }
 
-// QuotaEntry represents quota usage for an engine or model.
 type QuotaEntry struct {
 	Name      string  `json:"name"`
 	Used      int64   `json:"used,omitempty"`
@@ -98,24 +84,19 @@ type QuotaEntry struct {
 	Percent   float64 `json:"percent,omitempty"`
 }
 
-// QuotaResponse represents the response of GET /api/v1/quota.
 type QuotaResponse struct {
-	Buckets   []QuotaEntry `json:"buckets,omitempty"`
-	FetchedAt string       `json:"fetched_at,omitempty"`
-	Pacing    any          `json:"pacing,omitempty"`
-	// Snapshots holds the normalised provider quota snapshots, one per engine/account.
-	// Only populated when the worker has provider quota configured.
+	Buckets   []QuotaEntry    `json:"buckets,omitempty"`
+	FetchedAt string          `json:"fetched_at,omitempty"`
+	Pacing    any             `json:"pacing,omitempty"`
 	Snapshots []QuotaSnapshot `json:"snapshots,omitempty"`
-	// Decision holds the worker's evaluation of the provider snapshot.
-	// Only populated when the worker has provider quota configured.
-	Decision *QuotaDecision  `json:"decision,omitempty"`
-	Raw      json.RawMessage `json:"-"`
+	Decision  *QuotaDecision  `json:"decision,omitempty"`
+	Raw       json.RawMessage `json:"-"`
 }
 
 func (q *QuotaResponse) UnmarshalJSON(b []byte) error {
 	q.Raw = append(q.Raw[:0], b...)
-	type Alias QuotaResponse
-	var aux Alias
+	type alias QuotaResponse
+	var aux alias
 	if err := json.Unmarshal(b, &aux); err != nil {
 		return err
 	}
@@ -124,7 +105,6 @@ func (q *QuotaResponse) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// ProjectEntry represents a project repository in the worker workspace.
 type ProjectEntry struct {
 	Name         string `json:"name"`
 	Path         string `json:"path,omitempty"`
@@ -136,12 +116,15 @@ type ProjectEntry struct {
 	JobsCount    int    `json:"jobs_count,omitempty"`
 }
 
-// ProjectsResponse represents GET /api/v1/projects.
 type ProjectsResponse struct {
 	Projects []ProjectEntry `json:"projects"`
 }
 
-// GCRequest specifies parameters for POST /api/v1/gc.
+type ProjectBranchesResponse struct {
+	Branches []string `json:"branches"`
+	Default  string   `json:"default"`
+}
+
 type GCRequest struct {
 	OlderThan string `json:"older_than,omitempty"`
 	Project   string `json:"project,omitempty"`
@@ -150,7 +133,6 @@ type GCRequest struct {
 	PurgeLogs bool   `json:"purge_logs,omitempty"`
 }
 
-// GCResult represents the response of POST /api/v1/gc.
 type GCResult struct {
 	RemovedJobs       int  `json:"removed_jobs"`
 	RemovedOrphanLogs int  `json:"removed_orphan_logs"`
@@ -158,7 +140,6 @@ type GCResult struct {
 	DryRun            bool `json:"dry_run"`
 }
 
-// InitRequest specifies parameters for POST /api/v1/init.
 type InitRequest struct {
 	FromEnv          string `json:"from_env,omitempty"`
 	To               string `json:"to,omitempty"`
@@ -167,90 +148,199 @@ type InitRequest struct {
 	HindsightProfile string `json:"hindsight_profile,omitempty"`
 }
 
-// Info returns server health and capability snapshot.
-func (c *Client) Info(ctx context.Context) (*ServerInfo, error) {
-	var info ServerInfo
-	_, err := c.do(ctx, http.MethodGet, "/api/v1/info", nil, nil, &info)
-	if err != nil {
-		return nil, err
-	}
-	return &info, nil
+type QuotaWindowName string
+
+const (
+	QuotaWindowFiveHour          QuotaWindowName = "five_hour"
+	QuotaWindowWeekly            QuotaWindowName = "weekly"
+	QuotaWindowWeeklyOpus        QuotaWindowName = "weekly_opus"
+	QuotaWindowWeeklySonnet      QuotaWindowName = "weekly_sonnet"
+	QuotaWindowWeeklyOauthApps   QuotaWindowName = "weekly_oauth_apps"
+	QuotaWindowExtraUsage        QuotaWindowName = "extra_usage"
+	QuotaWindowRequestsPerMinute QuotaWindowName = "requests_per_minute"
+	QuotaWindowTokensPerMinute   QuotaWindowName = "tokens_per_minute"
+	QuotaWindowBudget            QuotaWindowName = "budget"
+)
+
+type QuotaProviderStatus string
+
+const (
+	QuotaProviderStatusAllowed  QuotaProviderStatus = "allowed"
+	QuotaProviderStatusRejected QuotaProviderStatus = "rejected"
+	QuotaProviderStatusUnknown  QuotaProviderStatus = "unknown"
+)
+
+type QuotaWindow struct {
+	Name             string              `json:"name,omitempty"`
+	Group            string              `json:"group,omitempty"`
+	UsedPercent      float64             `json:"used_percent"`
+	RemainingPercent float64             `json:"remaining_percent"`
+	ResetsAt         string              `json:"resets_at,omitempty"`
+	ProviderStatus   QuotaProviderStatus `json:"provider_status,omitempty"`
+	Stale            bool                `json:"stale,omitempty"`
 }
 
-// Models lists available models.
+type QuotaSnapshot struct {
+	Engine     string        `json:"engine,omitempty"`
+	AccountKey string        `json:"account_key,omitempty"`
+	Provider   string        `json:"provider,omitempty"`
+	Source     string        `json:"source,omitempty"`
+	Via        string        `json:"via,omitempty"`
+	FetchedAt  string        `json:"fetched_at,omitempty"`
+	Note       string        `json:"note,omitempty"`
+	Windows    []QuotaWindow `json:"windows,omitempty"`
+	Stale      bool          `json:"stale,omitempty"`
+}
+
+type QuotaDecision struct {
+	Mode          string   `json:"mode,omitempty"`
+	Allowed       bool     `json:"allowed"`
+	WouldDeny     bool     `json:"would_deny"`
+	Reasons       []string `json:"reasons,omitempty"`
+	CanUsePercent float64  `json:"can_use_percent"`
+	Stale         bool     `json:"stale"`
+	Refreshed     bool     `json:"refreshed"`
+}
+
+type RefreshQuotaRequest struct {
+	Engine     string `json:"engine,omitempty"`
+	AccountKey string `json:"account_key,omitempty"`
+}
+
+type QuotaRefreshResponse struct {
+	Snapshots []QuotaSnapshot `json:"snapshots,omitempty"`
+	Decision  *QuotaDecision  `json:"decision,omitempty"`
+	FetchedAt string          `json:"fetched_at,omitempty"`
+}
+
+type QuotaDecisionsResponse struct {
+	Decisions []QuotaDecision `json:"decisions,omitempty"`
+}
+
+func (c *Client) Info(ctx context.Context) (*ServerInfo, error) {
+	return doJSON[ServerInfo](c, ctx, http.MethodGet, "/api/v1/info", nil, nil)
+}
+
 func (c *Client) Models(ctx context.Context) ([]ModelEntry, error) {
-	var resp ModelsResponse
-	_, err := c.do(ctx, http.MethodGet, "/api/v1/models", nil, nil, &resp)
+	resp, err := doJSON[ModelsResponse](c, ctx, http.MethodGet, "/api/v1/models", nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	return resp.Models, nil
 }
 
-// Quota returns current quota usage.
 func (c *Client) Quota(ctx context.Context, fresh bool) (*QuotaResponse, error) {
-	q := make(url.Values)
+	q := url.Values{}
 	if fresh {
 		q.Set("fresh", "true")
 	}
-	var resp QuotaResponse
-	_, err := c.do(ctx, http.MethodGet, "/api/v1/quota", q, nil, &resp)
-	if err != nil {
-		return nil, err
-	}
-	return &resp, nil
+	return doJSON[QuotaResponse](c, ctx, http.MethodGet, "/api/v1/quota", q, nil)
 }
 
-// Projects lists registered projects in the worker workspace.
+func (c *Client) RefreshQuota(ctx context.Context, opts RefreshQuotaRequest) (*QuotaRefreshResponse, error) {
+	var out QuotaRefreshResponse
+	resp, err := c.do(ctx, http.MethodPost, "/api/v1/quota/refresh", nil, opts, &out)
+	if err != nil {
+		if resp != nil {
+			if ae, ok := err.(*APIError); ok {
+				ae.RetryAfter = resp.Header.Get("Retry-After")
+			}
+		}
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) QuotaDecisions(ctx context.Context) (*QuotaDecisionsResponse, error) {
+	return doJSON[QuotaDecisionsResponse](c, ctx, http.MethodGet, "/api/v1/quota/decisions", nil, nil)
+}
+
 func (c *Client) Projects(ctx context.Context) ([]ProjectEntry, error) {
-	var resp ProjectsResponse
-	_, err := c.do(ctx, http.MethodGet, "/api/v1/projects", nil, nil, &resp)
+	resp, err := doJSON[ProjectsResponse](c, ctx, http.MethodGet, "/api/v1/projects", nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	return resp.Projects, nil
 }
 
-// ProjectBranchesResponse is the worker response for GET /api/v1/projects/{name}/branches.
-type ProjectBranchesResponse struct {
-	Branches []string `json:"branches"`
-	Default  string   `json:"default"`
-}
-
-// ProjectBranches lists the branches of a single project checkout in the worker workspace.
 func (c *Client) ProjectBranches(ctx context.Context, project string) (*ProjectBranchesResponse, error) {
-	var resp ProjectBranchesResponse
-	_, err := c.do(ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(project)+"/branches", nil, nil, &resp)
-	if err != nil {
-		return nil, err
-	}
-	return &resp, nil
+	return doJSON[ProjectBranchesResponse](c, ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(project)+"/branches", nil, nil)
 }
 
-// GC triggers garbage collection of terminal jobs.
 func (c *Client) GC(ctx context.Context, req GCRequest) (*GCResult, error) {
-	var res GCResult
-	_, err := c.do(ctx, http.MethodPost, "/api/v1/gc", nil, req, &res)
-	if err != nil {
-		return nil, err
-	}
-	return &res, nil
+	return doJSON[GCResult](c, ctx, http.MethodPost, "/api/v1/gc", nil, req)
 }
 
-// Init initializes configuration or server credentials.
 func (c *Client) Init(ctx context.Context, req InitRequest) error {
-	_, err := c.do(ctx, http.MethodPost, "/api/v1/init", nil, req, nil)
-	return err
+	return c.doVoid(ctx, http.MethodPost, "/api/v1/init", nil, req)
 }
 
-// Healthz checks the liveness endpoint (/healthz outside /api/v1, no auth).
 func (c *Client) Healthz(ctx context.Context) error {
 	_, _, err := c.doRaw(ctx, http.MethodGet, "/healthz", nil, nil, nil)
 	return err
 }
 
-// Readyz checks the readiness endpoint (/readyz outside /api/v1, no auth).
 func (c *Client) Readyz(ctx context.Context) error {
 	_, _, err := c.doRaw(ctx, http.MethodGet, "/readyz", nil, nil, nil)
 	return err
+}
+
+func IsAllowedBankChar(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
+		r == '.' || r == '_' || r == '-'
+}
+
+func IsValidBankName(name string) bool {
+	if name == "" || utf8.RuneCountInString(name) > 64 {
+		return false
+	}
+	if name[0] == '-' || name[0] == '.' || strings.Contains(name, "/") || strings.Contains(name, "..") {
+		return false
+	}
+	for _, r := range name {
+		if !IsAllowedBankChar(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func NormalizeBankName(name string) string {
+	var b strings.Builder
+	b.Grow(len(name))
+	var prev rune
+	started := false
+	for _, r := range name {
+		if !IsAllowedBankChar(r) {
+			r = '-'
+		}
+		if !started && (r == '-' || r == '.') {
+			continue
+		}
+		if started && (r == '-' || r == '.') && prev == r {
+			continue
+		}
+		b.WriteRune(r)
+		prev = r
+		started = true
+	}
+	res := b.String()
+	if utf8.RuneCountInString(res) > 64 {
+		res = string([]rune(res)[:64])
+	}
+	if res == "" {
+		return "bank"
+	}
+	return res
+}
+
+func ValidateBankName(name string) error {
+	if name == "" || IsValidBankName(name) {
+		return nil
+	}
+	return fmt.Errorf(
+		"invalid hindsight bank name %q: must be at most 64 chars, use only [A-Za-z0-9._-], "+
+			"and not start with '-' or '.' or contain '/' or '..'",
+		name,
+	)
 }
