@@ -38,7 +38,7 @@ from rows.support import (
     _start_session,
     _wait_running,
 )
-from truth import agent_sa_name, job_spec_agent
+from truth import DEFAULT_MODEL, agent_sa_name, job_spec_agent
 
 
 _PERSIST = {
@@ -97,7 +97,7 @@ def _make_job(world, agent: str, engine: str, scenario: str, prompt: str,
     """Create a Job on the named agent and return its name."""
     jname = name or _slug(world, "j", engine)
     jspec = {"agentRef": {"name": agent}, "project": world.names.get("Project", "mock-project"),
-             "description": prompt}
+             "model": DEFAULT_MODEL, "description": prompt}
     if spec:
         jspec.update(spec)
     _clu(world).create_job(jname, _ns(world), jspec, scenario, engine, prompt,
