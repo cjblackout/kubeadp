@@ -83,7 +83,7 @@ def run_tooling(ctx, engine) -> None:
         # The Project's repository is repo-e; the Job pins its ref to release.
         c.env.cluster.create_project(proj, ns, {
             "displayName": "j173 tooling",
-            "repositories": [{
+            "repos": [{
                 "name": "repo-e",
                 "git": {"repository": "%s/mock/repo-e.git" % base},
             }],

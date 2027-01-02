@@ -108,7 +108,7 @@ def _groups_and_list(ctx, engine) -> None:
     ctx.prove_cli("template", ["template"],
                   "requires a subcommand", 2)
     # Top-level `list agents`: the seeded agent (an input) is listed.
-    agent = "j365-list-%s" % ctx.case.case_id
+    agent = "j365-list-%s" % ctx.case.case_id.lower()
     with CleanupStack() as cleanup:
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, _ns(ctx)),
                     "delete agent")
@@ -123,8 +123,8 @@ def _team_template(ctx, engine) -> None:
         _offline_marker(ctx, "j365.team.offline")
         return
     _as(ctx, ADMIN)
-    team = "j365-team-%s" % ctx.case.case_id
-    template = "j365-tpl-%s" % ctx.case.case_id
+    team = "j365-team-%s" % ctx.case.case_id.lower()
+    template = "j365-tpl-%s" % ctx.case.case_id.lower()
     with CleanupStack() as cleanup:
         cleanup.add(lambda: ctx.env.cluster.delete_kind(
             "team", team, _ns(ctx)), "delete team %s" % team)
@@ -155,7 +155,7 @@ def _session_lifecycle(ctx, engine) -> None:
         _offline_marker(ctx, "j365.session.offline")
         return
     _as(ctx, ADMIN)
-    agent = "j365-sagent-%s" % ctx.case.case_id
+    agent = "j365-sagent-%s" % ctx.case.case_id.lower()
     name = _sname(engine, 1)
     with CleanupStack() as cleanup:
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, _ns(ctx)),
@@ -195,7 +195,7 @@ def _session_message_files_share(ctx, engine) -> None:
         _offline_marker(ctx, "j365.smsg.offline")
         return
     _as(ctx, ADMIN)
-    agent = "j365-magent-%s" % ctx.case.case_id
+    agent = "j365-magent-%s" % ctx.case.case_id.lower()
     name = _sname(engine, 2)
     with CleanupStack() as cleanup:
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, _ns(ctx)),
