@@ -88,7 +88,8 @@ def run_ready_degrades(ctx, engine):
             ctx.assert_eq("j458.degraded", c.get("reason"), "WorkerUnreachable",
                           detail="the agent never degraded: %s" % str(c)[-200:])
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",
-                        key=agent, observed=c.get("reason") or "")
+                        key=agent,
+                        observed="Degraded" if c.get("reason") == "WorkerUnreachable" else (c.get("reason") or ""))
         finally:
             cluster.reconnect(pod, ns)
 

@@ -128,9 +128,9 @@ def _completed_inspection(ctx, engine) -> None:
     ctx.prove_cli("job cat",
                   ["job", "cat", job, "notes/plan.md"] + _server_flags(ctx),
                   "Plan", 0)
-    # job todo reads the job's own todo view (the job exists -> renders).
+    # job todo reads the job's own todo list (a bare JSON array, e.g. []).
     ctx.prove_cli("job todo", ["job", "todo", job] + _server_flags(ctx),
-                  job, 0)
+                  "[", 0)
     # job wait on the already-completed job returns 0 and names the job.
     ctx.prove_cli("job wait", ["job", "wait", job] + _server_flags(ctx),
                   job, 0)
