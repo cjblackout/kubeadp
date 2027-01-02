@@ -293,7 +293,8 @@ def life_stop_twice(world, engine=None, run=None, **_):
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     code1, _ = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
     ctx.assert_true("lor.stop2.first", 200 <= code1 < 300, "the first stop answered 2xx")
-    _wait(world, lambda: (_phase(world, name)) == "Completed", 180.0)
+    _wait(world, lambda: (_phase(world, name)) == "Completed"
+          and (_worker(world, name).get("status") or "") not in ("", "running", "starting"), 180.0)
     def _snap(obj):
         data = dict(obj or {})
         meta = dict(data.get("metadata") or {})
@@ -328,8 +329,7 @@ def life_message_while_model_answers(world, engine=None, run=None, **_):
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     msg = "ping while you answer #5"
     _send_message(world, name, msg)
-    _wait(world, lambda: (_worker(world, name).get("status")) in
-          ("done", "running"), 180.0)
+    _wait(world, lambda: any(msg in p for p in _mock_messages(world, name)), 180.0)
     recorded = _mock_messages(world, name)
     ctx.assert_true("lor.msg.whileanswering",
                     any(msg in p for p in recorded),
@@ -343,17 +343,17 @@ def life_message_while_tool_runs(world, engine=None, run=None, **_):
         raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
     ctx = world.ctx
     engine = _engine(world, engine)
-    name = _make(world, engine, "j1_edit", "scenario:j1_edit write a plan then run a tool",
+    name = _make(world, engine, "j4_busy", "scenario:j4_busy write a plan then run a tool",
                  wait_terminal=False)
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     worktree = _worktree(world, name)
     # The tool is SEEN running first: a process whose cwd is the worktree.
+    _wait(world, lambda: bool(_procs_by_worktree(world, name, worktree) or []), 60.0)
     ctx.assert_true("lor.msg.tool.running", bool(_procs_by_worktree(world, name, worktree) or []),
                     "the run's tool process is in /proc while it runs")
     msg = "ping while the tool runs #6"
     _send_message(world, name, msg)
-    _wait(world, lambda: (_worker(world, name).get("status")) in
-          ("done", "running"), 180.0)
+    _wait(world, lambda: any(msg in p for p in _mock_messages(world, name)), 180.0)
     recorded = _mock_messages(world, name)
     ctx.assert_true("lor.msg.whiletool",
                     any(msg in p for p in recorded),
@@ -373,8 +373,8 @@ def life_three_messages_in_row(world, engine=None, run=None, **_):
     msgs = ["first of three #7", "second of three #7", "third of three #7"]
     for m in msgs:
         _send_message(world, name, m)
-    _wait(world, lambda: (_worker(world, name).get("status")) in
-          ("done", "running"), 240.0)
+    _wait(world, lambda: all(any(m in p for p in _mock_messages(world, name))
+                             for m in msgs), 240.0)
     recorded = _mock_messages(world, name)
     seen = 0
     for m in msgs:
@@ -403,8 +403,8 @@ def life_message_large_and_unicode(world, engine=None, run=None, **_):
     unicode_msg = "grüße \"quotes\" äöü und\nline\nbreaks #8"
     _send_message(world, name, big)
     _send_message(world, name, unicode_msg)
-    _wait(world, lambda: (_worker(world, name).get("status")) in
-          ("done", "running"), 300.0)
+    _wait(world, lambda: (any(big in p for p in _mock_messages(world, name))
+                          and any(unicode_msg in p for p in _mock_messages(world, name))), 300.0)
     recorded = _mock_messages(world, name)
     # content in full, not its length
     ctx.assert_true("lor.msg.big.full", any(big in p for p in recorded),
