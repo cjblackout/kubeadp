@@ -128,9 +128,7 @@ impl TestHarness {
 
     fn status(&self) -> Option<SessionStatus> {
         let st = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-        st.sessions
-            .get(&self.control.config.name)
-            .map(|s| s.status.clone())
+        st.sessions.get(&self.control.config.name).map(|s| s.status)
     }
 
     fn pid(&self) -> Option<u32> {
@@ -190,7 +188,7 @@ fn case_normal_start(root: &Path) {
     });
     if let Ok(Some(saved)) = load_supervisor_state(&h.state_root) {
         assert_eq!(
-            saved.sessions.get("normal").map(|s| s.status.clone()),
+            saved.sessions.get("normal").map(|s| s.status),
             Some(SessionStatus::Running)
         );
     }
