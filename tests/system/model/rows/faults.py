@@ -1347,10 +1347,14 @@ def cluster_operator_reinstall(w, engine="opencode"):
 #              projected mesh token), so the Kubernetes API is not a service
 #              of the agent; its fault belongs to the controller (operator
 #              lane), not to a service an agent reaches.
-#   - identity provider: the OIDC issuer is the cluster's (A2AOIDCMirror
-#              mirrors it from the kube-apiserver into ConfigMap
-#              a2a.ClusterOIDCConfigMapName), so there is no per-service OIDC
-#              address a case could point at its own in-namespace server.
+#   - identity provider: the OIDC issuer of the console sign-in is a chart
+#              value (server.auth.oidc.issuer / discoveryUrl / clientId /
+#              redirectUrl, internal/server/oidc/oidc.go), so a case of the
+#              operator lane could install the operator with an issuer of its
+#              own (a small in-namespace server serving the discovery doc and
+#              JWKS). That is the operator-lane install+reinstall scenario
+#              (coordinate with the harness that owns the installation), not a
+#              fault a service row of this in-memory matrix can make.
 #
 # The controllable server records every request it handles, so a scenario can
 # assert the fault was actually met (the count grew) and not just imagined.
@@ -1402,11 +1406,15 @@ def _svc_other(service, fault, why):
 #     in a run WITH a spec.access grant, access_token.rs, and a test-only
 #     legacy discovery path, client.rs build_ctx). Agents have no rights; a
 #     Kubernetes-API fault belongs to the controller (operator lane).
-#   - identity provider: the OIDC issuer is the cluster's; the A2AOIDCMirror
-#     mirrors the cluster ServiceAccount OIDC issuer and JWKS from the
-#     kube-apiserver into ConfigMap a2a.ClusterOIDCConfigMapName, so there is
-#     no per-service operator OIDC address a case could point at its own
-#     in-namespace identity server.
+#   - identity provider: the OIDC issuer of the console sign-in is a chart
+#     value (server.auth.oidc.*), not the cluster ServiceAccount issuer; cmd/
+#     kubeadp/server.go turns server.auth.oidc.issuer/discoveryUrl/clientId/
+#     redirectUrl into the --oidc-* flags, and internal/server/oidc/oidc.go
+#     serves the discovery doc and JWKS at discoveryUrl (or issuer). So a case
+#     of the operator lane could install the operator with an issuer of its
+#     own. That is the operator-lane install+reinstall scenario (a shared
+#     operator lifecycle, coordinated with the harness that owns the
+#     installation), not a service fault this in-memory service matrix makes.
 _SVC_UNREACHABLE = {
     "message server":
         "a one-pod NetworkPolicy can cut exactly one agent from the operator "
@@ -1426,11 +1434,14 @@ _SVC_UNREACHABLE = {
         "no rights, so a Kubernetes-API fault is a fault of the controller "
         "(operator lane), not of a service the agent reaches",
     "identity provider":
-        "the OIDC issuer is the cluster's: A2AOIDCMirror mirrors the cluster "
-        "ServiceAccount OIDC issuer and JWKS from the kube-apiserver into "
-        "ConfigMap a2a.ClusterOIDCConfigMapName; there is no per-service "
-        "operator OIDC address a case could point at its own in-namespace "
-        "identity server",
+        "the OIDC issuer of the console sign-in is a chart value "
+        "(server.auth.oidc.issuer / discoveryUrl / clientId / redirectUrl, "
+        "internal/server/oidc/oidc.go), so a case of the operator lane could "
+        "install the operator with an issuer of its own (a small in-namespace "
+        "server serving the discovery doc and JWKS). That install is the "
+        "operator-lane install+reinstall scenario, a shared operator "
+        "lifecycle coordinated with the harness that owns the installation, "
+        "not a service fault this in-memory service matrix can make",
 }
 
 
