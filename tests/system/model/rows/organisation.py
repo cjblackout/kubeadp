@@ -1622,11 +1622,11 @@ def _loop_world(world, engine, src_kind, dst_kind):
                                          "projects": [{"name": proj}],
                                          "teamRef": {"name": team}})
     if not _in_cluster(world):
-        ctx.assert_eq("org.loop-limit.offline", True, False)
+        ctx.fail("org.loop-limit.offline")
         return p
     if not _within(world, lambda: mesh_token(world, a) and mesh_token(world, b),
                    timeout=300.0):
-        ctx.assert_eq("org.loop-limit.mesh-token", True, False)
+        ctx.fail("org.loop-limit.mesh-token")
         return p
     for name, agent, kind in ((runa, a, src_kind), (runb, b, dst_kind)):
         if kind == "job":
@@ -2022,7 +2022,7 @@ def obj_two_at_once(world, kind=None, way=None, **_):
         ctx.assert_eq("object %s created for the contest (%s)" % (kind, way),
                       ok, True)
         if not _in_cluster(world):
-            ctx.assert_eq("two writers offline", True, False)
+            ctx.fail("two writers offline")
         path = "/api/v1/namespaces/%s/%s/%s" % (ns, _BASE[kind], name)
         if way == "kubectl":
             rv1 = ((cluster.get(_K8S[kind], name, ns) or {}).get("metadata")
@@ -2139,7 +2139,7 @@ def obj_fifty(world, kind=None, way=None, **_):
         cluster.apply({"apiVersion": "v1", "kind": "List",
                        "items": [_manifest(i) for i in range(500)]})
         if not in_cluster:
-            ctx.assert_eq("500 offline", True, False)
+            ctx.fail("500 offline")
         if way == "kubectl":
             body = json.loads(cluster._run(
                 "kubectl", "get", "cronjobs.kubeadp.io", "-n", ns,
@@ -2425,7 +2425,7 @@ def rights_renewed_mid_action(world, role=None, sign_in=None, **_):
                            wait_terminal=False)
         running = lambda: ((cluster.get("job", job, ns) or {}).get("status") or {}).get("phase") == "Running"
         if not _within(world, running, timeout=240.0):
-            ctx.assert_eq("org.renewal.job-running", True, False)
+            ctx.fail("org.renewal.job-running")
         url = "/api/v1/namespaces/%s/jobs/%s" % (ns, job)
         t1 = _role_token(world, role)
         _as(world, t1)
@@ -2588,7 +2588,7 @@ def _mesh_pair(world, engine):
     try:
         if not _within(world, lambda: mesh_token(world, a) and mesh_token(world, b),
                        timeout=300.0):
-            ctx.assert_eq("org.messages.mesh-token", True, False)
+            ctx.fail("org.messages.mesh-token")
     except BaseException:
         _cleanup(ctx, p.extra)
         raise
@@ -2665,7 +2665,7 @@ def _session_pair(world, engine, from_kind, to_kind):
                 ok = ok and _phase_of(world, sb) == "Running"
             return ok
         if not _within(world, ready, timeout=300.0):
-            ctx.assert_eq("org.messages.session-pair", True, False)
+            ctx.fail("org.messages.session-pair")
     except BaseException:
         _cleanup(ctx, p.extra)
         raise
@@ -2753,8 +2753,7 @@ def _msg_session_gone(world, engine, from_kind, to_kind):
                               p.b, to_kind, p.dst), headers=head)[0]
             return code == 404
         if not _within(world, gone_send, timeout=120.0):
-            ctx.assert_eq("messages the session send to a gone run is refused",
-                          True, False)
+            ctx.fail("messages the session send to a gone run is refused")
     finally:
         p.cleanup()
 
@@ -2809,7 +2808,7 @@ def _msg_session_waits(world, engine, from_kind, to_kind):
             return pods[0]["metadata"]["name"] if pods else None
         ctx.env.cluster.delete_pod(b_pod(), p.ns)
         if not _within(world, lambda: b_pod() is None, timeout=120.0):
-            ctx.assert_eq("org.messages.session-receiver-down", True, False)
+            ctx.fail("org.messages.session-receiver-down")
         head = {"Authorization": "Bearer " + p.token(p.a)}
         mid = "org-wait-s-%s" % _tag()
         # the pod is gone: the endpoint is dark, so the documented answer is
@@ -2823,20 +2822,19 @@ def _msg_session_waits(world, engine, from_kind, to_kind):
                       _reply(b).get("error"), "target_unreachable")
         if not _within(world, lambda: b_pod() is not None,
                        timeout=120.0, interval=0.5):
-            ctx.assert_eq("org.messages.session-receiver-pod-back", True, False)
+            ctx.fail("org.messages.session-receiver-pod-back")
         # the restarted receiver re-adopts its run: a session is adopted and
         # brought back to Running by the daemon, a job by the controller
         if to_kind == "session":
             _wait_running(world, p.dst, 300.0)
         if not _within(world, lambda: p.token(p.b), timeout=300.0):
-            ctx.assert_eq("org.messages.session-receiver-back", True, False)
+            ctx.fail("org.messages.session-receiver-back")
         # the failed deliveries freed their ids, so the waited id is taken
         # once the receiver is back (the inbox TTL is its expiry time)
         if not _within(world, lambda: ctx.env.rest.post_json(
                 url, _run_msg(p, mid, p.a, from_kind, p.src, p.b, to_kind, p.dst),
                 headers=head)[0] == 200, timeout=120.0):
-            ctx.assert_eq("messages the restarted session takes the waited id",
-                          True, False)
+            ctx.fail("messages the restarted session takes the waited id")
     finally:
         p.cleanup()
 
@@ -2853,7 +2851,7 @@ def _msg_session_interrupt(world, engine, from_kind, to_kind):
                                    {"text": "RUN: sleep 20"})
             if not _within(world, lambda: "turn_started" in _log_events(
                     _session_log(world, p.dst)), timeout=60.0):
-                ctx.assert_eq("messages the session turn is live", True, False)
+                ctx.fail("messages the session turn is live")
         # while the turn runs, both messages are accepted with a documented
         # delivery state (the durable inbox holds them for the turn's end)
         code, b = ctx.env.rest.post_json(
@@ -3022,7 +3020,7 @@ def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
             return pods[0]["metadata"]["name"] if pods else None
         ctx.env.cluster.delete_pod(b_pod(), p.ns)
         if not _within(world, lambda: b_pod() is None, timeout=120.0):
-            ctx.assert_eq("org.messages.receiver-down", True, False)
+            ctx.fail("org.messages.receiver-down")
         head = {"Authorization": "Bearer " + p.token(p.a)}
         mid = "org-wait-%s" % _tag()
         # the pod is gone: the endpoint is dark, the connection error is not
@@ -3037,7 +3035,7 @@ def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
         # within the poll, so the endpoint is still dark
         if not _within(world, lambda: b_pod() is not None,
                        timeout=120.0, interval=0.5):
-            ctx.assert_eq("org.messages.receiver-pod-back", True, False)
+            ctx.fail("org.messages.receiver-pod-back")
         mid2 = "org-wait2-%s" % _tag()
         code, b = ctx.env.rest.post_json(
             url, _msg(p, mid2, p.a, p.ja, p.b, p.jb), headers=head)
@@ -3046,7 +3044,7 @@ def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
         ctx.assert_eq("messages the pod-not-ready refusal names the cause",
                       (b or {}).get("error"), "target_unreachable")
         if not _within(world, lambda: p.token(p.b), timeout=300.0):
-            ctx.assert_eq("org.messages.receiver-back", True, False)
+            ctx.fail("org.messages.receiver-back")
         # the restarted receiver re-adopts the held run and takes the waited
         # id once it does: the failed deliveries above freed their ids, so
         # re-sending is legal; the message waited over the restart instead
@@ -3054,8 +3052,7 @@ def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
         if not _within(world, lambda: ctx.env.rest.post_json(
                 url, _msg(p, mid, p.a, p.ja, p.b, p.jb), headers=head)[0] == 200,
                 timeout=120.0):
-            ctx.assert_eq("messages the restarted receiver takes the waited id",
-                          True, False)
+            ctx.fail("messages the restarted receiver takes the waited id")
     finally:
         p.cleanup()
 
@@ -3146,11 +3143,11 @@ def _gitea_live(world):
     """The seeded gitea with its admin credential; the gate world (no
     cluster) claims itself and stops, like every other line here."""
     if not _in_cluster(world):
-        world.ctx.assert_eq("org.repository.offline", True, False)
+        world.ctx.fail("org.repository.offline")
     from gitea import ensure_gitea
     base, creds = ensure_gitea()
     if creds is None:
-        world.ctx.assert_eq("org.repository.gitea-credential", True, False)
+        world.ctx.fail("org.repository.gitea-credential")
     return base, creds
 
 
@@ -3187,7 +3184,7 @@ def repo_used(world, host=None, access=None, **_):
                        and p.exec("head -1 %s 2>/dev/null"
                                   % (p.link("cov-org-follow") + "/README.md")).strip() == follow,
                        timeout=300.0):
-            ctx.assert_eq("org.repository.cloned", True, False)
+            ctx.fail("org.repository.cloned")
         link_a, link_s = p.link("cov-org-main") + "/README.md", p.link("cov-org-follow") + "/README.md"
         with _run_job(world, "RUN: head -1 %s 2>/dev/null > .ra; head -1 %s 2>/dev/null > .rs; "
                     "echo ok > .done" % (link_a, link_s), agent=p.agent, project=p.proj) \
@@ -3223,7 +3220,7 @@ def repo_wrong_cred(world, host=None, access=None, **_):
     try:
         # the private repository with the wrong credential never clones
         if _within(world, lambda: p.cloned("cov-org-wrong"), timeout=120.0):
-            ctx.assert_eq("org.repository.wrong-credential-never-clones", True, False)
+            ctx.fail("org.repository.wrong-credential-never-clones")
         # and the agent keeps running: the sidecar retries, never gives up
         def ready():
             obj = cluster.get("agent", p.agent, ns) or {}
@@ -3262,7 +3259,7 @@ def repo_renamed_emptied(world, host=None, access=None, **_):
             create_branch(base, creds, "mock/%s" % name, "org-emptied")
             if not _within(world, lambda: p.cloned("cov-org-rename") and p.cloned("cov-org-pin"),
                            timeout=300.0):
-                world.ctx.assert_eq("org.repository.probe-cloned", True, False)
+                world.ctx.fail("org.repository.probe-cloned")
 
             def unchanged():
                 out = p.exec("head -1 %s 2>/dev/null; head -1 %s 2>/dev/null"
@@ -3312,9 +3309,9 @@ def repo_pushed_branch(world, host=None, access=None, **_):
             create_branch(base, creds, "mock/%s" % name, "org-probe")
             push_readme(base, creds, "mock/%s" % name, "org branch probe\n", "org-probe")
             if not _within(world, lambda: p.cloned("cov-org-branch"), timeout=300.0):
-                ctx.assert_eq("org.repository.branch-cloned", True, False)
+                ctx.fail("org.repository.branch-cloned")
             if _within(world, lambda: p.cloned("cov-org-bad"), timeout=120.0):
-                ctx.assert_eq("org.repository.wrong-credential-no-branch", True, False)
+                ctx.fail("org.repository.wrong-credential-no-branch")
             with _run_job(world, "RUN: head -1 %s 2>/dev/null > .rb; echo ok > .done"
                         % (p.link("cov-org-branch") + "/README.md"),
                         agent=p.agent, project=p.proj) as (job, fs):
@@ -3501,7 +3498,7 @@ def _clean_session(world, run):
 def _clean_offline(world, label):
     """The gate worlds claim and stop — after the scenario's counted acts."""
     if not _in_cluster(world):
-        world.ctx.assert_eq(label, True, False)
+        world.ctx.fail(label)
 
 
 def _clean_job(world, agent, proj, name, hold=False):
@@ -3867,7 +3864,7 @@ def _load_world(world, label, n_agents, maxc):
                                         "maxConcurrentJobs": maxc})
         agents.append(name)
     if not _in_cluster(world):
-        ctx.assert_eq(label + ".offline", True, False)
+        ctx.fail(label + ".offline")
     return agents, tag
 
 
@@ -4078,7 +4075,7 @@ def _load_day(world, agents, tag, jobs, n_sessions, n_crons, minutes,
         if not _within(world, lambda n=sname: ((cluster.get("agentsession",
                         n, ns) or {}).get("status") or {}).get("sessionId"),
                        timeout=180.0):
-            ctx.assert_eq("load.session.bound.%d" % i, True, False)
+            ctx.fail("load.session.bound.%d" % i)
         code, _b = rest.post_json(base + "/agentsessions/%s/start" % sname, {})
         ctx.assert_eq("load.session.start.%d" % i, code, 200)
         sessions.append(sname)
@@ -4258,7 +4255,7 @@ def load_burst(world):
     mem_before = _load_mem(world, agents)
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
-        ctx.assert_eq("load.burst.offline", True, False)
+        ctx.fail("load.burst.offline")
     try:
         out = cluster._run("kubectl", "get", "jobs.kubeadp.io", "-n", ns,
                            "-l", "org-load=%s" % tag, "-o", "json")
@@ -4312,7 +4309,7 @@ def load_agents20(world):
     mem_before = _load_mem(world, [])
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
-        ctx.assert_eq("load.agents20.offline", True, False)
+        ctx.fail("load.agents20.offline")
     try:
         def ready(n):
             a = cluster.get("agent", n, ns) or {}
@@ -4363,7 +4360,7 @@ def load_gb_log(world):
                              wait_terminal=True)
     jn = ((job or {}).get("metadata") or {}).get("name") or ""
     if not _in_cluster(world):
-        ctx.assert_eq("load.gb_log.offline", True, False)
+        ctx.fail("load.gb_log.offline")
     try:
         page = 16 * 1024 * 1024
         t0 = time.monotonic()
@@ -4429,7 +4426,7 @@ def load_big_diff(world):
                              agent=agents[0], wait_terminal=True)
     jn = ((job or {}).get("metadata") or {}).get("name") or ""
     if not _in_cluster(world):
-        ctx.assert_eq("load.big_diff.offline", True, False)
+        ctx.fail("load.big_diff.offline")
     try:
         t0 = time.monotonic()
         code, text = rest.get_text(base + "/jobs/%s/diff" % jn)
@@ -4478,7 +4475,7 @@ def load_list(world):
     items = _load_job_items(day, ns, tag, lambda i: absent, 5000)
     cluster.apply({"apiVersion": "v1", "kind": "List", "items": items})
     if not _in_cluster(world):
-        ctx.assert_eq("load.list.offline", True, False)
+        ctx.fail("load.list.offline")
     try:
         pods = cluster.list_labeled("pod", ns, "org-load", tag) or []
         ctx.assert_eq("load.list.no.pod", len(pods), 0)
@@ -4521,11 +4518,11 @@ def load_viewers(world):
     if not _within(world, lambda: ((cluster.get("agentsession", sname, ns)
                                    or {}).get("status") or {}).get(
         "sessionId"), timeout=180.0):
-        ctx.assert_eq("load.viewers.bound", True, False)
+        ctx.fail("load.viewers.bound")
     code, _b = rest.post_json(base + "/agentsessions/%s/start" % sname, {})
     ctx.assert_eq("load.viewers.start", code, 200)
     if not _in_cluster(world):
-        ctx.assert_eq("load.viewers.offline", True, False)
+        ctx.fail("load.viewers.offline")
     try:
         got, errors, lock = [], [], threading.Lock()
 
@@ -4557,7 +4554,7 @@ def load_viewers(world):
         time.sleep(5.0)  # let the viewers connect before the activity
         rw = _open_ws(lambda: _term_ws(world, sname, "rw"))
         if rw is None:
-            ctx.assert_eq("load.viewers.rw.connected", True, False)
+            ctx.fail("load.viewers.rw.connected")
         else:
             rw.send_text(json.dumps({"type": "resize", "cols": 120,
                                      "rows": 40}))
@@ -4603,7 +4600,7 @@ def load_disk(world):
     ns, cluster, rest = ctx.env.namespace, ctx.env.cluster, ctx.env.rest
     base = rest.base + "/api/v1/namespaces/%s" % ns
     if not _in_cluster(world):
-        ctx.assert_eq("load.disk.offline", True, False)
+        ctx.fail("load.disk.offline")
     mine, others = _finished_jobs(cluster, ns)
     if others:
         raise c.NotClaimed("the namespace holds %d finished jobs "
@@ -4666,7 +4663,7 @@ def load_busy(world):
     ctx = world.ctx
     ns, cluster = ctx.env.namespace, ctx.env.cluster
     if not _in_cluster(world):
-        ctx.assert_eq("load.busy.offline", True, False)
+        ctx.fail("load.busy.offline")
     busy, quiet_b, quiet_c = agents
     day = "org-load-%s" % tag
     quiet_names = []
@@ -4731,13 +4728,13 @@ def load_rate(world):
                               wait_terminal=False)
     job = ((hold or {}).get("metadata") or {}).get("name") or ""
     if not _in_cluster(world):
-        ctx.assert_eq("load.rate.offline", True, False)
+        ctx.fail("load.rate.offline")
     try:
         tok = mesh_token(world, agents[0])
         if tok is None and not _within(world,
                                        lambda: mesh_token(world, agents[0]),
                                        timeout=120.0):
-            ctx.assert_eq("load.rate.token", True, False)
+            ctx.fail("load.rate.token")
         if tok is None:
             tok = mesh_token(world, agents[0])
         hdrs = {"Authorization": "Bearer " + tok}
@@ -4763,7 +4760,7 @@ def load_rate(world):
         ctx.assert_eq("load.rate.refused.present",
                       sum(1 for x in codes if x == 429) >= 1, True)
         if refused is None:
-            ctx.assert_eq("load.rate.refused.body", True, False)
+            ctx.fail("load.rate.refused.body")
         ctx.assert_eq("load.rate.refused.code",
                       (refused or {}).get("error"), "rate_limited")
         time.sleep(65.0)  # the documented one-minute window
