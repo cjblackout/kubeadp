@@ -145,14 +145,6 @@ impl TestHarness {
             .and_then(|s| s.pid)
     }
 
-    fn restart_count(&self) -> u32 {
-        let st = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-        st.sessions
-            .get(&self.control.config.name)
-            .map(|s| s.restart_count)
-            .unwrap_or(0)
-    }
-
     fn stop_and_join(mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
         self.control.paused.store(true, Ordering::SeqCst);
@@ -288,7 +280,11 @@ fn case_crash_limit_cooldown_recovery(root: &Path) {
     cfg.failed_cooldown_secs = 0.1;
     let h = TestHarness::start(root, cfg);
     poll_until("recovered after cooldown", Duration::from_secs(15), || {
-        h.status() == Some(SessionStatus::Running) && h.restart_count() >= 2
+        let launches: u32 = std::fs::read_to_string(&counter)
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        h.status() == Some(SessionStatus::Running) && launches >= 3
     });
     h.stop_and_join();
 }
