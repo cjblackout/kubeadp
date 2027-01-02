@@ -251,25 +251,23 @@ def run_credentials_correction(ctx, engine):
         {"provider": "mock", "api_key": "correct-key"})
     rb2 = _json_body(rb2)
     ctx.assert_in("j27.creds.correct.code", rc2, (200, 202))
-    # The PUT answer is a CommandOutput envelope: the credential is live when
-    # data.authenticated is true (mod.rs auth_set_credentials).
+    # The operator proxy unwraps the worker's CommandOutput envelope into
+    # AuthCredentialsResponse (internal/server/handlers/agent_worker.go:680,
+    # internal/kubeadp/auth.go:82-86): top-level `authenticated`.
     ctx.prove("rest", "PUT credentials mock",
-              ((rb2 or {}).get("data") or {}).get("authenticated"), True,
+              (rb2 or {}).get("authenticated"), True,
               "j27.creds.correct.configured")
-    # mod.rs auth_set_credentials answers the CommandOutput envelope with
-    # data.authenticated; there is no "configured" key on the response.
     ctx.prove("rest", "PUT credentials mock",
-              ((rb2 or {}).get("data") or {}).get("authenticated"), True,
+              (rb2 or {}).get("authenticated"), True,
               "j27.creds.correct.authenticated")
     # The next PUT with a different key corrects it (the old key is gone), and
-    # the DELETE removes it (configured False) -- the corrected credential is
-    # live and revocable.
+    # the DELETE removes it (AuthDeleteResponse: top-level `deleted`).
     deleted, _hd, db = ctx.env.rest.delete(
         _worker_path(ctx, AGENT, "auth/credentials") + "/mock")
     db = _json_body(db)
     ctx.assert_in("j27.creds.delete.code", deleted, (200, 202))
     ctx.prove("rest", "DELETE credentials mock",
-              ((db or {}).get("data") or {}).get("deleted"), True,
+              (db or {}).get("deleted"), True,
               "j27.creds.deleted.deleted")
     ctx.env.cluster.delete_agent(AGENT, ns)
 

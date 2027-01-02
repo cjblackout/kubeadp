@@ -206,10 +206,10 @@ def run_login_start_link_or_code(ctx, engine):
         )
         put_body = json.loads(put_raw.decode("utf-8")) if put_raw else {}
         ctx.assert_eq("auth.credentials.put.code", put_code, 200)
-        # mod.rs auth_set_credentials answers the CommandOutput envelope
-        # with data.authenticated + data.provider.
+        # Operator proxy unwraps CommandOutput into AuthCredentialsResponse
+        # (internal/server/handlers/agent_worker.go:680, internal/kubeadp/auth.go:82-86).
         ctx.prove("rest", "PUT " + creds_path,
-                  ((put_body or {}).get("data") or {}).get("authenticated"), True,
+                  (put_body or {}).get("authenticated"), True,
                   "auth.credentials.put.authenticated")
 
         st2_code, st2_body = ctx.env.rest.get_json(status_path)
@@ -225,10 +225,10 @@ def run_login_start_link_or_code(ctx, engine):
             "%s/%s" % (creds_path, cred_provider))
         del_body = json.loads(del_raw.decode("utf-8")) if del_raw else {}
         ctx.assert_eq("auth.credentials.delete.code", del_code, 200)
-        # mod.rs auth_delete_credentials: CommandOutput envelope,
-        # data.deleted + data.provider.
+        # Operator proxy unwraps CommandOutput into AuthDeleteResponse
+        # (internal/kubeadp/auth.go:89-93).
         ctx.prove("rest", "DELETE %s/%s" % (creds_path, cred_provider),
-                  ((del_body or {}).get("data") or {}).get("deleted"), True,
+                  (del_body or {}).get("deleted"), True,
                   "auth.credentials.delete.deleted")
         # The worker's supported auth methods for the active engine
         # (mod.rs auth_methods, CommandOutput envelope; the mock opencode
