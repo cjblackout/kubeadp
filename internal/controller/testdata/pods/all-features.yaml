@@ -1,0 +1,474 @@
+metadata:
+  annotations:
+    kubeadp.io/server-ca-hash: 6d20772b5fd7fc7f09bc1ef1e7f39f0746a49c3c80a736fe0bca89e31e2597e4
+  labels:
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: all-agent
+    app.kubernetes.io/managed-by: kubeadp
+    app.kubernetes.io/name: kubeadp-server
+    kubeadp.io/agent: all-agent
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - command:
+    - sh
+    - -c
+    - 'true; mkdir -p ''/workspace'' && ln -sfn ''/workspace/projects/repo'' ''/workspace/repo'';
+      mkdir -p ''/data/sessions/home''; mkdir -p ''/workspace/projects''; if [ -L
+      ''/workspace/scratch/contexts/scratch'' ]; then rm ''/workspace/scratch/contexts/scratch'';
+      fi; if [ ! -e ''/workspace/scratch/contexts/scratch'' ] && [ -d ''/workspace/projects/scratch''/.git
+      ] && [ ! -L ''/workspace/projects/scratch'' ]; then mv ''/workspace/projects/scratch''
+      ''/workspace/scratch/contexts/scratch'' && ln -s ''/workspace/scratch/contexts/scratch''
+      ''/workspace/projects/scratch''; fi; if [ ! -d ''/workspace/scratch/contexts/scratch''/.git
+      ]; then mkdir -p ''/workspace/scratch/contexts/scratch'' && git -C ''/workspace/scratch/contexts/scratch''
+      init -q -b main && git -C ''/workspace/scratch/contexts/scratch'' -c user.name=kubeadp
+      -c user.email=kubeadp@localhost commit -q --allow-empty -m "kubeadp: initial
+      commit for project scratch"; fi; rm -f ''/workspace/.roots/.place-taken-scratch.scratch'';
+      exec kubeadp-agent run'
+    env:
+    - name: HOME
+      value: /data/sessions/home
+    - name: SHELL
+      value: /bin/bash
+    - name: GIT_AUTHOR_NAME
+      value: kubeadp
+    - name: GIT_AUTHOR_EMAIL
+      value: kubeadp@localhost
+    - name: GIT_COMMITTER_NAME
+      value: kubeadp
+    - name: GIT_COMMITTER_EMAIL
+      value: kubeadp@localhost
+    - name: PATH
+      value: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    - name: WORKSPACE_DIR
+      value: /workspace
+    - name: KUBEADP_API_TOKEN_FILE
+      value: /etc/kubeadp/api-token
+    - name: KUBEADP_AGENT_NAME
+      value: all-agent
+    - name: AGENT_RUN_WORKSPACE_ROOT
+      value: /workspace
+    - name: AGENT_RUN_STATE_ROOT
+      value: /data/sessions
+    - name: AGENT_RUN_OPENCODE_PATH
+      value: /usr/local/bin/opencode
+    - name: KUBEADP_SANDBOX_HOME
+      value: /data/sessions/home
+    - name: AGENT_RUN_API_LISTEN
+      value: 0.0.0.0:4096
+    - name: AGENT_RUN_LIVENESS_LISTEN
+      value: 0.0.0.0:5096
+    - name: KUBEADP_HOSTS
+      value: jobs
+    - name: AGENT_RUN_DEFAULT_ENGINE
+      value: opencode
+    - name: KUBEADP_SANDBOX_RO_PATHS
+      value: /home/agent/guides/x.md:/plugins:/skills:/tools:/workspace/.kubeadp:/workspace/README.md:/workspace/data
+    - name: KUBEADP_SANDBOX_ENV_ALLOW
+      value: OPENCODE_*,MY_TOKEN,HTTP_PROXY,http_proxy,HTTPS_PROXY,https_proxy,NO_PROXY,no_proxy,EXTRA
+    - name: OPENCODE_PERMISSION
+      value: '{"*":"allow"}'
+    - name: OPENCODE_CONFIG
+      value: /tools/opencode.json
+    - name: OPENCODE_TUI_CONFIG
+      value: /tools/tui.json
+    - name: KUBEADP_MCP_SERVERS
+      value: '[{"name":"fetch","package":"@modelcontextprotocol/server-fetch"}]'
+    - name: KUBEADP_A2A_OPERATOR_URL
+      value: http://kubeadp-server.kubeadp-system.svc.cluster.local:2746
+    - name: KUBEADP_A2A_SA_TOKEN_FILE
+      value: /var/run/secrets/kubeadp/mesh/token
+    - name: KUBEADP_NAMESPACE
+      value: default
+    - name: KUBEADP_TOKEN_FILE
+      value: /var/run/secrets/kubeadp/mesh/server-token
+    - name: KUBEADP_A2A_AUDIT
+      value: "false"
+    - name: KUBEADP_SERVER_CA_FILE
+      value: /etc/kubeadp/server-ca/ca.crt
+    - name: MY_TOKEN
+      valueFrom:
+        secretKeyRef:
+          key: token
+          name: cred-secret
+    - name: GIT_CONFIG_COUNT
+      value: "1"
+    - name: GIT_CONFIG_KEY_0
+      value: safe.directory
+    - name: GIT_CONFIG_VALUE_0
+      value: '*'
+    - name: CUSTOM_CA_CERT_PATH
+      value: /etc/ssl/certs/custom-ca/tls.crt
+    - name: HTTP_PROXY
+      value: http://proxy:8080
+    - name: http_proxy
+      value: http://proxy:8080
+    - name: HTTPS_PROXY
+      value: http://proxy:8443
+    - name: https_proxy
+      value: http://proxy:8443
+    - name: NO_PROXY
+      value: .svc,.cluster.local
+    - name: no_proxy
+      value: .svc,.cluster.local
+    - name: EXTRA
+      value: "1"
+    imagePullPolicy: Always
+    livenessProbe:
+      failureThreshold: 5
+      httpGet:
+        path: /healthz
+        port: 5096
+        scheme: HTTP
+      periodSeconds: 10
+      timeoutSeconds: 5
+    name: kubeadp-agent
+    ports:
+    - containerPort: 4096
+      name: http
+      protocol: TCP
+    - containerPort: 5096
+      name: liveness
+      protocol: TCP
+    readinessProbe:
+      failureThreshold: 3
+      httpGet:
+        path: /readyz
+        port: 4096
+        scheme: HTTP
+      periodSeconds: 10
+      timeoutSeconds: 5
+    resources:
+      limits:
+        memory: 4Gi
+      requests:
+        memory: 1Gi
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+      seccompProfile:
+        type: RuntimeDefault
+    startupProbe:
+      failureThreshold: 30
+      httpGet:
+        path: /healthz
+        port: 5096
+        scheme: HTTP
+      initialDelaySeconds: 2
+      periodSeconds: 2
+      timeoutSeconds: 5
+    volumeMounts:
+    - mountPath: /tools
+      name: tools
+    - mountPath: /workspace
+      name: workspace
+    - mountPath: /etc/kubeadp-agent/config.toml
+      name: worker-config
+      readOnly: true
+      subPath: config.toml
+    - mountPath: /etc/kubeadp-agent/project-banks
+      name: project-banks
+      readOnly: true
+    - mountPath: /etc/kubeadp-agent/compaction
+      name: compaction
+      readOnly: true
+    - mountPath: /run/kubeadp-agent
+      name: kubeadp-access-runtime
+    - mountPath: /data/sessions
+      name: session-data
+    - mountPath: /etc/kubeadp
+      name: kubeadp-secret
+      readOnly: true
+    - mountPath: /var/run/secrets/kubeadp/mesh
+      name: kubeadp-mesh-token
+      readOnly: true
+    - mountPath: /etc/kubeadp/server-ca
+      name: server-ca
+      readOnly: true
+    - mountPath: /certs/cert
+      name: credential-1
+      subPath: secret-file
+    - mountPath: /home/agent/guides
+      name: ctx-home-agent-guides
+    - mountPath: /plugins
+      name: plugins-volume
+      readOnly: true
+    - mountPath: /etc/ssl/certs/custom-ca
+      name: ca-bundle
+      readOnly: true
+    workingDir: /workspace
+  - command:
+    - kubeadp-agent
+    - repo-sync
+    - --loop
+    env:
+    - name: HOME
+      value: /tmp
+    - name: CUSTOM_CA_CERT_PATH
+      value: /etc/ssl/certs/custom-ca/tls.crt
+    - name: HTTP_PROXY
+      value: http://proxy:8080
+    - name: http_proxy
+      value: http://proxy:8080
+    - name: HTTPS_PROXY
+      value: http://proxy:8443
+    - name: https_proxy
+      value: http://proxy:8443
+    - name: NO_PROXY
+      value: .svc,.cluster.local
+    - name: no_proxy
+      value: .svc,.cluster.local
+    - name: EXTRA
+      value: "1"
+    imagePullPolicy: Always
+    name: repo-sync
+    resources:
+      limits:
+        cpu: 200m
+        memory: 256Mi
+      requests:
+        cpu: 10m
+        memory: 64Mi
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+      seccompProfile:
+        type: RuntimeDefault
+    terminationMessagePolicy: FallbackToLogsOnError
+    volumeMounts:
+    - mountPath: /workspace
+      name: workspace
+    - mountPath: /etc/kubeadp-agent/repo-sync.toml
+      name: repo-sync-config
+      readOnly: true
+      subPath: repo-sync.toml
+    - mountPath: /etc/ssl/certs/custom-ca
+      name: ca-bundle
+      readOnly: true
+  initContainers:
+  - command:
+    - /kubeadp
+    - context-init
+    env:
+    - name: HOME
+      value: /tmp
+    - name: SHELL
+      value: /bin/bash
+    - name: WORKSPACE_DIR
+      value: /workspace
+    - name: CONFIGMAP_PATH
+      value: /configmap-files
+    - name: FILE_MAPPINGS
+      value: '[{"key":"workspace-README.md","targetPath":"/workspace/README.md"},{"key":"home-agent-guides-x.md","targetPath":"/home/agent/guides/x.md"}]'
+    - name: DIR_MAPPINGS
+      value: '[{"sourcePath":"/configmap-dir-0","targetPath":"/workspace/data"}]'
+    - name: CUSTOM_CA_CERT_PATH
+      value: /etc/ssl/certs/custom-ca/tls.crt
+    - name: HTTP_PROXY
+      value: http://proxy:8080
+    - name: http_proxy
+      value: http://proxy:8080
+    - name: HTTPS_PROXY
+      value: http://proxy:8443
+    - name: https_proxy
+      value: http://proxy:8443
+    - name: NO_PROXY
+      value: .svc,.cluster.local
+    - name: no_proxy
+      value: .svc,.cluster.local
+    - name: EXTRA
+      value: "1"
+    image: ghcr.io/cjblackout/kubeadp:latest
+    imagePullPolicy: IfNotPresent
+    name: context-init
+    resources: {}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+      seccompProfile:
+        type: RuntimeDefault
+    terminationMessagePolicy: FallbackToLogsOnError
+    volumeMounts:
+    - mountPath: /configmap-files
+      name: context-files
+      readOnly: true
+    - mountPath: /configmap-dir-0
+      name: dir-mount-0
+      readOnly: true
+    - mountPath: /workspace
+      name: workspace
+    - mountPath: /tools
+      name: tools
+    - mountPath: /home/agent/guides
+      name: ctx-home-agent-guides
+    - mountPath: /etc/ssl/certs/custom-ca
+      name: ca-bundle
+      readOnly: true
+  - command:
+    - kubeadp-agent
+    - repo-sync
+    - --once
+    env:
+    - name: HOME
+      value: /tmp
+    - name: CUSTOM_CA_CERT_PATH
+      value: /etc/ssl/certs/custom-ca/tls.crt
+    - name: HTTP_PROXY
+      value: http://proxy:8080
+    - name: http_proxy
+      value: http://proxy:8080
+    - name: HTTPS_PROXY
+      value: http://proxy:8443
+    - name: https_proxy
+      value: http://proxy:8443
+    - name: NO_PROXY
+      value: .svc,.cluster.local
+    - name: no_proxy
+      value: .svc,.cluster.local
+    - name: EXTRA
+      value: "1"
+    imagePullPolicy: Always
+    name: repo-sync-init
+    resources: {}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+      seccompProfile:
+        type: RuntimeDefault
+    terminationMessagePolicy: FallbackToLogsOnError
+    volumeMounts:
+    - mountPath: /workspace
+      name: workspace
+    - mountPath: /etc/kubeadp-agent/repo-sync.toml
+      name: repo-sync-config
+      readOnly: true
+      subPath: repo-sync.toml
+    - mountPath: /etc/ssl/certs/custom-ca
+      name: ca-bundle
+      readOnly: true
+  - command:
+    - /kubeadp
+    - plugin-init
+    env:
+    - name: HOME
+      value: /tmp
+    - name: SHELL
+      value: /bin/bash
+    - name: PLUGIN_PACKAGES
+      value: '["server-plugin","tui-plugin","@modelcontextprotocol/server-fetch"]'
+    - name: PLUGIN_DIR
+      value: /plugins
+    - name: CUSTOM_CA_CERT_PATH
+      value: /etc/ssl/certs/custom-ca/tls.crt
+    - name: HTTP_PROXY
+      value: http://proxy:8080
+    - name: http_proxy
+      value: http://proxy:8080
+    - name: HTTPS_PROXY
+      value: http://proxy:8443
+    - name: https_proxy
+      value: http://proxy:8443
+    - name: NO_PROXY
+      value: .svc,.cluster.local
+    - name: no_proxy
+      value: .svc,.cluster.local
+    - name: EXTRA
+      value: "1"
+    image: ghcr.io/cjblackout/kubeadp:latest
+    imagePullPolicy: IfNotPresent
+    name: plugin-init
+    resources: {}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+      seccompProfile:
+        type: RuntimeDefault
+    terminationMessagePolicy: FallbackToLogsOnError
+    volumeMounts:
+    - mountPath: /plugins
+      name: plugins-volume
+    - mountPath: /etc/ssl/certs/custom-ca
+      name: ca-bundle
+      readOnly: true
+  restartPolicy: Always
+  securityContext:
+    fsGroup: 1000
+  volumes:
+  - emptyDir: {}
+    name: tools
+  - name: workspace
+    persistentVolumeClaim:
+      claimName: all-agent-server-workspace
+  - configMap:
+      name: all-agent-worker-config
+    name: worker-config
+  - configMap:
+      name: all-agent-project-banks
+      optional: true
+    name: project-banks
+  - configMap:
+      name: all-agent-compaction
+      optional: true
+    name: compaction
+  - emptyDir:
+      medium: Memory
+    name: kubeadp-access-runtime
+  - name: session-data
+    persistentVolumeClaim:
+      claimName: all-agent-server-sessions
+  - name: kubeadp-secret
+    secret:
+      secretName: all-agent-kubeadp
+  - name: kubeadp-mesh-token
+    projected:
+      sources:
+      - serviceAccountToken:
+          audience: kubeadp-mesh
+          expirationSeconds: 3600
+          path: token
+      - serviceAccountToken:
+          audience: kubeadp-server
+          expirationSeconds: 3600
+          path: server-token
+  - configMap:
+      name: all-agent-server-ca
+    name: server-ca
+  - name: credential-1
+    secret:
+      defaultMode: 384
+      items:
+      - key: cert
+        mode: 384
+        path: secret-file
+      secretName: cred-secret
+  - configMap:
+      name: all-agent-server-context
+    name: context-files
+  - configMap:
+      name: dir-cm
+      optional: false
+    name: dir-mount-0
+  - emptyDir: {}
+    name: ctx-home-agent-guides
+  - configMap:
+      name: all-agent-repo-sync
+    name: repo-sync-config
+  - emptyDir: {}
+    name: plugins-volume
+  - configMap:
+      items:
+      - key: ca-bundle.crt
+        path: tls.crt
+      name: ca-cm
+    name: ca-bundle
+---
