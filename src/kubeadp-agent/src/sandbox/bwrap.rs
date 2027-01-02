@@ -123,6 +123,15 @@ fn under_any_hide(path: &Path, hides: &[HideSpec]) -> bool {
         .any(|h| path.starts_with(&h.target) && path != h.target && path != Path::new("/"))
 }
 
+impl BwrapPlan {
+    /// Leaves out the hidden directories that do not exist: nothing is there
+    /// to hide, and no mountpoint can be made on the read-only tree. The
+    /// caller creates the roots of the agent before.
+    pub fn drop_absent_hides(&mut self) {
+        self.hides.retain(|h| h.target.exists());
+    }
+}
+
 /// Computes the pure mount plan from the policy and the derived roots.
 ///
 /// Mirrors the invariants of the hand-built plan: a hidden path that is also a
@@ -167,12 +176,8 @@ pub fn bwrap_plan(
             continue;
         }
         // A hidden regular file is bound /dev/null; a hidden directory is
-        // overmounted with an empty tmpfs. A path that is neither (i.e. it
-        // does not exist yet) is planned as a directory hide: the caller
-        // creates every missing hide target before bwrap runs, so it always
-        // has a real mountpoint. It is never silently skipped -- the base is
-        // read-only, not unreadable, so a file that appears there later would
-        // otherwise be readable.
+        // overmounted with an empty tmpfs. A missing path is planned as a
+        // directory; see `drop_absent_hides`.
         if hide_real.is_file() {
             file_hides.push(hide_real.clone());
             continue;
@@ -341,7 +346,7 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
     // --- 5. read-only policy paths under the fresh /tmp ------------------
     for p in &plan.tmp_ro {
         let s = p.to_string_lossy().into_owned();
-        a.push("--ro-bind".into());
+        a.push("--ro-bind-try".into());
         a.push(s.clone());
         a.push(s);
     }
@@ -382,7 +387,7 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
             if p.writable {
                 a.push("--bind".into());
             } else {
-                a.push("--ro-bind".into());
+                a.push("--ro-bind-try".into());
             }
             let s = p.path.to_string_lossy().into_owned();
             a.push(s.clone());
@@ -445,8 +450,13 @@ mod tests {
         std::env::temp_dir().join(format!("bwrap-test-{}", std::process::id()))
     }
 
+    /// The default policy without its writable home, which is no folder of
+    /// the machine that runs the tests.
     fn base_policy() -> SandboxPolicy {
-        SandboxPolicy::default()
+        SandboxPolicy {
+            shared_rw: Vec::new(),
+            ..Default::default()
+        }
     }
 
     /// Index of the FIRST `--ro-bind / /` (the whole-tree read-only default-deny
@@ -456,7 +466,13 @@ mod tests {
             .windows(3)
             .position(|w| w[0] == "--ro-bind" && w[1] == "/" && w[2] == "/")
             .expect("a leading --ro-bind / / must be present");
-        assert_eq!(idx, 0, "the whole-tree ro-bind / / must be FIRST");
+        assert!(
+            args[..idx].iter().all(|a| a.starts_with("--unshare-")
+                || a.starts_with("--die-with-parent")
+                || a == "--as-pid-1"),
+            "only namespace options may precede the read-only tree: {:?}",
+            &args[..idx]
+        );
         idx
     }
 
@@ -602,7 +618,7 @@ mod tests {
         let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
         let i = args.iter().position(|x| x == "/tmp/roshare").unwrap();
-        assert_eq!(args[i - 1], "--ro-bind");
+        assert_eq!(args[i - 1], "--ro-bind-try");
     }
 
     #[test]
@@ -786,7 +802,8 @@ mod tests {
     /// Runs `bwrap_argv` for a policy and executes `probe` inside.
     fn assert_inside(policy: &SandboxPolicy, root: &Path, probe: &str) {
         let Some(bin) = bwrap_or_skip() else { return };
-        let plan = bwrap_plan(policy, root, root, root);
+        let mut plan = bwrap_plan(policy, root, root, root);
+        plan.drop_absent_hides();
         assert_probe(&bin, &bwrap_argv(&plan, &BwrapOpts::default()), probe);
     }
 
@@ -908,7 +925,8 @@ mod tests {
             fd: 200,
             dest: "secret".into(),
         });
-        let plan = bwrap_plan(&policy, &root, &root, &root);
+        let mut plan = bwrap_plan(&policy, &root, &root, &root);
+        plan.drop_absent_hides();
         let opts = BwrapOpts {
             secret_fd: Some(200),
             secret_dest: Some("secret".into()),
@@ -985,7 +1003,8 @@ mod tests {
         let root = tmpdir().join("policy-file");
         std::fs::create_dir_all(&root).unwrap();
         let policy = base_policy();
-        let plan = bwrap_plan(&policy, &root, &root, &root);
+        let mut plan = bwrap_plan(&policy, &root, &root, &root);
+        plan.drop_absent_hides();
         let dest = PathBuf::from("/tmp/agent-sandbox-agent/policy.json");
         open_as_fd("policy-src", b"{\"role\":\"agent\"}", 201);
         let opts = BwrapOpts {

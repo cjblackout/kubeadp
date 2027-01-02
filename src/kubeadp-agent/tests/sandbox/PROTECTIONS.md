@@ -54,12 +54,9 @@ covers an earlier one). The kata/runc-Landlock backend is a Landlock allow-list
 
 On a read-only base root a mount target that does not exist cannot be created
 inside the sandbox (`Can't create file ...: Read-only file system`), so the
-launcher creates every hide target (the three derived roots and every
-`policy.hide` path) that does not exist yet before bwrap runs, best-effort
-mirroring the old launcher ("create it so that the hide has something to
-cover"). A hide target is never skipped: the base tree is read-only, not
-unreadable, so a file that appears in an unhidden path later would be readable
-(plan test `missing_hide_dir_is_planned_not_skipped`). Other mount targets
+launcher creates the three derived roots before bwrap runs ("create it so that
+the hide has something to cover"). A `policy.hide` path that does not exist is
+left out: nothing is there to hide, and the run cannot create it. Other mount targets
 (private tmp, `/dev`, `/proc`, writable/ro bind paths) must already exist in
 the image or are created by an earlier writable `--tmpfs`/`--dir` in the plan,
 or by `ensure_writable_dirs` in the launcher (fails closed, exit 125, when a

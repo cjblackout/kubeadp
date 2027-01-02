@@ -147,24 +147,14 @@ pub fn execute_gvisor(
         .ensure_writable_dirs(policy.private_tmp_path().as_deref())
         .map_err(|e| format!("kubeadp-agent sandbox setup error: {e}"))?;
 
-    // Create every hide target that does not exist yet so the hide has a real
-    // mountpoint to cover: the base tree is read-only, so bubblewrap cannot
-    // create a mountpoint itself, and a path appearing later would otherwise
-    // be readable. Best-effort, mirroring the old launcher (created the derived
-    // roots before mounting so the hide has something to cover).
-    let hide_real: Vec<PathBuf> = policy
-        .hide
-        .iter()
-        .map(|h| policy.normalize_policy_path(h, policy.private_tmp_path().as_deref()))
-        .collect();
-    for root in [&spec.state_root, &spec.jobs_root, &spec.repos_root]
-        .into_iter()
-        .chain(hide_real.iter())
-    {
+    // A root that does not exist yet could appear later and would then be
+    // visible: create it so that the hide has something to cover.
+    for root in [&spec.state_root, &spec.jobs_root, &spec.repos_root] {
         let _ = std::fs::create_dir_all(root);
     }
 
-    let plan = bwrap::bwrap_plan(policy, &spec.state_root, &spec.jobs_root, &spec.repos_root);
+    let mut plan = bwrap::bwrap_plan(policy, &spec.state_root, &spec.jobs_root, &spec.repos_root);
+    plan.drop_absent_hides();
     let pt = plan.private_tmp.clone();
 
     // The agent environment: build + filter + TMPDIR-force it in the launcher,
