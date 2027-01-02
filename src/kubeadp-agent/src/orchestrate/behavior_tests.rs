@@ -222,12 +222,12 @@ fn case_start_needs_sign_in_then_signed_in(root: &Path) {
     );
     let cfg = base_session_config("signin", root, fake);
     let h = TestHarness::start(root, cfg);
-    poll_until("process started", Duration::from_secs(10), || {
-        h.pid().is_some()
-    });
+    std::thread::sleep(Duration::from_millis(150));
+    // While signed out, the session waits before spawning the engine process.
+    assert!(h.pid().is_none(), "expected no pid before sign-in");
     std::fs::write(&auth_flag, "ok").expect("write auth flag");
     poll_until("running after sign-in", Duration::from_secs(10), || {
-        h.status() == Some(SessionStatus::Running)
+        h.status() == Some(SessionStatus::Running) && h.pid().is_some()
     });
     h.stop_and_join();
 }
