@@ -268,7 +268,16 @@ _TABLES = {
     "A2APolicy": _T,
     "AgentSession": _S,
     "Team": _TEAM,
-    "CronJob": (("jobTemplate.spec", DAEMON, "CronJob jobTemplate", "becomes a Job"),),
+    "CronJob": (
+        ("concurrencyPolicy",       CONFIG_FILE, "config.json#cronjob.concurrencyPolicy", None),
+        ("jobTemplate",             DAEMON, "CronJob jobTemplate", "becomes a Job"),
+        ("maxRetainedJobs",         CONFIG_FILE, "config.json#cronjob.maxRetainedJobs", None),
+        ("schedule",                CONFIG_FILE, "config.json#cronjob.schedule", None),
+        ("skipOnFailure",           CONFIG_FILE, "config.json#cronjob.skipOnFailure", None),
+        ("startingDeadlineSeconds", CONFIG_FILE, "config.json#cronjob.startingDeadlineSeconds", None),
+        ("suspend",                 CONFIG_FILE, "config.json#cronjob.suspend", None),
+        ("timeZone",                CONFIG_FILE, "config.json#cronjob.timeZone", None),
+    ),
 }
 
 
@@ -290,13 +299,11 @@ def place_for(kind, point):
     body = _prefix_of(point)
     # a CronJob jobTemplate point behaves like a Job point below it, and a
     # KubeadpConfig agentDefaults point like the matching Agent point
-    if kind == "CronJob" and body.startswith("jobTemplate"):
-        body = body[len("jobTemplate"):].lstrip(".")
-        if body.startswith("spec"):
-            body = body[len("spec"):].lstrip(".")
+    if kind == "CronJob" and body.startswith("jobTemplate.spec."):
+        body = body[len("jobTemplate.spec."):]
         kind, tables = "Job", _J
-    elif kind == "KubeadpConfig" and body.startswith("agentDefaults"):
-        body = body[len("agentDefaults"):].lstrip(".")
+    elif kind == "KubeadpConfig" and body.startswith("agentDefaults."):
+        body = body[len("agentDefaults."):]
         kind, tables = "Agent", _A
     best = None
     for prefix, kind_p, name, conv in tables:
