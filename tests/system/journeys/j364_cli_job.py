@@ -190,15 +190,18 @@ def _retry_then_complete(ctx, engine) -> None:
         return
     _as(ctx, ADMIN)
     job = _make_job(ctx, engine, wait_terminal=True, num=3)
+    project = ((ctx.env.cluster.get("job", job, _ns(ctx)) or {})
+               .get("spec") or {}).get("project") or "default"
     # Retrying the completed job re-drives the same scenario to success again.
     ctx.prove_cli("job retry",
-                  ["job", "retry", job, "--wait"] + _server_flags(ctx),
+                  ["job", "retry", job, "--prompt", "scenario:%s" % EDIT,
+                   "--wait"] + _server_flags(ctx),
                   job, 0)
     # job start is the operator launching a new job by CLI; the CLI prints the
     # created Job object (whose metadata carries the server-assigned name),
     # which is the product's answer.
     ctx.prove_cli("job start",
-                  ["job", "start", "default", "cli-started %s" % ctx.case.case_id,
+                  ["job", "start", project, "cli-started %s" % ctx.case.case_id,
                    "--agent", MOCK] + _server_flags(ctx),
                   "metadata", 0)
 

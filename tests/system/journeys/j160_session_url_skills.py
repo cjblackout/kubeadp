@@ -123,19 +123,43 @@ def run_url_skills(ctx, engine) -> None:
     ctx.prove("rest", "POST " + _base(ctx), (resp or {}).get("agentName"),
               AGENT, "create.echo.agent")
 
-    # The URL context (no mountPath) is referenced by a note in the applied
-    # instructions: the note names the target file under .kubeadp/contexts.
-    instr = _wait_status(ctx, "lastAppliedInstructions", 90.0)
-    ctx.assert_in("url.note.present", "The content is in the file",
-                  instr or "")
-    ctx.assert_in("url.note.target", ".kubeadp/contexts/j160-docs",
-                  instr or "")
-
-    # Start the session and confirm it reaches Running.
+    # Start the session and confirm it reaches Running so buildSessionContexts
+    # (job_contexts.go:199-214) hands the note to run_settings (access_token.go:762-780)
+    # and the URL context file to contexts::write_without_commit (orchestrate/session.rs:2087-2120).
     s_code, _ = _retry_transient(ctx.env.rest.post_json, _path(ctx, NAME, "start"))
     ctx.assert_eq("start.code", s_code, 200, )
     phase = _wait_status(ctx, "phase", 120.0)
     ctx.prove("cluster", "start effect", phase, "Running", "start.phase.running")
+
+    # Prove both handoff surfaces where the engine reads them:
+    # 1. the URL note inside the session's materialized run-settings dir
+    #    (${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}/sessions/<sessionId>/creds/settings/),
+    # 2. the fetched file at <session-workdir>/.kubeadp/contexts/j160-docs.
+    st = _status(ctx)
+    sid = st.get("sessionId") or ""
+    pod, container = ctx.env.cluster.agent_server_pod(AGENT, ns)
+    settings_note = ctx.env.cluster.exec_in_pod(
+        pod, ns,
+        ["sh", "-c",
+         "root=\"${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}\"; "
+         "if [ -d \"$root/sessions/%s/creds/settings\" ]; then "
+         "grep -rF 'The content is in the file' \"$root/sessions/%s/creds/settings\"; "
+         "fi" % (sid, sid)],
+        container)
+    ctx.assert_in("url.note.present", "The content is in the file",
+                  settings_note or "")
+    ctx.assert_in("url.note.target", ".kubeadp/contexts/j160-docs",
+                  settings_note or "")
+    target_path = "%s/%s/sessions/%s/.kubeadp/contexts/j160-docs" % (
+        ((ctx.env.cluster.get("agent", AGENT, ns) or {}).get("spec") or {})
+        .get("workspaceDir") or "/workspace",
+        DEFAULT_PROJECT, sid)
+    file_check = ctx.env.cluster.exec_in_pod(
+        pod, ns,
+        ["sh", "-c", "test -f %s && echo present || echo missing" % target_path],
+        container).strip()
+    ctx.prove("cluster", "session URL context file", file_check, "present",
+              "url.file.present")
 
     # Cleanup.
     d_status, _h, _b = ctx.env.rest.delete(_path(ctx, NAME))
