@@ -41,7 +41,7 @@ from truth import DEFAULT_PROJECT
 AGENT = "j67-orchestrator"
 NAME = "j67-contexts"
 EDIT = "j1_edit"
-REPO = "j67-skills-repo"
+REPO = "repo-a"
 
 
 def _repo_source(ctx):
@@ -132,7 +132,7 @@ def run_job_contexts(ctx, engine) -> None:
         {"type": "Git", "name": "j67-repo",
          "description": "the docs checkout",
          "mountPath": "vendor",
-         "git": {"repository": src, "path": "docs", "depth": 1}},
+         "git": {"repository": src, "depth": 1}},
     ]
     spec = {"contexts": contexts}
     job = ctx.env.create_job(
