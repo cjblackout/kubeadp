@@ -295,7 +295,8 @@ def run_tracker_bridge(ctx, engine):
             found = ""
         ctx.assert_eq("j454.tracked.name", found, expect_job,
                       detail="the bridge created %r" % found)
-        ctx.prove('kubeadp_io', _TASK, found != "", True,
+        tracked_anns = ((cluster.get("job", found, ns) or {}).get("metadata") or {}).get("annotations") or {} if found else {}
+        ctx.prove('kubeadp_io', _TASK, tracked_anns.get(_TASK, ""), "4541",
                   label="j454.tracker-task.effect")
 
         if found:
@@ -313,11 +314,9 @@ def run_tracker_bridge(ctx, engine):
                           "mock-model-a",
                           detail="the run does not use the configured model")
             tracked_url = anns.get(_URL, "")
-            ctx.assert_eq("j454.tracked.url.prefix",
-                          tracked_url.startswith("http://%s." % tracker), True,
-                          detail="tracker-url=%r" % tracked_url)
-            ctx.prove('kubeadp_io', _URL, tracked_url != "", True,
-                      label="j454.tracker-url.effect")
+            ctx.prove_pattern('kubeadp_io', _URL, tracked_url,
+                              r"^http://%s\." % tracker.replace(".", r"\."),
+                              label="j454.tracker-url.effect")
 
             # The state write-back: the empty-prompt run fails and the
             # reporter records that on the run.
@@ -333,9 +332,7 @@ def run_tracker_bridge(ctx, engine):
                            desc="tracker-reported annotation")
             except TimeoutError:
                 reported = ""
-            ctx.assert_eq("j454.reported.state", reported, "Failed",
-                          detail="the empty-prompt run never reported back")
-            ctx.prove('kubeadp_io', _REPORTED, reported != "", True,
+            ctx.prove('kubeadp_io', _REPORTED, reported, "Failed",
                       label="j454.tracker-reported.effect")
 
 

@@ -109,23 +109,29 @@ def _run_rollout(ctx, engine) -> None:
         d_ann, t_ann = _hashes()
         # The spec hash is on the Deployment; the instruction, empty-projects
         # and server-CA hashes are on the pod template.
-        c.prove_pattern("cluster", "the Deployment carries the spec hash",
+        c.prove_pattern("kubeadp_io", "kubeadp.io/deployment-spec-hash",
                         d_ann.get("kubeadp.io/deployment-spec-hash", ""),
                         r"^[0-9a-f]{8,}$", "the controller records the spec hash")
-        c.prove("cluster", "the pod template carries the instruction hash",
-                bool(t_ann.get("kubeadp.io/instructions-hash")), True,
-                "the controller records the instruction files hash")
-        c.prove("cluster", "the pod template carries the empty-projects hash",
-                bool(t_ann.get("kubeadp.io/empty-projects-hash")), True,
-                "the controller records the empty-projects hash")
+        c.prove_pattern("kubeadp_io", "kubeadp.io/instructions-hash",
+                        t_ann.get("kubeadp.io/instructions-hash", ""),
+                        r"^[0-9a-f]{8,}$", "the controller records the instruction files hash")
+        c.prove_pattern("kubeadp_io", "kubeadp.io/empty-projects-hash",
+                        t_ann.get("kubeadp.io/empty-projects-hash", ""),
+                        r"^[0-9a-f]{8,}$", "the controller records the empty-projects hash")
         # The server-CA hash is engine-independent and exists only when the
         # operator serves TLS (there is no CA to hash on a plain-HTTP
         # operator). Prove that the presence of the hash matches the TLS state,
         # not that it is always present.
         server_tls = _server_serves_tls(c, ag)
-        c.prove("cluster", "the server-CA hash matches the operator TLS state",
-                bool(t_ann.get("kubeadp.io/server-ca-hash")) == server_tls, True,
-                "the controller records the server CA hash only when the operator serves TLS")
+        ca_hash = t_ann.get("kubeadp.io/server-ca-hash", "")
+        if server_tls:
+            c.prove_pattern("kubeadp_io", "kubeadp.io/server-ca-hash",
+                            ca_hash, r"^[0-9a-f]{8,}$",
+                            "the controller records the server CA hash when the operator serves TLS")
+        else:
+            c.assert_eq("the server-CA hash is absent without TLS",
+                        ca_hash, "",
+                        detail="server-ca-hash must be empty on a plain-HTTP operator")
     finally:
         c.env.cluster.delete_kind("Agent", ag, ns)
         c.env.cluster.delete_kind("Project", proj, ns)

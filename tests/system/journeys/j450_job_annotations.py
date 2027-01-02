@@ -132,6 +132,8 @@ def run_retry_review(ctx, engine):
         reasons = ctx.env.cluster.events_for("job", name, ns)
     ctx.assert_in("j450.bad.event", "InvalidRetryCompact", reasons,
                   detail="events=%s" % str(reasons)[-200:])
+    ctx.prove_in("event", "InvalidRetryCompact", "InvalidRetryCompact", reasons,
+                 label="j450.bad.event.proven")
     ctx.prove_in('kubeadp_io', _BASE + "retry-compact",
                  "InvalidRetryCompact", reasons,
                  label="j450.bad.compact.event")
