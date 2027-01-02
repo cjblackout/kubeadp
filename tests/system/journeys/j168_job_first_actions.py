@@ -187,7 +187,8 @@ def run_first_actions(ctx, engine) -> None:
 
     # Clean up: free the job and prove nothing is left.
     ctx.env.cluster.delete_kind("job", NAME_JO, ns)
-    ctx.prove("cluster", "DELETE job %s" % NAME_JO, _job(ctx, NAME_JO), None,
+    ctx.prove("cluster", "DELETE job %s" % NAME_JO,
+              ctx.env.cluster.get("job", NAME_JO, ns), None,
               "actions.delete.job.absent")
 
 
