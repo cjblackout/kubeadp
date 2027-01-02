@@ -278,6 +278,22 @@ def push_readme(base_url: str, creds, org_repo: str, content: str,
         raise RuntimeError("failed to push README.md on %s@%s: status=%d" % (org_repo, branch, code))
 
 
+def push_file(base_url: str, creds, org_repo: str, path: str, content: str,
+              branch: str = "main") -> None:
+    """Create <path> on <org_repo>@<branch> with content (a fresh file in the
+    probe's own repository; overwriting an existing path is not needed)."""
+    data = {
+        "content": base64.b64encode(content.encode("utf-8")).decode("ascii"),
+        "message": "probe push",
+        "branch": branch,
+    }
+    code, _ = _api_request(
+        base_url, "/api/v1/repos/%s/contents/%s" % (org_repo, path),
+        _auth(creds), method="POST", body=data)
+    if code not in (200, 201):
+        raise RuntimeError("failed to push %s on %s@%s: status=%d" % (path, org_repo, branch, code))
+
+
 def _auth(creds) -> str:
     user, pw = creds
     return "Basic " + base64.b64encode(("%s:%s" % (user, pw)).encode("utf-8")).decode("ascii")

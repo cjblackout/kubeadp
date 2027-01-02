@@ -15,10 +15,11 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+import agent_image
 from rest import RESTMixin
 from stub_j7 import StubSessionBackend
 from stub_j8 import StubCronBackend
-from truth import PodFS
+from truth import ClusterError, PodFS
 
 STUB_POD = "stub-worker-pod"
 STUB_WORKDIR = "/workspace/job"
@@ -239,7 +240,15 @@ class StubCluster:
 
     def exec_in_pod(self, pod: str, namespace: str, command,
                     container: Optional[str] = None) -> str:
-        # The broken product's pods answer nothing.
+        # The broken product's pods answer nothing. The image knowledge is
+        # present (a program the agent image does not have is an error at
+        # once), but the stub swallows it and answers nothing, so a case that
+        # execs a missing program fails on the empty answer instead of
+        # erroring (self-proof: every case must fail, none may error).
+        try:
+            agent_image.check(command)
+        except ClusterError:
+            return ""
         return ""
 
     def pod_memory_mb(self, pod: str, namespace: str) -> Optional[float]:

@@ -404,7 +404,7 @@ def run_capacity_stop_kill(ctx, engine):
                     "conds=%r" % ((stopped.get("status") or {}).get("conditions")))
     ctx.observe("job", "stop", "Running", "Completed", key="job/%s" % queued)
     rc, _b = ctx.env.rest.post_json(_job_path(ctx, queued) + "/retry",
-                                    {"scenario": STALL})
+                                    {"prompt": "scenario:%s" % STALL})
     ctx.assert_in("stop.retry.code", rc, (200, 202))
     ctx.observe("job", "retry", "Completed", "Queued", key="job/%s" % queued)
     _poll_phase(ctx, queued, "Running", timeout=90.0)
@@ -422,7 +422,7 @@ def run_capacity_stop_kill(ctx, engine):
                     _cond((killed.get("status") or {}).get("conditions"), "Stopped", "Killed"),
                     "conds=%r" % ((killed.get("status") or {}).get("conditions")))
     ctx.observe("job", "kill", "Running", "Completed", key="job/%s" % killer)
-    krc, _ = ctx.env.rest.post_json(_job_path(ctx, killer) + "/retry", {"scenario": STALL})
+    krc, _ = ctx.env.rest.post_json(_job_path(ctx, killer) + "/retry", {"prompt": "scenario:%s" % STALL})
     ctx.assert_in("kill.retry.code", krc, (200, 202))
     _poll_phase(ctx, killer, "Running", timeout=90.0)
     ctx.env.cluster.dequeue(ctx.env.namespace, cap)

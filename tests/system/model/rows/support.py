@@ -91,6 +91,7 @@ def _daemon_session(world) -> dict:
     configuration it actually runs the session with (config_hash) and the
     live session fields beside it."""
     pod, container = _agent_pod(world)
+    name = world.names["AgentSession"]
     out = world.ctx.env.cluster.exec_in_pod(
         pod, world.ctx.env.namespace,
         ["sh", "-c",
@@ -123,7 +124,7 @@ def _engine_model_seen(world, want) -> bool:
         if rec.get("mode") not in ("session", "serve"):
             continue
         if (world.settings or {}).get("engine") == "opencode":
-            return (rec.get("extra") or {}).get("model") == want
+            return rec.get("model") == want
         return want in (rec.get("argv") or [])
     return False
 
@@ -338,6 +339,75 @@ def _mcp_entries(world):
         return {name: {"command": (entry or {}).get("command") or [],
                        "environment": (entry or {}).get("environment") or {}}
                 for name, entry in (doc.get("mcpServers") or {}).items()}
+    return {}
+
+
+def _mcp_entries_for(world, agent, name) -> dict:
+    """The MCP servers of ONE named session, as the engine of this session
+    itself shows its configuration (the daemon entry carries none):
+    - opencode: the OPENCODE_CONFIG_CONTENT of the engine process, whose
+      'mcp' map holds {name: {command, environment}};
+    - claude-code: the --mcp-config file of the launch, whose 'mcpServers'
+      holds {name: {command, args, env}};
+    - antigravity: the .gemini/config/mcp_config.json of the engine home,
+      whose 'mcpServers' holds {name: {command, args, env}}.
+    {} when the engine shows none of it yet."""
+    engine = (world.settings or {}).get("engine")
+    if engine == "opencode":
+        pid = _daemon_named(world, agent, name).get("pid")
+        if not pid:
+            return {}
+        raw = _exec_in(world, agent,
+                       ["sh", "-c",
+                        "tr '\\0' '\\n' < /proc/%s/environ 2>&- |"
+                        " grep '^OPENCODE_CONFIG_CONTENT=' | cut -d= -f2-" % pid])
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return {}
+        return {n: {"command": (e or {}).get("command") or []}
+                for n, e in (doc.get("mcp") or {}).items()}
+    if engine == "claude-code":
+        path = ""
+        pod, container = _pod_of(world, agent)
+        out = world.ctx.env.cluster.exec_in_pod(
+            pod, world.ctx.env.namespace,
+            ["sh", "-c",
+             'tail -n 40 "$HOME/.kubeadp-mock/invocations.jsonl" 2>&-'],
+            container)
+        for line in reversed([l for l in (out or "").splitlines() if l.strip()]):
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("mode") not in ("session", "serve"):
+                continue
+            argv = rec.get("argv") or []
+            if "--mcp-config" in argv:
+                path = argv[argv.index("--mcp-config") + 1]
+            break
+        if not path:
+            return {}
+        raw = _exec_in(world, agent, ["sh", "-c", "cat '%s' 2>&-" % path])
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return {}
+        return {n: {"command": (e or {}).get("command") or []}
+                for n, e in (doc.get("mcpServers") or {}).items()}
+    if engine == "antigravity":
+        home = _engine_home(world, agent, name)
+        if not home:
+            return {}
+        raw = _exec_in(world, agent,
+                       ["sh", "-c",
+                        "cat '%s/.gemini/config/mcp_config.json' 2>&-" % home])
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return {}
+        return {n: {"command": (e or {}).get("command") or []}
+                for n, e in (doc.get("mcpServers") or {}).items()}
     return {}
 
 def _access_binding(world, kind=None, name_has=None, reason_has=None):
@@ -613,3 +683,46 @@ def _write_creds_at(world, agent, home) -> bool:
         return False
     return "written" in _exec_in(
         world, agent, ["sh", "-c", _CREDS_SRC % shlex.quote(home)])
+
+
+def read_pod_file(p, path, container=None):
+    """Copy a pod file out to the runner: node base64-encodes it in the pod
+    (the image has node, not base64/python3/sqlite3) and the runner decodes.
+    Returns b'' when the file is absent (the stub answers nothing)."""
+    out = p.exec(["node", "-e",
+                  "try{process.stdout.write(require('fs').readFileSync('%s').toString('base64'))}"
+                  "catch(e){}" % path],
+                 container=container) or ""
+    return base64.b64decode(out) if out else b""
+
+
+def pod_sqlite_row(p, db_path, sql, params=(), container=None):
+    """Read one row from a pod's sqlite database on the RUNNER side: the .db
+    (plus its -wal/-shm journals, when present) is copied out with node, then
+    opened with the runner's sqlite3 -- the pod has no python3/sqlite3, the
+    runner does. Returns None when the db is absent (the stub) or the query
+    matches nothing."""
+    import os
+    import shutil
+    import sqlite3
+    import tempfile
+    data = read_pod_file(p, db_path, container=container)
+    if not data:
+        return None
+    d = tempfile.mkdtemp()
+    try:
+        dst = os.path.join(d, os.path.basename(db_path))
+        with open(dst, "wb") as f:
+            f.write(data)
+        for suf in ("-wal", "-shm"):
+            extra = read_pod_file(p, db_path + suf, container=container)
+            if extra:
+                with open(dst + suf, "wb") as f:
+                    f.write(extra)
+        con = sqlite3.connect(dst)
+        try:
+            return con.execute(sql, params).fetchone()
+        finally:
+            con.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)

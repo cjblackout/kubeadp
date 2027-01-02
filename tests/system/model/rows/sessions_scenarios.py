@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import subprocess
 import time
 
 import contract as c
@@ -260,6 +262,47 @@ def session_terminal_keys(world, engine=None, **_):
         finally:
             if ws is not None:
                 ws.close()
+        # The command line attaches to the same terminal: a session that is
+        # not there is refused with the server's answer, and a --write
+        # attach pastes keys into the engine.  The proof of the write is
+        # the engine's own action on those keys - the command they carry
+        # runs and its marker file lands in the session workdir, read back
+        # from the pod; the exit status alone would prove a route, not a
+        # write.  The attach ends on the end of the pipe: the client sees
+        # the input closed, hands the terminal back and waits for the
+        # server's close (terminal.rs bridge).
+        rest, ns = ctx.env.rest, ctx.env.namespace
+        ctx.prove_cli("session attach",
+                      ["session", "attach", "%s-missing" % name,
+                       "--server", rest.base, "--token", rest.token,
+                       "-n", ns],
+                      "the server refused the terminal", code=1,
+                      refusal="no such object")
+        proc = subprocess.Popen(
+            [os.environ.get("KUBEADP_CLI", "kubeadp-cli"),
+             "session", "attach", name, "--write",
+             "--server", rest.base, "--token", rest.token, "-n", ns],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT)
+        proc.stdin.write(b"RUN: echo cli-attach > cli-attach.txt\n")
+        proc.stdin.close()
+        try:
+            proc.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            ctx.fail("session-terminal.cli-attach.hang",
+                     "the command line did not end within 120s")
+        ctx.assert_eq("session-terminal.cli-attach.code",
+                      proc.returncode, 0, "the command line ended cleanly")
+        wd = (_obj_named(world, name).get("status") or {}).get("workDir") or ""
+        ctx.assert_eq(
+            "session-terminal.cli-attach.landed",
+            _within(world, lambda: "cli-attach" in _exec_in(
+                world, agent,
+                ["sh", "-c",
+                 "cat '%s/cli-attach.txt' 2>&-; true" % wd]), 120.0),
+            True, "the keys the command line pasted reached the engine")
     finally:
         _scen_sweep(world, agent, name)
 

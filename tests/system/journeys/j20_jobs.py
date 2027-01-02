@@ -593,7 +593,7 @@ def run_creds_terms_ports(ctx, engine):
             "imagePullSecrets": [{"name": "regcred"}],
             "instructions": {"global": {"name": inst_cm, "key": "global.md"}},
             "kubeadpImage": kimage,
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         executor = _executor_spec(deploy)
         tpl_spec = ((deploy.get("spec") or {}).get("template") or {}).get("spec") or {}
@@ -783,7 +783,7 @@ def run_persistence_plugins(ctx, engine):
             },
             "plugins": [{"name": plugin_name, "options": {"model": "probe"},
                          "target": "server"}],
-        })
+        }, wait_ready=False)
 
         sess = _wait_pvc(ctx, sess_pvc)
         work = _wait_pvc(ctx, work_pvc)
@@ -903,7 +903,7 @@ def run_podspec(ctx, engine):
                 "resources": {"limits": {"cpu": "100m", "memory": "128Mi"}},
                 "runtimeClassName": "j20-runtime",
             },
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         template = ((deploy.get("spec") or {}).get("template") or {})
         meta = template.get("metadata") or {}
@@ -1126,7 +1126,7 @@ def run_pod_system_containers(ctx, engine):
                         "extraVolumeMounts": [{"name": "j20-cfg", "mountPath": "/sys/repo"}]},
                 },
             },
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         template = ((deploy.get("spec") or {}).get("template") or {})
         inits = ("spec" in template and ((template.get("spec") or {}).get("initContainers") or [])) or []

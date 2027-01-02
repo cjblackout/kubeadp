@@ -68,11 +68,15 @@ def _job_delete_real(ctx, engine):
     with CleanupStack() as cleanup:
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", name, _ns(ctx)),
                     "delete job %s" % name)
+        ag_name = _agent(ctx, engine)
+        ag_obj = ctx.env.cluster.get("agent", ag_name, _ns(ctx)) or {}
+        projs = (ag_obj.get("spec") or {}).get("projects") or []
+        proj = (projs[0].get("name") if projs and isinstance(projs[0], dict) else "") or "default"
         code, _b = ctx.env.rest.post_json(
             _base(ctx, "jobs") + "/",
             {"metadata": {"name": name},
-             "spec": {"agentRef": {"name": _agent(ctx, engine)},
-                      "model": "mock/mock-model", "project": "default"}})
+             "spec": {"agentRef": {"name": ag_name},
+                      "model": "mock/mock-model", "project": proj}})
         ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs", code, 201,
                   "j52.job.create.status")
         # Create effect: the job lists back under the name the case submitted.
@@ -81,8 +85,9 @@ def _job_delete_real(ctx, engine):
         ctx.prove_in("rest", "GET /api/v1/namespaces/{namespace}/jobs",
                      name, listed_names, "j52.job.created")
         # Delete, then prove the effect: the name is gone from the list.
+        # job_handler.go:471 responds 204 No Content.
         code, _h, _b = ctx.env.rest.delete(_base(ctx, "jobs") + "/" + name)
-        ctx.assert_eq("j52.job.delete.status", code, 200)
+        ctx.assert_eq("j52.job.delete.status", code, 204)
         code, after = ctx.env.rest.get_json(_base(ctx, "jobs") + "/")
         after_names = _list_names(after, ("jobs", "items"))
         ctx.assert_not_in("j52.job.deleted", name, after_names)

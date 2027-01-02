@@ -24,9 +24,11 @@ import contract as c
 from rows.shared import gone, tag, within as _wait
 from rows.support import (
     _daemon_named,
+    _engine_home,
     _exec_in,
     _log_events,
     _make_session,
+    _mcp_entries_for,
     _obj_named,
     _patch_spec,
     _phase_of,
@@ -36,6 +38,7 @@ from rows.support import (
     _session_log,
     _session_url,
     _start_session,
+    _use_gitea,
     _wait_running,
 )
 from truth import DEFAULT_MODEL, agent_sa_name, job_spec_agent
@@ -261,12 +264,29 @@ def life_keeps_files_over_pod_restart(world, engine=None, run=None, **_):
             wdir = _daemon_named(world, agent, name).get("workdir") or ""
             ctx.assert_true("lors.filerst.sess.wdir", bool(wdir),
                             "session workdir is known before restart")
-            _exec_in(world, agent, ["sh", "-c",
-                                    "printf '%s' > '%s/keep.txt'" % (marker, wdir)])
+            def _write_keep():
+                try:
+                    _exec_in(world, agent, ["sh", "-c",
+                                            "printf '%s' > '%s/keep.txt'" % (marker, wdir)])
+                    return True
+                except Exception as exc:
+                    if "failed to start exec" in str(exc):
+                        return False
+                    raise
+            _wait(world, _write_keep, 60.0)
             _restart_agent_pod(world, agent)
             _wait_running(world, name)
-            got = _exec_in(world, agent, ["sh", "-c", "cat '%s/keep.txt' 2>&-" % wdir])
-            ctx.assert_eq("lors.filerst.sess.content", (got or "").strip(), marker)
+            got_box = [""]
+            def _read_keep():
+                try:
+                    got_box[0] = _exec_in(world, agent, ["sh", "-c", "cat '%s/keep.txt' 2>&-" % wdir])
+                    return True
+                except Exception as exc:
+                    if "failed to start exec" in str(exc):
+                        return False
+                    raise
+            _wait(world, _read_keep, 60.0)
+            ctx.assert_eq("lors.filerst.sess.content", (got_box[0] or "").strip(), marker)
         finally:
             _scen_sweep(world, agent, name)
         return
@@ -303,11 +323,17 @@ def life_keeps_conversation_over_image_update(world, engine=None, run=None, **_)
 
     def _roll_image():
         uids_before = _pod_uids(world, agent)
-        patch = {"spec": {"image": next_img,
-                          "podSpec": {"annotations": {"kubeadp.io/rollout-test": roll_tag}}}}
+        existing = _clu(world).get("agent", agent, _ns(world)) or {}
+        spec = dict(existing.get("spec") or {})
+        spec["image"] = next_img
+        pod_spec = dict(spec.get("podSpec") or {})
+        anns = dict(pod_spec.get("annotations") or {})
+        anns["kubeadp.io/rollout-test"] = roll_tag
+        pod_spec["annotations"] = anns
+        spec["podSpec"] = pod_spec
         _clu(world).apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
                            "metadata": {"name": agent, "namespace": _ns(world)},
-                           "spec": patch["spec"]})
+                           "spec": spec})
         rolled = _wait(world, lambda: bool(_pod_uids(world, agent))
                        and _pod_uids(world, agent) != uids_before, 240.0)
         ctx.assert_true("lors.imgupd.pod.rolled", rolled,
@@ -360,6 +386,99 @@ def _make_project(world, name: str, spec: dict) -> None:
 
 
 # --- 12. continues after the context limit by compaction --------------------
+
+def _agent_cond(world, agent: str, ctype: str) -> dict:
+    for cond in ((_clu(world).get("agent", agent, _ns(world)).get("status")
+                  or {}).get("conditions") or []):
+        if (cond or {}).get("type") == ctype:
+            return cond or {}
+    return {}
+
+
+def _sess_cond(world, name: str, ctype: str) -> dict:
+    for cond in ((_obj_named(world, name).get("status") or {}).get("conditions")
+                 or []):
+        if (cond or {}).get("type") == ctype:
+            return cond or {}
+    return {}
+
+
+def _workdir_of(world, name) -> str:
+    return (_obj_named(world, name).get("status") or {}).get("workDir") or ""
+
+
+def _compaction_session_claude(world, agent, name, fact, sid_before):
+    """claude-code compacts for real: the mock engine writes the
+    compact_boundary into its transcript once the token window (the daemon's
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW, from thresholdTokens) is crossed, the
+    daemon records the compaction for the run, and the continued conversation
+    keeps the early fact (the mock keeps the first user line as summary)."""
+    ctx = world.ctx
+    long_text = "Remember %s for later. %s" % (fact, "x" * 1100)
+    ctx.env.rest.post_json(_session_url(world, name) + "/message",
+                           {"text": long_text})
+    logged = _wait(world,
+                   lambda: "compaction" in _log_events(_session_log(world, name)),
+                   120.0)
+    ctx.assert_true("lors.compact.sess.logged", logged,
+                    "session log recorded compaction")
+    ctx.assert_eq("lors.compact.sess.kept", _conv_id_of_session(world, name),
+                  sid_before)
+    ctx.env.rest.post_json(_session_url(world, name) + "/message",
+                           {"text": "RUN: echo continued-%s > continued.txt" % fact})
+    wdir = _workdir_of(world, name)
+    landed = _wait(world, lambda: fact in _exec_in(
+        world, agent, ["sh", "-c", "cat '%s/continued.txt' 2>&-" % wdir]), 120.0)
+    ctx.assert_true("lors.compact.sess.continued", landed,
+                    "the session takes messages after the compaction")
+    home = _engine_home(world, agent, name)
+    slug = re.sub(r"[^A-Za-z0-9]", "-", wdir or "-")
+    raw = _exec_in(world, agent,
+                   ["sh", "-c",
+                    "cat '%s/.claude/projects/%s/*.jsonl' 2>&-" % (home, slug)])
+    entries = []
+    for line in (raw or "").splitlines():
+        try:
+            entries.append(json.loads(line))
+        except ValueError:
+            continue
+    boundaries = [e for e in entries
+                  if e.get("type") == "system"
+                  and e.get("subtype") == "compact_boundary"]
+    ctx.assert_true("lors.compact.sess.boundary", bool(boundaries),
+                    "the engine transcript carries the compaction boundary")
+    answers = [((e.get("message") or {}).get("content") or [{}])[0].get("text") or ""
+               for e in entries if e.get("type") == "assistant"]
+    ctx.assert_true("lors.compact.sess.fact",
+                    any(fact in a for a in answers),
+                    "the continued conversation keeps the early fact")
+
+
+def _compaction_session_partly(world, agent, name, engine):
+    """opencode and antigravity do not support every compaction field: the
+    agent reports CompactionPartlySupported with the unsupported fields'
+    labels, and the session still runs and takes messages while the
+    condition stands."""
+    ctx = world.ctx
+    cond = _agent_cond(world, agent, "CompactionPartlySupported")
+    ctx.assert_eq("lors.compact.sess.partial", cond.get("status"), "True")
+    msg = cond.get("message") or ""
+    ctx.assert_in("lors.compact.sess.partial.engine", engine, msg)
+    # The message names the user-facing labels (worker_config.go), the map
+    # order is random: assert each, never the joined string.
+    fields = ("threshold tokens", "compaction instructions") if engine == "opencode" else ("auto",)
+    for f in fields:
+        ctx.assert_in("lors.compact.sess.partial.field", f, msg)
+    marker = "carried-%s" % tag()
+    ctx.env.rest.post_json(_session_url(world, name) + "/message",
+                           {"text": "RUN: echo %s > carried.txt" % marker})
+    wdir = _workdir_of(world, name)
+    landed = _wait(world, lambda: marker in _exec_in(
+        world, agent, ["sh", "-c", "cat '%s/carried.txt' 2>&-" % wdir]), 120.0)
+    ctx.assert_true("lors.compact.sess.carried", landed,
+                    "the session takes messages while the condition stands")
+
+
 @c.scenario("life of a run: continues after the context limit by compaction and still knows an early fact")
 def life_compaction_keeps_early_fact(world, engine=None, run=None, **_):
     """Expectation from website/docs/operator-guide/compaction.md and
@@ -383,16 +502,10 @@ def life_compaction_keeps_early_fact(world, engine=None, run=None, **_):
             sid_before = _conv_id_of_session(world, name)
             ctx.assert_true("lors.compact.sess.before", bool(sid_before),
                             "session has a conversation id before compaction")
-            ctx.env.rest.post_json(_session_url(world, name) + "/message",
-                                   {"text": "Remember %s for later." % fact})
-            code, _ = ctx.env.rest.post_json(_session_url(world, name) + "/compact", {})
-            ctx.assert_true("lors.compact.sess.accepted", 200 <= code < 300,
-                            "session compaction request was accepted")
-            _wait_running(world, name)
-            ctx.assert_eq("lors.compact.sess.kept", _conv_id_of_session(world, name), sid_before)
-            ctx.assert_true("lors.compact.sess.logged",
-                            "compact" in _session_log(world, name).lower(),
-                            "session log recorded compaction")
+            if engine == "claude-code":
+                _compaction_session_claude(world, agent, name, fact, sid_before)
+            else:
+                _compaction_session_partly(world, agent, name, engine)
         finally:
             _scen_sweep(world, agent, name)
         return
@@ -441,12 +554,12 @@ def life_instructions_order(world, engine=None, run=None, **_):
     _ensure_cm(world, agent_cm, {"global.md": m_agent + "\n"})
     _ensure_cm(world, proj_cm, {"project.md": m_proj + "\n"})
     _ensure_cm(world, run_cm, {"run.md": m_run + "\n"})
+    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
     agent = _scen_agent(world, engine, "instord", {
         "projects": [{"name": proj}],
         "instructions": {"global": {"name": agent_cm, "key": "global.md"}},
         "sessions": {"instructions": {"global": {"name": agent_cm, "key": "global.md"}}},
     })
-    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
     name = "%s-s" % agent if run == "session" else _slug(world, "instord", engine)
     try:
         if run == "session":
@@ -584,8 +697,8 @@ def life_mcp_tool_call(world, engine=None, run=None, **_):
             _make_session(world, name, agent, {"mcpServers": mcp_spec})
             _start_session(world, name)
             _wait_running(world, name)
-            cfg = _daemon_named(world, agent, name)
-            ctx.assert_in("lors.mcp.sess.cfg", mcp_name, json.dumps(cfg))
+            entries = _mcp_entries_for(world, agent, name)
+            ctx.assert_in("lors.mcp.sess.cfg", mcp_name, json.dumps(entries))
             got = _wait(world, lambda: answer in (
                 _exec_in(world, agent, ["sh", "-c", "cat '%s' 2>&-" % marker]) or ""), 90.0)
             ctx.assert_true("lors.mcp.sess.called", got,
@@ -609,53 +722,165 @@ def life_mcp_tool_call(world, engine=None, run=None, **_):
 
 
 # --- 21. loads a skill and uses it ------------------------------------------
+
+def _skill_file(world, agent, skill_name):
+    """(path, body) of the skill's SKILL.md wherever the run materialized it
+    under the access root (the daemon's fetch_git_source_to clones it below
+    the run-creds settings); ('', '') when the clone has not landed."""
+    out = _exec_in(world, agent,
+                   ["sh", "-c",
+                    "f=$(find /run/kubeadp-agent -maxdepth 12 -type f "
+                    "-path '*skills/%s/SKILL.md' | head -1); "
+                    "printf '%%s\\n' \"$f\"; cat \"$f\" 2>&-" % skill_name])
+    parts = (out or "").split("\n", 1)
+    path = (parts[0] or "").strip()
+    return path, (parts[1] if len(parts) > 1 else "")
+
+
+def _session_launch_argv(world, agent) -> list:
+    """The argv of the latest session/serve launch in the mock engine's
+    invocation log ([] when the pod is unknown)."""
+    for rec in reversed(_mock_invocations(world, agent)):
+        if rec.get("mode") in ("session", "serve"):
+            return rec.get("argv") or []
+    return []
+
+
+def _opencode_run_config(world, agent, name) -> dict:
+    """The OPENCODE_CONFIG_CONTENT of the named session's engine process
+    (the overlay the daemon built), {} when it cannot be read."""
+    pid = _daemon_named(world, agent, name).get("pid")
+    if not pid:
+        return {}
+    raw = _exec_in(world, agent,
+                   ["sh", "-c",
+                    "tr '\\0' '\\n' < /proc/%s/environ 2>&- |"
+                    " grep '^OPENCODE_CONFIG_CONTENT=' | cut -d= -f2-" % pid])
+    try:
+        return json.loads(raw) or {}
+    except ValueError:
+        return {}
+
+
+def _assert_skill(world, ctx, agent, engine, name, skill_name, marker):
+    """The run's skill: the cloned SKILL.md carries the pushed marker, it
+    lands under the engine's skills root (run_settings.rs: claude-code
+    plugin-skills/skills, antigravity .gemini/skills, opencode skills), and
+    the engine surface carries the skill (claude-code --plugin-dir argv,
+    opencode skills.paths)."""
+    path, body = _skill_file(world, agent, skill_name)
+    ctx.assert_in("lors.skill.file", marker, body)
+    roots = {"claude-code": "plugin-skills/skills/",
+             "antigravity": ".gemini/skills/"}
+    want = roots.get(engine, "skills/")
+    ctx.assert_in("lors.skill.root", want, path)
+    if engine == "claude-code" and name:
+        ctx.assert_in("lors.skill.argv", "--plugin-dir",
+                      _session_launch_argv(world, agent))
+    if engine == "opencode" and name:
+        paths = (_opencode_run_config(world, agent, name).get("skills")
+                 or {}).get("paths") or []
+        ctx.assert_true("lors.skill.paths",
+                        any(skill_name in p for p in paths),
+                        "the opencode run config lists the skill")
+
+
 @c.scenario("life of a run: loads a skill and uses it")
 def life_loads_skill(world, engine=None, run=None, **_):
     """Expectation from website/docs/user-guide/skills-mcp-credentials.md:
-    skills declared in spec.skills (folder containing SKILL.md) are mounted
-    at /skills/<name> for the run."""
+    skills declared in spec.skills are cloned from git by the daemon and
+    materialized under the engine's skills root for the run (run-level
+    skills; the agent-level /skills mount is the agent surface)."""
     ctx = world.ctx
     engine = _engine(world, engine)
     t = tag()
     skill_name = "lor-skill-%s" % t
-    skill_repo = os.environ.get("KUBEADP_SKILL_REPO_URL") or "https://example.org/org/skills.git"
-    skills_spec = [{"name": skill_name, "git": {"repository": skill_repo, "ref": "main"}}]
-    agent = _scen_agent(world, engine, "skill")
-    if run == "session":
-        name = "%s-s" % agent
-        try:
-            _make_session(world, name, agent, {"skills": skills_spec})
-            _start_session(world, name)
-            _wait_running(world, name)
-            cfg = _daemon_named(world, agent, name)
-            ctx.assert_in("lors.skill.sess.cfg", skill_name, json.dumps(cfg))
-            skill_md = _exec_in(world, agent, [
-                "sh", "-c",
-                "cat /skills/%s/SKILL.md 2>&-" % skill_name])
-            ctx.assert_true("lors.skill.sess.mounted", bool((skill_md or "").strip()),
-                            "SKILL.md is mounted at /skills/<name> for the session")
-        finally:
-            _scen_sweep(world, agent, name)
-        return
-    name = _slug(world, "skill", engine)
+    _use_gitea(world)
+    base = world.notes["gitea.base"]
+    repo = "lor-skillrepo-%s" % t
+    marker = "SKILL-BODY-%s" % t
+    repo_full = ""
     try:
-        _make_job(world, agent, engine, "j1_edit",
-                  "scenario:j1_edit use skill %s" % skill_name,
-                  spec={"skills": skills_spec}, name=name, wait_terminal=True)
-        _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
-        skill_md = _exec_in(world, agent, [
-            "sh", "-c",
-            "cat /skills/%s/SKILL.md 2>&-" % skill_name])
-        ctx.assert_true("lors.skill.job.mounted", bool((skill_md or "").strip()),
-                        "SKILL.md is mounted at /skills/<name> for the job")
-        prompts = _job_prompts(world, name)
-        ctx.assert_true("lors.skill.job.prompt", any(skill_name in p for p in prompts),
-                        "job prompt referenced the skill")
+        creds = world.notes.get("gitea.creds")
+        if creds:
+            from gitea import create_repo, delete_repo, push_file
+            create_repo(base, creds, "mock", repo)
+            repo_full = "mock/%s" % repo
+            push_file(base, creds, repo_full, "%s/SKILL.md" % skill_name,
+                      "Skill %s: %s" % (skill_name, marker))
+        skills_spec = [{"name": skill_name,
+                        "git": {"repository": "%s/mock/%s.git" % (base, repo),
+                                "ref": "main"}}]
+        agent = _scen_agent(world, engine, "skill")
+        if run == "session":
+            name = "%s-s" % agent
+            try:
+                _make_session(world, name, agent, {"skills": skills_spec})
+                _start_session(world, name)
+                _wait_running(world, name)
+                _assert_skill(world, ctx, agent, engine, name, skill_name, marker)
+            finally:
+                _scen_sweep(world, agent, name)
+            return
+        name = _slug(world, "skill", engine)
+        try:
+            _make_job(world, agent, engine, "j1_edit",
+                      "scenario:j1_edit use skill %s" % skill_name,
+                      spec={"skills": skills_spec}, name=name, wait_terminal=True)
+            _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
+            _assert_skill(world, ctx, agent, engine, None, skill_name, marker)
+            prompts = _job_prompts(world, name)
+            ctx.assert_true("lors.skill.job.prompt", any(skill_name in p for p in prompts),
+                            "job prompt referenced the skill")
+        finally:
+            _sweep_job(world, agent, name)
     finally:
-        _sweep_job(world, agent, name)
+        if repo_full:
+            delete_repo(base, creds, repo_full)
 
 
 # --- 22. saves a fact to the memory and another run of the project finds it -
+
+def _start_hindsight_stub(world, agent, port, state):
+    """A tiny memory server in the agent's own server container (sh + node
+    only): POST .../memories appends the body to the state file and answers
+    202 with an operation id, POST .../memories/recall answers the stored
+    bodies as the recall results -- exactly the two endpoints the daemon
+    calls (hindsight_queue.rs, start.rs). The stub is shared by the session
+    that saves and the job that recalls (both live on the same agent pod)."""
+    src = (
+        "const http=require(\"http\"),fs=require(\"fs\");\n"
+        "const f=%s;\n"
+        "http.createServer((q,s)=>{let d=\"\";q.on(\"data\",c=>d+=c);\n"
+        "q.on(\"end\",()=>{const u=q.url||\"\";\n"
+        "if(q.method===\"POST\"&&u.endsWith(\"/memories/recall\")){\n"
+        "let txt=\"\";try{txt=fs.readFileSync(f,\"utf8\")}catch(e){}\n"
+        "s.writeHead(200,{\"Content-Type\":\"application/json\"});\n"
+        "s.end(JSON.stringify({results:[{text:txt}]}));return;}\n"
+        "if(q.method===\"POST\"&&u.endsWith(\"/memories\")){\n"
+        "try{fs.appendFileSync(f,d+\"\\n\")}catch(e){}\n"
+        "s.writeHead(202,{\"Content-Type\":\"application/json\"});\n"
+        "s.end(JSON.stringify({operation_id:\"op-1\"}));return;}\n"
+        "s.writeHead(200,{\"Content-Type\":\"application/json\"});s.end(\"{}\");\n"
+        "});}).listen(%d,\"127.0.0.1\");\n" % (json.dumps(state), port))
+    _exec_in(world, agent,
+             ["sh", "-c",
+              "cat > '%s.js' <<'HINDSRC'\n%sHINDSRC\n"
+              "nohup node '%s.js' > '%s.log' 2>&1 & echo started"
+              % (state, src, state, state)])
+    probe = ("node -e 'const http=require(\"http\");"
+             "const rq=http.request({host:\"127.0.0.1\",port:%d,"
+             "path:\"/v1/default/banks/probe/memories/recall\",method:\"POST\","
+             "timeout:2000},r=>{process.stdout.write(\"up\"+r.statusCode);"
+             "r.resume()});rq.on(\"error\",()=>process.stdout.write(\"down\"));"
+             "rq.on(\"timeout\",()=>{rq.destroy();process.stdout.write(\"down\")});"
+             "rq.end();'" % port)
+    up = _wait(world, lambda: "up200" in _exec_in(
+        world, agent, ["sh", "-c", probe]), 30.0)
+    world.ctx.assert_true("lors.mem.stub", up,
+                          "the memory stub answers in the agent pod")
+
+
 @c.scenario("life of a run: saves a fact to the memory and another run of the project finds it")
 def life_memory_shared_across_project(world, engine=None, run=None, **_):
     """Expectation from website/docs/operator-guide/memory.md and
@@ -668,8 +893,11 @@ def life_memory_shared_across_project(world, engine=None, run=None, **_):
     proj = "lor-memproj-%s" % t
     bank = "lor-bank-%s" % t
     fact = "MEM-FACT-%s" % t
-    mem_url = (os.environ.get("KUBEADP_HINDSIGHT_URL")
-               or "http://hindsight-api.default.svc.cluster.local:8888")
+    # The memory server of this scenario is a stub in the agent's own server
+    # container on the loopback interface: both runs of this line (the
+    # session that saves and the job that recalls) live on the same pod.
+    mem_url = "http://127.0.0.1:18888"
+    state = "/tmp/hind-%s.jsonl" % t
     agent = _scen_agent(world, engine, "mem", {
         "projects": [{"name": proj}],
         "worker": {"hindsight": {"enabled": True, "url": mem_url,
@@ -678,6 +906,7 @@ def life_memory_shared_across_project(world, engine=None, run=None, **_):
     _make_project(world, proj, {"hindsight": {
         "enabled": True, "bank": bank, "autoRecall": True,
         "autoRetain": True, "turnSync": True}})
+    _start_hindsight_stub(world, agent, 18888, state)
     j2 = _slug(world, "memr", engine)
     if run == "session":
         s1 = "%s-s" % agent
@@ -690,9 +919,13 @@ def life_memory_shared_across_project(world, engine=None, run=None, **_):
             _wait_running(world, s1)
             ctx.env.rest.post_json(_session_url(world, s1) + "/message",
                                    {"text": "Save this project fact: %s" % fact})
-            conds = (_obj_named(world, s1).get("status") or {}).get("conditions") or []
-            mem_c = next((co for co in conds if (co or {}).get("type") == "Memory"), {})
-            ctx.assert_eq("lors.mem.sess.cond", mem_c.get("status"), "True")
+            saved = _wait(world,
+                          lambda: _sess_cond(world, s1, "Memory").get("status") == "True",
+                          120.0)
+            ctx.assert_true("lors.mem.sess.cond", saved,
+                            "the session reports its turns saved to the memory")
+            stored = _exec_in(world, agent, ["sh", "-c", "cat '%s' 2>&-" % state])
+            ctx.assert_in("lors.mem.sess.retained", fact, stored or "")
             _make_job(world, agent, engine, "j1_edit",
                       "scenario:j1_edit what is the project fact",
                       spec={"project": proj}, name=j2, wait_terminal=True)

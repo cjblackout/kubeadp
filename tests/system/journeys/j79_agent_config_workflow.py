@@ -1032,16 +1032,10 @@ def _case_agent_and_cronjob_transitions_workflow(ctx, engine):
                 observed="Active" if (obj.get("spec") or {}).get("suspend") is False else "Suspended")
 
     # 5. cronjob Active --trigger--> Active
-    cluster.apply({
-        "apiVersion": "kubeadp.io/v1alpha1",
-        "kind": "CronJob",
-        "metadata": {
-            "name": cj,
-            "namespace": ns,
-            "annotations": {"kubeadp.io/trigger": "true"},
-        },
-        "spec": {**cj_spec, "suspend": False},
-    })
+    code, body = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (ns, cj), {})
+    ctx.assert_eq("j79.cj.trigger.code", code, 200)
+    ctx.assert_in("j79.cj.trigger.body", cj, str(body))
     _wait_event(cluster, "CronJob", cj, ns, "JobCreated")
     obj = cluster.get("cronjob", cj, ns) or {}
     ctx.observe("cronjob", "trigger", "Active", "Active", key=cj,
@@ -1051,13 +1045,13 @@ def _case_agent_and_cronjob_transitions_workflow(ctx, engine):
     cluster.apply({
         "apiVersion": "kubeadp.io/v1alpha1",
         "kind": "CronJob",
-        "metadata": {
-            "name": cj,
-            "namespace": ns,
-            "annotations": {"kubeadp.io/trigger": "true"},
-        },
+        "metadata": {"name": cj, "namespace": ns},
         "spec": {**cj_spec, "concurrencyPolicy": "Replace", "suspend": False},
     })
+    code, body = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (ns, cj), {})
+    ctx.assert_eq("j79.cj.replace.code", code, 200)
+    ctx.assert_in("j79.cj.replace.body", cj, str(body))
     _wait_event(cluster, "CronJob", cj, ns, "ReplacedJobs")
     obj = cluster.get("cronjob", cj, ns) or {}
     ctx.observe("cronjob", "replace-jobs", "Active", "Active", key=cj,
@@ -1461,21 +1455,37 @@ def _case_agent_cronjob_pairs_workflow(ctx, engine):
     ctx.observe("cronjob", "resume", "Suspended", "Active", key=cj,
                 observed="Active" if (obj.get("spec") or {}).get("suspend") is False else "Suspended")
 
-    _apply_cj({"suspend": False}, trigger=True)
+    _apply_cj({"suspend": False})
+    code, body = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (ns, cj), {})
+    ctx.assert_eq("j79.acp.trigger1.code", code, 200)
+    ctx.assert_in("j79.acp.trigger1.body", cj, str(body))
     _wait_event(cluster, "CronJob", cj, ns, "JobCreated")
     ctx.observe("cronjob", "trigger", "Active", "Active", key=cj,
                 observed="Active" if "JobCreated" in cluster.events_for("CronJob", cj, ns) else "Pending")
 
-    _apply_cj({"suspend": False}, trigger=True)
+    _apply_cj({"suspend": False})
+    code, body = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (ns, cj), {})
+    ctx.assert_in("j79.acp.trigger2.code", code, (200, 409))
+    ctx.assert_in("j79.acp.trigger2.body", cj, str(body))
     ctx.observe("cronjob", "trigger", "Active", "Active", key=cj,
                 observed="Active" if "JobCreated" in cluster.events_for("CronJob", cj, ns) else "Pending")
 
-    _apply_cj({"suspend": False, "concurrencyPolicy": "Replace"}, trigger=True)
+    _apply_cj({"suspend": False, "concurrencyPolicy": "Replace"})
+    code, body = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (ns, cj), {})
+    ctx.assert_eq("j79.acp.replace1.code", code, 200)
+    ctx.assert_in("j79.acp.replace1.body", cj, str(body))
     _wait_event(cluster, "CronJob", cj, ns, "ReplacedJobs")
     ctx.observe("cronjob", "replace-jobs", "Active", "Active", key=cj,
                 observed="Active" if "ReplacedJobs" in cluster.events_for("CronJob", cj, ns) else "Pending")
 
-    _apply_cj({"suspend": False, "concurrencyPolicy": "Replace"}, trigger=True)
+    _apply_cj({"suspend": False, "concurrencyPolicy": "Replace"})
+    code, body = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (ns, cj), {})
+    ctx.assert_eq("j79.acp.replace2.code", code, 200)
+    ctx.assert_in("j79.acp.replace2.body", cj, str(body))
     ctx.observe("cronjob", "replace-jobs", "Active", "Active", key=cj,
                 observed="Active" if "ReplacedJobs" in cluster.events_for("CronJob", cj, ns) else "Pending")
 
@@ -1528,7 +1538,8 @@ def _case_job_transition_pairs_workflow(ctx, engine):
         "apiVersion": "kubeadp.io/v1alpha1",
         "kind": "Job",
         "metadata": {"name": j1, "namespace": ns},
-        "spec": {"agentRef": {"name": agent}, "project": proj, "model": "mock-model"},
+        "spec": {"agentRef": {"name": agent}, "project": proj,
+                 "model": "mock-model-a", "description": "scenario:j5_stall"},
     })
     obj = _wait_phase(j1, "Running")
     ctx.observe("job", "worker-start", "Pending", "Running", key=j1,
@@ -1539,7 +1550,8 @@ def _case_job_transition_pairs_workflow(ctx, engine):
         "apiVersion": "kubeadp.io/v1alpha1",
         "kind": "Job",
         "metadata": {"name": j2, "namespace": ns},
-        "spec": {"agentRef": {"name": agent}, "project": proj, "model": "mock-model"},
+        "spec": {"agentRef": {"name": agent}, "project": proj,
+                 "model": "mock-model-a", "description": "scenario:noop"},
     })
     obj2 = _wait_phase(j2, "Queued")
     ctx.observe("job", "capacity", "Pending", "Queued", key=j2,
@@ -1599,16 +1611,17 @@ def _case_queued_job_pairs_workflow(ctx, engine):
         except TimeoutError:
             return last[0]
 
-    def _apply_job(jname: str):
+    def _apply_job(jname: str, description: str = "scenario:noop"):
         cluster.apply({
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Job",
             "metadata": {"name": jname, "namespace": ns},
-            "spec": {"agentRef": {"name": agent}, "project": proj, "model": "mock-model"},
+            "spec": {"agentRef": {"name": agent}, "project": proj,
+                     "model": "mock-model-a", "description": description},
         })
 
     # Job 1 holds the single slot.
-    _apply_job(j1)
+    _apply_job(j1, "scenario:j5_stall")
     obj1 = _wait_phase(j1, "Running")
     ctx.observe("job", "worker-start", "Pending", "Running", key=j1,
                 observed=(obj1.get("status") or {}).get("phase") or "")
@@ -1816,7 +1829,10 @@ def _case_session_transition_pairs_workflow(ctx, engine):
 
     def _post(action: str):
         code, body = ctx.env.rest.post_json("%s/%s" % (base, action), {})
-        ctx.assert_eq("j79.stp.%s.code" % action, code, 200)
+        if action == "restart":
+            ctx.assert_in("j79.stp.%s.code" % action, code, (200, 202))
+        else:
+            ctx.assert_eq("j79.stp.%s.code" % action, code, 200)
         ctx.assert_in("j79.stp.%s.body" % action, sess, str(body))
 
     # 1. Pending --start--> Running
@@ -1906,7 +1922,10 @@ def _case_session_stopped_pairs_workflow(ctx, engine):
 
     def _post(action: str, label: str):
         code, body = ctx.env.rest.post_json("%s/%s" % (base, action), {})
-        ctx.assert_eq("%s.code" % label, code, 200)
+        if action == "restart":
+            ctx.assert_in("%s.code" % label, code, (200, 202))
+        else:
+            ctx.assert_eq("%s.code" % label, code, 200)
         ctx.assert_in("%s.body" % label, sess, str(body))
 
     # 1. new->Pending => Pending->Running

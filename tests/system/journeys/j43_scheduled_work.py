@@ -78,7 +78,9 @@ def _seed_agent(ctx, engine: str) -> str:
 
 
 def _make_cron_body(ctx, name, agent, schedule="0 0 1 1 *", **kw) -> dict:
-    engine = agent.rsplit("-", 1)[-1]
+    # Avoid rsplit("-", 1)[-1]: for "claude-code" that yields "code".
+    engine = (agent[len("j43-agent-"):]
+              if agent.startswith("j43-agent-") else agent.rsplit("-", 1)[-1])
     body = {
         "name": name,
         "schedule": kw.pop("schedule", schedule),
