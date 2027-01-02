@@ -277,6 +277,10 @@ impl Default for SandboxPolicy {
                 PathBuf::from("/sbin"),
                 PathBuf::from("/etc"),
                 PathBuf::from("/opt/tools"),
+                // The prebaked @opencode/plugin tree the seeded opencode
+                // config dir links into (agent images only; missing paths
+                // are skipped with a note, so other images are unaffected).
+                PathBuf::from("/opt/opencode-deps"),
             ],
             ro_binds: Vec::new(),
             shared_rw: default_shared_rw(),
@@ -2080,6 +2084,7 @@ mod tests {
             "/sbin",
             "/etc",
             "/opt/tools",
+            "/opt/opencode-deps",
         ];
         assert_eq!(ro_strings, expected);
     }
@@ -2317,6 +2322,19 @@ mod tests {
             let err = NetMode::parse(net).unwrap_err();
             assert!(err.contains("unknown net value"), "err: {err}");
         }
+    }
+
+    #[test]
+    fn default_policy_grants_the_opencode_deps_tree_read_only() {
+        // The prebaked @opencode/plugin tree ships in the agent image and the
+        // seeded opencode config dir links into it, so every sandboxed engine
+        // must be able to read it (runc, gVisor and Kata alike).
+        assert!(
+            SandboxPolicy::default()
+                .ro
+                .contains(&PathBuf::from("/opt/opencode-deps")),
+            "the shipped opencode deps tree must be readable in every sandbox"
+        );
     }
 
     #[test]

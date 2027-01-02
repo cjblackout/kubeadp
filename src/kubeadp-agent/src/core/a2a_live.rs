@@ -2,7 +2,7 @@
 //!
 //! Design : instead of killing a running `antigravity` attempt and resuming
 //! the job with the message as a follow-up turn (the interrupt-and-resume
-//! path in `worker/a2a.rs`), a job that is a member of a real A2A mesh
+//! path in `run/job_a2a.rs`), a job that is a member of a real A2A mesh
 //! (jobset) is launched in *live mode*: its `antigravity` process reads newline
 //! delimited JSON from a pipe the worker holds as its stdin (`--print ""
 //! --input-format stream-json`), and an inbound A2A message is delivered as a
@@ -34,7 +34,7 @@
 //! spawned child's stdin at it (spawn happens only after the eligibility was
 //! known) and registers a [`LiveChannel`] in this module's process-wide
 //! registry holding the write end plus the process identity (pid + start
-//! time). `worker/a2a.rs::deliver` looks the channel up, verifies the process
+//! time). `run/job_a2a.rs` looks the channel up, verifies the process
 //! identity still matches (so a recycled pid can never be written into), and
 //! writes ONE framed line under the channel's own mutex (messages can exceed
 //! `PIPE_BUF`, so pipe atomicity is not relied on; the mutex serializes
@@ -316,7 +316,7 @@ pub fn frame_line(frame: LiveFrame, text: &str, synthetic: bool) -> String {
 
 /// Process-local marker for a resume turn whose prompt is an A2A message that
 /// must reach a Claude Code job as a synthetic (non-user) line. The resume is
-/// driven by `worker/a2a.rs::resume_with`, which marks the job here and then
+/// driven by `run/job_a2a.rs`, which marks the job here and then
 /// launches the retry; the monitor (`runner.rs`) re-reads the job row and, when
 /// it builds the resume turn, removes the marker to decide whether the resume's
 /// first line is synthetic. It is process-local because the marker and the

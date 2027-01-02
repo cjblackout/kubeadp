@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
-import CronJobCreatePage from '../CronJobCreatePage';
+import ResourceFormPage from '../ResourceFormPage';
+import { cronjobsKind } from '../kinds/cronjobs';
+const CronJobCreatePage = () => <ResourceFormPage spec={cronjobsKind} mode="create" />;
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({

@@ -3,7 +3,9 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import AgentTemplatesPage from '../AgentTemplatesPage';
+import ResourceListPage from '../ResourceListPage';
+import { templatesKind } from '../kinds/templates';
+const AgentTemplatesPage = () => <ResourceListPage spec={templatesKind} />;
 
 describe('AgentTemplatesPage', () => {
   beforeEach(() => {

@@ -81,7 +81,7 @@ async function runSection(page, h, ctx) {
     await page.getByTestId('session-drawer').getByRole('button', { name: 'Create' }).click();
     await page.getByText('Display name is required.').first().waitFor({ state: 'visible', timeout: 10000 });
     await page.getByText('Model is required.').first().waitFor({ state: 'visible', timeout: 10000 });
-    await page.locator('#session-display-name').fill('UI Demo');
+    await page.locator('#session-displayName').fill('UI Demo');
     await page.locator('#session-model').click();
     await page.getByRole('option', { name: /Claude Opus/ }).click();
     await page.getByTestId('session-drawer').getByRole('button', { name: 'Create' }).click();
@@ -120,7 +120,7 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^New Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await expandAllSections(page);
-    await page.locator('#job-hindsight').waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('#job-hindsight-enabled').waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await page.locator('#job-hindsightBank').count()) === 0, 'Expected no memory bank field: the bank is the one of the Project');
   });
 

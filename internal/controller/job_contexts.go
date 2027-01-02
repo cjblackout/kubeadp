@@ -20,6 +20,45 @@ import (
 // jobContextsFeature is the worker feature that writes contexts into the worktree of a job.
 const jobContextsFeature = "job.contexts"
 
+// mergeProjectContexts lays the own contexts of a run over those of its Project:
+// a context of the own list with the same Name wins. It returns the merged items
+// and, per item, the Project it comes from (nil for the run's own).
+func mergeProjectContexts(project *kubeadpv1alpha1.Project, projectCtxs, own []kubeadpv1alpha1.ContextItem) ([]kubeadpv1alpha1.ContextItem, []*kubeadpv1alpha1.Project) {
+	merged := make([]kubeadpv1alpha1.ContextItem, 0, len(projectCtxs)+len(own))
+	from := make([]*kubeadpv1alpha1.Project, 0, len(projectCtxs)+len(own))
+	ownNamed := make(map[string]struct{}, len(own))
+	for _, c := range own {
+		if c.Name != "" {
+			ownNamed[c.Name] = struct{}{}
+		}
+	}
+	for _, c := range projectCtxs {
+		if c.Name != "" {
+			if _, overridden := ownNamed[c.Name]; overridden {
+				continue
+			}
+		}
+		merged = append(merged, c)
+		from = append(from, project)
+	}
+	return append(merged, own...), append(from, make([]*kubeadpv1alpha1.Project, len(own))...)
+}
+
+// appendResolvedContext folds the contexts resolved from one item into the run's
+// total, refusing a path already claimed by another context of the same run.
+func appendResolvedContext(total *kubeadp.JobContexts, added kubeadp.JobContexts, used map[string]string, name string) error {
+	for _, p := range added.Paths() {
+		if other, ok := used[p]; ok {
+			return fmt.Errorf("contexts %q and %q have the same path %q", other, name, p)
+		}
+		used[p] = name
+	}
+	total.Files = append(total.Files, added.Files...)
+	total.Repositories = append(total.Repositories, added.Repositories...)
+	total.URLs = append(total.URLs, added.URLs...)
+	return nil
+}
+
 // jobInputs resolves what a Job reads from other objects: its patch and its contexts. A context
 // with a path becomes a file or directory of the job's worktree, one without a path is added to the
 // prompt. Git and URL contexts are fetched by the worker.
@@ -43,26 +82,7 @@ func (r *JobReconciler) jobInputs(ctx context.Context, job *kubeadpv1alpha1.Job,
 		project = &proj
 		projectCtxs = proj.Spec.Contexts
 	}
-	mergedCtxs := make([]kubeadpv1alpha1.ContextItem, 0, len(projectCtxs)+len(job.Spec.Contexts))
-	// mergedFrom names, per merged context, the Project it comes from (nil for the run's own).
-	mergedFrom := make([]*kubeadpv1alpha1.Project, 0, len(projectCtxs)+len(job.Spec.Contexts))
-	jobNamed := make(map[string]struct{}, len(job.Spec.Contexts))
-	for _, c := range job.Spec.Contexts {
-		if c.Name != "" {
-			jobNamed[c.Name] = struct{}{}
-		}
-	}
-	for _, c := range projectCtxs {
-		if c.Name != "" {
-			if _, overridden := jobNamed[c.Name]; overridden {
-				continue
-			}
-		}
-		mergedCtxs = append(mergedCtxs, c)
-		mergedFrom = append(mergedFrom, project)
-	}
-	mergedCtxs = append(mergedCtxs, job.Spec.Contexts...)
-	mergedFrom = append(mergedFrom, make([]*kubeadpv1alpha1.Project, len(job.Spec.Contexts))...)
+	mergedCtxs, mergedFrom := mergeProjectContexts(project, projectCtxs, job.Spec.Contexts)
 
 	var contexts kubeadp.JobContexts
 	used := map[string]string{}
@@ -73,15 +93,9 @@ func (r *JobReconciler) jobInputs(ctx context.Context, job *kubeadpv1alpha1.Job,
 		if err := r.addJobContext(ctx, job.Namespace, cfg, name, item, mergedFrom[i], req, &added); err != nil {
 			return fmt.Errorf("context %q: %w", name, err)
 		}
-		for _, p := range added.Paths() {
-			if other, ok := used[p]; ok {
-				return fmt.Errorf("contexts %q and %q have the same path %q", other, name, p)
-			}
-			used[p] = name
+		if err := appendResolvedContext(&contexts, added, used, name); err != nil {
+			return err
 		}
-		contexts.Files = append(contexts.Files, added.Files...)
-		contexts.Repositories = append(contexts.Repositories, added.Repositories...)
-		contexts.URLs = append(contexts.URLs, added.URLs...)
 	}
 	if len(used) > 0 {
 		req.Contexts = &contexts
@@ -110,26 +124,7 @@ func buildSessionContexts(
 		project = &proj
 		projectCtxs = proj.Spec.Contexts
 	}
-	mergedCtxs := make([]kubeadpv1alpha1.ContextItem, 0, len(projectCtxs)+len(sessionContexts))
-	// mergedFrom names, per merged context, the Project it comes from (nil for the run's own).
-	mergedFrom := make([]*kubeadpv1alpha1.Project, 0, len(projectCtxs)+len(sessionContexts))
-	sessNamed := make(map[string]struct{}, len(sessionContexts))
-	for _, c := range sessionContexts {
-		if c.Name != "" {
-			sessNamed[c.Name] = struct{}{}
-		}
-	}
-	for _, c := range projectCtxs {
-		if c.Name != "" {
-			if _, overridden := sessNamed[c.Name]; overridden {
-				continue
-			}
-		}
-		mergedCtxs = append(mergedCtxs, c)
-		mergedFrom = append(mergedFrom, project)
-	}
-	mergedCtxs = append(mergedCtxs, sessionContexts...)
-	mergedFrom = append(mergedFrom, make([]*kubeadpv1alpha1.Project, len(sessionContexts))...)
+	mergedCtxs, mergedFrom := mergeProjectContexts(project, projectCtxs, sessionContexts)
 	if len(mergedCtxs) == 0 {
 		return nil, "", nil
 	}
@@ -144,15 +139,9 @@ func buildSessionContexts(
 		if err := r.addJobContext(ctx, namespace, cfg, name, item, mergedFrom[i], &req, &added); err != nil {
 			return nil, "", fmt.Errorf("context %q: %w", name, err)
 		}
-		for _, p := range added.Paths() {
-			if other, ok := used[p]; ok {
-				return nil, "", fmt.Errorf("contexts %q and %q have the same path %q", other, name, p)
-			}
-			used[p] = name
+		if err := appendResolvedContext(&contexts, added, used, name); err != nil {
+			return nil, "", err
 		}
-		contexts.Files = append(contexts.Files, added.Files...)
-		contexts.Repositories = append(contexts.Repositories, added.Repositories...)
-		contexts.URLs = append(contexts.URLs, added.URLs...)
 	}
 	if len(used) == 0 {
 		return nil, req.Prompt, nil

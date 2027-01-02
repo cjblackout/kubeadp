@@ -140,6 +140,69 @@ type admission struct {
 	// denied marks a hard refusal (provider quota Strict mode) as opposed to a
 	// wait: the calling code records an action failure instead of queueing.
 	denied bool
+	// agent is the Agent read while admitting, for the callers that need it.
+	agent *kubeadpv1alpha1.Agent
+}
+
+// startGate asks, in this order, what can keep a run from starting on its Agent:
+// suspended, held, server not ready, at capacity, start-rate quota. It returns
+// the verdict with the reason, message and requeue each caller turns into a wait
+// or (for a retry) an action. admitted means the Job already holds its slot, so
+// only suspend and server-not-ready still apply; hold gates whether a held Agent
+// blocks this start (a queue may, a retry must not).
+func (r *JobReconciler) startGate(ctx context.Context, job *kubeadpv1alpha1.Job, cfg agentConfig, name string, admitted, hold bool) (admission, error) {
+	wait := func(reason, format string, args ...any) admission {
+		return admission{reason: reason, message: fmt.Sprintf(format, args...), requeue: DefaultQueuedRequeueDelay}
+	}
+	agent, err := r.getAgentForQuota(ctx, name, job.Namespace) // one read for hold and quota
+	if err != nil {
+		return admission{}, err
+	}
+	if cfg.suspend {
+		adm := wait(kubeadpv1alpha1.ReasonAgentSuspended, "Agent %q is suspended", name)
+		adm.agent = agent
+		return adm, nil
+	}
+	if !admitted && hold {
+		if reason, message := agentHold(agent); reason != "" {
+			return admission{reason: reason, message: message, requeue: DefaultQueuedRequeueDelay}, nil
+		}
+	}
+	if !cfg.serverReady {
+		adm := wait(kubeadpv1alpha1.ReasonAgentServerNotReady, "Agent %q server is not ready", name)
+		adm.agent = agent
+		return adm, nil
+	}
+	if admitted {
+		return admission{ok: true, agent: agent}, nil
+	}
+	if limit := cfg.maxConcurrentJobs; limit != nil && *limit > 0 {
+		since := r.now()
+		if t, ok := waiterSince(job); ok {
+			since = t
+		}
+		hasCapacity, err := r.checkAgentCapacity(ctx, job.Namespace, name, job.Name, since, job.CreationTimestamp.Time, *limit)
+		if err != nil {
+			return admission{}, err
+		}
+		if !hasCapacity {
+			return admission{reason: kubeadpv1alpha1.ReasonAgentAtCapacity,
+				message: fmt.Sprintf("Waiting for agent %q capacity (max: %d)", name, *limit),
+				requeue: DefaultQueuedRequeueDelay}, nil
+		}
+	}
+	if cfg.quota != nil {
+		hasQuota, delay, err := r.checkAgentQuota(ctx, agent, cfg.quota)
+		if err != nil {
+			return admission{}, err
+		}
+		if !hasQuota {
+			return admission{reason: kubeadpv1alpha1.ReasonQuotaExceeded,
+				message: fmt.Sprintf("Waiting for agent %q quota (max: %d per %ds)", name, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds),
+				requeue: delay}, nil
+		}
+	}
+	return admission{ok: true, agent: agent}, nil
 }
 
 // admitRetry decides whether the retry of a finished Job may start now.
@@ -151,80 +214,58 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 	if err != nil {
 		return admission{}, err
 	}
-	if cfg.suspend || !cfg.serverReady {
-		adm := admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent,
-			message: fmt.Sprintf("Agent %q is suspended or its server is not ready", agentName), requeue: DefaultQueuedRequeueDelay}
-		agent := &kubeadpv1alpha1.Agent{}
-		if err := r.Get(ctx, client.ObjectKey{Namespace: job.Namespace, Name: agentName}, agent); err != nil {
-			return admission{}, err
-		}
-		if c := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionServerReady); c != nil && c.Status == metav1.ConditionFalse {
-			adm.since = c.LastTransitionTime.Time
-		}
-		return adm, nil
+	gate, err := r.startGate(ctx, job, cfg, agentName, false, false)
+	if err != nil {
+		return admission{}, err
 	}
-	since := time.Now()
-	if t, ok := waiterSince(job); ok {
-		since = t
-	}
-	if cfg.maxConcurrentJobs != nil && *cfg.maxConcurrentJobs > 0 {
-		running, ahead, err := r.agentLoad(ctx, job.Namespace, agentName, job.Name, since, job.CreationTimestamp.Time)
-		if err != nil {
-			return admission{}, err
-		}
-		if int32(running+ahead) >= *cfg.maxConcurrentJobs { //nolint:gosec // small counts
-			return admission{reason: kubeadpv1alpha1.ReasonActionWaitingForCapacity,
-				message: fmt.Sprintf("Agent %q runs %d of %d Jobs, %d waiting ahead", agentName, running, *cfg.maxConcurrentJobs, ahead),
-				requeue: DefaultQueuedRequeueDelay}, nil
-		}
-	}
-	if cfg.quota != nil {
-		agent, err := r.getAgentForQuota(ctx, agentName, job.Namespace)
-		if err != nil {
-			return admission{}, err
-		}
-		hasQuota, delay, err := r.checkAgentQuota(ctx, agent, cfg.quota)
-		if err != nil {
-			return admission{}, err
-		}
-		if !hasQuota {
-			return admission{reason: kubeadpv1alpha1.ReasonActionWaitingForQuota,
-				message: fmt.Sprintf("Agent %q quota is exhausted (max: %d per %ds)", agentName, *cfg.quota.MaxJobStarts, *cfg.quota.WindowSeconds),
-				requeue: delay}, nil
-		}
-
-		// Provider-backed quota: the override annotation forces the retry in
-		// Warn mode only (in Strict mode it has no effect), like a first-time
-		// start, and is recorded as an event and a counter when the retry
-		// actually starts. Otherwise Strict refuses the retry at once; Warn
-		// and Audit allow it (a warning is recorded by the caller).
-		if cfg.quota.Provider != nil && r.Gate != nil {
-			worker, err := buildWorkerClientForAgent(ctx, r.Client, agent)
-			if err != nil {
-				return admission{}, err
-			}
-			dec, err := r.Gate.Check(ctx, worker, agent, cfg.quota.Provider, QuotaKindRetry, r.Recorder)
-			if err != nil {
-				return admission{}, err
-			}
-			recordQuotaReadError(ctx, r.Client, agent, dec.ReadError, r.now())
-			// The override annotation forces a retry in Warn mode only (in
-			// Strict mode it has no effect). It is recorded as an event and
-			// counted on the Agent when the retry actually starts
-			// (handleWorkerActions), so each start is recorded once and only
-			// when the quota would have blocked it.
-			job.Status.QuotaOverridePending = job.Annotations[kubeadpv1alpha1.AnnotationQuotaOverride] == "true" &&
-				dec.WouldDeny && dec.Mode == kubeadpv1alpha1.QuotaEnforcementWarn
-			if !dec.Allowed {
-				detail := fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
-				detail = asSentence(detail) + nextStartSuffix(cfg.quota.Provider, dec.Snapshot, r.now())
-				if r.Recorder != nil {
-					r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "Retry",
-						"Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+	if !gate.ok {
+		switch gate.reason {
+		case kubeadpv1alpha1.ReasonAgentSuspended, kubeadpv1alpha1.ReasonAgentServerNotReady:
+			gate.reason = kubeadpv1alpha1.ReasonActionWaitingForAgent
+			if gate.agent != nil {
+				if c := meta.FindStatusCondition(gate.agent.Status.Conditions, AgentConditionServerReady); c != nil && c.Status == metav1.ConditionFalse {
+					gate.since = c.LastTransitionTime.Time
 				}
-				return admission{ok: false, denied: true, reason: kubeadpv1alpha1.ReasonProviderQuotaDenied,
-					message: detail}, nil
 			}
+		case kubeadpv1alpha1.ReasonAgentAtCapacity:
+			gate.reason = kubeadpv1alpha1.ReasonActionWaitingForCapacity
+		case kubeadpv1alpha1.ReasonQuotaExceeded:
+			gate.reason = kubeadpv1alpha1.ReasonActionWaitingForQuota
+		}
+		return gate, nil
+	}
+
+	// Provider-backed quota: the override annotation forces the retry in
+	// Warn mode only (in Strict mode it has no effect), like a first-time
+	// start, and is recorded as an event and a counter when the retry
+	// actually starts. Otherwise Strict refuses the retry at once; Warn
+	// and Audit allow it (a warning is recorded by the caller).
+	if cfg.quota != nil && cfg.quota.Provider != nil && r.Gate != nil {
+		worker, err := buildWorkerClientForAgent(ctx, r.Client, gate.agent)
+		if err != nil {
+			return admission{}, err
+		}
+		dec, err := r.Gate.Check(ctx, worker, gate.agent, cfg.quota.Provider, QuotaKindRetry, r.Recorder)
+		if err != nil {
+			return admission{}, err
+		}
+		recordQuotaReadError(ctx, r.Client, gate.agent, dec.ReadError, r.now())
+		// The override annotation forces a retry in Warn mode only (in
+		// Strict mode it has no effect). It is recorded as an event and
+		// counted on the Agent when the retry actually starts
+		// (handleWorkerActions), so each start is recorded once and only
+		// when the quota would have blocked it.
+		job.Status.QuotaOverridePending = job.Annotations[kubeadpv1alpha1.AnnotationQuotaOverride] == "true" &&
+			dec.WouldDeny && dec.Mode == kubeadpv1alpha1.QuotaEnforcementWarn
+		if !dec.Allowed {
+			detail := fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+			detail = asSentence(detail) + nextStartSuffix(cfg.quota.Provider, dec.Snapshot, r.now())
+			if r.Recorder != nil {
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "Retry",
+					"Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
+			}
+			return admission{ok: false, denied: true, reason: kubeadpv1alpha1.ReasonProviderQuotaDenied,
+				message: detail}, nil
 		}
 	}
 	return admission{ok: true}, nil

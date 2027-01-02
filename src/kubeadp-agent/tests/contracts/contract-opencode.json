@@ -1,0 +1,16 @@
+{
+  "job_id": "job-oc",
+  "stream": [
+    {"plane": "data", "kind": "status", "level": "debug", "text": "start", "job_id": "job-oc", "status": "step_start"},
+    {"plane": "data", "kind": "assistant", "level": "info", "text": "Hello from opencode", "job_id": "job-oc"},
+    {"plane": "data", "kind": "reasoning", "level": "debug", "text": "Thinking about the problem", "job_id": "job-oc"},
+    {"plane": "data", "kind": "tool_call", "level": "info", "text": "{\"command\":\"ls -la\"}", "job_id": "job-oc", "tool": "bash", "input": {"command": "ls -la"}},
+    {"ts": "2026-12-23T01:23:11.664Z", "plane": "data", "kind": "tool_result", "level": "info", "text": "file.txt", "job_id": "job-oc", "tool": "bash", "status": "completed", "input": {"command": "ls -la"}, "step": "c1"},
+    {"plane": "data", "kind": "status", "level": "debug", "text": "stop", "job_id": "job-oc", "status": "step_finish"},
+    {"plane": "control", "kind": "quota", "level": "error", "text": "Quota error", "job_id": "job-oc"},
+    {"plane": "control", "kind": "sandbox", "level": "warn", "text": "sandbox warning: read-only rootfs", "job_id": "job-oc"},
+    {"plane": "control", "kind": "raw", "level": "warn", "text": "Unrecognized event: unknown_event_xyz", "job_id": "job-oc"}
+  ],
+  "todos": [],
+  "usage": {"input_tokens": 0, "output_tokens": 0}
+}

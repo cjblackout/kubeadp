@@ -11,8 +11,7 @@ import Select from './Select';
 
 type Target = 'env' | 'file' | 'allEnv';
 
-/** A credential while it is edited: the file mode is octal text, the target is explicit. */
-export interface CredentialRow {
+interface CredentialRow {
   name: string;
   secret: string;
   key: string;
@@ -32,27 +31,27 @@ const emptyRow = (): CredentialRow => ({
   name: '', secret: '', key: '', target: 'env', env: '', mountPath: '', fileMode: '',
 });
 
-export const credentialRows = (credentials: CredentialSpec[] = []): CredentialRow[] =>
-  credentials.map((c) => ({
-    name: c.name,
-    secret: c.secretRef.name,
-    key: c.secretRef.key ?? '',
-    target: c.mountPath ? 'file' : c.secretRef.key || c.env ? 'env' : 'allEnv',
-    env: c.env ?? '',
-    mountPath: c.mountPath ?? '',
-    fileMode: fileModeText(c.fileMode),
-  }));
+const toRow = (c: CredentialSpec): CredentialRow => ({
+  name: c.name,
+  secret: c.secretRef.name,
+  key: c.secretRef.key ?? '',
+  target: c.mountPath ? 'file' : c.secretRef.key || c.env ? 'env' : 'allEnv',
+  env: c.env ?? '',
+  mountPath: c.mountPath ?? '',
+  fileMode: fileModeText(c.fileMode),
+});
 
-export const credentialSpecs = (rows: CredentialRow[]): CredentialSpec[] | undefined =>
-  list(
-    rows.map((r) => ({
-      name: r.name.trim(),
-      secretRef: { name: r.secret.trim(), key: r.target === 'allEnv' ? undefined : text(r.key) },
-      env: r.target !== 'allEnv' && text(r.key) ? text(r.env) : undefined,
-      mountPath: r.target === 'file' ? text(r.mountPath) : undefined,
-      fileMode: r.target === 'file' && text(r.fileMode) ? fileModeNumber(r.fileMode) : undefined,
-    })),
-  );
+const toSpec = (r: CredentialRow): CredentialSpec => ({
+  name: r.name.trim(),
+  secretRef: { name: r.secret.trim(), key: r.target === 'allEnv' ? undefined : text(r.key) },
+  env: r.target !== 'allEnv' && text(r.key) ? text(r.env) : undefined,
+  mountPath: r.target === 'file' ? text(r.mountPath) : undefined,
+  fileMode: r.target === 'file' && text(r.fileMode) ? fileModeNumber(r.fileMode) : undefined,
+});
+
+/** Normalizes credentials for saving, dropping empty optional fields. */
+export const cleanCredentials = (credentials?: CredentialSpec[]): CredentialSpec[] | undefined =>
+  list((credentials ?? []).map((c) => toSpec(toRow(c))));
 
 function problems(row: CredentialRow, index: number | null, rows: CredentialRow[]): string[] {
   const out: string[] = [];
@@ -67,26 +66,28 @@ function problems(row: CredentialRow, index: number | null, rows: CredentialRow[
 }
 
 interface CredentialsEditorProps {
-  items: CredentialRow[];
-  onChange: (items: CredentialRow[]) => void;
+  items: CredentialSpec[];
+  onChange: (items: CredentialSpec[]) => void;
   namespace: string;
   /** The secrets a project reads from an external store, shown in the same list. */
   external?: { items: ProjectExternalSecretSpec[]; onChange: (items: ProjectExternalSecretSpec[]) => void; project: string };
 }
 
-/** A row of the list: a Secret of the cluster, or one that is created from an external store. */
 type Entry = CredentialRow & { external?: ProjectExternalSecretSpec };
 
 /** Secrets given to an agent, a job or a session as a variable or a file. */
 export default function CredentialsEditor({ items, onChange, namespace, external }: CredentialsEditorProps) {
-  const entries: Entry[] = [...(external?.items ?? []).map((item) => ({ ...emptyRow(), name: item.name, external: item })), ...items];
+  const entries: Entry[] = [
+    ...(external?.items ?? []).map((item) => ({ ...emptyRow(), name: item.name, external: item })),
+    ...items.map(toRow),
+  ];
   const createdSecret = (name: string) => `${external?.project || 'project'}-${name || 'name'}`;
   return (
     <ItemEditorTable<Entry>
       items={entries}
       onChange={(next) => {
         external?.onChange(next.flatMap((entry) => (entry.external ? [cleanExternalSecret(entry.external)] : [])));
-        onChange(next.filter((entry) => !entry.external).map(({ external: _none, ...row }) => row));
+        onChange(next.filter((entry) => !entry.external).map(toSpec));
       }}
       columns={[
         { key: 'name', header: 'Name', render: (c) => <span className="font-mono">{c.name}</span> },
@@ -112,8 +113,7 @@ export default function CredentialsEditor({ items, onChange, namespace, external
       validateDraft={(draft, index, all) =>
         draft.external
           ? externalSecretProblems(draft.external, all.flatMap((entry, i) => (i !== index && entry.external ? [entry.external.name] : [])))
-          : // The two types have names of their own; the position is the one in the complete list.
-            problems(draft, index, all.map((entry) => (entry.external ? { ...entry, name: '' } : entry)))
+          : problems(draft, index, all.map((entry) => (entry.external ? { ...entry, name: '' } : entry)))
       }
       addLabel="Add Credential"
       itemLabel="credential"

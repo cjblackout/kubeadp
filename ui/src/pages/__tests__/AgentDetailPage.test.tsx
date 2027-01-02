@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import AgentDetailPage from '../AgentDetailPage';
+import ResourceDetailPage from '../ResourceDetailPage';
+import { agentsKind } from '../kinds/agents';
 import ToastContainer from '../../components/ToastContainer';
 import { Route, Routes } from 'react-router-dom';
 
@@ -32,7 +33,7 @@ function renderAgentDetailPage(namespace: string, name: string, query = '') {
   return renderWithProviders(
     <>
       <Routes>
-        <Route path="/agents/:namespace/:name" element={<AgentDetailPage />} />
+        <Route path="/agents/:namespace/:name" element={<ResourceDetailPage spec={agentsKind} />} />
       </Routes>
       <ToastContainer />
     </>,
@@ -510,6 +511,14 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     expect(screen.getByTestId('session-terminal-sess-1')).toBeInTheDocument();
     // A reload of the page keeps the session.
     expect(window.location.search + window.location.hash).toBe('?session=sess-1#sessions');
+  });
+
+  it('auto-opens the new session form for ?create=1', async () => {
+    renderAgentDetailPage('default', 'orchestrator-agent', '?create=1');
+
+    // ?create=1 activates the Sessions tab and opens the "new session" form
+    // without any further interaction.
+    expect(await screen.findByRole('heading', { name: 'New Session' })).toBeInTheDocument();
   });
 
   it('does not show the sessions tab for non-orchestrator agents', async () => {

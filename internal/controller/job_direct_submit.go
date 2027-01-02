@@ -346,11 +346,8 @@ func (r *JobReconciler) submitJobToWorker(
 	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
 		logger.V(1).Info("agent reports worker unreachable; waiting to submit job")
 		if setSubmitWaitCondition(job, reasonSubmitRetrying, "Agent reports worker unreachable; waiting to submit job") {
-			if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-				if apierrors.IsConflict(updateErr) {
-					return ctrl.Result{Requeue: true}, nil
-				}
-				return ctrl.Result{}, updateErr
+			if res, err := r.writeStatus(ctx, job, "persist the submit wait condition"); err != nil || res.Requeue {
+				return res, err
 			}
 		}
 		return ctrl.Result{RequeueAfter: directSubmitMaxBackoff}, nil
@@ -417,16 +414,16 @@ func (r *JobReconciler) submitJobToWorker(
 	if err != nil {
 		logging.Fail(logger, logging.LevelError, "job-access-token:"+job.Namespace+"/"+job.Name, "request the token of the job", err,
 			logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
-		if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
-			return ctrl.Result{}, statusErr
+		if _, werr := r.writeStatus(ctx, job, "persist job status after access token failure"); werr != nil {
+			return ctrl.Result{}, werr
 		}
 		return ctrl.Result{RequeueAfter: accessTokenRetryBackoff}, nil
 	}
 	req.Access = spec
 	runCreds, runCredsHash, effectiveStatus, credErr := r.resolveJobStartCreds(ctx, job, agent)
 	if credErr != nil {
-		if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
-			return ctrl.Result{}, statusErr
+		if _, werr := r.writeStatus(ctx, job, "persist job status after credentials failure"); werr != nil {
+			return ctrl.Result{}, werr
 		}
 		return ctrl.Result{RequeueAfter: runCredsRetryBackoff}, nil
 	}
@@ -443,7 +440,6 @@ func (r *JobReconciler) submitJobToWorker(
 
 	started, err := wclient.Start(submitCtx, req)
 	if err != nil {
-		now := metav1.NewTime(r.now())
 		// The worker is at its max-parallel limit: it answers with HTTP 400
 		// and code parallel_limit, but this is not a refusal -- the Job is
 		// admitted and simply waits for a free slot. Keep it Pending with a
@@ -455,11 +451,8 @@ func (r *JobReconciler) submitJobToWorker(
 			msg := fmt.Sprintf("Agent is at its parallel limit; waiting for a free slot: %s", err.Error())
 			logger.Info("worker at parallel limit; keeping job pending until a slot frees", "retryAfter", directSubmitMaxBackoff)
 			if setSubmitWaitCondition(job, reasonSubmitRetrying, msg) {
-				if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-					if apierrors.IsConflict(updateErr) {
-						return ctrl.Result{Requeue: true}, nil
-					}
-					return ctrl.Result{}, updateErr
+				if res, err := r.writeStatus(ctx, job, "persist the submit wait condition"); err != nil || res.Requeue {
+					return res, err
 				}
 			}
 			return ctrl.Result{RequeueAfter: directSubmitMaxBackoff}, nil
@@ -468,20 +461,13 @@ func (r *JobReconciler) submitJobToWorker(
 			preparingEnd = "The agent refused the job"
 			msg := directSubmitRefusalMessage(apiErr)
 			logger.Info("direct worker submit refused, failing job", "status", apiErr.Status, "code", apiErr.Code, "error", msg)
-			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
-			job.Status.CompletionTime = &now
-			job.Status.ObservedGeneration = job.Generation
-			meta.SetStatusCondition(&job.Status.Conditions, sanitizeCondition(metav1.Condition{
+			if res, err := r.finish(ctx, job, kubeadpv1alpha1.JobPhaseFailed, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeReady,
 				Status:  metav1.ConditionFalse,
 				Reason:  reasonSubmitRefused,
 				Message: msg,
-			}))
-			if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-				if apierrors.IsConflict(updateErr) {
-					return ctrl.Result{Requeue: true}, nil
-				}
-				return ctrl.Result{}, updateErr
+			}); err != nil || res.Requeue {
+				return res, err
 			}
 			if r.Recorder != nil {
 				r.Recorder.Eventf(job, nil, "Warning", reasonSubmitRefused, "StartJob", "%s", msg)
@@ -499,11 +485,8 @@ func (r *JobReconciler) submitJobToWorker(
 			preparing = true
 			reportPreparingState(logger, job, true, "The agent stopped preparing the job")
 			if setSubmitWaitCondition(job, reasonAgentPreparing, "The agent is preparing the job; the start request is already in progress.") {
-				if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-					if apierrors.IsConflict(updateErr) {
-						return ctrl.Result{Requeue: true}, nil
-					}
-					return ctrl.Result{}, updateErr
+				if res, err := r.writeStatus(ctx, job, "persist the submit wait condition"); err != nil || res.Requeue {
+					return res, err
 				}
 			}
 			return ctrl.Result{RequeueAfter: directSubmitPreparingRequeue}, nil
@@ -513,34 +496,25 @@ func (r *JobReconciler) submitJobToWorker(
 			msg := fmt.Sprintf("Waiting to submit the job to the agent (retrying): %s", err.Error())
 			logger.Info("direct worker submit hit transient error, retrying with same idempotency key", "retryAfter", directSubmitMaxBackoff, "error", err)
 			if setSubmitWaitCondition(job, reasonSubmitRetrying, msg) {
-				if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-					if apierrors.IsConflict(updateErr) {
-						return ctrl.Result{Requeue: true}, nil
-					}
-					return ctrl.Result{}, updateErr
+				if res, err := r.writeStatus(ctx, job, "persist the submit wait condition"); err != nil || res.Requeue {
+					return res, err
 				}
 			}
 			return ctrl.Result{RequeueAfter: directSubmitMaxBackoff}, nil
 		}
 
+		now := metav1.NewTime(r.now())
 		attempts := directSubmitAttemptCount(job) + 1
 		if attempts >= directSubmitMaxAttempts {
 			msg := fmt.Sprintf("Direct agent submit failed after %d attempts: %s", attempts, err.Error())
 			logger.Info("direct worker submit reached retry limit, failing job", "attempts", attempts, "error", err)
-			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
-			job.Status.CompletionTime = &now
-			job.Status.ObservedGeneration = job.Generation
-			meta.SetStatusCondition(&job.Status.Conditions, sanitizeCondition(metav1.Condition{
+			if res, err := r.finish(ctx, job, kubeadpv1alpha1.JobPhaseFailed, metav1.Condition{
 				Type:    kubeadpv1alpha1.ConditionTypeReady,
 				Status:  metav1.ConditionFalse,
 				Reason:  reasonSubmitFailed,
 				Message: msg,
-			}))
-			if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-				if apierrors.IsConflict(updateErr) {
-					return ctrl.Result{Requeue: true}, nil
-				}
-				return ctrl.Result{}, updateErr
+			}); err != nil || res.Requeue {
+				return res, err
 			}
 			if r.Recorder != nil {
 				r.Recorder.Eventf(job, nil, "Warning", reasonSubmitFailed, "StartJob", "%s", msg)
@@ -567,11 +541,8 @@ func (r *JobReconciler) submitJobToWorker(
 		}
 
 		setSubmitWaitCondition(job, reasonSubmitRetrying, msg)
-		if updateErr := r.Status().Update(ctx, job); updateErr != nil {
-			if apierrors.IsConflict(updateErr) {
-				return ctrl.Result{Requeue: true}, nil
-			}
-			return ctrl.Result{}, updateErr
+		if res, err := r.writeStatus(ctx, job, "persist the retry state after a failed submit"); err != nil || res.Requeue {
+			return res, err
 		}
 		return ctrl.Result{RequeueAfter: delay}, nil
 	}
@@ -635,11 +606,8 @@ func (r *JobReconciler) submitJobToWorker(
 		Reason:  reasonWorkerJobStarted,
 		Message: fmt.Sprintf("Job started (ID %s)", started.JobID),
 	}))
-	if err := r.Status().Update(ctx, job); err != nil {
-		if apierrors.IsConflict(err) {
-			return ctrl.Result{Requeue: true}, nil
-		}
-		return ctrl.Result{}, err
+	if res, err := r.writeStatus(ctx, job, "mark the job running"); err != nil || res.Requeue {
+		return res, err
 	}
 	if err := r.recordJobStart(ctx, agent, job, cfg.quota); err != nil {
 		logReconcileFailure(logger, err, "record the start of the job for the quota", job, logging.Action("degraded"), logging.Hint("the job runs without the quota start being recorded"))

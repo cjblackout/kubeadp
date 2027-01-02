@@ -21,6 +21,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
@@ -370,6 +371,43 @@ func credentialsToInfo(creds []kubeadpv1alpha1.Credential) []types.CredentialInf
 		result = append(result, info)
 	}
 	return result
+}
+
+func rawExtensionToMap(raw *runtime.RawExtension) map[string]interface{} {
+	if raw == nil || len(raw.Raw) == 0 {
+		return nil
+	}
+	var m map[string]interface{}
+	if json.Unmarshal(raw.Raw, &m) != nil {
+		return nil
+	}
+	return m
+}
+
+func pluginsToInfo(plugins []kubeadpv1alpha1.PluginSpec) []types.PluginInfo {
+	if len(plugins) == 0 {
+		return nil
+	}
+	out := make([]types.PluginInfo, 0, len(plugins))
+	for _, p := range plugins {
+		out = append(out, types.PluginInfo{
+			Name:    p.Name,
+			Target:  string(p.Target),
+			Options: rawExtensionToMap(p.Options),
+		})
+	}
+	return out
+}
+
+func updatePolicyToInfo(policy *kubeadpv1alpha1.UpdatePolicy) *types.UpdatePolicyInfo {
+	if policy == nil {
+		return nil
+	}
+	info := &types.UpdatePolicyInfo{}
+	if policy.MaxWait != nil {
+		info.MaxWait = policy.MaxWait.Duration.String()
+	}
+	return info
 }
 
 // contextsToItems converts CRD context items to API response format, carrying

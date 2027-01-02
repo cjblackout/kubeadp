@@ -635,7 +635,7 @@ func TestResetForRetryClearsStaleFields(t *testing.T) {
 		},
 	}
 
-	resetForRetry(job)
+	resetForRerun(job, true, false)
 
 	w := job.Status.Worker
 	if w.Status != "running" {

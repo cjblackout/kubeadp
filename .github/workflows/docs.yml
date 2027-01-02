@@ -6,9 +6,9 @@ name: docs
 on:
   push:
     branches: [main]
-    paths: ['website/**', 'docs/**', '**/README.md', 'api/**', 'charts/**', 'internal/server/authz.go', 'src/kubeadp-agent/src/cli/**', 'src/kubeadp-agent/src/core/args.rs', 'hack/gen-docs.py', 'tests/docs/**', '.github/workflows/docs.yml']
+    paths: ['website/**', 'docs/**', '**/README.md', 'api/**', 'charts/**', 'internal/server/routes.go', 'src/kubeadp-agent/src/cli/**', 'src/kubeadp-agent/src/core/args.rs', 'hack/gen-docs.py', 'tests/docs/**', '.github/workflows/docs.yml']
   pull_request:
-    paths: ['website/**', 'docs/**', '**/README.md', 'api/**', 'charts/**', 'internal/server/authz.go', 'src/kubeadp-agent/src/cli/**', 'src/kubeadp-agent/src/core/args.rs', 'hack/gen-docs.py', 'tests/docs/**', '.github/workflows/docs.yml']
+    paths: ['website/**', 'docs/**', '**/README.md', 'api/**', 'charts/**', 'internal/server/routes.go', 'src/kubeadp-agent/src/cli/**', 'src/kubeadp-agent/src/core/args.rs', 'hack/gen-docs.py', 'tests/docs/**', '.github/workflows/docs.yml']
   workflow_dispatch:
 permissions:
   contents: write

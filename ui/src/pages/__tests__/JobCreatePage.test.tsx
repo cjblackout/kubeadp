@@ -4,7 +4,9 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import { openSection, pick } from '../../test/forms';
-import JobCreatePage from '../JobCreatePage';
+import ResourceFormPage from '../ResourceFormPage';
+import { jobsKind } from '../kinds/jobs';
+const JobCreatePage = () => <ResourceFormPage spec={jobsKind} mode="create" />;
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({
@@ -19,7 +21,7 @@ const type = (id: string, value: string) =>
   fireEvent.change(document.getElementById(id)!, { target: { value } });
 
 async function fill(prompt: string) {
-  type('description', prompt);
+  type('job-description', prompt);
   await pick('agent', 'opencode-agent');
   // The only project of the agent is chosen for the user.
   await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('Web App'));

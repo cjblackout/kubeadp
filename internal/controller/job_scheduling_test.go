@@ -204,7 +204,7 @@ func TestRetryWaitsAtCapacityAndRunsWhenASlotFrees(t *testing.T) {
 		t.Fatalf("the retry must wait: retries=%d actions=%+v phase=%s", e.retries.Load(), j.Status.Actions, j.Status.Phase)
 	}
 	c := condition(j)
-	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != kubeadpv1alpha1.ReasonActionWaitingForCapacity || !strings.Contains(c.Message, "2 of 2") {
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != kubeadpv1alpha1.ReasonActionWaitingForCapacity || !strings.Contains(c.Message, "max: 2") {
 		t.Fatalf("condition = %+v", c)
 	}
 	if actionRequeueDelay(j) <= 0 {

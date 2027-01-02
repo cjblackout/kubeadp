@@ -17,9 +17,9 @@ const {
 const forms = [
   { key: 'agent', url: '/agents/create', first: '#agent-name', section: 'section-image', fill: ['#workspaceDir', '/work/x'] },
   { key: 'agent_template', url: '/templates/create', first: '#name', section: 'section-image', fill: ['#workspaceDir', '/work/x'] },
-  { key: 'job', url: '/jobs/create', first: '#description', section: 'section-hindsight', fill: ['#job-hindsightQuery', 'recent failures'] },
-  { key: 'cron_job', url: '/cronjobs/create', first: '#description', section: 'section-runs', fill: ['#startingDeadlineSeconds', '5'] },
-  { key: 'session', url: '/sessions/create', first: '#session-display-name', section: 'section-lifecycle', fill: ['#session-hangTimeoutSecs', '90'] },
+  { key: 'job', url: '/jobs/create', first: '#job-description', section: 'section-hindsight', fill: ['#job-hindsight-query', 'recent failures'] },
+  { key: 'cron_job', url: '/cronjobs/create', first: '#job-description', section: 'section-runs', fill: ['#startingDeadlineSeconds', '5'] },
+  { key: 'session', url: '/sessions/create', first: '#session-displayName', section: 'section-lifecycle', fill: ['#session-hangTimeoutSecs', '90'] },
   { key: 'project', url: '/projects/create', first: '#project-displayName', section: 'section-hindsight', fill: ['#hindsight-tag', 'backend'] },
   { key: 'cluster_config', url: '/config#settings', first: '#cleanup-ttlSecondsAfterFinished', section: 'section-worker-defaults', fill: ['#workerDefaults-maxRuntime', '45'] },
 ];
@@ -86,7 +86,7 @@ async function runSection(page, h, ctx) {
     }
     await open.getByRole('button', { name: 'Prompt' }).click();
     // The form moves the focus after it has opened the section of the field.
-    const led = await page.waitForFunction(() => document.activeElement?.id === 'description', null, { timeout: 5000 }).then(() => true, () => false);
+    const led = await page.waitForFunction(() => document.activeElement?.id === 'job-description', null, { timeout: 5000 }).then(() => true, () => false);
     h.assert(led, 'The name of a missing field must lead to it');
     await page.keyboard.type('Check the links');
     h.assert(!(await open.innerText()).includes('Prompt'), 'A filled field is no longer missing');

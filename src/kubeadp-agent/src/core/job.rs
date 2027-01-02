@@ -587,7 +587,10 @@ impl JobMetadata {
 
     pub fn delete(state_root: &Path, job_id: &str) -> Result<()> {
         let db = crate::state::StateDb::open(state_root)?;
-        db.jobs().delete(job_id)
+        db.jobs().delete(job_id)?;
+        // The job's entry leaves the per-job commit cache with the job.
+        crate::core::git::evict_worktree_commits(job_id);
+        Ok(())
     }
 }
 
@@ -894,6 +897,24 @@ pub fn is_exit_pending_in_waiter(meta: &JobMetadata) -> bool {
     })
 }
 
+/// The stored record of a job whose process ended after `meta` was read, or
+/// `None` when `meta` is still the latest state.
+fn record_saved_since(meta: &JobMetadata, state_root: &Path) -> Option<JobMetadata> {
+    if meta.pid.is_none()
+        || meta.exit_code.is_some()
+        || meta.status.is_some_and(|s| s.is_terminal())
+    {
+        return None;
+    }
+    JobMetadata::load(state_root, &meta.job_id)
+        .ok()
+        .filter(|stored| {
+            stored.exit_code.is_some()
+                || stored.status.is_some_and(|s| s.is_terminal())
+                || stored.retry_count != meta.retry_count
+        })
+}
+
 /// Computes the live job status.
 ///
 /// Precedence:
@@ -996,6 +1017,13 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
         return JobStatus::Running;
     }
 
+    // 2c'. The snapshot can be older than the end of the process: the runner
+    //      saves the exit code first and then stops tracking the pid, so the
+    //      stored record now has what this one lacks.
+    if let Some(ended) = record_saved_since(meta, state_root) {
+        return compute_status(&ended, state_root);
+    }
+
     // 2d. A job that is waiting for its per-run credentials after a restart has
     //     not ended: once the operator delivers them it resumes in the same
     //     conversation and worktree. Report it as `waiting` (non-terminal) so the
@@ -1049,7 +1077,14 @@ pub fn compute_status(meta: &JobMetadata, state_root: &Path) -> JobStatus {
 /// atomically persists the computed terminal status back to the metadata store.
 /// Never overwrites an already-terminal stored status.
 pub fn compute_and_persist_status(meta: &mut JobMetadata, state_root: &Path) -> JobStatus {
-    let status = compute_status(meta, state_root);
+    let mut status = compute_status(meta, state_root);
+    // An old snapshot has no exit code: saving it would erase the stored one.
+    if status.is_terminal() {
+        if let Some(ended) = record_saved_since(meta, state_root) {
+            *meta = ended;
+            status = compute_status(meta, state_root);
+        }
+    }
     let stored_is_terminal = meta.status.is_some_and(|s| s.is_terminal());
     if status.is_terminal() && !stored_is_terminal {
         if let Ok(true) = save_final_status_unless_killed(
@@ -4400,7 +4435,8 @@ plain line from attempt two
         });
 
         // Newest first; the newest (== the job's tip) is what becomes `commit`.
-        let commits = crate::core::git::worktree_job_commits(&wt, "main", None);
+        let commits =
+            crate::core::git::worktree_job_commits(&wt, "main", None, "job-commits-two", true);
         assert_eq!(commits.len(), 2, "two job commits: {commits:?}");
         assert_eq!(commits[0], tip, "newest commit is the tip: {commits:?}");
         // The base commit is never reported as one of the job's commits.
@@ -4420,15 +4456,23 @@ plain line from attempt two
             git_in(&empty, &["commit", "-q", "-m", "base"]).ok_or(())?;
             Ok(())
         });
-        let none = crate::core::git::worktree_job_commits(&empty, "main", None);
+        let none =
+            crate::core::git::worktree_job_commits(&empty, "main", None, "job-commits-none", true);
         assert!(none.is_empty(), "no job commits -> empty: {none:?}");
 
         // A missing worktree and an empty base ref both yield none.
+        assert!(crate::core::git::worktree_job_commits(
+            &temp.path().join("nope"),
+            "main",
+            None,
+            "job-commits-missing",
+            true
+        )
+        .is_empty());
         assert!(
-            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main", None)
+            crate::core::git::worktree_job_commits(&wt, "", None, "job-commits-nobase", true)
                 .is_empty()
         );
-        assert!(crate::core::git::worktree_job_commits(&wt, "", None).is_empty());
     }
 
     #[test]
@@ -6553,6 +6597,42 @@ plain line from attempt two
             determine_status_from_signals(Some(0), log),
             JobStatus::Incomplete
         );
+    }
+
+    /// A status request that read the record just before the process ended
+    /// neither reports nor stores an end without its exit code.
+    #[test]
+    fn a_snapshot_from_before_the_end_does_not_hide_the_exit_code() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state_root = tmp.path();
+        let log_path = JobMetadata::log_path(state_root, "job-late");
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(&log_path, "some work, no structured output\n").unwrap();
+        let mut before = make_test_metadata("job-late", "workspace", 0);
+        before.engine = Some("antigravity".into());
+        before.status = Some(JobStatus::Running);
+        before.pid = Some(999_996);
+        before.save(state_root).unwrap();
+
+        // The runner saves the end; the reader still holds the old record.
+        save_final_status_unless_killed(
+            state_root,
+            "job-late",
+            JobStatus::Incomplete,
+            Some(0),
+            None,
+            Some(0),
+        )
+        .unwrap();
+
+        assert_eq!(compute_status(&before, state_root), JobStatus::Incomplete);
+        assert_eq!(
+            compute_and_persist_status(&mut before, state_root),
+            JobStatus::Incomplete
+        );
+        let stored = JobMetadata::load(state_root, "job-late").unwrap();
+        assert_eq!(stored.status, Some(JobStatus::Incomplete));
+        assert_eq!(stored.exit_code, Some(0));
     }
 
     #[test]

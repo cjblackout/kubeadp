@@ -361,12 +361,12 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 				// clock keeps running from the original start (only a pause
 				// pauses it), so reset the mirrored run without moving it.
 				keep := job.Status.StartTime
-				resetForRetry(job)
+				resetForRerun(job, true, false)
 				job.Status.StartTime = keep
 			} else {
 				// A retry is a new start of a finished Job: the mirrored run and
 				// the timeout clock both restart.
-				resetForRetry(job)
+				resetForRerun(job, true, false)
 			}
 			if req.Type == "retry" && wasFinished && slot {
 				// The retry is a new start: it counts against the Agent's start quota.
@@ -479,9 +479,12 @@ func (r *JobReconciler) refreshFinishedWorkerStatus(ctx context.Context, job *ku
 	w.ObservedAt = &nowMeta
 }
 
-// resetForRetry clears what describes the finished run (result, usage, diff, outcome conditions) when a
-// retry starts a new run of the same worker job, so the Job no longer shows the old result.
-func resetForRetry(job *kubeadpv1alpha1.Job) {
+// resetForRerun clears what describes the finished run (result, usage, diff, outcome
+// conditions) when a new run of the same worker job starts, so the Job no longer shows the
+// old result. renewStart also renews job.Status.StartTime (a retry restarts the timeout
+// clock); resume marks the Ready condition True (a resume after an agent restart keeps the
+// first start time and stall state and runs on where it left off, it is not a new run).
+func resetForRerun(job *kubeadpv1alpha1.Job, renewStart bool, resume bool) {
 	w := job.Status.Worker
 	if w == nil {
 		w = &kubeadpv1alpha1.WorkerJobStatus{}
@@ -500,7 +503,17 @@ func resetForRetry(job *kubeadpv1alpha1.Job) {
 	w.Reason = ""
 	now := metav1.Now()
 	w.StartedAt = &now
-	job.Status.StartTime = &now
+	if renewStart {
+		job.Status.StartTime = &now
+	}
+	if resume {
+		meta.SetStatusCondition(&job.Status.Conditions, sanitizeCondition(metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeReady,
+			Status:  metav1.ConditionTrue,
+			Reason:  kubeadpv1alpha1.ReasonJobResumed,
+			Message: "the agent restarted and the worker resumed the job",
+		}))
+	}
 	for _, t := range []string{kubeadpv1alpha1.ConditionTypeSucceeded, kubeadpv1alpha1.ConditionTypeStopped, kubeadpv1alpha1.ConditionTypeJobLost} {
 		meta.RemoveStatusCondition(&job.Status.Conditions, t)
 	}
@@ -526,16 +539,7 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1al
 	if err := r.Get(ctx, types.NamespacedName{Name: agentName, Namespace: job.Namespace}, agent); err != nil {
 		return nil, err
 	}
-	if agent.Status.URL == "" {
-		return nil, fmt.Errorf("agent %s has no URL", agentName)
-	}
-	secret := &corev1.Secret{}
-	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: job.Namespace}
-	if err := r.Get(ctx, secretKey, secret); err != nil {
-		return nil, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
-	}
-	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
-	return kubeadp.New(agent.Status.URL, token)
+	return buildWorkerClientForAgent(ctx, r.Client, agent)
 }
 
 // executeWorkerAction sends one action to the worker job. asRetry marks a

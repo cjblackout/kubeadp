@@ -10,6 +10,3 @@ pub mod opencode_config;
 pub mod queue_supervisor;
 pub mod recovery;
 pub mod server;
-
-#[cfg(feature = "a2a")]
-pub mod a2a;

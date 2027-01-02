@@ -10,6 +10,8 @@ import SecretOrValueField from '../components/SecretOrValueField';
 import Select, { type SelectOption } from '../components/Select';
 import TriSelect, { boolToTri, triToBool } from '../components/TriSelect';
 import { inputClass, invalidClass, monoInputClass } from '../lib/formStyles';
+import type { OpenAPISchemaNode } from '../components/pod/schemaValidator';
+import { resolveSchemaPath } from '../components/pod/schemaValidator';
 
 type Spec = Record<string, unknown>;
 
@@ -73,7 +75,25 @@ interface SpecFieldsOptions<T extends object> {
   disabled?: boolean;
   /** Keeps the element ids apart when the same paths are edited twice on a page. */
   idPrefix?: string;
+  /**
+   * The spec schema of the kind: type, minimum, maximum, pattern and enum of
+   * each path come from it, so a field names only what the schema cannot say:
+   * its label and hint. An explicit option still wins over the schema.
+   */
+  schema?: OpenAPISchemaNode;
 }
+
+/** The enum values of a schema property, also when nested in allOf. */
+const enumOf = (node: OpenAPISchemaNode | undefined): unknown[] | undefined => {
+  if (!node) return undefined;
+  if (node.enum) return node.enum;
+  const parts = (node as { allOf?: unknown[] }).allOf ?? [];
+  for (const part of parts) {
+    const values = (part as OpenAPISchemaNode | undefined)?.enum;
+    if (values) return values;
+  }
+  return undefined;
+};
 
 /**
  * The controls of a form that edits a spec in place. Every control names the
@@ -88,11 +108,15 @@ export function specFields<T extends object>({
   namespace,
   disabled,
   idPrefix = '',
+  schema,
 }: SpecFieldsOptions<T>) {
   const get = (path: string) => getPath(spec, path);
   const set = (path: string, value: unknown) => onChange(setPath(spec, path, value));
   const idOf = (path: string) => idPrefix + path.replace(/\./g, '-');
   const str = (value: unknown) => (value === undefined || value === null ? '' : String(value));
+  const nodeOf = (path: string) => (schema ? resolveSchemaPath(schema, path.split('.')) : undefined);
+  const enumOptions = (path: string) =>
+    enumOf(nodeOf(path))?.map((v) => ({ value: String(v), label: String(v) })) ?? [];
 
   const field = (o: FieldOptions, control: (id: string, above: unknown) => ReactNode) => {
     const above = inherited ? getPath(inherited, o.path) : undefined;
@@ -143,7 +167,10 @@ export function specFields<T extends object>({
     text: (o: FieldOptions & { placeholder?: string }) => input(o, 'text', false),
     code: (o: FieldOptions & { placeholder?: string }) => input(o, 'text', true),
     number: (o: FieldOptions & { placeholder?: number | string; min?: number; max?: number }) =>
-      input(o, 'number', false, { min: o.min, max: o.max }),
+      input(o, 'number', false, {
+        min: o.min ?? nodeOf(o.path)?.minimum,
+        max: o.max ?? nodeOf(o.path)?.maximum,
+      }),
 
     area: (o: FieldOptions & { placeholder?: string; rows?: number }) =>
       field(o, (id, above) => (
@@ -157,7 +184,7 @@ export function specFields<T extends object>({
         />
       )),
 
-    duration: (o: FieldOptions & { default?: string | number; base?: DurationBase }) =>
+    duration: (o: FieldOptions & { default?: string | number; base?: DurationBase; defaultUnit?: 's' | 'm' | 'h' }) =>
       field(o, (id, above) => {
         const base = o.base ?? 'duration';
         return (
@@ -168,6 +195,7 @@ export function specFields<T extends object>({
             value={str(get(o.path))}
             onChange={(v) => set(o.path, v === '' ? undefined : base === 'duration' ? v : Number(v))}
             defaultValue={str(above ?? o.default)}
+            defaultUnit={o.defaultUnit}
             invalid={!!o.error}
           />
         );
@@ -200,13 +228,13 @@ export function specFields<T extends object>({
       />
     ),
 
-    select: (o: FieldOptions & { options: SelectOption[]; placeholder?: string }) =>
+    select: (o: FieldOptions & { options?: SelectOption[]; placeholder?: string }) =>
       field(o, (id) => (
         <Select
           id={id}
           value={str(get(o.path))}
           onChange={(v) => set(o.path, v || undefined)}
-          options={o.options}
+          options={o.options?.length ? o.options : enumOptions(o.path)}
           placeholder={o.placeholder}
           disabled={disabled}
         />

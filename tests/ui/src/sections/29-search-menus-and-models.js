@@ -52,11 +52,11 @@ async function runSection(page, h, ctx) {
 
   await h.step('ui_leaving_a_changed_form_asks', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/create`);
-    await page.locator('#description').fill('changed');
+    await page.locator('#job-description').fill('changed');
     await page.locator('form').getByRole('button', { name: 'Cancel', exact: true }).click();
     const dialog = page.getByRole('alertdialog');
     await dialog.getByRole('button', { name: 'Keep Editing' }).click();
-    h.assert((await page.locator('#description').inputValue()) === 'changed', 'Expected the input to stay');
+    h.assert((await page.locator('#job-description').inputValue()) === 'changed', 'Expected the input to stay');
     await page.locator('form').getByRole('button', { name: 'Cancel', exact: true }).click();
     await dialog.getByRole('button', { name: 'Discard' }).click();
     await page.waitForURL((u) => !u.pathname.endsWith('/create'), { timeout: 10000 });
