@@ -324,11 +324,39 @@ def agent_update_keeps_waiting_run(world, engine=None, **_):
 
 # --- 7. gets a larger volume -------------------------------------------------
 
+def _claim_size(world, agent: str) -> str:
+    claim = _clu(world).get("pvc", agent + "-server-workspace", world.ctx.env.namespace) or {}
+    want = ((claim.get("spec") or {}).get("resources") or {}).get("requests") or {}
+    return want.get("storage") or ""
+
+
+def _sc_allows_expansion(world, claim: dict):
+    """(allowVolumeExpansion, name) of the StorageClass behind the claim, read
+    from the cluster: the value the controller decides the expansion by."""
+    cluster = _clu(world)
+    ns = world.ctx.env.namespace
+    name = ((claim.get("spec") or {}).get("storageClassName")) or ""
+    if not name:
+        for sc in cluster.list("storageclass", ns) or []:
+            ann = (sc.get("metadata") or {}).get("annotations") or {}
+            if ann.get("storageclass.kubernetes.io/is-default-class") == "true":
+                name = (sc.get("metadata") or {}).get("name") or ""
+                break
+    if not name:
+        return False, ""
+    obj = cluster.get("storageclass", name, ns) or {}
+    return bool(((obj.get("spec") or {}).get("allowVolumeExpansion"))), name
+
+
 @c.scenario("agent: gets a larger volume")
 def agent_larger_volume(world, engine=None, **_):
     """Raising spec.persistence.workspace.size makes the operator restate a
-    larger requested size on the agent's workspace PVC (the volume it runs).
-    The PVC spec (an independent object the controller manages) is the proof."""
+    larger requested size on the agent's workspace PVC (the volume it runs)
+    when the claim's StorageClass allows expansion; on a class without
+    allowVolumeExpansion the controller names the refusal on the
+    StorageExpansion condition, leaves the claim untouched and keeps the
+    Agent Ready. The PVC spec and the condition (independent objects the
+    controller manages) are the proof."""
     ctx = world.ctx
     ns = world.ctx.env.namespace
     e = _engine(world, engine)
@@ -344,12 +372,24 @@ def agent_larger_volume(world, engine=None, **_):
           .setdefault("workspace", {})))["size"] = "2Gi"
         _clu(world).put(full)
 
-        def grown() -> bool:
-            pvc = _clu(world).get("pvc", agent + "-server-workspace", ns) or {}
-            want = ((pvc.get("spec") or {}).get("resources") or {}).get("requests") or {}
-            return (want.get("storage") or "") == "2Gi"
-        ctx.assert_true("agent-vol.grew", _within(world, grown, 180.0),
-                        "the workspace PVC requests the larger size")
+        expandable, sc_name = _sc_allows_expansion(
+            world, _clu(world).get("pvc", agent + "-server-workspace", ns) or {})
+
+        if expandable:
+            ctx.assert_true("agent-vol.grew", _within(world, lambda: _claim_size(world, agent) == "2Gi",
+                                                      180.0),
+                            "the workspace PVC requests the larger size")
+        else:
+            def refused() -> bool:
+                if (_agent_cond(world, agent, "StorageExpansion") or {}).get("reason") != "ExpansionNotAllowed":
+                    return False
+                ready = (_agent_obj(world, agent).get("status") or {}).get("ready") is True
+                return _claim_size(world, agent) == "100Mi" and ready
+            ctx.assert_true("agent-vol.refused", _within(world, refused, 180.0),
+                            "the StorageExpansion condition names the refusal and the claim keeps its size")
+            cond = _agent_cond(world, agent, "StorageExpansion") or {}
+            ctx.prove_in("Agent", "status", sc_name, cond.get("message") or "",
+                         label="agent-vol.named")
     finally:
         _clu(world).delete_agent(agent, ns)
 

@@ -56,6 +56,7 @@ from rows.support import (
     _start_session,
     _term_ws,
     _wait_running,
+    _ws_connect_retry,
     _ws_read,
 )
 from truth import job_spec_agent
@@ -767,7 +768,7 @@ def _session_answer_alike(world, engine):
     try:
         _sess_up(world, agent, name)
         marker = "alike-%s" % tag()
-        term = _term_ws(world, name, mode="rw")
+        term = _ws_connect_retry(lambda: _term_ws(world, name, mode="rw"))
         try:
             _ws_read(term, 4.0)  # the engine's start screen, drained
             _sess_send(world, name, "RUN: echo %s > alike.txt" % marker)

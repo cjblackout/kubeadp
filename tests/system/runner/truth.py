@@ -168,6 +168,34 @@ def with_runtime(obj: Dict[str, Any], runtime: str) -> Dict[str, Any]:
     return obj
 
 
+def engine_prompts(env, job: dict) -> List[str]:
+    """The full prompts the engine of ``job`` received, read back from the mock
+    engine's stand-in record -- the faithful record of what the product delivered
+    to the run (tests/system/mocks/common.py record_prompt), one
+    ``{"prompt": ...}`` line per launch. An independent source of truth for the
+    message/retry/resume actions: the engine got the text, not just that the
+    route answered. The record's location is the single line below; when the
+    mock moves it out of the run's worktree to $HOME/.kubeadp-mock, only that
+    line changes."""
+    fs = env.pod_fs(job)  # location: the job's worktree
+    raw = ""
+    for _ in range(15):
+        if fs.exists(".engine.messages.jsonl"):
+            raw = fs.read(".engine.messages.jsonl")
+            if (raw or "").strip():
+                break
+        time.sleep(1.0)
+    prompts: List[str] = []
+    for line in (raw or "").splitlines():
+        if not line.strip():
+            continue
+        try:
+            prompts.append(json.loads(line).get("prompt") or "")
+        except ValueError:
+            continue
+    return prompts
+
+
 class Cluster:
     """kubectl-backed truth. All calls raise ClusterError on failure."""
 
@@ -608,6 +636,10 @@ class Cluster:
         spec = dict(spec)
         if max_runtime is not None and not spec.get("timeout"):
             spec["timeout"] = duration_str(max_runtime)
+        # The agent refuses a job without a prompt: one that names neither a
+        # description nor contexts runs the scenario it was asked for.
+        if not spec.get("description") and not spec.get("contexts"):
+            spec["description"] = ("scenario:%s %s" % (scenario, prompt)).strip()
         obj = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Job",
@@ -647,12 +679,18 @@ class Cluster:
                 desc=f"job {name} {'terminal' if wait_terminal else 'Running/Queued'}",
             )
         except TimeoutError as exc:
-            last = ((last_job[0] or {}).get("status") or {}).get("phase")
+            st = (last_job[0] or {}).get("status") or {}
+            last = st.get("phase")
+            conds = "; ".join(
+                "%s=%s/%s(%s)" % (c.get("type"), c.get("status"), c.get("reason"), c.get("message", ""))
+                for c in (st.get("conditions") or [])
+            )
+            detail = "last: %r" % (last,) + (" conditions=[%s]" % conds if conds else "")
             if wait_terminal:
-                raise ClusterError("job %s did not reach a terminal phase in %ds (last: %r)"
-                                   % (name, int(timeout_s), last)) from exc
-            raise ClusterError("job %s did not reach Running/Queued in %ds (last: %r)"
-                               % (name, int(timeout_s), last)) from exc
+                raise ClusterError("job %s did not reach a terminal phase in %ds (%s)"
+                                   % (name, int(timeout_s), detail)) from exc
+            raise ClusterError("job %s did not reach Running/Queued in %ds (%s)"
+                               % (name, int(timeout_s), detail)) from exc
 
     # -- case-facing surface (J3-J11): the same operations the simulated
     #    cluster offers, driven only by product features (kubectl against the

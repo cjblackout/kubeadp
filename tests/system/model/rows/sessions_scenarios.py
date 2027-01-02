@@ -32,6 +32,7 @@ from rows.support import (
     _phase_of,
     _pod_uids,
     _procs_named,
+    _rest_get_retry,
     _scen_agent,
     _scen_sweep,
     _session_log,
@@ -49,6 +50,7 @@ from rows.support import (
     _write_creds_at,
     _ws_answer,
     _ws_closed,
+    _ws_connect_retry,
     _ws_read,
 )
 
@@ -352,7 +354,15 @@ def session_share_links(world, engine=None, **_):
         ctx.env.rest.post_json(_session_url(world, name) + "/share",
                                {"enabled": True, "readOnly": True})
         token = _share_token(world, name)
+        # The info route answers 503 'The agent of this session is not
+        # running. Try again later.' (share_handler.go errShareWaiting)
+        # while the agent's Ready status lags the session that is already
+        # running: retry that documented answer, nothing else.
         code, info = ctx.env.rest.get_json("/s/%s/info" % token)
+        deadline = time.monotonic() + 120.0
+        while code == 503 and time.monotonic() < deadline:
+            time.sleep(2.0)
+            code, info = ctx.env.rest.get_json("/s/%s/info" % token)
         ctx.assert_eq("session-share.info.read-only",
                       (code, (info or {}).get("readOnly")), (200, True))
         # The CLI refuses a share of a session that is not there: non-zero
@@ -366,7 +376,8 @@ def session_share_links(world, engine=None, **_):
                            "--server", rest.base, "--token", rest.token,
                            "-n", ns],
                           "HTTP 404", code=1, refusal="no such object")
-        link = _open_ws(lambda: _share_ws(world, token, "ro"))
+        link = _open_ws(
+            lambda: _ws_connect_retry(lambda: _share_ws(world, token, "ro")))
         ctx.assert_eq("session-share.link.open", link is not None, True,
                       "the share link opens as a websocket")
         try:
@@ -387,7 +398,8 @@ def session_share_links(world, engine=None, **_):
             if link is not None:
                 link.close()
         _patch_spec(world, name, {"share": {"enabled": True, "readOnly": False}})
-        link = _open_ws(lambda: _share_ws(world, token, "rw"))
+        link = _open_ws(
+            lambda: _ws_connect_retry(lambda: _share_ws(world, token, "rw")))
         ctx.assert_eq("session-share.link.reopen", link is not None, True)
         try:
             if link is None:
