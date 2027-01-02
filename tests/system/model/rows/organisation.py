@@ -2515,9 +2515,13 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
     ctx = world.ctx
     ns, rest, cluster = ctx.env.namespace, ctx.env.rest, ctx.env.cluster
     me, other = "org-tok-me-%s" % _tag(), "org-tok-other-%s" % _tag()
+    bind_sec = "org-tok-sec-%s" % _tag()
     role_obj, binding = _granted_sa(ctx, me)
     _sa(ctx, me)
     _sa(ctx, other)
+    cluster.apply({"apiVersion": "v1", "kind": "Secret",
+                   "metadata": {"name": bind_sec, "namespace": ns},
+                   "stringData": {"k": "v"}})
 
     def code_of(token):
         _as(world, token)
@@ -2531,12 +2535,18 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
             ctx.assert_eq("rights the own token reads", code_of(mine), 200)
         ctx.assert_eq("rights the other audience is refused", code_of(theirs), 403)
         tok_proc = subprocess.run(
-            ["kubectl", "create", "token", me, "-n", ns, "--duration=15s"],
+            ["kubectl", "create", "token", me, "-n", ns,
+             "--bound-object-kind", "Secret", "--bound-object-name", bind_sec],
             capture_output=True, text=True, timeout=120)
         out = tok_proc.stdout.strip()
-        ctx.assert_eq("rights the short token mints", out != "", True,
+        ctx.assert_eq("rights the bound token mints", out != "", True,
                       detail="rc=%s stderr=%r" % (tok_proc.returncode, tok_proc.stderr.strip()))
-        ctx.assert_eq("rights the token expires at its time", _within(world, lambda: code_of(out) == 401, timeout=120.0), True)
+        # Delete the bound Secret; ReviewToken in auth.go:146-215 does no
+        # caching and hits TokenReview on every request, so it is refused once
+        # Kubernetes removes the Secret.
+        cluster.delete_kind("secret", bind_sec, ns)
+        ctx.assert_eq("rights the deleted bound token is refused",
+                      _within(world, lambda: code_of(out) == 401, timeout=60.0), True)
         if role != "nobody":
             cluster.delete_kind("rolebinding", me + "-binding", ns)
             ctx.assert_eq("rights the changed identity loses the read", _within(world, lambda: code_of(mine) == 403, timeout=120.0), True)
@@ -2548,7 +2558,8 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
     finally:
         _as(world, "")
         for k, n in (("rolebinding", me + "-binding"), ("role", me + "-role"),
-                     ("serviceaccount", me), ("serviceaccount", other)):
+                     ("serviceaccount", me), ("serviceaccount", other),
+                     ("secret", bind_sec)):
             cluster.delete_kind(k, n, ns)
 
 
