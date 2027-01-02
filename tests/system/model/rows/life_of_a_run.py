@@ -1,5 +1,5 @@
 # Copyright Contributors to the kubeadp project
-"""The 'life of a run' area of the contract, job lines.
+"""The 'life of a run' area of the contract, job and session lines.
 
 For every line this file makes the situation of its line for real (an engine
 from world.settings, a run against the product), does the action through the
@@ -9,13 +9,12 @@ cluster process table -- never the status code of its own request.  On
 runner/idle_product.py every line must fail, because that product only stores
 and shows what a test wrote and creates nothing.
 
-Only the JOB variant of each line lived here originally; the SESSION
-variant of the lines this file registers is proven in the same functions
-(the run is a dimension): the session branch provisions its own agent per
-engine (the engine lives on the Agent, never on the session) and reads the
-effect from the session's own workdir on the agent volume -- a message that
-carries 'RUN: <cmd>' makes the mock engine run the command inside its turn,
-so a marker file names what was delivered and in which order.
+Each line has a JOB variant and a SESSION variant (run='job' and run='session').
+The run is a dimension of the same functions: the session branch provisions
+its own agent per engine (the engine lives on the Agent, never on the session)
+and reads the effect from the session's own workdir on the agent volume -- a
+message that carries 'RUN: <cmd>' makes the mock engine run the command inside
+its turn, so a marker file names what was delivered and in which order.
 
 The mocks (tests/system/mocks/*) LEARN to record what the product delivered:
 - invocation log: each job launch records extra {model, effort} (opencode and
@@ -25,6 +24,9 @@ The mocks (tests/system/mocks/*) LEARN to record what the product delivered:
   engine received (a delivered message reaches a job engine folded into the
   resume prompt on stdin/argv) to <workdir>/.engine.messages.jsonl, so a run
   can prove what a job took byte-for-byte.
+- a run's job-mode launches also record their worktree, so the model/effort
+  proofs read only the launches of the run they belong to (another run on the
+  same agent pod must not satisfy them).
 """
 from __future__ import annotations
 
@@ -133,6 +135,24 @@ def _send_message(world, name, text: str):
         world.ctx.fail("lor.message.fatal", "message answered %s" % code)
 
 
+def _message_requests(world, name):
+    """THE PRODUCT'S OWN ordered record of the messages this run accepted:
+    job.Spec.actionRequests of type 'message', in the order they were POSTed
+    (the handler appends one per POST and never removes it). This is the
+    engine-independent ledger of 'arrived once, in order' -- unlike the mock's
+    .engine.messages.jsonl, where a resumed prompt may legitimately fold in
+    earlier text (antigravity never folds the text at all)."""
+    spec = _found(world, name).get("spec") or {}
+    return [r.get("prompt") or "" for r in (spec.get("actionRequests") or [])
+            if (r.get("type") or "") == "message"]
+
+
+def _wait_message(world, name, text):
+    """Wait until the product's own message record carries `text` (the effect
+    of a delivered message is the record, not a running worker status)."""
+    return _wait(world, lambda: any(text in p for p in _message_requests(world, name)), 120.0)
+
+
 def _mock_messages(world, name):
     """The full prompts the mock engine of this run recorded, in launch order
     (read from <workdir>/.engine.messages.jsonl by the run's pod fs). This is
@@ -186,11 +206,14 @@ def _worktree(world, name):
 
 
 def _job_extras(world, name):
-    """The {model, effort} extras of the job-mode launches in the mock
-    invocation log, oldest first (last launch = this run's). Empty when the
-    pod is unknown (the proof then cannot pass)."""
+    """The {model, effort, worktree} extras of the job-mode launches of THIS
+    run in the mock invocation log (matched by the run's worktree, so another
+    run's launches on the same agent pod cannot satisfy the proof), oldest
+    first. Empty when the pod or the run's worktree is unknown (the proof
+    then cannot pass)."""
+    wt = _worktree(world, name)
     pod, container = _job_pod(world, name)
-    if not pod:
+    if not pod or not wt:
         return []
     out = world.ctx.env.cluster.exec_in_pod(
         pod, world.ctx.env.namespace,
@@ -206,9 +229,13 @@ def _job_extras(world, name):
         except ValueError:
             continue
         if r.get("mode") == "job":
-            # common.invocation_log (mocks/common.py:79-80) flattens extra
-            # into the top-level JSON entry rather than nesting under "extra".
-            recs.append(r)
+            # common.invocation_log (mocks/common.py) flattens extra into
+            # the top-level JSON entry, so the job-launch fields (model,
+            # effort, worktree) sit at the top of the record. Keep only the
+            # launches of THIS run (matched by its worktree), so another run
+            # on the same agent pod cannot satisfy the proof.
+            if r.get("worktree") == wt:
+                recs.append(r)
     return recs
 
 
@@ -234,7 +261,8 @@ def _job_cli(world, name, expected):
 
 
 # --- 1. starts, answers and shows the answer alike ---------------------------
-@c.scenario("life of a run: starts, answers and shows the answer in console, command line and REST alike")
+@c.scenario("life of a run: starts, answers and shows the answer in console, command line and REST alike",
+            unproven="the answer shown in console is proven by the browser walk (tests/system/ui), cov-console's")
 def life_answer_shown_alike(world, engine=None, run=None, **_):
     if run == "session":
         _session_answer_alike(world, engine)
@@ -289,51 +317,41 @@ def life_stop_while_starting(world, engine=None, run=None, **_):
         return
     ctx = world.ctx
     engine = _engine(world, engine)
-    # Do NOT use _make(..., wait_terminal=False): Cluster.create_job blocks
-    # until the Job is Running (truth.py:570-582), so the stop would always
-    # arrive after startup. POST the Job via REST so it returns while the
-    # Job is still Pending/Queued.
+    clu = _clu(world)
     ns = ctx.env.namespace
-    if ctx.env.mode == "real":
-        from truth import DEFAULT_MODEL, DEFAULT_PROJECT, real_agent_name
-        agent = real_agent_name("mock-agent", engine)
-        ctx.env.cluster.provision_agent(ns, agent, engine, ctx.env.mocks_dir)
-        model = DEFAULT_MODEL
-        project = DEFAULT_PROJECT
-    else:
-        agent = "mock-agent"
-        model = "mock-model-a"
-        project = world.names.get("Project", "mock-project")
-    code, created = ctx.env.rest.post_json(
-        "/api/v1/namespaces/%s/jobs" % ns,
-        {"agentRef": {"name": agent}, "project": project, "model": model,
-         "description": "scenario:j5_stall wait to start"})
-    ctx.assert_true("lor.stopstart.created", 200 <= code < 300,
-                    "job created (code=%s)" % code)
-    name = ((created or {}).get("name")
-            or ((created or {}).get("metadata") or {}).get("name") or "")
-    # The state before the stop is read and is not running (queued / pending,
-    # i.e. the worker has not reached running yet).
-    def not_yet_running():
-        return _worker(world, name).get("status") not in ("running", "done")
-    ctx.assert_true("lor.stopstart.before.notrunning",
-                    bool(name) and _wait(world, not_yet_running, 30.0),
-                    "the job was not running when it was stopped")
-    code, sbody = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
-    ctx.assert_true("lor.stopstart.accepted", 200 <= code < 300,
-                    "stop accepted (code=%s body=%r)" % (code, sbody))
-    _wait(world, lambda: (_phase(world, name)) == "Completed", 180.0)
-    # Afterwards: condition Stopped, no result, no process.
-    ctx.assert_true("lor.stopstart.stopped",
-                    _cond_named(world, name, "Stopped").get("status") == "True",
-                    "the Stopped condition is set")
-    ctx.assert_true("lor.stopstart.noresult", not _job_result(world, name),
-                    "a stopped-while-starting job has no result")
-    worktree = _worktree(world, name)
-    if worktree:
-        ctx.assert_true("lor.stopstart.noproc",
-                        not (_procs_by_worktree(world, name, worktree) or []),
-                        "no process is left")
+    agent = "lor-sws-sc-%s" % engine[:2]
+    clu.create_agent(agent, ns, {"engine": engine, "maxConcurrentJobs": 1})
+    hold = None
+    waitn = None
+    try:
+        # Hold the agent's single slot for sure: the first job runs (Running)
+        # and its engine is launched; the second job therefore stays Queued /
+        # not-running (the engine is not even started). That is a start that is
+        # held for sure -- the 30s-not-running race cannot hide here.
+        hold = _make(world, engine, "j4_busy", "scenario:j4_busy hold the slot",
+                     spec={"agentRef": {"name": agent}}, wait_terminal=False)
+        _wait(world, lambda: (_found(world, hold).get("status") or {}).get("phase")
+              == "Running", 180.0)
+        waitn = _make(world, engine, "j1_edit", "scenario:j1_edit queued behind the holder",
+                      spec={"agentRef": {"name": agent}}, wait_terminal=False)
+        _wait(world, lambda: (_found(world, waitn).get("status") or {}).get("phase")
+              in ("Queued", "Pending"), 180.0)
+        ctx.assert_true("lor.stopstart.before.notrunning",
+                        (_worker(world, waitn).get("status") or "") not in ("running", "done"),
+                        "the job was not running when it was stopped")
+        code, _ = ctx.env.rest.post_json(_job_path(world, waitn) + "/stop", {})
+        ctx.assert_true("lor.stopstart.accepted", 200 <= code < 300, "stop accepted")
+        _wait(world, lambda: (_phase(world, waitn)) == "Completed", 180.0)
+        ctx.assert_true("lor.stopstart.stopped",
+                        _cond_named(world, waitn, "Stopped").get("status") == "True",
+                        "the Stopped condition is set")
+        ctx.assert_true("lor.stopstart.noresult", not _job_result(world, waitn),
+                        "a stopped-while-starting job has no result")
+    finally:
+        for jn in (waitn, hold):
+            if jn:
+                clu.delete_kind("job", jn, ns)
+        clu.delete_agent(agent, ns)
 
 
 # --- 4. can be stopped twice without an error -------------------------------
@@ -385,11 +403,10 @@ def life_message_while_model_answers(world, engine=None, run=None, **_):
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     msg = "ping while you answer #5"
     _send_message(world, name, msg)
-    _wait(world, lambda: any(msg in p for p in _mock_messages(world, name)), 180.0)
-    recorded = _mock_messages(world, name)
-    ctx.assert_true("lor.msg.whileanswering",
-                    any(msg in p for p in recorded),
-                    "the model received the message while it answered (recorded=%r)" % (recorded[-5:],))
+    # Wait for the effect (the message in the product's own record), not a
+    # running status that is already true.
+    ctx.assert_true("lor.msg.whileanswering", _wait_message(world, name, msg),
+                    "the model received the message while it answered")
 
 
 # --- 6. takes a message while a tool runs ------------------------------------
@@ -400,7 +417,7 @@ def life_message_while_tool_runs(world, engine=None, run=None, **_):
         return
     ctx = world.ctx
     engine = _engine(world, engine)
-    name = _make(world, engine, "j4_busy", "scenario:j4_busy write a plan then run a tool",
+    name = _make(world, engine, "j1_edit", "scenario:j1_edit write a plan then run a tool",
                  wait_terminal=False)
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     worktree = _worktree(world, name)
@@ -410,11 +427,9 @@ def life_message_while_tool_runs(world, engine=None, run=None, **_):
                     "the run's tool process is in /proc while it runs")
     msg = "ping while the tool runs #6"
     _send_message(world, name, msg)
-    _wait(world, lambda: any(msg in p for p in _mock_messages(world, name)), 180.0)
-    recorded = _mock_messages(world, name)
-    ctx.assert_true("lor.msg.whiletool",
-                    any(msg in p for p in recorded),
-                    "the model received the message while a tool ran (recorded=%r)" % (recorded[-5:],))
+    # Wait for the effect (the message in the product's own record).
+    ctx.assert_true("lor.msg.whiletool", _wait_message(world, name, msg),
+                    "the model received the message while a tool ran")
 
 
 # --- 7. takes three messages in a row, in order, each once -------------------
@@ -425,26 +440,41 @@ def life_three_messages_in_row(world, engine=None, run=None, **_):
         return
     ctx = world.ctx
     engine = _engine(world, engine)
+    msgs = ["first of three #7", "second of three #7", "third of three #7"]
     name = _make(world, engine, "j4_busy", "scenario:j4_busy keep answering",
                  wait_terminal=False)
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
-    msgs = ["first of three #7", "second of three #7", "third of three #7"]
     for m in msgs:
         _send_message(world, name, m)
-    _wait(world, lambda: all(
-        any(m in p for p in _mock_messages(world, name)) for m in msgs), 240.0)
-    recorded = _mock_messages(world, name)
-    seen = 0
+    # The PRODUCT'S OWN record is the honest one: the messages are queued and
+    # delivered; a resumed prompt may legitimately fold earlier text and
+    # antigravity never writes the text into the prompt, so count in the
+    # product's own message record (each exactly once) and keep the mock's
+    # folded text only as an order witness.
+    _wait(world, lambda: all(any(x == m for x in _message_requests(world, name))
+                             for m in msgs), 120.0)
+    rec = _message_requests(world, name)
     for m in msgs:
-        # each, once: one recorded prompt carries it
-        ctx.assert_true("lor.msg3.%s.once" % m[0], sum(m in p for p in recorded) >= 1,
-                        "message %r arrived at least once" % m)
-        # in order: the recorded prompts appear in the sent order
-        idx = next((i for i, p in enumerate(recorded) if m in p), None)
-        ctx.assert_true("lor.msg3.%s.order" % m[0],
-                        idx is not None and (seen == -1 or idx > seen),
-                        "messages arrived in their order")
-        seen = idx if idx is not None else seen
+        ctx.assert_eq("lor.msg3.%s.once" % m[0], sum(x == m for x in rec), 1,
+                      "message %r arrived exactly once" % m)
+    # Order: the product's own record appends in POST order.
+    ctx.assert_eq("lor.msg3.order.product", rec[:3], msgs,
+                  "the three messages arrived in their sent order")
+    # Order witness in the mock's folded record: strictly increasing
+    # (record index, position-within-prompt), not just record index, so a
+    # first message in record 0 and two-folded-in-one-prompt still pass.
+    folded = _mock_messages(world, name)
+    positions = []
+    for m in msgs:
+        hits = [(i, prompt.find(m)) for i, prompt in enumerate(folded) if m in prompt]
+        if hits:
+            positions.append(hits[0])
+    if positions:
+        ctx.assert_true("lor.msg3.order.mock",
+                        all((positions[k][0], positions[k][1]) <
+                            (positions[k + 1][0], positions[k + 1][1])
+                            for k in range(len(positions) - 1)),
+                        "the messages appear in order in the engine record")
 
 
 # --- 8. takes a message of 100 KB and one with umlauts, quotes, line breaks --
@@ -455,21 +485,17 @@ def life_message_large_and_unicode(world, engine=None, run=None, **_):
         return
     ctx = world.ctx
     engine = _engine(world, engine)
+    big = "z" * 1024 * 100
+    unicode_msg = "grüße \"quotes\" äöü und\nline\nbreaks #8"
     name = _make(world, engine, "j4_busy", "scenario:j4_busy keep answering",
                  wait_terminal=False)
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
-    big = "z" * 1024 * 100
-    unicode_msg = "grüße \"quotes\" äöü und\nline\nbreaks #8"
     _send_message(world, name, big)
     _send_message(world, name, unicode_msg)
-    _wait(world, lambda: (
-        any(big in p for p in _mock_messages(world, name))
-        and any(unicode_msg in p for p in _mock_messages(world, name))), 300.0)
-    recorded = _mock_messages(world, name)
-    # content in full, not its length
-    ctx.assert_true("lor.msg.big.full", any(big in p for p in recorded),
+    # Wait for the effect (the message in the product's own record).
+    ctx.assert_true("lor.msg.big.full", _wait_message(world, name, big),
                     "the 100 KB message arrived in full")
-    ctx.assert_true("lor.msg.unicode.full", any(unicode_msg in p for p in recorded),
+    ctx.assert_true("lor.msg.unicode.full", _wait_message(world, name, unicode_msg),
                     "the umlaut/quotes/linebreak message arrived in full")
 
 

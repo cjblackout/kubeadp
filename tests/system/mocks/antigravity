@@ -360,7 +360,8 @@ def main():
     common.invocation_log("antigravity", argv_orig, mode, scen_name, exit_code,
                           {"model": flags.get("--model"), "effort": flags.get("--effort"),
                            "conversation_id": flags.get("--conversation"),
-                           "resumed": bool(flags.get("--conversation") or "--continue" in flags)})
+                           "resumed": bool(flags.get("--conversation") or "--continue" in flags),
+                           "worktree": common.worktree_from_args(flags, positional, os.getcwd())})
     sys.exit(exit_code)
 
 
