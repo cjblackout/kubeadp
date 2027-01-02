@@ -255,12 +255,35 @@ class StateMachineAndDefectTests(unittest.TestCase):
             )
             self.assertEqual(res["status"], "passed", res)
 
+    def test_missing_agent_raises_instead_of_skipping(self) -> None:
+        cluster = FakeCluster()
+        cluster.get = lambda kind, name, ns: None  # type: ignore[method-assign]
+        adapter = machine.SessionAdapter(cluster, "kubeadp-trial-missing")
+        with self.assertRaises(machine.ClusterError):
+            adapter.set_agent_suspended(True)
+        with self.assertRaises(machine.ClusterError):
+            adapter.set_session_suspended(True)
+        with self.assertRaises(machine.ClusterError):
+            adapter.restart_session()
+
+    def test_no_shrink_default_prints_seed_and_replay(self) -> None:
+        cluster = FakeCluster(defect="3e6730b9")
+        adapter = machine.SessionAdapter(cluster, "kubeadp-trial-noshrink")
+        cls = machine.build_machine_class(adapter)
+        res = machine.run_state_machine(
+            cls, max_examples=60, stateful_step_count=12, seed=42, replay_args="--expect-server https://x",
+        )
+        self.assertEqual(res["status"], "failed")
+        self.assertFalse(res["allow_shrink"])
+        self.assertEqual(res["seed"], 42)
+        self.assertIn("--seed 42", res["replay_cmd"])
+
     def test_planted_defect_b77cb421_delete_while_suspended(self) -> None:
         cluster = FakeCluster(defect="b77cb421")
         adapter = machine.SessionAdapter(cluster, "kubeadp-trial-d1")
         cls = machine.build_machine_class(adapter)
         res = machine.run_state_machine(
-            cls, max_examples=60, stateful_step_count=12, seed=42,
+            cls, max_examples=120, stateful_step_count=12, seed=42, allow_shrink=True,
         )
         self.assertEqual(res["status"], "failed")
         self.assertIn("expected AgentSession in phase Pending, got missing object", res["error"])
@@ -271,7 +294,7 @@ class StateMachineAndDefectTests(unittest.TestCase):
         adapter = machine.SessionAdapter(cluster, "kubeadp-trial-d2")
         cls = machine.build_machine_class(adapter, enable_repo=True)
         res = machine.run_state_machine(
-            cls, max_examples=40, stateful_step_count=10, seed=42,
+            cls, max_examples=40, stateful_step_count=10, seed=42, allow_shrink=True,
         )
         self.assertEqual(res["status"], "failed")
         self.assertIn("ref-blocked leaked into Applied=False", res["error"])
@@ -282,7 +305,7 @@ class StateMachineAndDefectTests(unittest.TestCase):
         adapter = machine.SessionAdapter(cluster, "kubeadp-trial-d3")
         cls = machine.build_machine_class(adapter)
         res = machine.run_state_machine(
-            cls, max_examples=60, stateful_step_count=12, seed=42,
+            cls, max_examples=60, stateful_step_count=12, seed=42, allow_shrink=True,
         )
         self.assertEqual(res["status"], "failed")
         self.assertIn("accepted messages never delivered", res["error"])

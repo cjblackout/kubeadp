@@ -196,10 +196,23 @@ class SessionAdapter:
             desc=f"AgentSession {self.session} reconciled",
         )
 
+    def ensure_agent_ready(self) -> Dict[str, Any]:
+        """Provision a working Agent via truth.Cluster and verify it exists and is Ready."""
+        self.cluster.create_agent(
+            self.agent,
+            self.namespace,
+            {"hosts": ["jobs", "sessions"]},
+            wait_ready=True,
+        )
+        ag = self.cluster.get("agent", self.agent, self.namespace)
+        if ag is None:
+            raise ClusterError(f"Agent {self.namespace}/{self.agent} missing after create_agent")
+        return ag
+
     def set_session_suspended(self, suspended: bool) -> None:
         cur = self.get_session()
         if cur is None:
-            return
+            raise ClusterError(f"AgentSession {self.namespace}/{self.session} does not exist")
         cur = dict(cur)
         cur.setdefault("apiVersion", "kubeadp.io/v1alpha1")
         cur.setdefault("kind", "AgentSession")
@@ -215,7 +228,7 @@ class SessionAdapter:
     def restart_session(self) -> None:
         cur = self.get_session()
         if cur is None:
-            return
+            raise ClusterError(f"AgentSession {self.namespace}/{self.session} does not exist")
         cur = dict(cur)
         meta = dict(cur.get("metadata") or {})
         ann = dict(meta.get("annotations") or {})
@@ -231,7 +244,7 @@ class SessionAdapter:
     def set_agent_suspended(self, suspended: bool) -> None:
         ag = self.cluster.get("agent", self.agent, self.namespace)
         if ag is None:
-            return
+            raise ClusterError(f"Agent {self.namespace}/{self.agent} does not exist")
         ag = dict(ag)
         ag.setdefault("apiVersion", "kubeadp.io/v1alpha1")
         ag.setdefault("kind", "Agent")
@@ -406,9 +419,12 @@ def run_state_machine(
     stateful_step_count: int = 12,
     example_db_dir: Optional[Path] = None,
     seed: Optional[int] = None,
-    allow_shrink: bool = True,
+    allow_shrink: bool = False,
+    shrink_minutes: float = 2.0,
+    replay_args: str = "",
 ) -> Dict[str, Any]:
-    """Run Hypothesis stateful test with explicit deadline/shrinking/DB settings."""
+    """Run Hypothesis stateful test with explicit deadline, no-shrink default, and seed replay."""
+    chosen_seed = secrets.randbits(63) if seed is None else int(seed)
     phases = [Phase.explicit, Phase.reuse, Phase.generate, Phase.target]
     if allow_shrink:
         phases.append(Phase.shrink)
@@ -433,8 +449,7 @@ def run_state_machine(
         pass
 
     ConfiguredMachine.TestCase.settings = cfg
-    if seed is not None:
-        ConfiguredMachine.TestCase.runTest = hyp_seed(seed)(ConfiguredMachine.TestCase.runTest)
+    ConfiguredMachine.TestCase.runTest = hyp_seed(chosen_seed)(ConfiguredMachine.TestCase.runTest)
     tc = ConfiguredMachine.TestCase("runTest")
 
     started = time.monotonic()
@@ -443,7 +458,8 @@ def run_state_machine(
         "max_examples": max_examples,
         "stateful_step_count": stateful_step_count,
         "allow_shrink": allow_shrink,
-        "seed": seed,
+        "shrink_minutes": shrink_minutes if allow_shrink else 0.0,
+        "seed": chosen_seed,
     }
     try:
         tc.runTest()
@@ -453,6 +469,10 @@ def run_state_machine(
         outcome["status"] = "failed"
         outcome["error"] = str(exc)
         outcome["shortest_steps"] = list(getattr(machine_cls, "failure_trace", [[]])[0])
+        suffix = f" {replay_args}" if replay_args else ""
+        outcome["replay_cmd"] = (
+            f"python3 tests/tools/hypothesis/machine.py{suffix} --seed {chosen_seed}"
+        )
     outcome["elapsed_s"] = round(time.monotonic() - started, 3)
     return outcome
 
@@ -465,7 +485,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--max-examples", type=int, default=20, help="Max Hypothesis sequences to try")
     parser.add_argument("--step-count", type=int, default=12, help="Max steps per sequence")
     parser.add_argument("--seed", type=int, default=None, help="Seed for exact replay")
-    parser.add_argument("--no-shrink", action="store_true", help="Disable Hypothesis shrink phase")
+    parser.add_argument("--shrink", action="store_true", help="Enable bounded Hypothesis shrinking (off by default)")
+    parser.add_argument("--shrink-minutes", type=float, default=2.0, help="Max minutes spent shrinking when --shrink is set")
     args = parser.parse_args(argv)
 
     report_dir = Path(args.report_dir)
@@ -490,21 +511,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         create_trial_namespace(cluster, namespace)
         created = True
-        cluster.create_agent(
-            DEFAULT_AGENT,
-            namespace,
-            {"hosts": ["jobs", "sessions"]},
-            wait_ready=True,
-        )
         adapter = SessionAdapter(cluster, namespace)
+        adapter.ensure_agent_ready()
         machine_cls = build_machine_class(adapter, deadline_monotonic=deadline)
+        replay_args = f"--expect-server {server} --budget-minutes {args.budget_minutes} --report-dir {report_dir}"
         result = run_state_machine(
             machine_cls,
             max_examples=args.max_examples,
             stateful_step_count=args.step_count,
             example_db_dir=report_dir / "examples",
             seed=args.seed,
-            allow_shrink=not args.no_shrink,
+            allow_shrink=args.shrink,
+            shrink_minutes=args.shrink_minutes,
+            replay_args=replay_args,
         )
         result.update({"server": server, "namespace": namespace, "budget_minutes": args.budget_minutes})
         report_path = report_dir / "report.json"
