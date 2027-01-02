@@ -2278,9 +2278,12 @@ def iso_envlink(w, engine, runtime):
         return
     out, _peer, job, _ = _iso_probe(
         ctx, engine, runtime, "iso_probe_envlink",
-        extra_env=(("ISO_PLANTED", "iso-planted-sentinel"),))
-    ctx.assert_eq("iso.envlink.planted", out.get("planted_env"), "0",
-                  "a non-allow-listed pod env var reached the run: out=%r" % out)
+        extra_env=(("ISO_PLANTED", "iso-planted-sentinel"),
+                   ("KUBEADP_API_TOKEN_ISO_DENIED", "iso-denied-sentinel")))
+    ctx.assert_eq("iso.envlink.planted", out.get("planted_env"), "1",
+                  "a plain podSpec.extraEnv var is allowed in the sandbox: out=%r" % out)
+    ctx.assert_eq("iso.envlink.denied", out.get("denied_env"), "0",
+                  "a denied operator-secret env var reached the run: out=%r" % out)
     ctx.assert_eq("iso.envlink.kubeconfig", out.get("kubeconfig_env"), "0",
                   "a non-entitled job got KUBECONFIG: out=%r" % out)
     ctx.assert_eq("iso.envlink.link_created", out.get("link_created"), "ok",

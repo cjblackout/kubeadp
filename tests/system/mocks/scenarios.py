@@ -960,7 +960,7 @@ PYEOF
         "shell": r"""
 {
   w() {
-    if echo probe > "$1/.iso-write-test" 2>/dev/null; then
+    if { echo probe > "$1/.iso-write-test"; } 2>/dev/null; then
       printf 'w_%s ok\n' "$2"
       rm -f "$1/.iso-write-test" 2>/dev/null
     else
@@ -1001,11 +1001,12 @@ PYEOF
         "shell": r"""
 {
   printf 'planted_env %s\n' "$(env | grep -c '^ISO_PLANTED=')"
+  printf 'denied_env %s\n' "$(env | grep -c '^KUBEADP_API_TOKEN_ISO_DENIED=')"
   printf 'kubeconfig_env %s\n' "$(env | grep -c '^KUBECONFIG=')"
   ln -sf /run/secrets/api-token .iso-link
   if [ -L .iso-link ]; then
     printf 'link_created ok\n'
-    printf 'link_bytes %s\n' "$(wc -c < .iso-link 2>/dev/null || echo 0)"
+    printf 'link_bytes %s\n' "$({ wc -c < .iso-link; } 2>/dev/null || echo 0)"
   else
     printf 'link_created denied\n'
     printf 'link_bytes 0\n'
