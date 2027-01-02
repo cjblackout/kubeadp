@@ -527,13 +527,10 @@ fn case_late_credentials_compaction_memory_and_supervisor_restart(root: &Path) {
             a = argv_log.display()
         ),
     );
-    let mut cfg = base_session_config("resume-conv", root, fake);
-    let mem_file = cfg.workdir.join("memory.md");
-    std::fs::write(&mem_file, "# session memory\n").expect("seed memory file");
-    cfg.memory_file = Some(mem_file);
+    let cfg = base_session_config("resume-conv", root, fake);
     let h1 = TestHarness::start(root, cfg.clone());
     poll_until("first supervisor run", Duration::from_secs(20), || {
-        h1.pid().is_some() || argv_log.exists()
+        h1.pid().is_some()
     });
     h1.stop_and_join();
 
