@@ -94,6 +94,15 @@ def _job_done(ctx, name):
         return False
 
 
+def _project(ctx, ns, cleanup, engine):
+    """The project an agent must be attached to; a bare agent is invalid."""
+    proj = "j617-proj-%s" % engine
+    if ctx.env.cluster.get("project", proj, ns) is None:
+        ctx.env.cluster.create_project(proj, ns, {"displayName": proj})
+    cleanup.add(lambda: ctx.env.cluster.delete_kind("project", proj, ns), "project")
+    return proj
+
+
 def _text_of(body):
     if isinstance(body, (bytes, bytearray)):
         return bytes(body).decode("utf-8", "replace")
@@ -117,7 +126,8 @@ def _case_lists(ctx, engine):
     ns = ctx.env.namespace
     agent = "j617-ls-%s" % engine
     with CleanupStack() as cleanup:
-        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "projects": [{"name": proj}]})
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
         _agent_ready(ctx, agent)
 
@@ -300,7 +310,8 @@ def _case_worker_gets(ctx, engine):
     ns = ctx.env.namespace
     agent = "j617-wk-%s" % engine
     with CleanupStack() as cleanup:
-        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "projects": [{"name": proj}]})
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
         _agent_ready(ctx, agent)
         base = "/api/v1/namespaces/%s/agents/%s/worker" % (ns, agent)
@@ -416,9 +427,11 @@ def _case_job_gets(ctx, engine):
     _as_admin(ctx)
     ns = ctx.env.namespace
     agent = "j617-job-%s" % engine
-    spec = {"engine": engine,
-            "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}}}
     with CleanupStack() as cleanup:
+        proj = _project(ctx, ns, cleanup, engine)
+        spec = {"engine": engine,
+                "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}},
+                "projects": [{"name": proj}]}
         ctx.env.cluster.create_agent(agent, ns, spec)
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
         if not _agent_ready(ctx, agent):
@@ -524,7 +537,8 @@ def _case_agent_writes(ctx, engine):
     ns = ctx.env.namespace
     agent = "j617-agw-%s" % engine
     with CleanupStack() as cleanup:
-        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "projects": [{"name": proj}]})
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
         if not _agent_ready(ctx, agent):
             ctx.fail("j617.agentw.ready", "agent %s never became ready" % agent)
