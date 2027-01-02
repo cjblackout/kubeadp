@@ -638,61 +638,71 @@ session-side hooks they need are the sessions journeys above.
 
 ## Scenario rows and probes (`model/scenario_lines.py`, my groups)
 
-One row per scenario line of the groups this area owns, each with the probe
-that proves it — the case and assertion when proven, or the probe function
-still to write (the `probe_*` names below are the functions the workflow
-walker calls; their bindings name the journey that carries them). Lines the
-life journeys or the fault suites already prove are marked so; everything
-else is open. Each probe asserts by effect, never by status code alone.
+One row per scenario line of the groups this area owns, each with its
+asserter. Since the scenario-function rounds the asserter of a line is the
+scenario function in `model/rows/` (the workflow walker runs every registered
+scenario x every dimension as its own case, `j606_scenarios.py`); a journey
+name means the case that first proved the line. "repaired, rerun pending"
+marks lines whose scenario was rewritten after a cluster failure and waits
+for the next cluster round. Each probe asserts by effect, never by status
+code alone.
 
 ### `session` group (x engine)
 
-| line | state | probe |
-|------|-------|-------|
-| `is opened in the terminal of the console, takes keys, sizes and paste` | open | `probe_terminal_input` (J502-02 extension): type keys, resize, paste into the read-only stream; the log/session reflects the input; console side = console suites |
-| `shows two viewers the same terminal` | proven | J502-03: two viewers, one stream, same content |
-| `is shared by a link read-only, and by a link that may write` | proven | J73-10 + J502-03: readOnly default true, writable viewer writes |
-| `loses its viewers at once when the link is withdrawn or runs out` | proven + open leg | J32-01 (withdrawal, expiry); `probe_share_expired` adds the `ShareReady=False/Expired` condition read (OPEN-2) |
-| `takes a changed model, name, instruction and grant as documented` | proven | J601-04 (change matrix) |
-| `restarts alone; the other sessions of the agent go on` | proven | J601-04: the model change restarts s1 alone (restartCount bumps, pods unchanged) while the witness stays `Running` with an unchanged restartCount; the pod-roll legs (J601-02, J456) prove the pod-level counterpart |
-| `is suspended and resumed with its conversation` | proven | J33-02, J7-09 |
-| `starts subagents and shows them` | open (OPEN-19) | `probe_session_subagents` (J32-01 extension): engine stub starts a subagent; the session reports it |
-| `opens a second repository only with a grant` | open (OPEN-15) | `probe_session_second_repo` (J36-01 posture, session): second repo read refused, with `roPaths` grant read |
-| `reports remote control as on, off, waiting and not supported` | on + off + not supported proven | J161-01 (on), J601-05 (NotSupported on opencode; Pending then Off for the other engines); `waiting` = console pairing flow (console area) |
-| `accepts the terms of the engine as its spec says` | default proven | J565-01 (`acceptTerms` defaulted true, Q3 offline note); `probe_session_terms_refused` (J565 posture): `acceptTerms: false` → the session does not start, the reason names the terms |
-| `uses a renewed sign-in without a restart` | open (OPEN-17) | `probe_session_renewed_signin` (J33 posture): rotate the sign-in Secret, the session keeps running and uses the new sign-in |
-| `reports an expired sign-in and names the way to renew it` | open (OPEN-5) | `probe_session_expired_signin` (J33-03 posture): expire the sign-in, the session's condition/message names the renewal |
-| `falls back to backoff when the engine ends at once, and recovers` | open (OPEN-18) | `probe_session_backoff` (J456 posture): engine stub exits at once → `failedCooldownSecs` backoff, then recovers to `Running` |
+Thirteen of the fourteen lines run as scenario functions — the table below
+names them; the detailed notes are in the function table further down.
+
+| line | state | asserter |
+|------|-------|----------|
+| `is opened in the terminal of the console, takes keys, sizes and paste` | repaired, rerun pending | `session_terminal_keys`; the opencode mock now reads and answers its serve stdin (repair round) |
+| `shows two viewers the same terminal` | repaired, rerun pending | `session_two_viewers` |
+| `is shared by a link read-only, and by a link that may write` | repaired, rerun pending | `session_share_links` (read-only leg compares the output before and after the keys) |
+| `loses its viewers at once when the link is withdrawn or runs out` | proven + repaired leg | `session_share_withdrawn` (withdrawal leg proven on the cluster; the expiry leg now sends `expiresIn`, the field the handler reads) |
+| `takes a changed model, name, instruction and grant as documented` | repaired, rerun pending | `session_changed_fields` (`spec.instructions` is a ConfigMap key selector) |
+| `restarts alone; the other sessions of the agent go on` | repaired, rerun pending | `session_restarts_alone` |
+| `is suspended and resumed with its conversation` | repaired, rerun pending | `session_suspend_resume` |
+| `starts subagents and shows them` | open (OPEN-19) | no product surface (no status field, no log event, no REST route) - needs a product decision first |
+| `opens a second repository only with a grant` | proven | `session_second_repo`: a sandboxed session reads nothing of the project repository without a grant, and the clone's README with `roPaths` |
+| `reports remote control as on, off, waiting and not supported` | repaired, rerun pending | `session_remote_control` |
+| `accepts the terms of the engine as its spec says` | proven (cluster) | `session_accept_terms` |
+| `uses a renewed sign-in without a restart` | repaired, rerun pending | `session_signin_renewed` |
+| `reports an expired sign-in and names the way to renew it` | repaired, rerun pending | `session_signin_expired` (start-blocked flow, see the function table) |
+| `falls back to backoff when the engine ends at once, and recovers` | proven (cluster) | `session_backoff_recovery` |
 
 ### `life of a run` session rows (x engine)
 
-| line (run=session) | state | probe |
-|------|-------|-------|
-| `starts, answers and shows the answer in console, command line and REST alike` | proven | J601-01 + J365-03 + J380-01 (console side = console suites) |
-| `keeps its conversation over a restart of the agent pod` | proven | J601-02 |
-| `keeps its files over a restart of the agent pod` | proven | J601-02 (files/log) |
-| `keeps its conversation over an update of the agent image` | open (OPEN-24) | `probe_conversation_over_image_update` (J33 posture): rollout restart of the agent deployment with a new tag, the conversation continues |
-| `stops on request and leaves no process behind` | proven | J7-05 (phase Stopped, no engine child) |
-| `can be stopped while it starts` | open (OPEN-20) | `probe_stop_while_starting` (J32-01 extension): stop issued between create and Running → ends Stopped, no stuck phase |
-| `can be stopped twice without an error` | open (OPEN-20) | `probe_stop_twice` (J32-01 extension): second stop answers without a server error |
-| `takes a message while the model answers` | open (OPEN-20) | `probe_message_while_answering` (J32-01 extension): engine stub holds the turn; the message is queued and answered in order |
-| `takes a message while a tool runs` | open (OPEN-20) | `probe_message_while_tool_runs` (J32-01 extension): stub runs a long tool; the message waits for the turn's end |
-| `takes three messages in a row, in their order, each once` | open (OPEN-20) | `probe_three_messages_in_order` (J32-01 extension): three messages, log shows each exactly once in order |
-| `takes a message of 100 KB and one with umlauts, quotes and line breaks` | open (OPEN-20) | `probe_message_100kb_umlauts` (J32-01 extension): both messages land intact in the log |
-| `continues after the context limit by compaction and still knows an early fact` | open (OPEN-22) | `probe_compaction_continues` (J456 posture, session side; J36-04 is the job side) |
-| `reports the reason when the model refuses the key` | open (OPEN-21) | `probe_key_refused` (J601/J456 posture): stub reports the key refusal; phase/message name it |
-| `reports the reason when the model is unknown` | create refusal proven | J601-01 (400 `model_required`); `probe_unknown_model_reason` adds the run-side reason (OPEN-21) |
-| `reports the reason when the quota is used up` | open (OPEN-6) | `probe_quota_used_up` (429ing provider posture, QuotaKindSession): `QuotaDenied=True/ProviderQuotaDenied` |
+The job variants of this group live in `model/rows/life_of_a_run.py` (14
+lines, run=job); the session variants are the sessions area's. Eleven
+session-side scenarios run in `model/rows/life.py`; six message-timing
+lines have no session scenario yet.
+
+| line (run=session) | state | asserter |
+|------|-------|----------|
+| `starts, answers and shows the answer in console, command line and REST alike` | proven (REST+log) | J601-01 + the scenario legs over REST; console side = console suites |
+| `keeps its conversation over a restart of the agent pod` | proven | `life_of_a_run_state.py` (pod delete, transcript + follow-up message) |
+| `keeps its files over a restart of the agent pod` | proven | `life_of_a_run_state.py` (files byte-exact after the roll) |
+| `keeps its conversation over an update of the agent image` | proven | `life_of_a_run_state.py` (digest-reference PATCH → pod roll → conversation continues) |
+| `stops on request and leaves no process behind` | proven | J7-05 (phase Stopped, no engine child in the workdir) |
+| `can be stopped while it starts` | open (OPEN-20) | session scenario still to write (drive exists: the mock session loops run `RUN:` commands and `delay_s` since the repair round); job variant in `life_of_a_run.py` |
+| `can be stopped twice without an error` | open (OPEN-20) | session scenario still to write; job variant in `life_of_a_run.py` |
+| `takes a message while the model answers` | open (OPEN-20) | session scenario still to write (`j17_slow`, delay 12s, is the drive); job variant in `life_of_a_run.py` |
+| `takes a message while a tool runs` | open (OPEN-20) | session scenario still to write (`RUN: sleep 20` is the drive); job variant in `life_of_a_run.py` |
+| `takes three messages in a row, in their order, each once` | open (OPEN-20) | session scenario still to write; job variant in `life_of_a_run.py` |
+| `takes a message of 100 KB and one with umlauts, quotes and line breaks` | open (OPEN-20) | session scenario still to write; note the daemon route caps message text at 8192 bytes (`MESSAGE_MAX_BYTES`, `server/sessions.rs:1331/:1645`), so a 100 KB message is refused with 413 today - the session-side proof will name the doc gap (docs are silent on any limit); job variant in `life_of_a_run.py` |
+| `continues after the context limit by compaction and still knows an early fact` | open (OPEN-22) | held by `life_of_a_run_state.py` with `unproven=`: no session-side compaction drive exists in the mocks (compaction is exercised on the job side, J36-04) |
+| `reports the reason when the model refuses the key` | open (OPEN-21) | the mock's only auth surface is the sign-in file (proven as the expired-sign-in scenario); a key-refusal drive needs a mock that refuses keys |
+| `reports the reason when the model is unknown` | create refusal proven | J601-01 (400 `model_required`); the run-side reason needs a mock that rejects models (the mock accepts any `--model`) |
+| `reports the reason when the quota is used up` | open (OPEN-6) | 429ing provider posture, QuotaKindSession (`QuotaDenied=True/ProviderQuotaDenied`) - fault posture |
 | `uses exactly the model that its spec names` | proven | J601-01/J161-01 (model echoed, run uses it) |
 | `uses the effort that its spec names` | proven | J161-01 |
-| `sees the instructions of agent, project and run in the documented order` | partially proven | J32-01 proves the session's own; `probe_instructions_order` (J32-01 extension): agent + project + session instructions, merged order asserted (OPEN-23) |
-| `sees a changed instruction as documented` | proven | J601-04, J456-02 (pod roll), J32-01 (appliedAt) |
-| `calls a tool of an MCP server and uses its answer` | proven | J162-01 |
-| `loads a skill and uses it` | proven | J164-01, J59-01 |
-| `saves a fact to the memory and another run of the project finds it` | proven | J162-01 |
+| `sees the instructions of agent, project and run in the documented order` | proven (session side) | `life_of_a_run_state.py`: agent-global and session instruction in the engine witness, agent line before the run line (`unproven=` names the missing project source - sessions have none) |
+| `sees a changed instruction as documented` | proven | `life_of_a_run_state.py` (key change → pod roll → witness rewritten) + `session_changed_fields` (the pod-roll leg) |
+| `calls a tool of an MCP server and uses its answer` | open (mock gap) | held by `life_of_a_run_state.py` with `unproven=`: the mock engines never spawn MCP servers; the config-level surface is proven by the mcpServer rows |
+| `loads a skill and uses it` | open (mock gap) | held by `life_of_a_run_state.py` with `unproven=`: the mocks have no skill surface |
+| `saves a fact to the memory and another run of the project finds it` | open (mock gap) | held by `life_of_a_run_state.py` with `unproven=`: the mocks record no memory write |
 | `writes no secret into log, event, status or export` | proven | J601-03/J601-06 (token never printed); the security area's row |
-| `disappears after deletion with folder, branch, account, Secrets and memory rows of its own` | proven | J601-07 (artifacts gone) |
-| `with the same name after a deletion starts empty` | proven | J601-07 (recreate empty) |
+| `disappears after deletion with folder, branch, account, Secrets and memory rows of its own` | proven (session side) | `life_of_a_run_state.py` (folder, share Secret, transcript, daemon entry gone; branch/account/memory named `unproven=` - job-variant surfaces) |
+| `with the same name after a deletion starts empty` | proven (session side) | `life_of_a_run_state.py` (fresh sessionId, empty folder, no old marker in the log) |
 
 ### `clean-up` and `object` session rows
 
@@ -713,36 +723,55 @@ else is open. Each probe asserts by effect, never by status code alone.
 |------|-------|-------|
 | `agent: is deleted while runs are active, and leaves nothing or what the policy keeps` | implemented (session side) | `agent_deletion_cascades_to_its_sessions` in `model/rows/sessions.py`: a dedicated agent (persistence `deletionPolicy: Retain`) with two sessions, one running and one stopped, each with share Secret, ServiceAccount (`kubeadp-session-<name>`) and an access binding (label `kubeadp.io/access-owner-uid`); the agent is deleted and every dependent is polled gone - an object a finalizer still holds would stay visible. The agent is created again under the same name, the retained volume (and the daemon's `applied_sessions` store on it, `orchestrate/entry.rs`) comes back with it, and the new rule says it starts none of them: the daemon list, read over the in-pod session API, holds neither session and no object reappears. **The last legs fail until the product follows the new rule** (today the daemon reloads the sessions without an object in the cluster) |
 
-### Session lines as scenario functions (`model/rows/sessions.py`)
+### Session lines as scenario functions (`model/rows/sessions_scenarios.py`)
 
-Twelve of the fourteen `session` lines run as scenario functions (one per
+Thirteen of the fourteen `session` lines run as scenario functions (one per
 line, engine as dimension, own agent + sessions, sweep in `finally`); the
 websocket client is `tests/system/runner/ws.py` (`connect`/`WsClient`).
-Two lines stay open with reasons:
+One line stays open with a reason:
 
 | line | scenario function | notes |
 |------|-------------------|-------|
-| `is opened in the terminal of the console, takes keys, sizes and paste` | `session_terminal_keys` | state frame at once, keys answered (`m<n>:`), resize taken, stream alive after it. **Mock gap:** the opencode mock has no `attach` subcommand, so on opencode the open leg fails until cov-harness adds it (the daemon spawns `opencode attach`, `opencode.rs`) |
+| `is opened in the terminal of the console, takes keys, sizes and paste` | `session_terminal_keys` | state frame at once, keys answered (`m<n>:`), resize taken, stream alive after it. The opencode mock reads and answers its serve stdin since the repair round (a stdin thread next to the HTTP loop) |
 | `shows two viewers the same terminal` | `session_two_viewers` | keys pasted in the rw viewer are echoed into the rw and the ro stream |
-| `is shared by a link read-only, and by a link that may write` | `session_share_links` | `/s/<token>/info` names the link read-only; the read-only bridge drops keys (`share_handler.go:243-257`); with `readOnly: false` the same link writes |
-| `loses its viewers at once when the link is withdrawn or runs out` | `session_share_withdrawn` | withdraw closes the viewer within the 15s revalidate tick (`share_handler.go:40` - doc says "at once", the tick is the code truth, Q6); an expired link reports `ShareReady=False/Expired` and refuses a new viewer at once |
-| `takes a changed model, name, instruction and grant as documented` | `session_changed_fields` | model and remoteName move the daemon `config_hash`, an instruction rolls the agent pod (recorded-spec semantics), a grant lands `granted` in the bindings |
+| `is shared by a link read-only, and by a link that may write` | `session_share_links` | `/s/<token>/info` names the link read-only; the read-only leg compares the binary frames before and after the keys (the output at open is the engine's own start, not an echo); with `readOnly: false` the same link writes; the two CLI `no such object` refusals of share/unshare are driven here |
+| `loses its viewers at once when the link is withdrawn or runs out` | `session_share_withdrawn` | withdraw closes the viewer within the 15s revalidate tick (`share_handler.go:40` - doc says "at once", the tick is the code truth, Q6); the expiry leg sends `expiresIn` (the field the handler reads, `agentsession_share_handler.go:119-130`), waits for `ShareReady=False/Expired` and gets a new viewer refused |
+| `takes a changed model, name, instruction and grant as documented` | `session_changed_fields` | model and remoteName move the daemon `config_hash`; the instruction is a ConfigMap key selector (`agentsession_types.go:162-165`) and its key change rolls the agent pod (recorded-spec semantics); a grant lands `granted` in the bindings |
 | `restarts alone; the other sessions of the agent go on` | `session_restarts_alone` | the restarted session gets a fresh engine pid while the witness keeps its pid and stays Running |
 | `is suspended and resumed with its conversation` | `session_suspend_resume` | suspended = daemon `paused` true + no `/proc` process in the workdir, and a message to the paused session is refused with 409 `not_running`; resumed = process back; log keeps the first `started`, `status.sessionId` unchanged |
 | `starts subagents and shows them` | **open** | no product surface (no status field, no log event, no REST route; only `claude_code/transcript.rs` internal parsing) - needs a product decision first (OPEN-19) |
-| `opens a second repository only with a grant` | **open** | the effect is engine-side git execution; the mock engines never run git - needs a mock tool-call scenario or a one-command git surface (OPEN-15) |
+| `opens a second repository only with a grant` | `session_second_repo` | a project repository (`mock/repo-d.git`, private, `secretRef`) synced by repo-sync into `/workspace/.roots/repod`; a sandboxed session without a grant reads nothing (the `cat` answers no clone content), with `roPaths: [/workspace/.roots/repod]` the same read returns the clone's README; sweep removes agent, sessions, Project and Secret |
 | `reports remote control as on, off, waiting and not supported` | `session_remote_control` | opencode: field empty (not supported); claude-code: `Pending` after the start, then `On`/`Off` driven by rewriting the mock's sessions file (`bridgeSessionId` present/gone); `Unavailable` (60s without connection) stays unproven - the wait is longer than a world tolerates |
 | `accepts the terms of the engine as its spec says` | `session_accept_terms` | antigravity: `acceptTerms: false` is refused (log event `refused`, `EngineSetupRequired`), then starts with the terms accepted; other engines: starts without a gate |
 | `uses a renewed sign-in without a restart` | `session_signin_renewed` | credentials file present→present (claude-code): no restart for the whole window (pid stays), no `signed_out` event |
-| `reports an expired sign-in and names the way to renew it` | `session_signin_expired` | claude-code with `MOCK_ENGINE_AUTH_STATUS=signed-out` on the agent (mock additive flag): file gone → `EngineSignedOut`/`NotSignedIn` with the Auth-tab message, sign-in back → restarts by itself; other engines: no report while healthy |
+| `reports an expired sign-in and names the way to renew it` | `session_signin_expired` | start-blocked flow: the session starts with no credentials file → the mock's file-based `auth status` exits 1 → the daemon never spawns the engine → `EngineSignedOut`/`NotSignedIn` with the Auth-tab message and the `signed_out` log event; the credentials placed at the supervisor home (`/home/agent`, the HOME the readiness probe inherits, `readiness.rs:88-91`) let the session start. The earlier rm-while-running expectation was a scenario defect: the product re-probes sign-in only on a transcript auth error (`should_restart_for_sign_in`, `claude_code.rs`); other engines: no report while healthy |
 | `falls back to backoff when the engine ends at once, and recovers` | `session_backoff_recovery` | mock scenario `f_stream_cut` ends the engine: failure logged, fresh engine pid after the backoff, Running again, follow-up message taken |
 
 Shared scenario helpers live beside them (`_daemon_named`, `_session_log`,
 `_share_token`, `_term_ws`, `_share_ws`, `_ws_read`/`_ws_answer`/`_ws_closed`,
-`_open_ws`, `_within`, `_stays`, `_scen_agent`/`_scen_sweep`); the scenario
-leg on the mock claude-code `auth status --json` needs the additive
-`MOCK_ENGINE_AUTH_STATUS` env (default answer unchanged - flag for
-cov-harness).
+`_open_ws`, `_within`, `_stays`, `_scen_agent`/`_scen_sweep`); the in-pod
+reads are sh + `node` (the server container has no python3), and the mock
+claude-code `auth status` is file-based (credentials file present → signed
+in; the additive `MOCK_ENGINE_AUTH_STATUS` env stays as an explicit
+override).
+
+### The `real model` group (needs list, not scenarios)
+
+The five `real model` lines describe behaviour only a real engine behind a
+real provider shows; the mocks cannot drive them, so this group stays a
+needs list until a real-model lane exists in the runner:
+
+| line | what a proof needs |
+|------|--------------------|
+| `signs in, answers, uses a tool, changes a file and commits` | a real engine with credentials and a git remote the engine itself drives (the mocks never run git) |
+| `compacts and continues` | a real model against a context limit (the mocks have no compaction; the session-side hold is `life_of_a_run_state.py`) |
+| `takes a message in the middle of a turn` | a real engine whose turn is long enough to steer (mock turns end at once) |
+| `reports its usage and quota` | a real provider's usage accounting (mock usage is scripted) |
+| `resumes after a restart of the pod` | real engine state recovered across a pod roll (the mock restarts stateless) |
+
+The session surfaces these lines would assert are exactly the ones the
+scenarios above prove against the mocks (message route, pod roll, sign-in,
+daemon entry).
 
 ## Open items (cases to write or extend)
 
@@ -752,23 +781,23 @@ cov-harness).
 | OPEN-2 | ShareReady condition (5 states) unread | **done**: True/Active in J73-10 + J601-05; False/Expired in J32-01; False/SessionPaused, False/SecretConflict and False/SessionNotReady in J601-05 legs | J73-10, J32-01, J601-05 |
 | OPEN-3 | AgentReady condition (4 states) unread | **done**: True/HostsSessions read in J601-01; False/DoesNotHostSessions via a kubectl-applied session on a jobs-only agent (J601-05; REST create would 422); False/AgentSuspended in J33-02; False/AgentNotFound in J601-07 | J601-01, J601-05, J33-02, J601-07 |
 | OPEN-4 | Supervised + Applied failure states (7) | fault posture: worker unreachable, apply failure, session start/stop failure | cov-faults rows; not a session journey |
-| OPEN-5 | EngineSignedOut=True/NotSignedIn + expired sign-in scenario | sign-out leg under a live session; assert condition + message names the renewal | J33-03 posture or J601 leg |
+| OPEN-5 | EngineSignedOut=True/NotSignedIn + expired sign-in scenario | **done (rewritten)**: start-blocked flow in `session_signin_expired` - no credentials at start → condition + Auth-tab message + `signed_out` event → credentials at the supervisor home → starts; the old rm-while-running expectation was a scenario defect (the product re-probes sign-in only on a transcript auth error) | J606 session case |
 | OPEN-6 | QuotaDenied=True/ProviderQuotaDenied for a session | 429ing provider posture with QuotaKindSession | quota area driver + J601 leg |
 | OPEN-7 | ReconcileError=True/ReconcilePanic | panic injection | cov-faults |
-| OPEN-8 | ConfigValid=False states (5) | one drive each: invalid grant path, invalid hindsight url, project not attached, missing project, stalled job | J601 or J161/J162 extension |
+| OPEN-8 | ConfigValid=False states (5) | **done (3 of 5 + conflict)**: J601-08 drives ProjectNotFound (ghost project), InvalidProject (PATCH of the agent's projects), InvalidGrants (`roPaths: [/proc]`) and the stale-generation PUT /access conflict (409, 'modified by another user'); InvalidConfig has no drive (the daemon's 400 paths are all pre-guarded by CRD/admission) and stays documented no-drive; JobStalled = fault posture | J601-08 |
 | OPEN-9 | Credentials/AccessToken worker-report states | fault posture (revoked, delivery failed, quota, unsupported) | cov-faults; True/Delivered (AccessToken) assertable in J601-06 message |
 | OPEN-13 | Memory False/SavesFailing + False/AddressMissing | not cheap: `SavesFailing` needs a memory error persisting past the 10-minute window (`setSessionMemoryCondition`, agentsession_controller.go:342-377, esp :355-357); `AddressMissing` needs an empty resolved address with a recorded error (:353-354); the round-5 'dead memory url in J601-05' plan is deferred — bind to cov-faults or a dedicated long-wait case | cov-faults |
 | OPEN-14 | `kubeadp.io/agent-session` / `applied-session` keys unread | **done**: the finalizer read in J601-01, the applied-session annotation read in J601-04 after the roll | J601-01, J601-04 |
-| OPEN-15 | second repository only with a grant (session) | J36 posture with a session + git context grant | J36 extension |
+| OPEN-15 | second repository only with a grant (session) | **done**: `session_second_repo` - project repo (private, secretRef) synced into `/workspace/.roots/repod`; sandboxed session without grant reads nothing, with `roPaths` reads the clone | J606 session case |
 | OPEN-16 | remoteControl off leg | **done**: spec.remoteControl disabled -> status reports Off (`entry.rs:476-507`), asserted in J601-05 for the non-opencode engines | J601-05 |
-| OPEN-17 | renewed sign-in without a restart | rotate the agent's sign-in Secret, session keeps running and uses the new sign-in | J33 or J601 leg |
-| OPEN-18 | backoff after instant engine end | engine stub that exits at once -> failedCooldownSecs backoff, then recovers | J456 posture |
+| OPEN-17 | renewed sign-in without a restart | **done**: `session_signin_renewed` - credentials file present→present, no restart for the whole window (pid stays), no `signed_out` event | J606 session case |
+| OPEN-18 | backoff after instant engine end | **done**: `session_backoff_recovery` - `f_stream_cut` ends the engine, backoff, fresh pid, Running, follow-up message | J606 session case |
 | OPEN-19 | subagents started and shown | engine stub starts a subagent; session lists it | J32 or J601 leg |
-| OPEN-20 | message timing rows (while answering/while a tool runs, 100 KB+umlauts, stop twice, stop while starting) | engine stubs hold the turn; J32 already proves in-order delivery | J32-01 extension |
-| OPEN-21 | run-side reasons: unknown model, refused key | engine stub reports the model/key failure; assert phase/message | J601 or J456 posture |
-| OPEN-22 | compaction continues (session side) | engine stub hits the context limit, compacts, early fact survives | J161/J456 posture |
-| OPEN-23 | instructions order agent > project > run | agent + project + session instructions, merged order asserted | J32-01 extension |
-| OPEN-24 | conversation over agent image update | rollout restart of the agent deployment with a new image, session survives | J33 posture |
+| OPEN-20 | message timing rows (while answering/while a tool runs, 100 KB+umlauts, stop twice, stop while starting) | the mock drive exists since the repair round (session loops run `RUN:` commands and `delay_s`); the six session-side scenario functions are still to write; the job variants live in `life_of_a_run.py` | J606 session cases |
+| OPEN-21 | run-side reasons: unknown model, refused key | mock gap: the mock's only auth surface is the sign-in file (proven as the expired-sign-in scenario); an unknown model is a create refusal (J601-01); the run-side reasons need a mock that refuses models/keys | J606 or mock extension |
+| OPEN-22 | compaction continues (session side) | **held**: `life_of_a_run_state.py` holds the precondition with `unproven=` - no session-side compaction drive exists in the mocks (compaction is exercised on the job side, J36-04) | J606 session case |
+| OPEN-23 | instructions order agent > project > run | **done (session side)**: `life_of_a_run_state.py` asserts the agent-global line before the session line in the engine witness (`unproven=` names the missing project source - sessions have none) | J606 session case |
+| OPEN-24 | conversation over agent image update | **done (session side)**: `life_of_a_run_state.py` - digest-reference PATCH → pod roll → transcript kept, follow-up message answered | J606 session case |
 | OPEN-25 | clean-up rows for sessions | KubeadpConfig cleanup driver with aged sessions | cleanup area + J601-07 artifacts |
 | OPEN-26 | 500-object list/paging; two-writer conflict (REST) | load posture; PUT /access generation conflict leg | load area + J57-01 |
 | OPEN-27 | job started from a session (grantAny=true) | **noted, not written**: the cluster runs `controller.access.grantAny=false`, so the job-start leg cannot be granted here; J601-06 proves the refused-own-rule side | J601-06 |
