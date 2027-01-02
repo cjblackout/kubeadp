@@ -233,15 +233,11 @@ def run_pause_resume_matrix(ctx, engine):
     rr = [r for r in T.refusals_for("job", "Running") if r["action"] == "resume"]
     if ctx.env.mode == "real":
         cq, _sq, rec_q = _post_action(ctx, queued, "/pause", {"paused": True}, "pause")
-        refused_q = rec_q if cq == 202 else {}
-        if cq in (400, 409):
-            ctx.assert_in("pause.refused.queued", cq, (400, 409))
-        else:
-            ctx.assert_eq("pause.refused.queued", cq, 202)
-            ctx.prove_in("rest", "POST " + _job_path(ctx, queued) + "/pause",
-                         rp[0]["message"] if rp else "not running",
-                         str((refused_q or {}).get("error") or ""),
-                         "pause.refused.reason")
+        ctx.assert_eq("pause.refused.queued", cq, 202)
+        ctx.prove_in("rest", "POST " + _job_path(ctx, queued) + "/pause",
+                     rp[0]["message"] if rp else "not running",
+                     str((rec_q or {}).get("error") or ""),
+                     "pause.refused.reason")
         crr, _br = ctx.env.rest.post_json(_job_path(ctx, running) + "/resume", {})
         ctx.assert_in("resume.refused.running", crr, (400, 409))
         if rr:

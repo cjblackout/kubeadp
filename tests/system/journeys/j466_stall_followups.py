@@ -188,7 +188,7 @@ def run_stalled_user_ends(ctx, engine):
         ctx.assert_eq("j466.stop.retry.post", rc, 409,
                       detail="expected stopped-job retry refusal: %s" % str(rbody)[:200])
         ctx.assert_in("j466.stop.retry.msg", "cancelled: the Job is stopped",
-                      str((rbody or {}).get("message") or ""))
+                      str((rbody or {}).get("message", "")))
 
 
 def run_stalled_pause_unreachable(ctx, engine):
@@ -219,7 +219,7 @@ def run_stalled_pause_unreachable(ctx, engine):
         pod = ((pods[0].get("metadata") or {}).get("name", "") if pods else "")
         ctx.assert_eq("j466.unreach.pod", pod != "", True,
                       detail="no server pod for %s" % agent)
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
         try:
             def _unreachable():
                 obj = cluster.get("job", lost, ns) or {}
@@ -237,7 +237,7 @@ def run_stalled_pause_unreachable(ctx, engine):
             ctx.observe("job", "worker-unreachable", "Running", "Running",
                         key="job/" + lost, observed=_phase(ctx, lost))
         finally:
-            cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(pod, ns)
 
 
 def run_stalled_engine_ends(ctx, engine):

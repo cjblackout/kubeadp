@@ -284,7 +284,7 @@ def run_worker_unreachable(ctx, engine):
                       detail="no server pod for %s" % agent)
 
         # Freeze the daemon: the worker stops answering the controller.
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
         try:
             obj = _wait_cond(ctx, "agent", agent, ns, "Ready", "False",
                              "WorkerUnreachable", timeout=120.0)
@@ -294,7 +294,7 @@ def run_worker_unreachable(ctx, engine):
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",
                         key=agent, observed=deg or "")
         finally:
-            cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(pod, ns)
 
         obj = _wait_cond(ctx, "agent", agent, ns, "Ready", "True", "Ready",
                          timeout=180.0)

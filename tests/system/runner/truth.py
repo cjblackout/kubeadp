@@ -299,6 +299,28 @@ class Cluster:
         args += ["--"] + command
         return self._run(*args, input_text=None, allow_fail=False) or ""
 
+    def cut_off(self, pod: str, namespace: str) -> None:
+        """Nobody reaches the pod any more; the pod itself stays healthy.
+
+        A stop signal does not do this: the kernel ignores it for process 1
+        when it comes from inside the container."""
+        labels = ((self.get("pod", pod, namespace) or {}).get("metadata") or {}).get("labels") or {}
+        self.apply({
+            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": self._cut_name(pod), "namespace": namespace},
+            "spec": {"podSelector": {"matchLabels": {"kubeadp.io/agent": labels["kubeadp.io/agent"]}},
+                     "policyTypes": ["Ingress"]},
+        })
+
+    def reconnect(self, pod: str, namespace: str) -> None:
+        """Undo cut_off."""
+        self._run("kubectl", "delete", "networkpolicy", self._cut_name(pod),
+                  "-n", namespace, "--ignore-not-found")
+
+    @staticmethod
+    def _cut_name(pod: str) -> str:
+        return ("cut-off-" + pod)[:63].rstrip("-.")
+
     def pod_for_job(self, job_pod_name: str, namespace: str) -> Optional[str]:
         """Return the live worker pod name, or None if absent."""
         out = self._run("kubectl", "get", "pod", job_pod_name, "-n", namespace, "-o", "json", allow_fail=True)

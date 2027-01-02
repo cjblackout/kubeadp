@@ -393,7 +393,7 @@ def run_queued_start_unreachable(ctx, engine):
         pod = ((pods[0].get("metadata") or {}).get("name", "") if pods else "")
         ctx.assert_eq("j465.pod.found", pod != "", True,
                       detail="no server pod for %s" % agent)
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
         try:
             def _unreachable():
                 obj = cluster.get("job", job, ns) or {}
@@ -411,7 +411,7 @@ def run_queued_start_unreachable(ctx, engine):
             ctx.observe("job", "worker-unreachable", "Running", "Running",
                         key="job/" + job, observed=_phase(ctx, job))
         finally:
-            cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(pod, ns)
         _post_action(ctx, job, "/kill", {}, "kill")
         _poll_phase(ctx, job, "Completed", timeout=180.0)
 
