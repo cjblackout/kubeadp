@@ -485,7 +485,7 @@ def _case_session_finalizers(ctx, engine):
             "model": "mock-model",
             "acceptTerms": True,
             "access": {
-                "roles": [{"kind": "Role", "name": "viewer", "namespace": ns}],
+                "roles": [{"kind": "ClusterRole", "name": "view"}],
             },
         },
     })
