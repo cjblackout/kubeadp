@@ -29,16 +29,20 @@ import surfaces  # noqa: E402
 # The live_* probes are registered by contract.load() importing live_probes.py
 # (this file only names them); importing it here would register them twice.
 
-# The kinds this area owns. AgentSession is the sessions area and the CronJob
-# jobTemplate is the schedule group (it becomes a Job).
-_KINDS = ("Agent", "AgentTemplate", "KubeadpConfig", "Project", "Team", "Job", "A2APolicy")
+# The kinds this area owns.
+_KINDS = ("Agent", "AgentTemplate", "KubeadpConfig", "Project", "Team",
+          "Job", "A2APolicy", "AgentSession", "CronJob")
 
 
-def _effect(kind: str) -> str:
-    if kind == "Job":
+def _effect(kind: str, point: str = "") -> str:
+    if kind in ("Job", "CronJob"):
         return c.NEXT_RUN  # the run takes the value on its next start
-    if kind in ("A2APolicy", "Project"):
+    if kind in ("A2APolicy", "Project", "Team"):
         return c.NOW  # enforced or delivered without restarting the agent
+    if kind == "AgentSession":
+        if point == "spec.displayName":
+            return c.NOW
+        return c.NEXT_RUN
     return c.RESTART  # carried to the agent server pod: effect on its next start
 
 
@@ -59,6 +63,6 @@ for _crd in surfaces.load_crds():
             "%s.%s" % (_kind, _point),
             (_g1, _g2),
             "live_%s" % la.place_kind_for(_kind, _point),
-            _effect(_kind),
+            _effect(_kind, _point),
             bad=((_bad, "the CRD rule refuses it"),) if _bad is not None else ()))
 c.generated_rows(*_ROWS)

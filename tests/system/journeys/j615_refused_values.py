@@ -52,12 +52,21 @@ def _check_rule(cl, ns, kind, rule, resource_version=""):
         return ("open", reason)
     has_def, def_val = lr.default_of_rule(kind, rule, schema)
     if has_def:
-        rc, obj = cl.check_create_object(violated)
-        if rc != 0:
-            _, err = cl.check_create(violated)
-            return ("defaulted", False,
-                    "the object without the field is not accepted (rc %s): %s"
-                    % (rc, err.strip()))
+        if resource_version:
+            violated.setdefault("metadata", {})["resourceVersion"] = resource_version
+            rc, obj = cl.check_replace_object(violated)
+            if rc != 0:
+                _, err = cl.check_replace(violated)
+                return ("defaulted", False,
+                        "the object without the field is not accepted (rc %s): %s"
+                        % (rc, err.strip()))
+        else:
+            rc, obj = cl.check_create_object(violated)
+            if rc != 0:
+                _, err = cl.check_create(violated)
+                return ("defaulted", False,
+                        "the object without the field is not accepted (rc %s): %s"
+                        % (rc, err.strip()))
         if obj is None:
             return ("defaulted", False, "the dry run returned no object")
         got = lr._value_at(obj.get("spec", {}), lr.parts_of(rule))
@@ -66,11 +75,14 @@ def _check_rule(cl, ns, kind, rule, resource_version=""):
     valid = lr.valid_object(kind, rule, ns, schema)
     if resource_version:
         # Singleton KubeadpConfig "cluster" already exists on the cluster:
-        # kubectl apply --dry-run=server needs its resourceVersion.
+        # replace --dry-run=server validates the full spec without touching it.
         valid.setdefault("metadata", {})["resourceVersion"] = resource_version
         violated.setdefault("metadata", {})["resourceVersion"] = resource_version
-    vrc, vout = cl.check(valid)
-    orc, oout = cl.check(violated)
+        vrc, vout = cl.check_replace(valid)
+        orc, oout = cl.check_replace(violated)
+    else:
+        vrc, vout = cl.check(valid)
+        orc, oout = cl.check(violated)
     return (vrc == 0, orc != 0,
             lr.field_name(rule) in oout, lr.expected_message(rule) in oout,
             vout.strip(), oout.strip())
@@ -131,26 +143,20 @@ def _make(kind):
     return _run
 
 
-def _check_default(cl, ns, kind, d):
+def _check_default(cl, ns, kind, d, resource_version=""):
     """The default dry run for one field: the object without the field is
     accepted, and the object the API server would create carries the default."""
-    import json
-    import subprocess
     schema = lr._spec_schema(kind)
     base = lr.default_base(kind, ns, schema, d["path"])
-    if kind == "KubeadpConfig":
-        # KubeadpConfig is a singleton named 'cluster' (CRD CEL rule); use
-        # server-side apply dry-run so the existing singleton does not fail
-        # with AlreadyExists while still filling schema defaults.
-        proc = subprocess.run(
-            ["kubectl", "apply", "--dry-run=server", "-o", "json", "-f", "-"],
-            input=json.dumps(base).encode(), capture_output=True,
-        )
-        rc = proc.returncode
+    if resource_version:
+        # Singleton KubeadpConfig "cluster" already exists on the cluster:
+        # replace --dry-run=server checks defaults without touching it.
+        base.setdefault("metadata", {})["resourceVersion"] = resource_version
+        rc, obj = cl.check_replace_object(base)
         if rc != 0:
+            _, err = cl.check_replace(base)
             return (False, "the object without the field is not accepted (rc %s): %s"
-                    % (rc, proc.stderr.decode("utf-8", "replace").strip()))
-        obj = json.loads(proc.stdout.decode("utf-8", "replace"))
+                    % (rc, err.strip()))
     else:
         rc, obj = cl.check_create_object(base)
         if rc != 0:
@@ -168,10 +174,14 @@ def _make_default(kind):
     def _run(ctx, engine):
         ns = ctx.env.namespace
         cl = ctx.env.cluster
+        rv = ""
+        if kind == "KubeadpConfig":
+            existing = cl.get("kubeadpconfig", "cluster", "") or {}
+            rv = (existing.get("metadata") or {}).get("resourceVersion") or ""
         ds = lr.defaults_of(kind)
         results = {}
         with ThreadPoolExecutor(max_workers=_POOL) as ex:
-            futs = {ex.submit(_check_default, cl, ns, kind, d):
+            futs = {ex.submit(_check_default, cl, ns, kind, d, rv):
                     kind + "." + d["path"] for d in ds}
             for fut in as_completed(futs):
                 results[futs[fut]] = fut.result()
