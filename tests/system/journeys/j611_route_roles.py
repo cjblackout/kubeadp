@@ -138,6 +138,14 @@ def _expect(route, role: str) -> str:
         # only the data routes are the 404 refusal.
         if pattern in ("/s/{token}/info", "/s/{token}/terminal"):
             return "share-refused"
+        if pattern == "/api/v1/a2a/v1/policy":
+            # Same dual authentication as GET /api/v1/a2a/v1/directory
+            # (a2a_policy_handler.go reuses A2ADirectoryHandler.authenticate):
+            # no token -> 401 {"error":"unauthorized"}; user with agents list
+            # -> 200 with the compiled policy bundle.
+            if role == "nobody":
+                return "mesh-refused"
+            return "allowed" if _grants(role, "agents", "list", "") else "refused"
         if pattern.startswith("/api/v1/a2a/v1/"):
             return "mesh-refused"
         return "public-ok"
@@ -518,6 +526,10 @@ def _fx_cron(ctx, fx: Fx, attr: str) -> None:
         s["schedule"] = "0 0 1 1 *"  # a schedule that never fires on its own
         s["suspend"] = False
         jt = s["jobTemplate"]["spec"]
+        # The golden schema includes a placeholder access.roles Role entry
+        # without namespace; the chart's access-policy VAP rejects it (and
+        # requires bind permission on any listed role).
+        jt.pop("access", None)
         jt["agentRef"] = {"name": fx.agent}
         jt["project"] = fx.project
         jt["model"] = "mock-model-a"
@@ -1076,8 +1088,9 @@ def _prove_denied(ctx, fx: Fx, route, role: str, code: int, text: str,
 
 def _prove_unauth(ctx, fx: Fx, route, role: str, code: int, text: str,
                   before: Optional[str]) -> None:
+    # Go's http.Error appends a trailing newline (internal/server/middleware/auth.go).
     _prove_denied(ctx, fx, route, role, code, text, 401,
-                  "Authorization header required", before)
+                  "Authorization header required\n", before)
 
 
 def _prove_refused(ctx, fx: Fx, route, role: str, code: int, text: str,
@@ -1281,7 +1294,12 @@ def _prove_allowed(ctx, fx: Fx, route, role: str, code: int, text: str,
     method, pattern, resource, verb, sub, public = route
     point = "%s %s as %s" % (method, pattern, role)
     parsed = _json(text)
-    if resource == "jobs":
+    if pattern == "/api/v1/a2a/v1/policy":
+        _code(ctx, point, code, 200)
+        ctx.prove(KIND, point, isinstance(parsed, dict), True)
+        ctx.prove(KIND, point, len((parsed or {}).get("sha256") or "") == 64, True)
+        ctx.prove(KIND, point, isinstance((parsed or {}).get("rules"), list), True)
+    elif resource == "jobs":
         if verb == "list":
             _code(ctx, point, code, 200)
             if pattern == "/api/v1/namespaces":
