@@ -1272,8 +1272,10 @@ class FakeCluster:
         # admitted while the agent is scaled down.
         agent_obj0 = self.get("agent", agent, namespace)
         # job_controller.go:824: an agent that does not host jobs fails
-        # the job in its documented form, before any other admission.
-        hosts0 = (agent_obj0.get("spec") or {}).get("hosts") or []
+        # the job in its documented form, before any other admission. An agent
+        # the Job names but that does not exist leaves nothing to check (the
+        # controller fails the Job on the missing ref, it never crashes).
+        hosts0 = ((agent_obj0 or {}).get("spec") or {}).get("hosts") or []
         if hosts0 and "jobs" not in hosts0:
             obj["status"]["phase"] = "Failed"
             obj["status"]["completionTime"] = _now()

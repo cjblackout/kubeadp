@@ -92,6 +92,24 @@ class OfflineTruth(unittest.TestCase):
                 node,
                 "%s: the wrong path (spec.spec.x) reads nothing" % name)
 
+    def test_job_naming_a_missing_agent_does_not_crash_the_fake(self):
+        # A Job whose agentRef names an Agent that does not exist must be
+        # admitted like the product admits it (the controller fails the Job on
+        # the missing ref); the fake must never crash on the absent object.
+        # The regression: the host check read the agent spec off a None and
+        # raised AttributeError, ending the run in an error of the test.
+        _name, cluster, _rest = next(e for e in _envs() if e[0] == "fake")
+        ns = "default"
+        spec = {"agentRef": {"name": "no-such-agent"},
+                "description": "scenario:j1_edit", "model": "mock-model",
+                "project": "p1"}
+        job = cluster.create_job(
+            "sys-offline-j-1-1", ns, dict(spec), "j1_edit", "opencode", "p",
+            wait_terminal=True)
+        self.assertIsNotNone(job)
+        self.assertIn((job or {}).get("status", {}).get("phase"),
+                      ("Completed", "Failed", "Running", "Queued"))
+
 
 if __name__ == "__main__":
     unittest.main()
