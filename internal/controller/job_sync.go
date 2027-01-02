@@ -844,13 +844,15 @@ func mirrorWorkerQueuedMessages(in []kubeadp.QueuedMessage) []kubeadpv1alpha1.Wo
 }
 
 // mirrorWorkerDeliveredMessages converts the worker's delivery bookkeeping into
-// the mirrored form; nil when empty. The two types share JSON tags (channel, at),
-// so convertJSON mirrors the list without a per-field copy.
+// the mirrored form; nil when empty.
 func mirrorWorkerDeliveredMessages(in []kubeadp.DeliveredMessage) []kubeadpv1alpha1.WorkerDeliveredMessage {
 	if len(in) == 0 {
 		return nil
 	}
-	out, _ := convertJSON[[]kubeadpv1alpha1.WorkerDeliveredMessage](in)
+	out := make([]kubeadpv1alpha1.WorkerDeliveredMessage, 0, len(in))
+	for _, m := range in {
+		out = append(out, kubeadpv1alpha1.WorkerDeliveredMessage{Channel: m.Channel, At: m.At})
+	}
 	return out
 }
 
