@@ -190,39 +190,55 @@ def live_secret(world, row, value):
     return seen, value
 
 
+def _invocations_models(world, modes) -> list:
+    """Read the models the mock engine actually launched with from
+    $HOME/.kubeadp-mock/invocations.jsonl (never from REST spec read-back)."""
+    raw = _exec(world, 'tail -n 120 "$HOME/.kubeadp-mock/invocations.jsonl" 2>&-')
+    out = []
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if rec.get("mode") not in modes:
+            continue
+        m = rec.get("model")
+        if not m:
+            argv = rec.get("argv") or []
+            for i, a in enumerate(argv):
+                if a in ("--model", "-m") and i + 1 < len(argv):
+                    m = argv[i + 1]
+                    break
+        if m:
+            out.append(str(m))
+    return out
+
+
 @c.probe("live_daemon_answer")
 def live_daemon_answer(world, row, value):
-    """A field of the operator/agent REST answer (a Job's run model, a Team's
-    displayName/a2a.enabled, an AgentSession's displayName/model, an A2APolicy
-    rule): read from the REST surface or daemon, never from the raw CR."""
+    """Read a field where it actually acts (engine invocations, compiled A2A
+    policy bundle, or Team A2AReady status condition) -- never from a REST
+    response that merely repeats spec."""
     _pk, place, _conv = la.place_for(row.kind, row.path)
     rest = world.ctx.env.rest
     ns = _ns(world)
-    if row.kind == "Team":
-        team = world.names.get("Team", "")
-        code, body = rest.get_json("/api/v1/namespaces/%s/teams/%s" % (ns, team)) if team else (0, {})
-        if code != 200 or not isinstance(body, dict):
-            return None, value
-        if row.path.endswith("displayName"):
-            return body.get("displayName"), value
-        if row.path.endswith("a2a.enabled"):
-            return _walk(body, "a2a.enabled"), value
-    if row.kind == "AgentSession":
-        sess = world.names.get("AgentSession", "")
-        code, body = rest.get_json("/api/v1/namespaces/%s/agentsessions/%s" % (ns, sess)) if sess else (0, {})
-        if code != 200 or not isinstance(body, dict):
-            return None, value
-        if row.path.endswith("displayName"):
-            return body.get("displayName"), value
-        if row.path.endswith("model"):
-            return body.get("model"), value
-    if row.kind in ("Job", "CronJob"):
-        job = _job(world)
-        code, body = rest.get_json("/api/v1/namespaces/%s/jobs/%s" % (ns, job)) if job else (0, {})
-        if code != 200 or not isinstance(body, dict):
-            return None, value
-        if row.path.endswith("model"):
-            return body.get("model"), value
+    if row.kind == "AgentSession" and row.path.endswith("model"):
+        models = _invocations_models(world, ("session", "serve"))
+        want = str(value)
+        return (want if want in models else (models[-1] if models else "")), want
+    if row.kind in ("Job", "CronJob") and row.path.endswith("model"):
+        models = _invocations_models(world, ("job", "resume"))
+        want = str(value)
+        return (want if want in models else (models[-1] if models else "")), want
+    if row.kind == "Team" and row.path.endswith("a2a.enabled"):
+        obj = _get(world, "Team", world.names.get("Team", ""))
+        for cond in ((obj.get("status") or {}).get("conditions") or []):
+            if cond.get("type") == "A2AReady":
+                return (cond.get("status") == "True"), bool(value)
+        return None, bool(value)
     if row.kind == "A2APolicy":
         pol = world.names.get("A2APolicy", "")
         code, body = rest.get_json("/api/v1/a2a/v1/policy")
