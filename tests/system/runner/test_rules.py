@@ -83,6 +83,8 @@ def _reused_proofs(fn) -> int:
     with more than two others: one 'the file exists' is no proof for the
     timeout, the headers and the credential of the download."""
     local = {n.name for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n is not fn}
+    written = [(n.id, n.lineno) for n in ast.walk(fn)
+               if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
     points = {}
     for call in ast.walk(fn):
         if not isinstance(call, ast.Call):
@@ -94,8 +96,49 @@ def _reused_proofs(fn) -> int:
             point, seen = call.args[0], call.args[1]  # a shorthand for prove
         else:
             continue
-        points.setdefault(ast.dump(seen), set()).add(ast.dump(point))
+        # a name that was written again since is another observation
+        since = tuple(max((line for name, line in written if name == n.id and line < call.lineno),
+                          default=0) for n in ast.walk(seen) if isinstance(n, ast.Name))
+        points.setdefault((ast.dump(seen), since), set()).add(ast.dump(point))
     return sum(len(p) for p in points.values() if len(p) > 2)
+
+
+def _presence_proofs(fn) -> int:
+    """Proofs whose observed value says only that something came back:
+    bool(answer), len(answer) > 0, answer != "". The content is the proof."""
+    def presence(node):
+        if isinstance(node, ast.Call):
+            return getattr(node.func, "id", "") == "bool"
+        if isinstance(node, ast.BoolOp):
+            return any(presence(v) for v in node.values) and all(
+                presence(v) or getattr(getattr(v, "func", None), "id", "") == "isinstance"
+                for v in node.values)
+        if isinstance(node, ast.Compare) and len(node.ops) == 1:
+            right = node.comparators[0]
+            empty = isinstance(right, ast.Constant) and right.value in ("", 0, None)
+            return empty and isinstance(node.ops[0], (ast.Gt, ast.NotEq, ast.IsNot))
+        return False
+
+    named = {}
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name):
+                    named.setdefault(t.id, []).append(n.value)
+    found = 0
+    for call in ast.walk(fn):
+        if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "prove" and len(call.args) >= 4:
+            seen = call.args[2]
+            values = named.get(seen.id, []) if isinstance(seen, ast.Name) else [seen]
+            found += any(presence(v) for v in values)
+    return found
+
+
+def _literal_proofs(fn) -> int:
+    """Proofs whose observed value is a fixed text or the expected value itself."""
+    return sum(isinstance(c.args[2], ast.Constant) or ast.dump(c.args[2]) == ast.dump(c.args[3])
+               for c in ast.walk(fn)
+               if isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "prove" and len(c.args) >= 4)
 
 
 def _proof_functions():
@@ -225,6 +268,28 @@ class Rules(unittest.TestCase):
         self.assertEqual({k: n for k, n in now.items() if n > hides_baseline.REUSED.get(k, 0)}, {},
                          "give each point an observation of its own")
         self.assertEqual({k: n for k, n in hides_baseline.REUSED.items() if now.get(k, 0) < n}, {},
+                         "repaired - lower or remove the number in hides_baseline")
+
+    def test_an_answer_that_came_back_is_not_a_proof(self):
+        """Rule 17: a proof compares the content of the answer, not that there is one."""
+        found = {"%s:%s" % (f.name, n.name): _presence_proofs(n)
+                 for f in [*(SYSTEM / "model/rows").glob("*.py"), *(SYSTEM / "journeys").glob("*.py")]
+                 for n in ast.parse(f.read_text()).body if isinstance(n, ast.FunctionDef)}
+        now = {name: n for name, n in found.items() if n}
+        self.assertEqual({k: n for k, n in now.items() if n > hides_baseline.PRESENCE.get(k, 0)}, {},
+                         "compare the content with what the case itself put there")
+        self.assertEqual({k: n for k, n in hides_baseline.PRESENCE.items() if now.get(k, 0) < n}, {},
+                         "repaired - lower or remove the number in hides_baseline")
+
+    def test_the_observed_value_is_observed(self):
+        """Rule 18: prove(kind, point, actual, expected): actual comes from the product."""
+        found = {"%s:%s" % (f.name, n.name): _literal_proofs(n)
+                 for f in [*(SYSTEM / "model/rows").glob("*.py"), *(SYSTEM / "journeys").glob("*.py")]
+                 for n in ast.parse(f.read_text()).body if isinstance(n, ast.FunctionDef)}
+        now = {name: n for name, n in found.items() if n}
+        self.assertEqual({k: n for k, n in now.items() if n > hides_baseline.LITERAL.get(k, 0)}, {},
+                         "hand prove() the value that was read, not the text it should have")
+        self.assertEqual({k: n for k, n in hides_baseline.LITERAL.items() if now.get(k, 0) < n}, {},
                          "repaired - lower or remove the number in hides_baseline")
 
     def test_a_scenario_stays_short(self):

@@ -22,6 +22,8 @@ proves nothing is worse than an open point. Each rule names what enforces it;
 | 14 | Nothing is merged before all checks have passed. | `accept.sh` |
 | 15 | A sweep puts each independent step into `ctx.part(...)`: a failed step fails the case, the steps that passed keep their points. No part passes on the empty product. | `framework.py`, `run.py --self-proof` |
 | 16 | One observation proves at most two points. Every further setting, route or reason needs an observation of its own: what would look different if exactly this one had no effect? | `test_rules.py::test_one_observation_is_not_the_proof_of_many_points` |
+| 17 | A proof compares the content of an answer with what the case itself put there. That an answer came back (`bool(body)`, `!= ""`, `len(...) > 0`) proves no route, setting or field. | `test_rules.py::test_an_answer_that_came_back_is_not_a_proof` |
+| 18 | The third argument of `prove` is the value that was read from the product, never a fixed text or the expected value. | `test_rules.py::test_the_observed_value_is_observed` |
 
 ## Questions a program cannot answer
 

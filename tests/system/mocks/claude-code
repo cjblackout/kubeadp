@@ -361,27 +361,30 @@ def cmd_session(flags):
             line = line.strip()
             if not line:
                 continue
-            tokens += len(line)
+            text = common.user_text_from_frame(line)
+            tokens += len(text)
             if window > 0 and not compacted and tokens >= window:
                 _append_boundary(tpath, session_id, tokens)
                 compacted = True
             if not summary:
-                summary = line
-            scen_name = common.scenario_from(line) or os.environ.get("MOCK_ENGINE_SCENARIO")
+                summary = text
+            scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
             sc = scenarios.get(scen_name)
             if sc is None:
                 sc = {}
-            if sc.get("status") == "error":
+            if sc.get("status") in ("error", "quota"):
                 # An engine that ends on the error its scenario carries (the
                 # job path mirrors this): the line lands on the terminal and
                 # the exit is non-zero, so the supervisor counts the crash
-                # and classifies the reason from the terminal line.
+                # and classifies the reason from the terminal line. A quota
+                # status is the same shape here - a provider rate limit ends
+                # the turn with its text on the terminal.
                 err = sc.get("error") or "engine error"
                 sys.stdout.write("%s\n" % err)
                 sys.stdout.flush()
                 sys.stderr.write("%s\n" % err)
                 sys.exit(1)
-            _append_transcript(tpath, session_id, "user", line)
+            _append_transcript(tpath, session_id, "user", text)
             # perform work for real
             delay_s = float(sc.get("delay_s") or 0)
             if delay_s > 0:
