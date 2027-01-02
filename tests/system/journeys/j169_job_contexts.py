@@ -176,7 +176,8 @@ def run_job_contexts(ctx, engine) -> None:
 
     # Clean up: the job is freed and nothing is left behind.
     ctx.env.cluster.delete_kind("job", NAME_JO, ns)
-    ctx.prove("cluster", "DELETE job %s" % NAME_JO, _job(ctx, NAME_JO), None,
+    ctx.prove("cluster", "DELETE job %s" % NAME_JO,
+              ctx.env.cluster.get("job", NAME_JO, ns), None,
               "ctx.delete.job.absent")
 
 

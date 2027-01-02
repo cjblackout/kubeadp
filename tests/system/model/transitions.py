@@ -75,7 +75,7 @@ TRANSITIONS = [
 # Allowed actions: resource, states in which the action is allowed, to =
 # resulting state ('' = unchanged), source.
 ALLOWED = [
-    {"resource": "job", "action": "message", "states": ["Running", "Queued", "Pending", "Paused"], "to": "", "source": "internal/controller/job_actions.go:26-48 (executed per actionRequest on non-terminal phases)"},
+    {"resource": "job", "action": "message", "states": ["Running", "Queued", "Pending", "Paused", "Completed", "Failed"], "to": "", "source": "internal/controller/job_actions.go:563-595, src/kubeadp-agent/src/server/runs.rs:459-546 (stored for next retry when finished)"},
     {"resource": "job", "action": "interrupt", "states": ["Running", "Paused"], "to": "", "source": "internal/controller/job_actions.go:483 (executeWorkerAction)"},
     {"resource": "job", "action": "compact", "states": ["Running"], "to": "", "source": "src/kubeadp-agent/src/server/mod.rs:168,283,297 (compact routes)"},
     {"resource": "job", "action": "fork", "states": ["Running", "Completed", "Failed"], "to": "", "source": "internal/controller/job_actions.go:548 (createForkedJob)"},
@@ -102,7 +102,6 @@ ALLOWED = [
 # Refused actions: resource, action, states in which it is refused, the
 # message from the code, and the source.
 REFUSED = [
-    {"resource": "job", "action": "message", "states": ["Completed", "Failed"], "message": "cannot deliver to a finished job", "source": "src/kubeadp-agent/src/server/mod.rs:1665-1667 (cannot deliver credentials/message to a finished job)"},
     {"resource": "job", "action": "pause", "states": ["Pending", "Queued"], "message": "not running", "source": "src/kubeadp-agent/src/server worker refuses pause for a non-started run"},
     {"resource": "job", "action": "resume", "states": ["Pending", "Queued", "Running"], "message": "not paused", "source": "src/kubeadp-agent/src/server (resume = paused:false; refused when not paused)"},
     {"resource": "job", "action": "retry", "states": ["Pending", "Queued", "Running", "Paused"], "message": "job is currently running", "source": "src/kubeadp-agent/src/core/commands/retry.rs:262-264 (job_running)"},

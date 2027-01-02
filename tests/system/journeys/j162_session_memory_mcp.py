@@ -52,12 +52,14 @@ def _status(ctx):
     return _crd(ctx).get("status") or {}
 
 
-def _wait_status(ctx, field, timeout_s=90.0):
+def _wait_status(ctx, field, timeout_s=90.0, want=None):
     last = [None]
 
     def _check():
         v = _status(ctx).get(field)
         last[0] = v
+        if want is not None:
+            return v if v == want else None
         return v if v else None
 
     try:
@@ -135,7 +137,7 @@ def run_session_memory_mcp(ctx, engine) -> None:
     # start -> Running (converged phase).
     s_code, _ = _retry_transient(ctx.env.rest.post_json, _path(ctx, NAME, "start"))
     ctx.assert_eq("start.code", s_code, 200)
-    ctx.assert_eq("start.phase", _wait_status(ctx, "phase", 120.0), "Running")
+    ctx.assert_eq("start.phase", _wait_status(ctx, "phase", 120.0, want="Running"), "Running")
 
     # The pod actually mounts the credential file at mountPath with the mode we
     # asked, exposes the env var, and runs the MCP server with the args/env we
@@ -161,7 +163,8 @@ def run_session_memory_mcp(ctx, engine) -> None:
     # Cleanup.
     d_status, _h, _b = ctx.env.rest.delete(_path(ctx, NAME))
     ctx.assert_eq("delete.code", d_status, 204)
-    ctx.prove("cluster", "DELETE %s/%s" % (_base(ctx), NAME), _crd(ctx), None,
+    ctx.prove("cluster", "DELETE %s/%s" % (_base(ctx), NAME),
+              ctx.env.cluster.get("agentsession", NAME, ns), None,
               "delete.crd.absent")
 
 

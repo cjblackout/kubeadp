@@ -85,37 +85,37 @@ def _poll_ctx_failed(ctx, name, timeout=60.0):
 
 
 # ---------------------------------------------------------------------------
-# REST refusals (per-mode table). Each row: (surface, body, code, err_code,
-# message_substring, go_source, fake_carryable).
+# REST refusals (per-mode table). Each row: (resource, surface, body, code,
+# err_code, message_substring, go_source, fake_carryable).
 # ---------------------------------------------------------------------------
 REST_REFUSALS = [
-    # The server decodes a flat CreateJobRequest and requires the description
-    # before the agentRef (job_handler.go:209 then :243): the probe carries a
-    # description so the real 400 is the agentRef refusal, not the description
-    # one.
-    ("jobs/agentRef", {"name": "r-a", "description": "probe without an agent"},
+    # Each handler decodes a flat Create*Request with DisallowUnknownFields()
+    # (job_handler.go:204, cronjob_handler.go:133, agentsession_handler.go:162).
+    ("jobs", "jobs/agentRef", {"name": "r-a", "description": "probe without an agent"},
      400, None, "agentRef is required", "job_handler.go:244", True),
-    ("jobs/model", {"name": "r-m", "description": "probe without a model",
-                    "agentRef": {"name": "mock-agent"}, "project": "mock-project"},
+    ("jobs", "jobs/model", {"name": "r-m", "description": "probe without a model",
+                            "agentRef": {"name": "mock-agent"}, "project": "mock-project"},
      400, "model_required", "a job or session names its model", "common.go:103", False),
-    ("jobs/project", {"name": "r-p", "description": "probe without a project",
-                      "agentRef": {"name": "mock-agent"}, "model": "mock-model-a"},
+    ("jobs", "jobs/project", {"name": "r-p", "description": "probe without a project",
+                              "agentRef": {"name": "mock-agent"}, "model": "mock-model-a"},
      400, "project_required", "project is required", "common.go:120", False),
-    ("cronjobs/model", {"metadata": {"name": "r-cm"}, "spec": {
-        "schedule": "*/5 * * * *", "agentRef": {"name": "mock-agent"},
-        "project": "mock-project", "jobTemplate": {"description": "x"}}},
+    ("cronjobs", "cronjobs/model", {"name": "r-cm", "schedule": "*/5 * * * *",
+                                    "agentRef": {"name": "mock-agent"},
+                                    "project": "mock-project", "description": "x"},
      400, "model_required", "a job or session names its model", "common.go:103", False),
-    ("agentsessions/model", {"metadata": {"name": "r-sm"}, "spec": {
-        "agentName": "mock-agent", "project": "mock-project"}},
+    ("agentsessions", "agentsessions/model", {"name": "r-sm",
+                                              "agentName": "mock-agent",
+                                              "project": "mock-project"},
      400, "model_required", "a job or session names its model", "common.go:103", False),
 ]
 
 
 def run_rest_refusals(ctx, engine):
-    for (surface, body, code, err_code, substr, go_src, carryable) in REST_REFUSALS:
+    for (resource, surface, body, code, err_code, substr, go_src, carryable) in REST_REFUSALS:
         if not carryable and ctx.env.mode != "real":
             continue
-        status_code, rbody = ctx.env.rest.post_json(_jobs_path(ctx), body)
+        path = "/api/v1/namespaces/%s/%s" % (ctx.env.namespace, resource)
+        status_code, rbody = ctx.env.rest.post_json(path, body)
         label = "refuse.%s" % surface
         # An unexpected answer must surface the body: assert the exact code and
         # let the message assertions carry the body text in their note.
@@ -124,7 +124,7 @@ def run_rest_refusals(ctx, engine):
         err_field = rbody.get("error") or ""
         msg_field = rbody.get("message") or ""
         code_field = rbody.get("code")
-        ctx.prove("rest", "POST /jobs:" + surface, code_field, (err_code or code),
+        ctx.prove("rest", "POST /%s:" % resource + surface, code_field, (err_code or code),
                   "%s body=%r" % (label + ".code.field", rbody))
         if substr:
             # The substring lives in the error or the message field; assert both

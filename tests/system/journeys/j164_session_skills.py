@@ -188,7 +188,8 @@ def run_session_skills(ctx, engine) -> None:
     # Delete leaves nothing behind.
     d_status, _h, _b = ctx.env.rest.delete(_path(ctx, NAME))
     ctx.assert_eq("delete.code", d_status, 204)
-    ctx.prove("cluster", "DELETE %s/%s" % (_base(ctx), NAME), _crd(ctx), None,
+    ctx.prove("cluster", "DELETE %s/%s" % (_base(ctx), NAME),
+              ctx.env.cluster.get("agentsession", NAME, ns), None,
               "skills.delete.crd.absent")
 
 
