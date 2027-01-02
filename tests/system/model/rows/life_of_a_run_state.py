@@ -398,27 +398,7 @@ def life_compaction_keeps_early_fact(world, engine=None, run=None, **_):
                         "instructions": "Keep %s" % fact}},
     )
     if run == "session":
-        name = "%s-s" % agent
-        try:
-            _make_session(world, name, agent)
-            _start_session(world, name)
-            _wait_running(world, name)
-            sid_before = _conv_id_of_session(world, name)
-            ctx.assert_true("lors.compact.sess.before", bool(sid_before),
-                            "session has a conversation id before compaction")
-            ctx.env.rest.post_json(_session_url(world, name) + "/message",
-                                   {"text": "Remember %s for later." % fact})
-            code, _ = ctx.env.rest.post_json(_session_url(world, name) + "/compact", {})
-            ctx.assert_true("lors.compact.sess.accepted", 200 <= code < 300,
-                            "session compaction request was accepted")
-            _wait_running(world, name)
-            ctx.assert_eq("lors.compact.sess.kept", _conv_id_of_session(world, name), sid_before)
-            ctx.assert_true("lors.compact.sess.logged",
-                            "compact" in _session_log(world, name).lower(),
-                            "session log recorded compaction")
-        finally:
-            _scen_sweep(world, agent, name)
-        return
+        raise c.NotClaimed("AgentSession has no /compact REST route (website/docs/reference/rest-api.md)")
     name = _slug(world, "cmpct", engine)
     try:
         _make_job(world, agent, engine, "j1_edit",
@@ -464,12 +444,12 @@ def life_instructions_order(world, engine=None, run=None, **_):
     _ensure_cm(world, agent_cm, {"global.md": m_agent + "\n"})
     _ensure_cm(world, proj_cm, {"project.md": m_proj + "\n"})
     _ensure_cm(world, run_cm, {"run.md": m_run + "\n"})
+    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
     agent = _scen_agent(world, engine, "instord", {
         "projects": [{"name": proj}],
         "instructions": {"global": {"name": agent_cm, "key": "global.md"}},
         "sessions": {"instructions": {"global": {"name": agent_cm, "key": "global.md"}}},
     })
-    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
     name = "%s-s" % agent if run == "session" else _slug(world, "instord", engine)
     try:
         if run == "session":
