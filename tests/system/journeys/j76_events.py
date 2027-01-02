@@ -109,7 +109,7 @@ def _case_team_not_found(ctx, engine):
     )
     st = fresh.get("status") or {}
 
-    ctx.prove("crd", "Agent.status.ready", bool(st.get("ready")), False,
+    ctx.prove("crd", "Agent.status.ready", st.get("ready") or False, False,
               "j76.team_not_found.ready")
     prove_outcome(
         ctx, "Agent", name,
@@ -147,7 +147,7 @@ def _case_user_suspended(ctx, engine):
     st = fresh.get("status") or {}
     ctx.prove("crd", "Agent.status.suspended", st.get("suspended"), True,
               "j76.user_suspended.flag")
-    ctx.prove("crd", "Agent.status.ready", bool(st.get("ready")), False,
+    ctx.prove("crd", "Agent.status.ready", st.get("ready") or False, False,
               "j76.user_suspended.ready")
     # The Suspended CONDITION reason is UserRequested (agent_controller.go
     # setAgentCondition Suspended/True/UserRequested); the emitted EVENT name

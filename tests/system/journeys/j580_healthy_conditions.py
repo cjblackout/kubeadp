@@ -98,8 +98,9 @@ def run_healthy(ctx, engine):
         job = ctx.env.create_job("J580-01", engine, "noop", "scenario:noop",
                                  agent=AGENT, wait_terminal=False)
         jname = (job.get("metadata") or {}).get("name", "")
-        ctx.prove("rest", "POST /jobs", jname != "", True,
-                  label="j580.job.created")
+        ctx.prove("rest", "POST /jobs",
+                  ((job.get("spec") or {}).get("agentRef") or {}).get("name"),
+                  AGENT, label="j580.job.created")
         started = _wait_cond(ctx, lambda: _job(ctx, jname),
                              "Ready", "True", "WorkerJobStarted")
         ctx.prove_condition("job", "Ready",
