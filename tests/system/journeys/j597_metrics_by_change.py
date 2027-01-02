@@ -447,9 +447,10 @@ def _case_legacy_upgrade_keys(ctx, engine):
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns),
                     "agent " + agent)
 
-        # 1. kubeadp.io/adopted=true on a Job without another owner:
-        #    reconcileUpgradeAdoptedJob removes the label and the Job lives on
-        #    (internal/controller/job_controller.go:189,541).
+        # 1. kubeadp.io/adopted=true on a Job WITHOUT status.jobId:
+        #    reconcileUpgradeAdoptedJob keeps it as history on purpose, doing
+        #    nothing (internal/controller/job_controller.go:189,468-505): the
+        #    label is NOT stripped and the Job is NOT deleted.
         ctx.env.cluster.apply({
             "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job",
             "metadata": {
@@ -466,20 +467,59 @@ def _case_legacy_upgrade_keys(ctx, engine):
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", jname, ns),
                     "job " + jname)
 
-        def _label_cleared():
+        def _kept_as_history():
             j = ctx.env.cluster.get("job", jname, ns)
             if not j:
                 return None
             labs = (j.get("metadata") or {}).get("labels") or {}
-            return labs if "kubeadp.io/adopted" not in labs else None
+            if "kubeadp.io/adopted" not in labs:
+                return None
+            return labs
 
-        labs = poll_until(_label_cleared, timeout=120.0, interval=3.0,
-                          desc="kubeadp.io/adopted label stripped")
+        kept = poll_until(_kept_as_history, timeout=60.0, interval=3.0,
+                          desc="no-jobId adopted Job kept as history with label")
         ctx.prove("kubeadp_io", "kubeadp.io/adopted",
-                  "kubeadp.io/adopted" not in labs, True,
-                  label="j597.upgrade.adopted.stripped")
+                  "kubeadp.io/adopted" in kept, True,
+                  label="j597.upgrade.adopted.kept_history")
 
-        # 2. Legacy Secret <agent>-share with share-token label and
+        # 2. The old version left status.jobId pointing at a finished worker
+        #    job. Patch that jobId in (kubectl patch --subresource=status): now
+        #    the worker job is owned by a non-adopted Job, so
+        #    reconcileUpgradeAdoptedJob removes the adopted Job's finalizer and
+        #    deletes it, keeping the worker job under its normal owner.
+        j0 = ctx.env.create_job(ctx.case.case_id + "-own", engine, "noop",
+                                "scenario:noop", agent=agent,
+                                wait_terminal=True)["metadata"]["name"]
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", j0, ns),
+                    "job " + j0)
+        wid = ((ctx.env.cluster.get("job", j0, ns) or {}).get("status") or {}) \
+            .get("jobId") or ""
+        ctx.assert_true("j597.upgrade.worker.jobid", wid != "",
+                        "finished worker job has a jobId to adopt")
+        import json
+        import subprocess
+        patch = subprocess.run(
+            ["kubectl", "patch", "job.kubeadp.io", jname, "-n", ns,
+             "--type=merge", "--subresource=status",
+             "-p", json.dumps({"status": {"jobId": wid}})],
+            capture_output=True, text=True, check=False)
+        ctx.assert_true("j597.upgrade.patch.jobid", patch.returncode == 0,
+                        "kubectl patch of adopted Job status.jobId failed: %s"
+                        % (patch.stderr or patch.stdout))
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", jname, ns),
+                    "job " + jname)
+
+        def _deleted_after_jobid():
+            gone = ctx.env.cluster.get("job", jname, ns) is None
+            return True if gone else None
+
+        poll_until(_deleted_after_jobid, timeout=120.0, interval=3.0,
+                   desc="adopted Job with worker jobId deleted")
+        ctx.prove("kubeadp_io", "kubeadp.io/adopted",
+                  ctx.env.cluster.get("job", jname, ns) is None, True,
+                  label="j597.upgrade.adopted.deleted_by_worker_owner")
+
+        # 3. Legacy Secret <agent>-share with share-token label and
         #    kubeadp.io/agent-name annotation: cleanupLegacyAgentShareSecret
         #    deletes it (internal/controller/share.go:48,72).
         ctx.env.cluster.apply({
@@ -523,8 +563,10 @@ CASES = [
              "metrics", "verify agent_process_uptime_seconds, agent_requests_total "
              "and agent_state by change",
              run=_case_agent_metrics),
-    CaseSpec("J597-05", "legacy 2026.12.1 upgrade keys are cleaned up",
-             "upgrade", "verify kubeadp.io/adopted is stripped from a Job and "
+    CaseSpec("J597-05", "legacy 2026.12.1 upgrade keys are handled",
+             "upgrade", "verify a no-jobId adopted Job is kept as history with "
+             "its kubeadp.io/adopted label, and that once status.jobId is "
+             "patched to a finished worker job the adopted Job is deleted; "
              "legacy kubeadp.io/agent-name share Secret is deleted",
              run=_case_legacy_upgrade_keys),
 ]
