@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+from datetime import datetime
 
 import contract as c
 from rows.shared import gone as _gone, tag as _tag, within as _wait
@@ -338,6 +339,185 @@ def _three(world, engine=None, **_):
         ctx.scenario(LINE_THREE, engine=eng)
     finally:
         _scen_sweep(world, agent)
+
+
+# ---------------------------------------------------------------------------
+# two teams work at the same time on one installation and neither sees or
+# slows the other
+# ---------------------------------------------------------------------------
+
+LINE_TWO = "user story: two teams work at the same time on one installation and neither sees or slows the other"
+
+
+def _ts(value):
+    if not value:
+        return 0.0
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _start_delay(cluster, name, ns):
+    """The product's own record of how long a job took to start: its
+    creationTimestamp to the Ready condition's lastTransitionTime."""
+    job = cluster.get("job", name, ns) or {}
+    created = _ts((job.get("metadata") or {}).get("creationTimestamp"))
+    for cond in ((job.get("status") or {}).get("conditions") or []):
+        if cond.get("type") == "Ready" and cond.get("status") == "True":
+            return _ts(cond.get("lastTransitionTime")) - created
+    return -1.0
+
+
+def _run_name(env, case, agent, eng, scenario, description=""):
+    job = env.create_job(case, eng, scenario, "", agent=agent,
+                         description=description or ("scenario:%s" % scenario),
+                         wait_terminal=False)
+    return (job.get("metadata") or {}).get("name") or ""
+
+
+def _member_token(ctx, world, tag):
+    """The token of a team member: the operator role the console grants a
+    signed-in user."""
+    cluster = world.ctx.env.cluster
+    ns = _ns(world)
+    sa = "jusr-rt-%s" % tag
+    cluster.apply({"apiVersion": "v1", "kind": "ServiceAccount",
+                   "metadata": {"name": sa, "namespace": ns}})
+    cluster.role_token("operator", ns)
+    cluster.apply({"apiVersion": "rbac.authorization.k8s.io/v1",
+                   "kind": "ClusterRoleBinding", "metadata": {"name": sa},
+                   "roleRef": {"apiGroup": "rbac.authorization.k8s.io",
+                               "kind": "ClusterRole", "name": "j10-operator"},
+                   "subjects": [{"kind": "ServiceAccount", "name": sa, "namespace": ns}]})
+    return cluster.sa_token(sa, ns)
+
+
+def _team_view(ctx, world, token, group):
+    rest = world.ctx.env.rest
+    rest._role_token = token
+    code, body = rest.get_json("/api/v1/namespaces/%s/teams/%s" % (_ns(world), group))
+    ctx.assert_eq("sees.team.code", code, 200)
+    return body or {}
+
+
+@c.scenario(LINE_TWO)
+def _two(world, engine=None, **_):
+    ctx, env = world.ctx, world.ctx.env
+    ns, eng = _ns(world), _engine(world, engine)
+    tag = _tag()
+    team_a, team_b = "jusr-t2a-%s" % tag, "jusr-t2b-%s" % tag
+    proj_a, proj_b = "jusr-p2a-%s" % tag, "jusr-p2b-%s" % tag
+    agent_a, agent_b = "jusr-a2a-%s" % tag, "jusr-a2b-%s" % tag
+    world.names.setdefault("Agent", agent_a)
+    cluster, rest = env.cluster, env.rest
+    marker = "team-b-marker-%s" % tag
+    a0 = a1 = a2 = b0 = b1 = b2 = ""
+    try:
+        # two teams on one installation: each with its project and its agent;
+        # B runs at one concurrent job
+        for team, proj, agent, limits in ((team_a, proj_a, agent_a, {}),
+                                          (team_b, proj_b, agent_b,
+                                           {"maxConcurrentJobs": 1})):
+            code, _body = rest.post_json("/api/v1/namespaces/%s/teams" % ns,
+                                         {"name": team, "displayName": team})
+            ctx.assert_true("sees.setup.team", code in (200, 201), "code=%r" % code)
+            cluster.create_agent(agent, ns, {"engine": eng, "teamRef": {"name": team},
+                                             "projects": [{"name": proj}],
+                                             "persistence": _PERSIST, **limits})
+            ctx.assert_true("sees.setup.agent",
+                            _wait(world, lambda: _agent_ready(world, agent)),
+                            "the agent never became Ready")
+        # neither slows the other -- A alone first, then A while B is full
+        a0 = _run_name(env, "jusr2a0", agent_a, eng, "j4_busy")
+        ctx.assert_true("slows.a-alone",
+                        _wait(world, lambda: _phase(cluster, a0, ns) == "Running"),
+                        "A's job never ran alone")
+        delay_alone = _start_delay(cluster, a0, ns)
+        ctx.assert_true("slows.a-alone.delay", delay_alone >= 0, "no start time in the product")
+        cluster.free_job(a0, ns)
+        b0 = _run_name(env, "jusr2b0", agent_b, eng, "noop",
+                       "RUN: echo %s > %s.txt" % (marker, marker))
+        st = (cluster.get("job", b0, ns) or {}).get("status") or {}
+        ctx.assert_eq("sees.marker.phase", st.get("phase"), "Completed")
+        ctx.prove("job", "files", env.pod_fs(cluster.get("job", b0, ns)).read(marker + ".txt")
+                  or "", marker + "\n", label="sees.marker.planted")
+        b1 = _run_name(env, "jusr2b1", agent_b, eng, "j4_busy")
+        ctx.assert_true("slows.b-full",
+                        _wait(world, lambda: _phase(cluster, b1, ns) == "Running"),
+                        "B's job never ran")
+        b2 = _run_name(env, "jusr2b2", agent_b, eng, "noop")
+        ctx.assert_true("slows.b-queued",
+                        _wait(world, lambda: _phase(cluster, b2, ns) == "Queued"),
+                        "B's second job never queued at B's capacity")
+        a1 = _run_name(env, "jusr2a1", agent_a, eng, "j4_busy")
+        ctx.assert_true("slows.a-starts",
+                        _wait(world, lambda: _phase(cluster, a1, ns) == "Running"),
+                        "A's job never started while B waits")
+        ctx.assert_eq("slows.b-working", _phase(cluster, b1, ns), "Running")
+        ctx.assert_eq("slows.b-still-queued", _phase(cluster, b2, ns), "Queued")
+        delay_loaded = _start_delay(cluster, a1, ns)
+        ctx.assert_true("slows.a-loaded.delay", delay_loaded >= 0, "no start time in the product")
+        ctx.assert_true("slows.not-slower", delay_loaded <= delay_alone + 120.0,
+                        "A started in %.1fs alone and %.1fs while B waits"
+                        % (delay_alone, delay_loaded))
+        # neither sees the other -- the team views of a member, and what the
+        # member opens by name
+        token = _member_token(ctx, world, tag)
+        view_a = _team_view(ctx, world, token, team_a)
+        view_b = _team_view(ctx, world, token, team_b)
+        ctx.prove("Team", "rest", [m.get("name") for m in (view_a.get("members") or [])],
+                  [agent_a], label="sees.members.a")
+        ctx.prove("Team", "rest", [m.get("name") for m in (view_b.get("members") or [])],
+                  [agent_b], label="sees.members.b")
+        jobs_a = view_a.get("jobs") or {}
+        jobs_b = view_b.get("jobs") or {}
+        ctx.assert_eq("sees.jobs.a", (jobs_a.get("running"), jobs_a.get("queued")), (1, 0))
+        ctx.assert_eq("sees.jobs.b", (jobs_b.get("running"), jobs_b.get("queued")), (1, 1))
+        code, body = rest.get_json("/api/v1/namespaces/%s/jobs/%s" % (ns, b2))
+        ctx.assert_eq("sees.open-b.code", code, 200)
+        ref = ((body or {}).get("spec") or {}).get("agentRef") or {}
+        ctx.prove("Job", "rest", ref.get("name"), agent_b, label="sees.open-b.owner")
+        code, body = rest.get_json("/api/v1/namespaces/%s/agents/%s" % (ns, agent_b))
+        ctx.assert_eq("sees.agent-b.code", code, 200)
+        ref = ((body or {}).get("spec") or {}).get("teamRef") or {}
+        ctx.prove("Agent", "rest", ref.get("name"), team_b, label="sees.agent-b.team")
+        code, body = rest.get_json("/api/v1/namespaces/%s/jobs" % ns)
+        ctx.assert_eq("sees.jobs-list.code", code, 200)
+        listed = json.dumps(body)
+        ctx.prove_in("Job", "rest", a1, listed, label="sees.jobs-list.a")
+        ctx.prove_in("Job", "rest", b1, listed, label="sees.jobs-list.b")
+        # B's worktree and its memory bank stay out of a run of A: the run
+        # sees no path to them, no copy of B's marker and no bank credential
+        a2 = env.create_job("jusr2a2", eng, "noop", "", agent=agent_a,
+                            description=("RUN: env | grep -c ^AGENT_RUN_HINDSIGHT_API_KEY"
+                                         " > .jusr2-bank.txt; ls -A /workspace > .jusr2-ws.txt;"
+                                         " find /workspace -name %s.txt | wc -l > .jusr2-marker.txt"
+                                         % marker),
+                            max_runtime=180, wait_terminal=True)
+        st = a2.get("status") or {}
+        ctx.assert_eq("sees.probe.phase", st.get("phase"), "Completed")
+        fs = env.pod_fs(a2)
+        listing = fs.read(".jusr2-ws.txt") or ""
+        ctx.prove_in("job", "files", proj_a, listing, label="sees.ws.a")
+        ctx.assert_not_in("sees.ws.b", proj_b, listing)
+        ctx.assert_eq("sees.ws.marker", (fs.read(".jusr2-marker.txt") or "").strip(), "0")
+        ctx.assert_eq("sees.ws.bank", (fs.read(".jusr2-bank.txt") or "").strip(), "0")
+        ctx.scenario(LINE_TWO, engine=eng)
+    finally:
+        rest._role_token = ""
+        for name in (a1, b1):
+            if name:
+                cluster.free_job(name, ns)
+        for name in (a0, b0, b2, a2):
+            if name:
+                _gone(ctx, "job", name, ns)
+        _scen_sweep(world, agent_a)
+        _scen_sweep(world, agent_b)
+        _gone(ctx, "project", proj_a, ns)
+        _gone(ctx, "project", proj_b, ns)
+        _gone(ctx, "team", team_a, ns)
+        _gone(ctx, "team", team_b, ns)
 
 
 @c.scenario(LINE_ONE)
