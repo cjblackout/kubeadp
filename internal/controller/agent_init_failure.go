@@ -95,14 +95,13 @@ func missingSecretRefFromInitMessage(pod *corev1.Pod, containerName, msg string)
 	return ""
 }
 
-// observeServerInitFailure finds the newest failed init container of the
-// Agent's current server pod. Terminating pods and replaced pods (an older
-// non-terminating pod while a newer one exists) do not count: their failures
-// are stale once the pod that shows them is gone or superseded.
-func (r *AgentReconciler) observeServerInitFailure(ctx context.Context, agent *kubeadpv1alpha1.Agent) initFailureObservation {
+// currentServerPod returns the Agent's newest server pod that is not being
+// deleted, or nil. An older pod beside a newer one does not count: what it
+// shows is superseded.
+func (r *AgentReconciler) currentServerPod(ctx context.Context, agent *kubeadpv1alpha1.Agent) *corev1.Pod {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(agent.Namespace), client.MatchingLabels(getServerLabels(agent.Name))); err != nil {
-		return initFailureObservation{}
+		return nil
 	}
 	var current *corev1.Pod
 	for i := range pods.Items {
@@ -116,19 +115,52 @@ func (r *AgentReconciler) observeServerInitFailure(ctx context.Context, agent *k
 			current = pod
 		}
 	}
-	if current == nil {
-		return initFailureObservation{}
+	return current
+}
+
+// podStartProblem names what keeps the pod from starting, in the words of the
+// cluster: no node takes it, or a container waits for more than its turn (an
+// image that cannot be pulled, a missing Secret or ConfigMap, a crash loop).
+// Empty when the pod is simply starting.
+func podStartProblem(pod *corev1.Pod) string {
+	if pod == nil {
+		return ""
 	}
-	return observeInitContainerFailure(current)
+	for i := range pod.Status.Conditions {
+		c := &pod.Status.Conditions[i]
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Message != "" {
+			return fmt.Sprintf("the pod is not scheduled: %s", c.Message)
+		}
+	}
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for i := range statuses {
+			w := statuses[i].State.Waiting
+			if w == nil || w.Reason == "" || w.Reason == "PodInitializing" || w.Reason == "ContainerCreating" {
+				continue
+			}
+			problem := fmt.Sprintf("container %s (image %s): %s", statuses[i].Name, statuses[i].Image, w.Reason)
+			if w.Message != "" {
+				problem += ": " + w.Message
+			}
+			if len(problem) > maxInitFailureMessage {
+				problem = problem[:maxInitFailureMessage] + " ...[truncated]"
+			}
+			return problem
+		}
+	}
+	return ""
 }
 
 // readyConditionFor returns the status, reason and message of the Agent's
 // Ready condition when no init container is currently failing: the condition
-// follows status.ready and names the cause when it is false.
-func readyConditionFor(ready, deploymentReady, workerReady bool) (metav1.ConditionStatus, string, string) {
+// follows status.ready and names the cause when it is false. startProblem is
+// what keeps the server pod from starting, empty when nothing does.
+func readyConditionFor(ready, deploymentReady, workerReady bool, startProblem string) (metav1.ConditionStatus, string, string) {
 	switch {
 	case ready:
 		return metav1.ConditionTrue, "Ready", "Agent deployment is ready and worker is responding"
+	case !deploymentReady && startProblem != "":
+		return metav1.ConditionFalse, "DeploymentNotReady", "Agent deployment is not ready: " + startProblem
 	case !deploymentReady:
 		return metav1.ConditionFalse, "DeploymentNotReady", "Agent deployment is not ready (starting or rolling out)"
 	default:

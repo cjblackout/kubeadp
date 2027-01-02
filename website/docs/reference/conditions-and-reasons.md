@@ -15,7 +15,7 @@ kubectl get <kind> <name> -o jsonpath='{range .status.conditions[*]}{.type}={.st
 
 | Type | Reasons | Meaning | What to do |
 | --- | --- | --- | --- |
-| `Ready` | `Ready`, `InitFailed`, `Suspended`, `DeploymentNotFound`, `DeploymentNotReady`, `WorkerNotReady` | Overall readiness of the Agent; follows `status.ready`, overridden by `InitFailed` with the termination message while an init container is currently failing. | Fix the cause named in the `InitFailed` message, resume the Agent, or inspect the deployment and worker. |
+| `Ready` | `Ready`, `InitFailed`, `Suspended`, `DeploymentNotFound`, `DeploymentNotReady`, `WorkerNotReady` | Overall readiness of the Agent; follows `status.ready`, overridden by `InitFailed` with the termination message while an init container is currently failing. The message of `DeploymentNotReady` names what keeps the pod from starting: an image that cannot be pulled, a missing Secret or ConfigMap that an environment variable refers to, a crash loop, or no node with room. A missing Secret or ConfigMap of a volume is only in the events of the pod. | Fix the cause named in the message, resume the Agent, or inspect the deployment and worker. |
 | `WorkerReachable` | `WorkerReachable`, `WorkerUnreachable` | Single reachability source for the Agent daemon API. | Check pod readiness, logs, and NetworkPolicy on port `4096`. |
 | `WorkerSyncStale` | `WorkerSyncFresh`, `WorkerSyncStale` | Whether the worker info snapshot is current. | Wait for recovery or restore daemon connectivity. |
 | `ServerHealthy` / `ServerReady` | `Ready`, `DeploymentNotReady` | Health of the Agent server listener. | Inspect container logs and readiness probe results. |

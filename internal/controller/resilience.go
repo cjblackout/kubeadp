@@ -200,6 +200,7 @@ func recoverReconcile(
 			err = panicErr
 		}
 	}()
+	start := logging.Now()
 	res, err = fn()
 	// A conflict or a namespace-deleting refusal is expected churn, not a
 	// failure: the handling point logged it at debug, so the reconcile is not
@@ -212,9 +213,11 @@ func recoverReconcile(
 		return ctrl.Result{}, nil
 	}
 	// A reconcile that came through without an error succeeded: the open
-	// failure episode of this object is closed with one closing line.
+	// failure episode of this object is closed with one closing line. A failure
+	// that this very reconcile reported and answered with a later attempt is
+	// not over.
 	if err == nil {
-		logging.Succeeded("reconcile:" + req.NamespacedName.String())
+		logging.SucceededSince("reconcile:"+req.NamespacedName.String(), start)
 	}
 	return res, err
 }

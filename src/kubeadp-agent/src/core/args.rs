@@ -125,10 +125,10 @@ pub struct StartArgs {
     #[arg(long, required = true)]
     pub model: Option<String>,
 
-    /// Reasoning effort (low|medium|high)
+    /// Reasoning effort (low|medium|high|max)
     #[arg(
         long,
-        value_parser = PossibleValuesParser::new(["low", "medium", "high"])
+        value_parser = PossibleValuesParser::new(["low", "medium", "high", "max"])
     )]
     pub effort: Option<String>,
 

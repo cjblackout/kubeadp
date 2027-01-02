@@ -840,11 +840,15 @@ impl Engine for OpenCodeEngine {
             "json".to_string(),
         ];
 
-        // The model is passed as `provider/model` (`--model`), exactly like
-        // the job row stores it.
+        // The model is passed as `provider/model`. The effort is the variant of
+        // the model, `provider/model#high`; a model that already names one
+        // keeps it, and OpenCode refuses a variant the model does not have.
         if let Some(m) = &job.model {
             args.push("--model".to_string());
-            args.push(m.clone());
+            args.push(match job.effort.as_deref() {
+                Some(effort) if !effort.is_empty() && !m.contains('#') => format!("{m}#{effort}"),
+                _ => m.clone(),
+            });
         }
 
         // Headless auto-approve: opencode's `--auto` bypasses permission
@@ -3435,6 +3439,25 @@ mod tests {
             continuation_count: 0,
             reason: None,
         };
+
+        for (model, effort, expected) in [
+            ("openai/gpt-5", Some("high"), "openai/gpt-5#high"),
+            ("openai/gpt-5#low", Some("high"), "openai/gpt-5#low"),
+            ("openai/gpt-5", None, "openai/gpt-5"),
+        ] {
+            let mut job = job.clone();
+            job.model = Some(model.to_string());
+            job.effort = effort.map(String::from);
+            let turn = TurnInput::Start {
+                prompt: "hello",
+                live: false,
+            };
+            let args = engine.job_command(&job, turn).expect("plan").args;
+            assert!(
+                args.windows(2).any(|w| w == ["--model", expected]),
+                "{model} with {effort:?}: {args:?}"
+            );
+        }
 
         let start_plan = engine
             .job_command(
