@@ -112,7 +112,6 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	emitIf(r, agent, evs)
 	return 30 * time.Second, nil
 }
-
 func (r *AgentReconciler) readAgentWorker(ctx context.Context, agent *kubeadpv1alpha1.Agent, wclient *kubeadp.Client) agentWorkerRead {
 	rd := agentWorkerRead{now: r.now(), pvcActual: map[string]int64{}, pvcReadErr: map[string]bool{}}
 	infoCtx, cancelInfo := context.WithTimeout(ctx, workerCallTimeout)
@@ -165,7 +164,6 @@ func (r *AgentReconciler) readAgentWorker(ctx context.Context, agent *kubeadpv1a
 	rd.auth, _ = wclient.AuthStatus(syncCtx)
 	return rd
 }
-
 func decideAgentWorkerUnreachable(agent *kubeadpv1alpha1.Agent, rd agentWorkerRead) AgentStateDecision {
 	var lastSync, unreachableSince *time.Time
 	if agent.Status.Worker != nil && agent.Status.Worker.LastSyncTime != nil {
@@ -191,14 +189,18 @@ func decideAgentWorkerUnreachable(agent *kubeadpv1alpha1.Agent, rd agentWorkerRe
 	ensureAgentWorker(agent).Ready = false
 	return dec
 }
-
 func ensureAgentWorker(agent *kubeadpv1alpha1.Agent) *kubeadpv1alpha1.WorkerStatus {
 	if agent.Status.Worker == nil {
 		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}
 	return agent.Status.Worker
 }
-
+func ensureCapacity(w *kubeadpv1alpha1.WorkerStatus) *kubeadpv1alpha1.WorkerCapacityStatus {
+	if w.Capacity == nil {
+		w.Capacity = &kubeadpv1alpha1.WorkerCapacityStatus{}
+	}
+	return w.Capacity
+}
 func decideAgentWorker(agent *kubeadpv1alpha1.Agent, rd agentWorkerRead) []syncEvent {
 	var evs []syncEvent
 	w := ensureAgentWorker(agent)
@@ -206,7 +208,6 @@ func decideAgentWorker(agent *kubeadpv1alpha1.Agent, rd agentWorkerRead) []syncE
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeWorkerReachable, Status: metav1.ConditionTrue, Reason: "WorkerReachable", Message: "The agent responded to /api/v1/info"})
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeWorkerSyncStale, Status: metav1.ConditionFalse, Reason: kubeadpv1alpha1.ReasonWorkerSyncFresh, Message: "Status is fresh"})
 	w.LastSyncTime, w.Ready = &nowMeta, true
-
 	if info := rd.info; info != nil {
 		if info.BootID != "" {
 			w.BootID = info.BootID
@@ -214,17 +215,12 @@ func decideAgentWorker(agent *kubeadpv1alpha1.Agent, rd agentWorkerRead) []syncE
 		if srv, ok := info.Server["version"].(string); ok {
 			w.Version = srv
 		}
+		capacity := ensureCapacity(w)
 		if mp, ok := info.Capacity["max_parallel"].(float64); ok {
-			if w.Capacity == nil {
-				w.Capacity = &kubeadpv1alpha1.WorkerCapacityStatus{}
-			}
-			w.Capacity.MaxParallel = int32(mp)
+			capacity.MaxParallel = int32(mp)
 		}
 		if run, ok := info.Capacity["running"].(float64); ok {
-			if w.Capacity == nil {
-				w.Capacity = &kubeadpv1alpha1.WorkerCapacityStatus{}
-			}
-			w.Capacity.Running = int32(run)
+			capacity.Running = int32(run)
 		}
 		if disk := workspaceDisk(info.Disk); disk != nil {
 			w.Disk = disk
@@ -279,7 +275,6 @@ func decideAgentWorker(agent *kubeadpv1alpha1.Agent, rd agentWorkerRead) []syncE
 	}
 	return evs
 }
-
 func decideAgentQuota(agent *kubeadpv1alpha1.Agent, q *kubeadp.QuotaResponse, err error, provider *kubeadpv1alpha1.QuotaProvider, now time.Time) {
 	w := agent.Status.Worker
 	switch {
@@ -317,7 +312,6 @@ func decideAgentQuota(agent *kubeadpv1alpha1.Agent, q *kubeadp.QuotaResponse, er
 		meta.RemoveStatusCondition(&agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeQuotaOK)
 	}
 }
-
 func (r *AgentReconciler) agentPodTemplate(ctx context.Context, agent *kubeadpv1alpha1.Agent) corev1.PodTemplateSpec {
 	var dep appsv1.Deployment
 	if err := r.Get(ctx, types.NamespacedName{Name: ServerDeploymentName(agent.Name), Namespace: agent.Namespace}, &dep); err != nil {
@@ -325,14 +319,11 @@ func (r *AgentReconciler) agentPodTemplate(ctx context.Context, agent *kubeadpv1
 	}
 	return dep.Spec.Template
 }
-
 func workerCapabilitiesRevision(bootID string, template corev1.PodTemplateSpec) string {
 	raw, _ := json.Marshal(template)
 	return fmt.Sprintf("%s|%x", bootID, sha256.Sum256(raw))
 }
-
 func shouldFetchCapabilities(cached, current string) bool { return cached == "" || cached != current }
-
 func workspaceDisk(disk map[string]any) *kubeadpv1alpha1.WorkerDiskStatus {
 	root, _ := disk["workspace_root"].(map[string]any)
 	total, tOK := root["total_bytes"].(float64)
@@ -377,7 +368,6 @@ func pvcRequestedBytes(agent *kubeadpv1alpha1.Agent, volume string) int64 {
 	}
 	return q.Value()
 }
-
 func storageVolumeFromInfo(storage map[string]any, volume string) *kubeadpv1alpha1.WorkerVolumeStorage {
 	volumes, _ := storage["volumes"].(map[string]any)
 	vol, _ := volumes[volume].(map[string]any)
@@ -386,7 +376,6 @@ func storageVolumeFromInfo(storage map[string]any, volume string) *kubeadpv1alph
 	}
 	return nil
 }
-
 func storageMapFromInfo(storage map[string]any, key string) map[string]int64 {
 	raw, _ := storage[key].(map[string]any)
 	out := make(map[string]int64, len(raw))
@@ -400,27 +389,15 @@ func storageMapFromInfo(storage map[string]any, key string) map[string]int64 {
 	}
 	return out
 }
-
 func gibibytes(n int64) string { return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30)) }
-
-func claimSizeBytes(pvc *corev1.PersistentVolumeClaim) int64 {
-	if pvc == nil {
-		return 0
-	}
-	for _, m := range []corev1.ResourceList{pvc.Status.Capacity, pvc.Spec.Resources.Requests} {
-		if qty, ok := m[corev1.ResourceStorage]; ok && qty.Value() > 0 {
-			return qty.Value()
-		}
-	}
-	return 0
-}
-
 func (r *AgentReconciler) pvcActualBytes(ctx context.Context, agent *kubeadpv1alpha1.Agent, volume string) (int64, bool) {
 	if spec, ok := pvcVolumeSpecs[volume]; r.Client != nil && ok {
 		var pvc corev1.PersistentVolumeClaim
 		if err := r.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: spec.nameFn(agent.Name)}, &pvc); err == nil {
-			if size := claimSizeBytes(&pvc); size > 0 {
-				return size, true
+			for _, m := range []corev1.ResourceList{pvc.Status.Capacity, pvc.Spec.Resources.Requests} {
+				if qty, ok := m[corev1.ResourceStorage]; ok && qty.Value() > 0 {
+					return qty.Value(), true
+				}
 			}
 		} else if !apierrors.IsNotFound(err) {
 			return 0, false
@@ -428,7 +405,6 @@ func (r *AgentReconciler) pvcActualBytes(ctx context.Context, agent *kubeadpv1al
 	}
 	return pvcRequestedBytes(agent, volume), true
 }
-
 func decideStorageCondition(agent *kubeadpv1alpha1.Agent, storage map[string]any, actual map[string]int64, readErr map[string]bool) []syncEvent {
 	w := ensureAgentWorker(agent)
 	if len(storage) == 0 {
@@ -481,21 +457,6 @@ func decideStorageCondition(agent *kubeadpv1alpha1.Agent, storage map[string]any
 	}
 	return nil
 }
-
-func (r *AgentReconciler) syncStorageCondition(ctx context.Context, agent *kubeadpv1alpha1.Agent, storage map[string]any) {
-	actual, readErr := map[string]int64{}, map[string]bool{}
-	for _, vol := range []string{"sessions", "workspace"} {
-		if storageVolumeFromInfo(storage, vol) != nil {
-			if n, ok := r.pvcActualBytes(ctx, agent, vol); ok {
-				actual[vol] = n
-			} else {
-				readErr[vol] = true
-			}
-		}
-	}
-	emitIf(r, agent, decideStorageCondition(agent, storage, actual, readErr))
-}
-
 func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInstructionsStatus {
 	if len(info) == 0 {
 		return nil
@@ -508,7 +469,6 @@ func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInst
 	}
 	return st
 }
-
 func hindsightMemoryStatus(info map[string]any) *kubeadpv1alpha1.HindsightMemoryStatus {
 	if len(info) == 0 || stringValue(info["state"]) == "skipped" {
 		return nil
@@ -522,7 +482,6 @@ func hindsightMemoryStatus(info map[string]any) *kubeadpv1alpha1.HindsightMemory
 	}
 	return st
 }
-
 func syncMemoryCondition(_ *AgentReconciler, agent *kubeadpv1alpha1.Agent, info map[string]any) {
 	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMemoryReady, Status: metav1.ConditionTrue, Reason: kubeadpv1alpha1.ReasonMemoryReady}
 	switch lastErr, lastSave := stringValue(info["last_error"]), stringValue(info["last_success_at"]); {
@@ -538,12 +497,10 @@ func syncMemoryCondition(_ *AgentReconciler, agent *kubeadpv1alpha1.Agent, info 
 	}
 	meta.SetStatusCondition(&agent.Status.Conditions, cond)
 }
-
 func recentMemorySave(s string, w time.Duration) bool {
 	t := parseTimePtr(s)
 	return t != nil && time.Since(t.Time) < w
 }
-
 func decideInstructionsCondition(agent *kubeadpv1alpha1.Agent, info map[string]any) []syncEvent {
 	state, path, reason := stringValue(info["state"]), stringValue(info["path"]), stringValue(info["reason"])
 	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeInstructionsLoaded}
@@ -565,9 +522,8 @@ func decideInstructionsCondition(agent *kubeadpv1alpha1.Agent, info map[string]a
 	default:
 		cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonInstructionsMissing
 		src := ""
-		if agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
-			g := agent.Spec.Instructions.Global
-			src = fmt.Sprintf(" (ConfigMap %q key %q)", g.Name, g.Key)
+		if in := agent.Spec.Instructions; in != nil && in.Global != nil {
+			src = fmt.Sprintf(" (ConfigMap %q key %q)", in.Global.Name, in.Global.Key)
 		}
 		cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s%s", state, path, src)
 		if reason != "" {
@@ -582,11 +538,6 @@ func decideInstructionsCondition(agent *kubeadpv1alpha1.Agent, info map[string]a
 	}
 	return nil
 }
-
-func syncInstructionsCondition(r *AgentReconciler, a *kubeadpv1alpha1.Agent, i map[string]any) {
-	emitIf(r, a, decideInstructionsCondition(a, i))
-}
-
 func decideMountVisibilityCondition(agent *kubeadpv1alpha1.Agent, findings []string) []syncEvent {
 	if len(findings) == 0 {
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMountsVisible, Status: metav1.ConditionTrue, Reason: kubeadpv1alpha1.ReasonMountsVisible, Message: "All mounted files and environment variables are visible to jobs"})
@@ -600,7 +551,6 @@ func decideMountVisibilityCondition(agent *kubeadpv1alpha1.Agent, findings []str
 	}
 	return nil
 }
-
 func applyModelsProbeStatus(worker *kubeadpv1alpha1.WorkerStatus, infoAuth map[string]any) {
 	rawProbe, ok := infoAuth["models_probe"].(map[string]any)
 	if worker == nil || !ok || rawProbe == nil {
@@ -617,9 +567,7 @@ func applyModelsProbeStatus(worker *kubeadpv1alpha1.WorkerStatus, infoAuth map[s
 		worker.Auth.NextTryUnix = nextTry
 	}
 }
-
 func stringValue(v any) string { s, _ := v.(string); return s }
-
 func numericValue(v any) (int64, bool) {
 	switch n := v.(type) {
 	case float64:
@@ -634,7 +582,6 @@ func numericValue(v any) (int64, bool) {
 	}
 	return 0, false
 }
-
 func decideSandboxCondition(agent *kubeadpv1alpha1.Agent, sandbox map[string]any) []syncEvent {
 	probeError, reported := sandbox["error"]
 	if !reported {
@@ -652,10 +599,6 @@ func decideSandboxCondition(agent *kubeadpv1alpha1.Agent, sandbox map[string]any
 		return []syncEvent{{corev1.EventTypeWarning, "SandboxNotReady", "SandboxProbe", cond.Message}}
 	}
 	return nil
-}
-
-func syncSandboxCondition(r *AgentReconciler, a *kubeadpv1alpha1.Agent, s map[string]any) {
-	emitIf(r, a, decideSandboxCondition(a, s))
 }
 
 var engineSetupTable = map[string]struct {
@@ -686,11 +629,6 @@ func decideEngineSetupCondition(agent *kubeadpv1alpha1.Agent, setup *kubeadp.Eng
 	}
 	return nil
 }
-
-func syncEngineSetupCondition(r *AgentReconciler, a *kubeadpv1alpha1.Agent, s *kubeadp.EngineSetupInfo) {
-	emitIf(r, a, decideEngineSetupCondition(a, s))
-}
-
 func setQuotaOKCondition(agent *kubeadpv1alpha1.Agent, snap *kubeadp.QuotaSnapshot, engine string, staleAfter time.Duration, now time.Time) {
 	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeQuotaOK, Status: metav1.ConditionFalse, Reason: "ProviderQuotaUnreadable", Message: quotaUnreadableReason(agent.Name, nil, snap)}
 	switch {
