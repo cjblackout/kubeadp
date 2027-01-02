@@ -425,7 +425,14 @@ def run_ended_retry(ctx, engine):
                     "delete job " + lost)
         ctx.env.cluster.purge_job_row(lost, ctx.env.namespace)
         _finish_observed(ctx, lost, "lost", "Failed", "agent-lost")
-        _retry_queued(ctx, lost, "Failed", "lost")
+        # SPEC.md:214 & job_actions.go:546-554: a lost job whose worker record
+        # is gone cannot be retried in place (404 job_not_found).
+        lcode, lbody = ctx.env.rest.post_json(
+            _BASE % (ctx.env.namespace, lost) + "/retry",
+            {"prompt": "scenario:noop j465 retry of %s" % lost})
+        ctx.assert_eq("j465.lost.retry.post", lcode, 404,
+                      detail="expected 404 job_not_found for lost job: %s" % str(lbody)[:200])
+        ctx.assert_in("j465.lost.retry.reason", "job_not_found", str(lbody))
 
         killed = _observe_start_j465(ctx, engine, "killed-%s" % engine, "j5_stall")
         cleanup.add(lambda n=killed: ctx.env.cluster.delete_job(n, ctx.env.namespace),
