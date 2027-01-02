@@ -54,6 +54,8 @@ kubectl annotate job.kubeadp.io fix-pagination -n demo \
   kubeadp.io/retry-compact="true" --overwrite
 ```
 
+A Retry after a Stop continues the Job and removes the `kubeadp.io/stop` annotation. A Stop cancels a Retry that still waits for a slot.
+
 You see a new entry appear in `status.actions` (or condition `ActionQueued` with `WaitingForCapacity`, `WaitingForQuota`, `WaitingForAgent`, or `WaitingForWorker` while waiting for a slot). A queued action times out after 30 minutes only when the wait cannot progress, such as a suspended Agent.
 
 ## Declarative actions with `spec.actionRequests`
