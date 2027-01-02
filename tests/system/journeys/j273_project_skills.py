@@ -142,15 +142,30 @@ def run_skill_ref(ctx, engine) -> None:
                 "agentRef": {"name": ag},
                 "project": proj,
                 "model": "mock-model-a",
-                # Two named skills fetched per-run: prove each by name.
-                "description": ("RUN: "
-                                "P=$(find /etc/kubeadp-run -type d -name rel "
-                                "-path '*/skills/*' 2>/dev/null | head -1); "
-                                "[ -n \"$P\" ] && cat \"$P/README.md\" > .rel; "
-                                "Q=$(find /etc/kubeadp-run -type d -name plain "
-                                "-path '*/skills/*' 2>/dev/null | head -1); "
-                                "[ -n \"$Q\" ] && cat \"$Q/README.md\" > .plain; "
-                                "echo ok > .done"),
+                # Two named skills fetched per-run into creds_dir/settings/
+                # (run_settings.rs:312-316): prove each by name.
+                "description": (
+                    "RUN: "
+                    "P=$(python3 -c 'import json,os; "
+                    "c=json.loads(os.environ.get(\"OPENCODE_CONFIG_CONTENT\",\"{}\")); "
+                    "ps=(c.get(\"skills\") or {}).get(\"paths\") or []; "
+                    "print(next((p for p in ps if p.endswith(\"/rel\")), \"\"))' "
+                    "2>/dev/null); "
+                    "if [ -z \"$P\" ]; then "
+                    "P=$(find / \"$HOME\" /tmp /var -type d -name rel "
+                    "-path '*/skills/*' 2>/dev/null | head -1); fi; "
+                    "[ -n \"$P\" ] && cat \"$P/README.md\" > .rel; "
+                    "Q=$(python3 -c 'import json,os; "
+                    "c=json.loads(os.environ.get(\"OPENCODE_CONFIG_CONTENT\",\"{}\")); "
+                    "ps=(c.get(\"skills\") or {}).get(\"paths\") or []; "
+                    "print(next((p for p in ps if p.endswith(\"/plain\")), \"\"))' "
+                    "2>/dev/null); "
+                    "if [ -z \"$Q\" ]; then "
+                    "Q=$(find / \"$HOME\" /tmp /var -type d -name plain "
+                    "-path '*/skills/*' 2>/dev/null | head -1); fi; "
+                    "[ -n \"$Q\" ] && cat \"$Q/README.md\" > .plain; "
+                    "echo ok > .done"
+                ),
             },
             "noop", engine, "probe the skill ref and the skill list",
             max_runtime=30, wait_terminal=True)
