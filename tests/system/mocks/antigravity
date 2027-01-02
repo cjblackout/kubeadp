@@ -256,6 +256,13 @@ def cmd_session(flags, positional, argv_orig):
                 pass
             scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
             sc = scenarios.get(scen_name)
+            if sc.get("status") == "error":
+                # An engine that ends on the error its scenario carries (the
+                # job path mirrors this): the line lands on the terminal and
+                # the exit is non-zero, so the supervisor counts the crash
+                # and classifies the reason from the terminal line.
+                common.emit_raw(sc.get("error") or "engine error")
+                sys.exit(1)
             # perform work for real (the turn takes its time, writes its
             # files and runs its shell command in the worktree)
             delay_s = float(sc.get("delay_s") or 0)

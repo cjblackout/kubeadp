@@ -341,6 +341,75 @@ def _mcp_entries(world):
                 for name, entry in (doc.get("mcpServers") or {}).items()}
     return {}
 
+
+def _mcp_entries_for(world, agent, name) -> dict:
+    """The MCP servers of ONE named session, as the engine of this session
+    itself shows its configuration (the daemon entry carries none):
+    - opencode: the OPENCODE_CONFIG_CONTENT of the engine process, whose
+      'mcp' map holds {name: {command, environment}};
+    - claude-code: the --mcp-config file of the launch, whose 'mcpServers'
+      holds {name: {command, args, env}};
+    - antigravity: the .gemini/config/mcp_config.json of the engine home,
+      whose 'mcpServers' holds {name: {command, args, env}}.
+    {} when the engine shows none of it yet."""
+    engine = (world.settings or {}).get("engine")
+    if engine == "opencode":
+        pid = _daemon_named(world, agent, name).get("pid")
+        if not pid:
+            return {}
+        raw = _exec_in(world, agent,
+                       ["sh", "-c",
+                        "tr '\\0' '\\n' < /proc/%s/environ 2>&- |"
+                        " grep '^OPENCODE_CONFIG_CONTENT=' | cut -d= -f2-" % pid])
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return {}
+        return {n: {"command": (e or {}).get("command") or []}
+                for n, e in (doc.get("mcp") or {}).items()}
+    if engine == "claude-code":
+        path = ""
+        pod, container = _pod_of(world, agent)
+        out = world.ctx.env.cluster.exec_in_pod(
+            pod, world.ctx.env.namespace,
+            ["sh", "-c",
+             'tail -n 40 "$HOME/.kubeadp-mock/invocations.jsonl" 2>&-'],
+            container)
+        for line in reversed([l for l in (out or "").splitlines() if l.strip()]):
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("mode") not in ("session", "serve"):
+                continue
+            argv = rec.get("argv") or []
+            if "--mcp-config" in argv:
+                path = argv[argv.index("--mcp-config") + 1]
+            break
+        if not path:
+            return {}
+        raw = _exec_in(world, agent, ["sh", "-c", "cat '%s' 2>&-" % path])
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return {}
+        return {n: {"command": (e or {}).get("command") or []}
+                for n, e in (doc.get("mcpServers") or {}).items()}
+    if engine == "antigravity":
+        home = _engine_home(world, agent, name)
+        if not home:
+            return {}
+        raw = _exec_in(world, agent,
+                       ["sh", "-c",
+                        "cat '%s/.gemini/config/mcp_config.json' 2>&-" % home])
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return {}
+        return {n: {"command": (e or {}).get("command") or []}
+                for n, e in (doc.get("mcpServers") or {}).items()}
+    return {}
+
 def _access_binding(world, kind=None, name_has=None, reason_has=None):
     for b in ((_status(world).get("access") or {}).get("bindings") or []):
         if kind and b.get("kind") != kind:

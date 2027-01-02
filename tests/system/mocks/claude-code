@@ -348,15 +348,39 @@ def cmd_session(flags):
         sys.stdout.flush()
     _write_start_screen(session_id)
     reply = 0
+    # Auto compaction, as the real engine: CLAUDE_CODE_AUTO_COMPACT_WINDOW
+    # carries the token window (the daemon sets it from thresholdTokens).
+    # Crossing it writes a compact_boundary into the transcript, and the
+    # continued conversation keeps the first user line as its summary.
+    window = int(os.environ.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW") or 0)
+    tokens = 0
+    compacted = False
+    summary = ""
     try:
         for line in sys.stdin:
             line = line.strip()
             if not line:
                 continue
+            tokens += len(line)
+            if window > 0 and not compacted and tokens >= window:
+                _append_boundary(tpath, session_id, tokens)
+                compacted = True
+            if not summary:
+                summary = line
             scen_name = common.scenario_from(line) or os.environ.get("MOCK_ENGINE_SCENARIO")
             sc = scenarios.get(scen_name)
             if sc is None:
                 sc = {}
+            if sc.get("status") == "error":
+                # An engine that ends on the error its scenario carries (the
+                # job path mirrors this): the line lands on the terminal and
+                # the exit is non-zero, so the supervisor counts the crash
+                # and classifies the reason from the terminal line.
+                err = sc.get("error") or "engine error"
+                sys.stdout.write("%s\n" % err)
+                sys.stdout.flush()
+                sys.stderr.write("%s\n" % err)
+                sys.exit(1)
             _append_transcript(tpath, session_id, "user", line)
             # perform work for real
             delay_s = float(sc.get("delay_s") or 0)
@@ -367,6 +391,8 @@ def cmd_session(flags):
             if sc.get("shell"):
                 common.run_shell(sc["shell"], workdir)
             answer = sc.get("result_text") or "ok"
+            if compacted:
+                answer = "ok (kept: %s)" % summary
             _append_transcript(tpath, session_id, "assistant", answer)
             sys.stdout.write("\x1b[?25l\n")
             sys.stdout.write("m%d: %s\n" % (reply, answer))
@@ -384,6 +410,23 @@ def _append_transcript(path, session_id, role, text):
         "session_id": session_id,
         "timestamp": _ts(),
         "message": {"role": role, "content": [{"type": "text", "text": text}]},
+    }
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, separators=(",", ":")) + "\n")
+
+
+def _append_boundary(path, session_id, pre_tokens):
+    """A session compaction boundary the way the engine writes it into its
+    transcript: the daemon parses root entries of this shape
+    ({'type': 'system', 'subtype': 'compact_boundary', 'compact_metadata':
+    {...}}) and records the compaction for the run."""
+    entry = {
+        "type": "system",
+        "subtype": "compact_boundary",
+        "session_id": session_id,
+        "timestamp": _ts(),
+        "compact_metadata": {"trigger": "auto", "pre_tokens": pre_tokens,
+                             "post_tokens": 42},
     }
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, separators=(",", ":")) + "\n")
