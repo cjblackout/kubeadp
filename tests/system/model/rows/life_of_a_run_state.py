@@ -444,12 +444,12 @@ def life_instructions_order(world, engine=None, run=None, **_):
     _ensure_cm(world, agent_cm, {"global.md": m_agent + "\n"})
     _ensure_cm(world, proj_cm, {"project.md": m_proj + "\n"})
     _ensure_cm(world, run_cm, {"run.md": m_run + "\n"})
+    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
     agent = _scen_agent(world, engine, "instord", {
         "projects": [{"name": proj}],
         "instructions": {"global": {"name": agent_cm, "key": "global.md"}},
         "sessions": {"instructions": {"global": {"name": agent_cm, "key": "global.md"}}},
     })
-    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
     name = "%s-s" % agent if run == "session" else _slug(world, "instord", engine)
     try:
         if run == "session":
