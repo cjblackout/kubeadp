@@ -1136,6 +1136,85 @@ def _case_daemon_jobs(ctx, engine):
                       "the job's status route answers for the job the case put there")
 
 
+def _case_crd_roundtrip(ctx, engine):
+    """The Team and A2APolicy fields the case sets are stored and read back.
+
+    Each CRD the case creates is read back from the cluster, and every field the
+    case put there is proved by that value (the stored object is the independent
+    source): a field the API dropped or rewrote does not match.  Proving a leaf
+    covers its container ancestors in the catalogue."""
+    if not _guard(ctx, "j617.crd"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+
+    with ctx.part("the Team's stored description"):
+        team = "j617-crd-team-%s" % engine
+        code, _ = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/teams" % ns,
+            {"name": team, "description": "the j617 round-trip team"})
+        ctx.assert_eq("crd.team.status", code, 201)
+        tsp = (ctx.env.cluster.get("team", team, ns) or {}).get("spec") or {}
+        ctx.prove("crd_field", "Team.spec.description", tsp.get("description"),
+                  "the j617 round-trip team",
+                  "the Team stores the description the case put there")
+
+    with ctx.part("the A2APolicy's stored rule fields"):
+        policy = "j617-crd-a2a-%s" % engine
+        rule = {
+            "name": "j617-rule",
+            "effect": "Allow",
+            "actions": ["send"],
+            "from": {"agent": "from-agent", "team": "team-a", "role": "jobs",
+                     "principalKind": "agent", "spiffe": "spiffe://j617/from",
+                     "labels": {"j617": "from"}},
+            "to": {"agent": "to-agent", "team": "team-b", "role": "sessions",
+                   "principalKind": "session", "spiffe": "spiffe://j617/to",
+                   "labels": {"j617": "to"}},
+            "ttl": "1h",
+            "when": "true",
+        }
+        code, _ = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/a2apolicies" % ns,
+            {"name": policy, "rules": [rule]})
+        ctx.assert_eq("crd.a2a.status", code, 201)
+        rules = ((ctx.env.cluster.get("a2apolicy", policy, ns) or {}).get("spec") or {}).get("rules") or [{}]
+        r0 = rules[0]
+        frm = r0.get("from") or {}
+        to = r0.get("to") or {}
+        acts = r0.get("actions") or []
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].name", r0.get("name"), "j617-rule",
+                  "the rule's name round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].actions", acts, ["send"],
+                  "the rule's actions round-trip")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].actions[]", (acts or [""])[0], "send",
+                  "the rule's action element round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.labels", frm.get("labels"),
+                  {"j617": "from"}, "the sender labels round-trip")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.principalKind",
+                  frm.get("principalKind"), "agent", "the sender principalKind round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.role", frm.get("role"), "jobs",
+                  "the sender role round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.spiffe", frm.get("spiffe"),
+                  "spiffe://j617/from", "the sender spiffe round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.team", frm.get("team"), "team-a",
+                  "the sender team round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.labels", to.get("labels"),
+                  {"j617": "to"}, "the target labels round-trip")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.principalKind",
+                  to.get("principalKind"), "session", "the target principalKind round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.role", to.get("role"), "sessions",
+                  "the target role round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.spiffe", to.get("spiffe"),
+                  "spiffe://j617/to", "the target spiffe round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.team", to.get("team"), "team-b",
+                  "the target team round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].ttl", r0.get("ttl"), "1h",
+                  "the rule's ttl round-trips")
+        ctx.prove("crd_field", "A2APolicy.spec.rules[].when", r0.get("when"), "true",
+                  "the rule's when round-trips")
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -1187,4 +1266,9 @@ CASES = [
               "case attached and the job the case ran both appear in the daemon's list routes, "
               "and the job's status route answers for the job the case put there",
               _case_daemon_jobs, engines=("opencode",)),
+    CaseSpec("J617-14", "the Team and A2APolicy fields the case sets are stored", "J617",
+              "a Team and an A2APolicy created by the case are read back from the cluster, and "
+              "every field the case put there (the team's description, the rule's name, actions, "
+              "sender/target selectors, ttl and when) is proved by that stored value",
+              _case_crd_roundtrip, engines=("opencode",)),
 ]
