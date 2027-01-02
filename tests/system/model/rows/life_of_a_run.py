@@ -694,8 +694,8 @@ def _sess_cmdline(world, agent, quoted_needle) -> bool:
     reader's own sh -c command line can never match it."""
     out = _exec_in(world, agent, ["sh", "-c",
         'nd=%s; for f in /proc/[0-9]*/cmdline; do '
-        'c=$(tr "\\0" " " < "$f" 2>&-); '
-        'case "$c" in *"$nd"*) echo hit;; esac; done' % quoted_needle])
+        'if [ -r "$f" ]; then c=$(tr "\\0" " " < "$f" 2>&-) || continue; '
+        'case "$c" in *"$nd"*) echo hit;; esac; fi; done; exit 0' % quoted_needle])
     return "hit" in (out or "")
 
 

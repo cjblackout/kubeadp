@@ -1000,7 +1000,7 @@ PYEOF
         "model": "mock-model-a",
     },
     "iso_probe_envlink": {
-        "description": "check planted plain and denied pod env vars and a link in the worktree to a hidden secret",
+        "description": "check planted pod env vars and a link in the worktree to a hidden secret",
         "files": [],
         "shell": r"""
 {

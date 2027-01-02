@@ -41,7 +41,7 @@ from rows.support import (
     _use_gitea,
     _wait_running,
 )
-from truth import DEFAULT_MODEL, agent_sa_name, job_spec_agent, wait_worker_worktree
+from truth import DEFAULT_MODEL, DEFAULT_PROJECT, agent_sa_name, job_spec_agent, wait_worker_worktree
 
 
 _PERSIST = {
@@ -99,7 +99,7 @@ def _make_job(world, agent: str, engine: str, scenario: str, prompt: str,
               wait_terminal: bool = True) -> str:
     """Create a Job on the named agent and return its name."""
     jname = name or _slug(world, "j", engine)
-    jspec = {"agentRef": {"name": agent}, "project": world.names.get("Project", "mock-project"),
+    jspec = {"agentRef": {"name": agent}, "project": DEFAULT_PROJECT,
              "model": DEFAULT_MODEL, "description": prompt}
     if spec:
         jspec.update(spec)
@@ -666,12 +666,14 @@ def _install_fake_mcp_pkg(world, agent: str, package: str, marker_file: str,
     })
     _exec_in(world, agent, [
         "sh", "-c",
-        "mkdir -p \"${PLUGIN_DIR:-/plugins}/node_modules/" + package + "\" && "
-        "cat > \"${PLUGIN_DIR:-/plugins}/node_modules/" + package +
+        "pdir=\"${PLUGIN_DIR:-/plugins}\"; "
+        "if [ ! -d \"$pdir\" ] || [ ! -w \"$pdir\" ]; then pdir=\"$HOME/.local/plugins\"; fi; "
+        "mkdir -p \"$pdir/node_modules/" + package + "\" && "
+        "cat > \"$pdir/node_modules/" + package +
         "/package.json\" <<'JSON'\n" + pkg_json + "\nJSON\n"
-        "cat > \"${PLUGIN_DIR:-/plugins}/node_modules/" + package +
+        "cat > \"$pdir/node_modules/" + package +
         "/bin.js\" <<'SH'\n" + script + "SH\n"
-        "chmod +x \"${PLUGIN_DIR:-/plugins}/node_modules/" + package + "/bin.js\"",
+        "chmod +x \"$pdir/node_modules/" + package + "/bin.js\"",
     ])
 
 
@@ -688,9 +690,9 @@ def life_mcp_tool_call(world, engine=None, run=None, **_):
     pkg = "@lor/mcp-%s" % t
     answer = "MCP-ANSWER-%s" % t
     marker = "/tmp/lor-mcp-%s.txt" % t
-    agent = _scen_agent(world, engine, "mcp")
-    _install_fake_mcp_pkg(world, agent, pkg, marker, answer)
     mcp_spec = [{"name": mcp_name, "package": pkg, "args": [marker]}]
+    agent = _scen_agent(world, engine, "mcp", {"mcpServers": mcp_spec})
+    _install_fake_mcp_pkg(world, agent, pkg, marker, answer)
     if run == "session":
         name = "%s-s" % agent
         try:
@@ -731,7 +733,8 @@ def _skill_file(world, agent, skill_name):
                    ["sh", "-c",
                     "f=$(find /run/kubeadp-agent -maxdepth 12 -type f "
                     "-path '*skills/%s/SKILL.md' | head -1); "
-                    "printf '%%s\\n' \"$f\"; cat \"$f\" 2>&-" % skill_name])
+                    "printf '%%s\\n' \"$f\"; "
+                    "if [ -n \"$f\" ]; then cat \"$f\" 2>&-; fi" % skill_name])
     parts = (out or "").split("\n", 1)
     path = (parts[0] or "").strip()
     return path, (parts[1] if len(parts) > 1 else "")

@@ -93,13 +93,15 @@ def _fix_mcp_packages(world, row):
         world.ctx.env.cluster.exec_in_pod(
             pod, world.ctx.env.namespace,
             ["sh", "-c",
-             "mkdir -p \"${PLUGIN_DIR:-/plugins}/node_modules/" + package + "\" && "
-             "cat > \"${PLUGIN_DIR:-/plugins}/node_modules/" + package +
+             "pdir=\"${PLUGIN_DIR:-/plugins}\"; "
+             "if [ ! -d \"$pdir\" ] || [ ! -w \"$pdir\" ]; then pdir=\"$HOME/.local/plugins\"; fi; "
+             "mkdir -p \"$pdir/node_modules/" + package + "\" && "
+             "cat > \"$pdir/node_modules/" + package +
              "/package.json\" <<'JSON'\n" +
              json.dumps({"name": package, "version": "1.0.0",
                          "bin": {package.split('/')[-1]: "bin.js"}}) + "\nJSON\n"
              "printf '#!/bin/sh\\nsleep infinity\\n' "
-             "> \"${PLUGIN_DIR:-/plugins}/node_modules/" + package + "/bin.js\""],
+             "> \"$pdir/node_modules/" + package + "/bin.js\""],
             container)
 
     names = set()

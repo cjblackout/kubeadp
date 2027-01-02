@@ -2300,7 +2300,9 @@ def rights_sees_exactly(world, role=None, sign_in=None, **_):
     if agent is None:
         raise c.NotClaimed("this world has no agent for the role to see")
     ctx = world.ctx
-    ns, rest = ctx.env.namespace, ctx.env.rest
+    ns, rest, cluster = ctx.env.namespace, ctx.env.rest, ctx.env.cluster
+    proj = "org-r01-%s" % _tag()
+    cluster.create_project(proj, ns, {})
     _as(world, _role_token(world, role))
     try:
         code, b = rest.get_json("/api/v1/namespaces/%s/agents/" % ns)
@@ -2310,15 +2312,15 @@ def rights_sees_exactly(world, role=None, sign_in=None, **_):
             _listed(ctx, "GET agents as %s" % role, code, b, agent, "rights %s agents" % role)
             ctx.assert_eq("rights %s sees no foreign agent" % role,
                           "org-foreign-no-such-agent" in _text(b), False)
-        if world.names.get("Project"):
-            code, b = rest.get_json("/api/v1/namespaces/%s/projects/" % ns)
-            if role == "nobody":
-                _denied(ctx, "GET projects as nobody", code, b, "rights nobody projects")
-            else:
-                _listed(ctx, "GET projects as %s" % role, code, b,
-                        world.names["Project"], "rights %s projects" % role)
+        code, b = rest.get_json("/api/v1/namespaces/%s/projects/" % ns)
+        if role == "nobody":
+            _denied(ctx, "GET projects as nobody", code, b, "rights nobody projects")
+        else:
+            _listed(ctx, "GET projects as %s" % role, code, b,
+                    proj, "rights %s projects" % role)
     finally:
         _as(world, "")
+        cluster.delete_kind("project", proj, ns)
 
 
 _Beyond = {
@@ -2514,9 +2516,13 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
     ctx = world.ctx
     ns, rest, cluster = ctx.env.namespace, ctx.env.rest, ctx.env.cluster
     me, other = "org-tok-me-%s" % _tag(), "org-tok-other-%s" % _tag()
+    bind_sec = "org-tok-sec-%s" % _tag()
     role_obj, binding = _granted_sa(ctx, me)
     _sa(ctx, me)
     _sa(ctx, other)
+    cluster.apply({"apiVersion": "v1", "kind": "Secret",
+                   "metadata": {"name": bind_sec, "namespace": ns},
+                   "stringData": {"k": "v"}})
 
     def code_of(token):
         _as(world, token)
@@ -2530,12 +2536,18 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
             ctx.assert_eq("rights the own token reads", code_of(mine), 200)
         ctx.assert_eq("rights the other audience is refused", code_of(theirs), 403)
         tok_proc = subprocess.run(
-            ["kubectl", "create", "token", me, "-n", ns, "--duration=15s"],
+            ["kubectl", "create", "token", me, "-n", ns,
+             "--bound-object-kind", "Secret", "--bound-object-name", bind_sec],
             capture_output=True, text=True, timeout=120)
         out = tok_proc.stdout.strip()
-        ctx.assert_eq("rights the short token mints", out != "", True,
+        ctx.assert_eq("rights the bound token mints", out != "", True,
                       detail="rc=%s stderr=%r" % (tok_proc.returncode, tok_proc.stderr.strip()))
-        ctx.assert_eq("rights the token expires at its time", _within(world, lambda: code_of(out) == 401, timeout=120.0), True)
+        # Delete the bound Secret; ReviewToken in auth.go:146-215 does no
+        # caching and hits TokenReview on every request, so it is refused once
+        # Kubernetes removes the Secret.
+        cluster.delete_kind("secret", bind_sec, ns)
+        ctx.assert_eq("rights the deleted bound token is refused",
+                      _within(world, lambda: code_of(out) == 401, timeout=60.0), True)
         if role != "nobody":
             cluster.delete_kind("rolebinding", me + "-binding", ns)
             ctx.assert_eq("rights the changed identity loses the read", _within(world, lambda: code_of(mine) == 403, timeout=120.0), True)
@@ -2547,7 +2559,8 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
     finally:
         _as(world, "")
         for k, n in (("rolebinding", me + "-binding"), ("role", me + "-role"),
-                     ("serviceaccount", me), ("serviceaccount", other)):
+                     ("serviceaccount", me), ("serviceaccount", other),
+                     ("secret", bind_sec)):
             cluster.delete_kind(k, n, ns)
 
 
