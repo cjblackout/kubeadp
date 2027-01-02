@@ -208,22 +208,8 @@ func sandboxPart(cfg agentConfig, ctxFileMounts []fileMount, ctxDirMounts []dirM
 	if len(roList) > 0 {
 		envs = append(envs, corev1.EnvVar{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: strings.Join(roList, ":")})
 	}
-	allow := []string{"OPENCODE_*"}
-	for _, cred := range cfg.credentials {
-		if cred.Env != nil && *cred.Env != "" {
-			allow = append(allow, *cred.Env)
-		}
-	}
-	if cfg.proxy != nil {
-		allow = append(allow, "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
-	}
-	for _, ev := range extraEnvVars(cfg) {
-		if envNameDenied(ev.Name, ev.Value) {
-			continue
-		}
-		allow = append(allow, ev.Name)
-	}
-	envs = append(envs, corev1.EnvVar{Name: "KUBEADP_SANDBOX_ENV_ALLOW", Value: strings.Join(uniqueStrings(allow), ",")})
+	// Same allow-list the worker resolver enforces; one source for both.
+	envs = append(envs, corev1.EnvVar{Name: "KUBEADP_SANDBOX_ENV_ALLOW", Value: strings.Join(effectiveEnvAllow(cfg), ",")})
 	gitCreds, _ := planGitCredentials(ctxGitMounts)
 	envs = append(envs, workerCredentialEnv(gitCreds)...)
 	return podPart{env: envs}

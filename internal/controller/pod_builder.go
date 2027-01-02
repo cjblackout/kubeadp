@@ -649,10 +649,7 @@ func buildCredentials(credentials []kubeadpv1alpha1.Credential) ([]corev1.Volume
 						},
 					},
 				})
-				volumeMounts = append(volumeMounts, corev1.VolumeMount{
-					Name:      volumeName,
-					MountPath: *cred.MountPath,
-				})
+				volumeMounts = append(volumeMounts, writable(volumeName, *cred.MountPath))
 			} else {
 				// Mount entire secret as environment variables
 				envFromSources = append(envFromSources, corev1.EnvFromSource{
@@ -761,16 +758,9 @@ func buildCABundleVolumeMountEnv(caBundle *kubeadpv1alpha1.CABundleConfig) (core
 		}
 	}
 
-	mount := corev1.VolumeMount{
-		Name:      CABundleVolumeName,
-		MountPath: CABundleMountPath,
-		ReadOnly:  true,
-	}
+	mount := readOnly(CABundleVolumeName, CABundleMountPath)
 
-	env := corev1.EnvVar{
-		Name:  CustomCACertEnvVar,
-		Value: CABundleMountPath + "/" + CABundleFileName,
-	}
+	env := env(CustomCACertEnvVar, CABundleMountPath+"/"+CABundleFileName)[0]
 
 	return volume, mount, env
 }
@@ -787,17 +777,11 @@ func buildProxyEnvVars(proxy *kubeadpv1alpha1.ProxyConfig, clusterDomain string)
 	var envVars []corev1.EnvVar
 
 	if proxy.HttpProxy != "" {
-		envVars = append(envVars,
-			corev1.EnvVar{Name: "HTTP_PROXY", Value: proxy.HttpProxy},
-			corev1.EnvVar{Name: "http_proxy", Value: proxy.HttpProxy},
-		)
+		envVars = append(envVars, env("HTTP_PROXY", proxy.HttpProxy, "http_proxy", proxy.HttpProxy)...)
 	}
 
 	if proxy.HttpsProxy != "" {
-		envVars = append(envVars,
-			corev1.EnvVar{Name: "HTTPS_PROXY", Value: proxy.HttpsProxy},
-			corev1.EnvVar{Name: "https_proxy", Value: proxy.HttpsProxy},
-		)
+		envVars = append(envVars, env("HTTPS_PROXY", proxy.HttpsProxy, "https_proxy", proxy.HttpsProxy)...)
 	}
 
 	// Build NO_PROXY: user-specified values + mandatory in-cluster suffixes.
@@ -814,10 +798,7 @@ func buildProxyEnvVars(proxy *kubeadpv1alpha1.ProxyConfig, clusterDomain string)
 		}
 	}
 
-	envVars = append(envVars,
-		corev1.EnvVar{Name: "NO_PROXY", Value: noProxy},
-		corev1.EnvVar{Name: "no_proxy", Value: noProxy},
-	)
+	envVars = append(envVars, env("NO_PROXY", noProxy, "no_proxy", noProxy)...)
 
 	return envVars
 }

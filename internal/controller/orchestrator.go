@@ -852,13 +852,12 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 	main.Env = setEnv(main.Env, env...)
 	main.VolumeMounts = append(main.VolumeMounts,
 		corev1.VolumeMount{Name: ServerSessionVolumeName, MountPath: OrchestratorHomeDir, SubPath: "home"},
-		corev1.VolumeMount{Name: orchestratorConfigVolume, MountPath: OrchestratorConfigMountDir, ReadOnly: true})
-	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: orchestratorConfigVolume, VolumeSource: corev1.VolumeSource{
-		ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: OrchestratorConfigMapName(agent.Name)}}}})
+		readOnly(orchestratorConfigVolume, OrchestratorConfigMountDir))
+	pod.Volumes = append(pod.Volumes, configMapVolume(orchestratorConfigVolume, OrchestratorConfigMapName(agent.Name), nil))
 
 	if src := instructionSources(agent, sessions); len(src) > 0 {
 		pod.Volumes = append(pod.Volumes, corev1.Volume{Name: instructionsVolume, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: src}}})
-		main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: instructionsVolume, MountPath: InstructionsMountPath, ReadOnly: true})
+		main.VolumeMounts = append(main.VolumeMounts, readOnly(instructionsVolume, InstructionsMountPath))
 	}
 
 	// Init containers: stale locks first, session clones last (after repo-sync).
