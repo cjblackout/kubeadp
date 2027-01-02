@@ -72,6 +72,10 @@ jobs:
             ${{ runner.os }}-cargo-blackbox-
       - name: Build release binaries
         run: cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
+      # The sandbox is implemented with bubblewrap: install it for the real
+      # sandbox cases (T196, T197).
+      - name: Install bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
       # The sandbox test applies the real mount plan in a user namespace.
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

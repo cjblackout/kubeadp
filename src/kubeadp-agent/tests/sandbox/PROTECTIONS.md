@@ -16,17 +16,17 @@ is described in the README but not wired into the runner.
 |---|---|---|---|
 | P01 | User + PID + mount + IPC + UTS namespaces on gVisor/runc-ns | gvisor backend (`execute_gvisor`) | R01–R04 (fresh pidns), detect probe tests |
 | P02 | Private network namespace on `net: relay` / `net: none` (loopback-only) | gvisor/kata net-unshare + relay | R10 (shared default), relay tests, R12 |
-| P03 | Read-only whole-tree remount (default-deny) with nested rw re-open | gvisor `TreeReadOnly` + `RemountRw` | gvisor `plan_mounts` unit tests |
-| P04 | Hide directories overmounted by empty tmpfs, with preserved children | gvisor `Hide` mount op | gvisor `plan_mounts` unit tests |
-| P05 | Hide regular files/symlinks by binding `/dev/null` (reads → EOF) | gvisor `Hide` mount op | gvisor `plan_mounts` unit tests |
-| P06 | Private `/tmp` (tmpfs) and private `/dev/shm` tmpfs | gvisor `Tmpfs` ops, kata `kata_prepare_private_shm` | plan_mounts tests, kata shm test |
+| P03 | Read-only whole-tree (default-deny) with nested rw re-open | gvisor bwrap plan: `--ro-bind / /` first, then `--bind` writable paths on top | bwrap `writable_paths_are_reopened_readwrite`, `base_tree_is_read_only_first`; exec tests `exec_nested_rw_under_ro`, `exec_everything_else_is_read_only` |
+| P04 | Hide directories overmounted by empty tmpfs, with preserved children | gvisor bwrap hide phase (hide tmpfs then preserved children bound back) | bwrap `hidden_dir_is_overmounted_and_preserved_child_bound_back`; exec test `exec_hidden_directory` |
+| P05 | Hide regular files/symlinks by binding `/dev/null` (reads → EOF) | gvisor bwrap file-hide phase (`--bind /dev/null dest`) | bwrap `hidden_file_is_replaced_by_dev_null`; exec test `exec_hidden_file` |
+| P06 | Private `/tmp` (tmpfs) and private `/dev/shm` tmpfs | gvisor bwrap `--tmpfs /tmp` + `--tmpfs /dev/shm`, kata `kata_prepare_private_shm` | bwrap `base_tree_is_read_only_first`, kata shm test |
 | P07 | Landlock allow-list domain, default-deny (ro/rw, device nodes, hide) | kata `apply_landlock_domain` | kata `test_apply_landlock_domain_in_child_*`, deny tests |
 | P08 | Landlock scopes: signal + abstract-unix-socket (ABI ≥ 6 gate) | kata `kata_abi_ok` / scope bits | kata `test_kata_abi_gate`, flag calc tests |
 | P09 | ServiceAccount token dir always denied (r + w) | kata `is_k8s_serviceaccount_token_path` / `is_denied_path` | kata deny tests |
 | P10 | Git-repo hide entries denied; grants carved around hidden entries | kata `is_denied_path`, `expand_grant_around_hidden` | kata `test_grant_is_expanded_around_*`, `missing_hide_entry_under_a_git_root…` |
 | P11 | Session grants (`grants.ro_paths/rw_paths/env`), worker never grants | policy `validate`, kata `grant_apply_blocker` | policy/kata grant tests |
 | P12 | Hidden-path fail-closed check before exec | `exec::verify_hidden_paths` | exec.rs tests, R01/R04-ish |
-| P13 | Secret channel via fd 3 → 0400 private-tmp file, launcher zeroizes | gvisor `write_secret`, kata `setup_kata_private_tmp` | R06, kata private-tmp tests |
+| P13 | Secret channel via fd 3 → 0400 private-tmp file, launcher zeroizes | gvisor bwrap `--file` secret phase (`--perms 0400`), kata `setup_kata_private_tmp` | R06, exec test `exec_secret_is_written_0400`, kata private-tmp tests |
 | P14 | Environment allow-list + hard denies (tokens, token-file paths) | policy `filter_env` / `is_env_denied` | policy tests |
 | P15 | `TMPDIR` forced to the private tmp | gvisor `build_agent_env`, kata | R04/R05 |
 | P16 | Seccomp filter: mounts, namespace syscalls, ptrace, bpf, io_uring, … refused | `seccomp::restrict_process` | seccomp.rs tests |
@@ -46,7 +46,18 @@ is described in the README but not wired into the runner.
 | P30 | ro/rw/shared_rw defaults and validation; ro_binds (RUN_CREDENTIALS_DIR) | policy | policy tests |
 
 Note on default-deny vs default-allow: the gVisor/runc-ns backend is a fresh
-root with a read-only remounted tree and per-policy rw re-open (default-deny of
-writes, full read of the visible pod fs minus hide mounts); the kata/runc-Landlock
-backend is a Landlock allow-list (default-deny of access). Rows P03/P04/P07
-capture the two enforcement shapes.
+root built by bubblewrap: `--ro-bind / /` lays the read-only whole tree first
+(default-deny of writes) and every writable path, hide, credential, secret,
+policy file and relay socket is layered on top in that order (a later mount
+covers an earlier one). The kata/runc-Landlock backend is a Landlock allow-list
+(default-deny of access). Rows P03/P04/P07 capture the two enforcement shapes.
+
+On a read-only base root a mount target that does not exist cannot be created
+(`Can't create file ...: Read-only file system`), so `bwrap_plan` skips any
+`hide` entry whose path is neither an existing file nor an existing directory:
+there is nothing to hide (default-deny already keeps it inaccessible), and
+attempting a mountpoint for it would fail. Every other mount target (private
+tmp, `/dev`, `/proc`, runs of writable/ro bind paths) must already exist in
+the image or is created by an earlier writable `--tmpfs`/`--dir` in the plan;
+the agent image ships the real paths the sandbox mounts under (e.g.
+`/etc/kubeadp-run`).

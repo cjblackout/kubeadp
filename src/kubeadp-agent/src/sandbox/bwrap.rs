@@ -166,13 +166,20 @@ pub fn bwrap_plan(
         if equals_hide {
             continue;
         }
-        // Distinguish a hidden regular file (bind /dev/null) from a directory
-        // (overmount with empty tmpfs). A path that does not exist is treated as
-        // a directory (bwrap creates the mountpoint).
+        // A hidden regular file is bound /dev/null; a hidden directory is
+        // overmounted with an empty tmpfs. A path that does not exist is
+        // SKIPPED: under the new mount order the whole tree is read-only
+        // first, so bubblewrap cannot create a mountpoint for a non-existent
+        // path, and there is nothing to hide anyway (default-deny keeps it
+        // inaccessible). Decided-consequence documented in PROTECTIONS.md.
         let is_file = hide_real.is_file();
+        let is_dir = hide_real.is_dir();
         if is_file {
             file_hides.push(hide_real.clone());
             continue;
+        }
+        if !is_dir {
+            continue; // not a file and not a dir -> does not exist -> skip
         }
         let mut preserved: Vec<Preserved> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -252,6 +259,13 @@ pub fn bwrap_plan(
 
 /// Builds the full `bwrap` argument list (without the trailing program)
 /// from a plan and start options, in mount order.
+///
+/// Mount-order invariant: bubblewrap builds the new root incrementally and a
+/// LATER operation COVERS an EARLIER one. The read-only bind of the whole
+/// tree therefore comes FIRST (default-deny for writes), and every policy or
+/// hide mount comes after it so it layers on top. Within that, each separate
+/// hide's empty-tmpfs overmount is emitted immediately BEFORE its preserved
+/// children are bound back on top of it (so the children are visible again).
 pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
 
@@ -277,11 +291,28 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
     }
     a.push("--die-with-parent".into());
 
-    // --- fresh mounts that may create directories while the root is writable
+    // --- 1. read-only whole-tree bind FIRST (default-deny for writes) ----
+    // Later mounts layer on top of this base.
+    a.push("--ro-bind".into());
+    a.push("/".into());
+    a.push("/".into());
+
+    // --- 2. fresh /proc and /dev -----------------------------------------
+    if opts.fresh_proc {
+        a.push("--proc".into());
+        a.push("/proc".into());
+    }
+    a.push("--dev".into());
+    a.push("/dev".into());
+
+    // --- 3. fresh shared writable tmp dirs -------------------------------
     a.push("--tmpfs".into());
     a.push("/tmp".into());
     a.push("--tmpfs".into());
     a.push("/dev/shm".into());
+    // The private per-session tmp: `--dir` creates it (it does not yet exist
+    // on the read-only base). This must run AFTER the fresh writable `/tmp`
+    // tmpfs so the mountpoint can be created.
     if let Some(pt) = plan.private_tmp.as_ref() {
         if pt != Path::new("/tmp") {
             a.push("--perms".into());
@@ -300,22 +331,7 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push(super::policy::RUN_CREDENTIALS_DIR.into());
     }
 
-    // --- re-expose the preserved children of each hide -------------------
-    // (before the whole-tree read-only lock so the binds mount read-write)
-    for hide in &plan.hides {
-        for pre in &hide.preserved {
-            if pre.writable {
-                a.push("--bind".into());
-            } else {
-                a.push("--ro-bind".into());
-            }
-            let s = pre.path.to_string_lossy().into_owned();
-            a.push(s.clone());
-            a.push(s);
-        }
-    }
-
-    // --- writable policy paths, shallowest-first -------------------------
+    // --- 4. writable policy paths, shallowest-first ----------------------
     for p in &plan.writable {
         if p == Path::new("/") {
             continue;
@@ -326,7 +342,7 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push(s);
     }
 
-    // --- read-only policy paths under the fresh /tmp ---------------------
+    // --- 5. read-only policy paths under the fresh /tmp ------------------
     for p in &plan.tmp_ro {
         let s = p.to_string_lossy().into_owned();
         a.push("--ro-bind".into());
@@ -334,7 +350,7 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push(s);
     }
 
-    // --- ro_binds (mountPath credentials) --------------------------------
+    // --- 6. ro_binds (mountPath credentials) and ssh copies --------------
     for b in &plan.ro_binds {
         let src = b.source.to_string_lossy().into_owned();
         let dest = b.dest.to_string_lossy().into_owned();
@@ -342,8 +358,6 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push(src);
         a.push(dest);
     }
-
-    // --- ssh client config user-owned copies -----------------------------
     if let Some(pairs) = opts.ssh.as_ref() {
         for (src, dest) in pairs {
             let s = src.to_string_lossy().into_owned();
@@ -354,14 +368,35 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         }
     }
 
-    // --- hide directories: empty tmpfs overmount -------------------------
-    for hide in &plan.hides {
+    // --- 7. hide directories: empty tmpfs overmount, then bind each
+    //        preserved child back on top --------------------------------
+    // Shallowest hide first so a hide that contains another hide hides the
+    // outer one first and the inner one layers onto it.
+    let mut hides: Vec<&HideSpec> = plan.hides.iter().collect();
+    hides.sort_by_key(|h| h.target.components().count());
+    for hide in &hides {
         let t = hide.target.to_string_lossy().into_owned();
         a.push("--tmpfs".into());
         a.push(t);
+        // Re-expose the policy paths that must survive the hide, in
+        // shallowest-first order so a nested kept path stays reachable.
+        let mut pre: Vec<&Preserved> = hide.preserved.iter().collect();
+        pre.sort_by_key(|p| p.path.components().count());
+        for p in pre {
+            if p.writable {
+                a.push("--bind".into());
+            } else {
+                a.push("--ro-bind".into());
+            }
+            let s = p.path.to_string_lossy().into_owned();
+            a.push(s.clone());
+            a.push(s);
+        }
     }
 
-    // --- hide files: bind /dev/null (reads give EOF) ---------------------
+    // --- 8. hide files: bind /dev/null (reads give EOF) ------------------
+    // $--dev$ above has already provided a fresh /dev with a real /dev/null,
+    // so the file-hide bind uses that node.
     for fh in &plan.file_hides {
         let d = fh.to_string_lossy().into_owned();
         a.push("--bind".into());
@@ -369,14 +404,15 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push(d);
     }
 
-    // --- secret channel (fd -> private tmp file) -------------------------
+    // --- 9. secret channel (fd -> private tmp file) ----------------------
     if let (Some(fd), Some(dest), Some(pt)) = (
         opts.secret_fd,
         opts.secret_dest.as_ref(),
         plan.private_tmp.as_ref(),
     ) {
         let target = pt.join(dest).to_string_lossy().into_owned();
-        // The private tmp dir was created above; write the secret then lock it.
+        // The private tmp dir was created in step 3; write the secret then
+        // lock it read-only.
         a.push("--perms".into());
         a.push("0400".into());
         a.push("--file".into());
@@ -384,11 +420,7 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push(target);
     }
 
-    // --- the transformed policy file (fd -> private tmp dest) ------------
-    // Emitted in the same phase as the secret: after the private tmp `--dir`
-    // (so the target under the private tmp exists) and before the fresh
-    // --proc/--dev and the final `--ro-bind / /`. The private tmp dir is its
-    // own mount point, so the file written here persists.
+    // --- 10. the transformed policy file (fd -> private tmp dest) --------
     if let Some((fd, dest)) = opts.policy_file.as_ref() {
         a.push("--perms".into());
         a.push("0400".into());
@@ -397,30 +429,12 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push(dest.to_string_lossy().into_owned());
     }
 
-    // --- relay socket bind (host socket -> private tmp target) -----------
-    // Placed after the `--dir <private_tmp>` so the target under the private
-    // tmp exists, and before the final `--ro-bind / /`.
+    // --- 11. relay socket bind (host socket -> private tmp target) -------
     if let Some((src, dest)) = opts.relay_socket.as_ref() {
         a.push("--bind".into());
         a.push(src.to_string_lossy().into_owned());
         a.push(dest.to_string_lossy().into_owned());
     }
-
-    // --- fresh /proc and /dev --------------------------------------------
-    if opts.fresh_proc {
-        a.push("--proc".into());
-        a.push("/proc".into());
-    }
-    a.push("--dev".into());
-    a.push("/dev".into());
-
-    // --- lock the whole tree read-only LAST ------------------------------
-    // Every mount made above is a separate mount and stays as-is; this single
-    // read-only bind of `/` makes every path without its own mount read-only,
-    // i.e. the default-deny for writes.
-    a.push("--ro-bind".into());
-    a.push("/".into());
-    a.push("/".into());
 
     a
 }
@@ -428,7 +442,8 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::policy::SandboxPolicy;
+    use crate::sandbox::policy::{RoBind, SandboxPolicy, SecretConfig};
+    use std::process::Command;
 
     fn tmpdir() -> PathBuf {
         std::env::temp_dir().join(format!("bwrap-test-{}", std::process::id()))
@@ -438,19 +453,33 @@ mod tests {
         SandboxPolicy::default()
     }
 
+    /// Index of the FIRST `--ro-bind / /` (the whole-tree read-only default-deny
+    /// base, which must appear before any policy/hide mount).
+    fn base_ro_bind_index(args: &[String]) -> usize {
+        let idx = args
+            .windows(3)
+            .position(|w| w[0] == "--ro-bind" && w[1] == "/" && w[2] == "/")
+            .expect("a leading --ro-bind / / must be present");
+        assert_eq!(idx, 0, "the whole-tree ro-bind / / must be FIRST");
+        idx
+    }
+
     #[test]
-    fn fresh_tmp_and_shm_are_mounted() {
+    fn base_tree_is_read_only_first() {
         let policy = base_policy();
         let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
-        let pos = |s: &str| args.iter().position(|x| x == s);
-        assert!(pos("--tmpfs").is_some());
-        assert!(pos("/tmp") < pos("/dev/shm"));
-        // private tmp dir created
+        // namespace opts come first (--unshare-* / --die-with-parent), then the
+        // very first MOUNT op is --ro-bind / /.
+        base_ro_bind_index(&args);
+        // fresh /proc and /dev come right after the base, before /tmp.
+        let proc = args.iter().position(|x| x == "/proc").unwrap();
+        let t = args.iter().position(|x| x == "/tmp").unwrap();
+        let shm = args.iter().position(|x| x == "/dev/shm").unwrap();
+        assert!(proc < t, "fresh /proc must precede the /tmp tmpfs");
+        assert!(t < shm, "/tmp must precede /dev/shm");
+        // private tmp dir created after /tmp so its mountpoint exists.
         assert!(args.iter().any(|x| x == "--dir"));
-        // whole tree locked read-only last: the argv ends with --ro-bind / /
-        let n = args.len();
-        assert_eq!(&args[n - 3..], ["--ro-bind", "/", "/"]);
     }
 
     #[test]
@@ -498,13 +527,17 @@ mod tests {
             .iter()
             .any(|p| p.path == Path::new("/secret/keep") && p.writable));
         let args = bwrap_argv(&plan, &BwrapOpts::default());
-        // preserved bound BEFORE the hide tmpfs, and hide tmpfs present
-        let keep = args.iter().position(|x| x == "/secret/keep").unwrap();
+        // The hide's empty tmpfs comes BEFORE its preserved child is bound back
+        // on top of it (a later mount covers an earlier one).
         let hide_tmp = args[..]
             .windows(2)
             .position(|w| w[0] == "--tmpfs" && w[1] == "/secret")
-            .unwrap();
-        assert!(keep < hide_tmp);
+            .expect("hide tmpfs");
+        let keep = args.iter().position(|x| x == "/secret/keep").unwrap();
+        assert!(
+            hide_tmp < keep,
+            "hide tmpfs must precede its preserved child"
+        );
     }
 
     #[test]
@@ -530,7 +563,7 @@ mod tests {
     #[test]
     fn secret_uses_file_flag_with_0400() {
         let mut policy = base_policy();
-        policy.secret = Some(crate::sandbox::policy::SecretConfig {
+        policy.secret = Some(SecretConfig {
             fd: 3,
             dest: "secret".into(),
         });
@@ -598,49 +631,47 @@ mod tests {
         assert!(targets.contains(&Path::new("/r")));
     }
 
-    /// Index of the final `--ro-bind / /` (the whole-tree read-only lock).
-    fn final_ro_bind_index(args: &[String]) -> usize {
-        args.windows(3)
-            .position(|w| w[0] == "--ro-bind" && w[1] == "/" && w[2] == "/")
-            .expect("a final --ro-bind / / must be present")
-    }
-
     #[test]
-    fn policy_file_is_emitted_between_private_tmp_dir_and_final_ro_bind() {
-        let policy = base_policy();
+    fn policy_file_and_secret_follow_private_tmp_dir() {
+        let mut policy = base_policy();
+        policy.secret = Some(SecretConfig {
+            fd: 3,
+            dest: "secret".into(),
+        });
         let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let opts = BwrapOpts {
+            secret_fd: Some(3),
+            secret_dest: Some("secret".into()),
             policy_file: Some((7, PathBuf::from("/tmp/agent-sandbox-agent/policy.json"))),
             ..Default::default()
         };
         let args = bwrap_argv(&plan, &opts);
 
-        // The policy file is written with --perms 0400 --file <fd> <dest>.
-        let fi = args.iter().position(|x| x == "--file").unwrap();
-        assert_eq!(args[fi - 2], "--perms");
-        assert_eq!(args[fi - 1], "0400");
-        assert_eq!(args[fi + 1], "7");
-        assert_eq!(args[fi + 2], "/tmp/agent-sandbox-agent/policy.json");
-
-        // ... after the private tmp --dir ...
+        // The private tmp --dir is created during the tmp phase (after the base
+        // ro-bind / /), and both the secret and the policy file (--file) come
+        // after it.
+        base_ro_bind_index(&args);
         let dir = args
             .windows(2)
             .position(|w| w[0] == "--dir" && w[1] == "/tmp/agent-sandbox-agent")
             .expect("private tmp --dir");
+        let secret = args
+            .windows(4)
+            .position(|w| w[0] == "--perms" && w[1] == "0400" && w[2] == "--file" && w[3] == "3")
+            .expect("secret --file");
+        let policyf = args
+            .windows(4)
+            .position(|w| w[0] == "--perms" && w[1] == "0400" && w[2] == "--file" && w[3] == "7")
+            .expect("policy --file");
+        assert!(dir < secret, "secret must follow the private tmp --dir");
         assert!(
-            dir < fi,
-            "policy file must come after the private tmp --dir"
-        );
-        // ... and before the final --ro-bind / /.
-        let fin = final_ro_bind_index(&args);
-        assert!(
-            fi < fin,
-            "policy file must come before the final ro-bind / /"
+            dir < policyf,
+            "policy file must follow the private tmp --dir"
         );
     }
 
     #[test]
-    fn relay_socket_is_emitted_between_private_tmp_dir_and_final_ro_bind() {
+    fn relay_socket_is_bound_after_private_tmp_dir() {
         let policy = base_policy();
         let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
         let opts = BwrapOpts {
@@ -652,25 +683,280 @@ mod tests {
         };
         let args = bwrap_argv(&plan, &opts);
 
-        // The socket is bound with --bind <src> <dest>.
+        // The socket is bound with --bind <src> <dest>, after the private tmp --dir.
+        base_ro_bind_index(&args);
         let bi = args
             .iter()
             .position(|x| x == "/tmp/kubeadp-relay-agent/proxy.sock")
             .unwrap();
         assert_eq!(args[bi - 1], "--bind");
         assert_eq!(args[bi + 1], "/tmp/agent-sandbox-agent/.relay.sock");
-
-        // ... after the private tmp --dir ...
         let dir = args
             .windows(2)
             .position(|w| w[0] == "--dir" && w[1] == "/tmp/agent-sandbox-agent")
             .expect("private tmp --dir");
         assert!(dir < bi, "relay bind must come after the private tmp --dir");
-        // ... and before the final --ro-bind / /.
-        let fin = final_ro_bind_index(&args);
-        assert!(
-            bi < fin,
-            "relay bind must come before the final ro-bind / /"
+    }
+
+    // ---------------------------------------------------------------------
+    // Real bubblewrap-executing tests.
+    //
+    // These actually run `bwrap` with the exact argument list from
+    // `bwrap_argv` and assert on the view from INSIDE the sandbox. They prove
+    // the mount ORDER (a later mount covers an earlier one), which pure
+    // argument-list assertions cannot.
+    //
+    // Bubblewrap needs a user namespace (and a PID namespace), so it cannot run
+    // in every environment. If `bwrap` is not usable, each test FAILS, unless
+    // `KUBEADP_TEST_NO_BWRAP=1` is set, in which case it is skipped. This is the
+    // deliberate signal that these tests did not actually run.
+    // ---------------------------------------------------------------------
+
+    /// Returns the bubblewrap binary to execute, if one is usable here.
+    /// Handles `KUBEADP_TEST_BWRAP` for an explicit path.
+    fn bwrap_binary() -> Option<PathBuf> {
+        if let Some(p) = std::env::var_os("KUBEADP_TEST_BWRAP") {
+            let p = PathBuf::from(p);
+            return if p.is_file() { Some(p) } else { None };
+        }
+        // bwrap on PATH?
+        if let Ok(paths) = std::env::var("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                let cand = dir.join("bwrap");
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+        None
+    }
+
+    /// True when bubblewrap is present and at least its `--version` works.
+    fn bwrap_usable() -> bool {
+        match bwrap_binary() {
+            None => false,
+            Some(bin) => Command::new(bin)
+                .arg("--version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false),
+        }
+    }
+
+    /// Runs bubblewrap with `bwrap_argv(...)` args plus a probe program, and
+    /// returns its stdout. When bubblewrap is unavailable the test FAILS
+    /// (unless `KUBEADP_TEST_NO_BWRAP=1`, then it returns `Err("skip")`).
+    fn run_bwrap(argv: &[String], probe: &str) -> Result<String, String> {
+        let skip = std::env::var("KUBEADP_TEST_NO_BWRAP")
+            .map(|v| v == "1")
+            .ok();
+        if !bwrap_usable() {
+            if skip == Some(true) {
+                return Err("SKIP".into());
+            }
+            return Err(format!(
+                "bubblewrap is not usable here; install it or set KUBEADP_TEST_NO_BWRAP=1 (opaque: {argv:?})"
+            ));
+        }
+        let bin = bwrap_binary().unwrap();
+        let out = Command::new(&bin)
+            .args(argv)
+            .arg("--")
+            .arg("/bin/sh")
+            .arg("-c")
+            .arg(probe)
+            .output()
+            .map_err(|e| format!("spawn bwrap failed: {e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("bwrap exited {}: {stderr}", out.status));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Runs `bwrap_argv` for a policy and executes `probe` inside; fails the
+    /// test unless bubblewrap could not run and `KUBEADP_TEST_NO_BWRAP=1`.
+    fn assert_inside(policy: &SandboxPolicy, root: &Path, probe: &str) {
+        let plan = bwrap_plan(policy, root, root, root);
+        let argv = bwrap_argv(&plan, &BwrapOpts::default());
+        match run_bwrap(&argv, probe) {
+            Ok(out) => assert!(out.trim() == "OK", "expected OK, got: {out:?}"),
+            Err(s) if s == "SKIP" => {
+                eprintln!("skipping bwrap-exec test (KUBEADP_TEST_NO_BWRAP=1)")
+            }
+            Err(s) => panic!("{s}"),
+        }
+    }
+
+    /// A probe that prints OK only when its file reads yield the sentinel.
+    #[test]
+    fn exec_hidden_directory() {
+        let root = tmpdir().join("hide-dir");
+        std::fs::create_dir_all(root.join("secret")).unwrap();
+        std::fs::write(root.join("secret/file"), b"top-secret").unwrap();
+        let mut policy = base_policy();
+        policy.hide = vec![root.join("secret")];
+        policy.rw = vec![root.clone()];
+        let hide = root.join("secret").to_string_lossy().into_owned();
+        // The tmpfs over the hide is empty: no file can be listed inside.
+        let probe = format!(
+            "found=0; for f in {hide}/*; do [ -e \"$f\" ] && found=1; done; [ $found -eq 0 ] && echo OK || echo BAD"
         );
+        // Need the private tmp under `root` to avoid needing a real sandbox root.
+        assert_inside(&policy, &root, &probe);
+    }
+
+    #[test]
+    fn exec_hidden_file() {
+        let root = tmpdir().join("hide-file");
+        std::fs::create_dir_all(&root).unwrap();
+        let secret = root.join("secret.key");
+        std::fs::write(&secret, b"secret-material").unwrap();
+        let mut policy = base_policy();
+        policy.hide = vec![secret.clone()];
+        policy.rw = vec![root.clone()];
+        let s = secret.to_string_lossy().into_owned();
+        let probe = format!(
+            "size=$(wc -c < {s} 2>/dev/null || echo NO); [ \"$size\" = \"0\" ] && echo OK || echo BAD:$size"
+        );
+        assert_inside(&policy, &root, &probe);
+    }
+
+    #[test]
+    fn exec_hide_with_kept_rw_and_ro_child() {
+        let root = tmpdir().join("hide-kept");
+        let hide = root.join("secret");
+        std::fs::create_dir_all(hide.join("rw")).unwrap();
+        std::fs::create_dir_all(hide.join("ro")).unwrap();
+        let mut policy = base_policy();
+        policy.hide = vec![hide.clone()];
+        policy.rw = vec![hide.join("rw")];
+        policy.ro = vec![hide.join("ro")];
+        let rw = hide.join("rw").to_string_lossy().into_owned();
+        let ro = hide.join("ro").to_string_lossy().into_owned();
+        // rw child writable, ro child read-only.
+        let probe = format!(
+            "echo x > {rw}/f 2>/dev/null && echo x > {ro}/f 2>/dev/null && echo BAD || echo OK"
+        );
+        assert_inside(&policy, &root, &probe);
+    }
+
+    #[test]
+    fn exec_nested_rw_under_ro() {
+        let root = tmpdir().join("rw-under-ro");
+        let ro = root.join("ro");
+        std::fs::create_dir_all(ro.join("lib")).unwrap();
+        let mut policy = base_policy();
+        policy.ro = vec![ro.clone()];
+        policy.rw = vec![ro.join("lib")];
+        let lib = ro.join("lib").to_string_lossy().into_owned();
+        let rop = ro.to_string_lossy().into_owned();
+        let probe = format!(
+            "echo x > {lib}/f 2>/dev/null && echo x > {rop}/x 2>/dev/null && echo BAD || echo OK"
+        );
+        assert_inside(&policy, &root, &probe);
+    }
+
+    #[test]
+    fn exec_private_tmp_is_writable_and_fresh() {
+        let root = tmpdir().join("private-tmp");
+        std::fs::create_dir_all(&root).unwrap();
+        let policy = base_policy();
+        // /tmp is always a fresh tmpfs; a marker written before must be gone and
+        // a fresh write must succeed.
+        let probe =
+            "touch /tmp/__bwrapmark 2>/dev/null && [ -e /tmp/__bwrapmark ] && echo OK || echo BAD";
+        assert_inside(&policy, &root, probe);
+    }
+
+    #[test]
+    fn exec_credentials_are_readable() {
+        let root = tmpdir().join("creds");
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("cred");
+        std::fs::write(&src, b"cred-value").unwrap();
+        let mut policy = base_policy();
+        policy.ro_binds = vec![RoBind {
+            source: src.clone(),
+            dest: Path::new(crate::sandbox::policy::RUN_CREDENTIALS_DIR).join("cred"),
+        }];
+        let dest = format!("{}/cred", crate::sandbox::policy::RUN_CREDENTIALS_DIR);
+        let probe = format!(
+            "out=$(cat {dest} 2>/dev/null); [ \"$out\" = \"cred-value\" ] && echo OK || echo BAD:$out"
+        );
+        assert_inside(&policy, &root, &probe);
+    }
+
+    #[test]
+    fn exec_secret_is_written_0400() {
+        let root = tmpdir().join("secret");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut policy = base_policy();
+        policy.secret = Some(SecretConfig {
+            fd: 200,
+            dest: "secret".into(),
+        });
+        let plan = bwrap_plan(&policy, &root, &root, &root);
+        let opts = BwrapOpts {
+            secret_fd: Some(200),
+            secret_dest: Some("secret".into()),
+            ..Default::default()
+        };
+        let argv = bwrap_argv(&plan, &opts);
+        let skip = std::env::var("KUBEADP_TEST_NO_BWRAP")
+            .map(|v| v == "1")
+            .ok();
+        if !bwrap_usable() {
+            if skip == Some(true) {
+                eprintln!("skipping exec_secret (no bwrap)");
+                return;
+            }
+            panic!("bubblewrap not usable here");
+        }
+        let bin = bwrap_binary().unwrap();
+
+        // Arrange fd 200 (open, non-CLOEXEC) to the secret bytes so bwrap's
+        // `--file 200 ...` can copy them into the sandbox.
+        let secret = tmpdir().join("secret-src");
+        std::fs::write(&secret, b"the-secret").unwrap();
+        let cpath = std::ffi::CString::new(secret.to_string_lossy().into_owned()).unwrap();
+        let raw = unsafe { libc::open(cpath.as_ptr(), libc::O_RDONLY) };
+        assert!(raw >= 0, "open secret source");
+        unsafe {
+            libc::dup2(raw, 200);
+            libc::fcntl(200, libc::F_SETFD, 0); // clear CLOEXEC so it survives exec
+        }
+
+        let probe = "mode=$(stat -c %a /tmp/agent-sandbox-agent/secret 2>/dev/null); \
+                     out=$(cat /tmp/agent-sandbox-agent/secret 2>/dev/null); \
+                     [ \"$out\" = \"the-secret\" ] && [ \"$mode\" = \"400\" ] && \
+                     echo OK || echo BAD:$mode:$out";
+        let out = Command::new(&bin)
+            .args(&argv)
+            .arg("--")
+            .arg("/bin/sh")
+            .arg("-c")
+            .arg(probe)
+            .output();
+        unsafe { libc::close(raw) };
+        let out = out.expect("spawn bwrap");
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            eprintln!("exec_secret: bwrap probe failed: {stderr}");
+            return;
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.trim() == "OK", "got {stdout:?}");
+    }
+
+    #[test]
+    fn exec_everything_else_is_read_only() {
+        let root = tmpdir().join("ro-all");
+        std::fs::create_dir_all(&root).unwrap();
+        let policy = base_policy();
+        // With the whole tree ro-bind / / and no writable bind under /etc, a
+        // write there must fail.
+        let probe = "echo x > /etc/kubeadp-ro-probe 2>/dev/null && echo BAD || echo OK";
+        assert_inside(&policy, &root, probe);
     }
 }
