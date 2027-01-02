@@ -1,3 +1,5 @@
+// Copyright Contributors to the kubeadp project
+
 package kubeadp
 
 import (
@@ -10,11 +12,13 @@ import (
 	"unicode/utf8"
 )
 
+// EngineSetupInfo describes the engine first-start setup state reported by /api/v1/info.
 type EngineSetupInfo struct {
 	State  string `json:"state,omitempty"`
 	Reason string `json:"reason,omitempty"`
 }
 
+// ServerInfo is returned by GET /api/v1/info.
 type ServerInfo struct {
 	BootID          string           `json:"boot_id,omitempty"`
 	Server          map[string]any   `json:"server,omitempty"`
@@ -29,9 +33,12 @@ type ServerInfo struct {
 	Features        []string         `json:"features,omitempty"`
 	EngineSetup     *EngineSetupInfo `json:"engine_setup,omitempty"`
 	HindsightMemory map[string]any   `json:"hindsight_memory,omitempty"`
-	Raw             json.RawMessage  `json:"-"`
+	// Raw preserves the unmodified JSON payload for callers that forward it verbatim.
+	Raw json.RawMessage `json:"-"`
 }
 
+// UnmarshalJSON decodes ServerInfo while preserving Raw and falling back to
+// per-field tolerant decoding when an individual field has an unexpected type.
 func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 	s.Raw = append(s.Raw[:0], b...)
 	type alias ServerInfo
@@ -64,6 +71,7 @@ func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 	}
 }
 
+// ModelEntry describes one model advertised by GET /api/v1/models.
 type ModelEntry struct {
 	ID          string `json:"id"`
 	Label       string `json:"label,omitempty"`
@@ -72,10 +80,12 @@ type ModelEntry struct {
 	Description string `json:"description,omitempty"`
 }
 
+// ModelsResponse is returned by GET /api/v1/models.
 type ModelsResponse struct {
 	Models []ModelEntry `json:"models"`
 }
 
+// QuotaEntry is a legacy quota bucket reported by GET /api/v1/quota.
 type QuotaEntry struct {
 	Name      string  `json:"name"`
 	Used      int64   `json:"used,omitempty"`
@@ -84,15 +94,18 @@ type QuotaEntry struct {
 	Percent   float64 `json:"percent,omitempty"`
 }
 
+// QuotaResponse is returned by GET /api/v1/quota.
 type QuotaResponse struct {
 	Buckets   []QuotaEntry    `json:"buckets,omitempty"`
 	FetchedAt string          `json:"fetched_at,omitempty"`
 	Pacing    any             `json:"pacing,omitempty"`
 	Snapshots []QuotaSnapshot `json:"snapshots,omitempty"`
 	Decision  *QuotaDecision  `json:"decision,omitempty"`
-	Raw       json.RawMessage `json:"-"`
+	// Raw preserves the unmodified JSON payload for callers that forward it verbatim.
+	Raw json.RawMessage `json:"-"`
 }
 
+// UnmarshalJSON decodes QuotaResponse while preserving Raw.
 func (q *QuotaResponse) UnmarshalJSON(b []byte) error {
 	q.Raw = append(q.Raw[:0], b...)
 	type alias QuotaResponse
@@ -105,6 +118,7 @@ func (q *QuotaResponse) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// ProjectEntry describes one project checkout registered on the worker.
 type ProjectEntry struct {
 	Name         string `json:"name"`
 	Path         string `json:"path,omitempty"`
@@ -116,15 +130,18 @@ type ProjectEntry struct {
 	JobsCount    int    `json:"jobs_count,omitempty"`
 }
 
+// ProjectsResponse is returned by GET /api/v1/projects.
 type ProjectsResponse struct {
 	Projects []ProjectEntry `json:"projects"`
 }
 
+// ProjectBranchesResponse is returned by GET /api/v1/projects/{name}/branches.
 type ProjectBranchesResponse struct {
 	Branches []string `json:"branches"`
 	Default  string   `json:"default"`
 }
 
+// GCRequest is the request body for POST /api/v1/gc.
 type GCRequest struct {
 	OlderThan string `json:"older_than,omitempty"`
 	Project   string `json:"project,omitempty"`
@@ -133,6 +150,7 @@ type GCRequest struct {
 	PurgeLogs bool   `json:"purge_logs,omitempty"`
 }
 
+// GCResult is returned by POST /api/v1/gc.
 type GCResult struct {
 	RemovedJobs       int  `json:"removed_jobs"`
 	RemovedOrphanLogs int  `json:"removed_orphan_logs"`
@@ -140,6 +158,7 @@ type GCResult struct {
 	DryRun            bool `json:"dry_run"`
 }
 
+// InitRequest is the request body for POST /api/v1/init.
 type InitRequest struct {
 	FromEnv          string `json:"from_env,omitempty"`
 	To               string `json:"to,omitempty"`
@@ -148,6 +167,7 @@ type InitRequest struct {
 	HindsightProfile string `json:"hindsight_profile,omitempty"`
 }
 
+// QuotaWindowName identifies a provider quota window kind.
 type QuotaWindowName string
 
 const (
@@ -162,6 +182,7 @@ const (
 	QuotaWindowBudget            QuotaWindowName = "budget"
 )
 
+// QuotaProviderStatus reports whether a provider window currently allows requests.
 type QuotaProviderStatus string
 
 const (
@@ -170,57 +191,88 @@ const (
 	QuotaProviderStatusUnknown  QuotaProviderStatus = "unknown"
 )
 
+// QuotaWindow describes one rate-limit or budget window in a QuotaSnapshot.
 type QuotaWindow struct {
-	Name             string              `json:"name,omitempty"`
-	Group            string              `json:"group,omitempty"`
-	UsedPercent      float64             `json:"used_percent"`
-	RemainingPercent float64             `json:"remaining_percent"`
-	ResetsAt         string              `json:"resets_at,omitempty"`
-	ProviderStatus   QuotaProviderStatus `json:"provider_status,omitempty"`
-	Stale            bool                `json:"stale,omitempty"`
+	// Name is the window identifier (for example five_hour, weekly, budget).
+	Name string `json:"name,omitempty"`
+	// Group scopes the window to a model family when reported by the provider.
+	Group string `json:"group,omitempty"`
+	// UsedPercent is the percentage of the window consumed (0-100).
+	UsedPercent float64 `json:"used_percent"`
+	// RemainingPercent is the percentage of the window remaining (0-100).
+	RemainingPercent float64 `json:"remaining_percent"`
+	// ResetsAt is the RFC3339 timestamp when the window resets.
+	ResetsAt string `json:"resets_at,omitempty"`
+	// ProviderStatus indicates whether the provider currently allows or rejects requests.
+	ProviderStatus QuotaProviderStatus `json:"provider_status,omitempty"`
+	// Stale marks this window as older than the configured staleness threshold.
+	Stale bool `json:"stale,omitempty"`
 }
 
+// QuotaSnapshot captures the latest quota measurements for one engine account.
 type QuotaSnapshot struct {
-	Engine     string        `json:"engine,omitempty"`
-	AccountKey string        `json:"account_key,omitempty"`
-	Provider   string        `json:"provider,omitempty"`
-	Source     string        `json:"source,omitempty"`
-	Via        string        `json:"via,omitempty"`
-	FetchedAt  string        `json:"fetched_at,omitempty"`
-	Note       string        `json:"note,omitempty"`
-	Windows    []QuotaWindow `json:"windows,omitempty"`
-	Stale      bool          `json:"stale,omitempty"`
+	// Engine is the engine name the snapshot applies to.
+	Engine string `json:"engine,omitempty"`
+	// AccountKey identifies the provider account.
+	AccountKey string `json:"account_key,omitempty"`
+	// Provider is the upstream provider name when distinct from Engine.
+	Provider string `json:"provider,omitempty"`
+	// Source is how the quota was obtained (native, ledger, or none).
+	Source string `json:"source,omitempty"`
+	// Via is the collection mechanism (probe, passive, or ledger).
+	Via string `json:"via,omitempty"`
+	// FetchedAt is the RFC3339 timestamp of the last measurement.
+	FetchedAt string `json:"fetched_at,omitempty"`
+	// Note carries a diagnostic note when quota data is partial or unavailable.
+	Note string `json:"note,omitempty"`
+	// Windows lists the individual rate-limit and budget windows.
+	Windows []QuotaWindow `json:"windows,omitempty"`
+	// Stale marks the snapshot as older than the configured staleness threshold.
+	Stale bool `json:"stale,omitempty"`
 }
 
+// QuotaDecision is the worker's scheduling decision derived from quota snapshots.
 type QuotaDecision struct {
-	Mode          string   `json:"mode,omitempty"`
-	Allowed       bool     `json:"allowed"`
-	WouldDeny     bool     `json:"would_deny"`
-	Reasons       []string `json:"reasons,omitempty"`
-	CanUsePercent float64  `json:"can_use_percent"`
-	Stale         bool     `json:"stale"`
-	Refreshed     bool     `json:"refreshed"`
+	// Mode is the active enforcement mode (off, audit, warn, or strict).
+	Mode string `json:"mode,omitempty"`
+	// Allowed reports whether a new job is permitted to start immediately.
+	Allowed bool `json:"allowed"`
+	// WouldDeny reports whether strict mode would deny the job.
+	WouldDeny bool `json:"would_deny"`
+	// Reasons lists human-readable explanations for any warning or denial.
+	Reasons []string `json:"reasons,omitempty"`
+	// CanUsePercent is the effective usable headroom across all windows.
+	CanUsePercent float64 `json:"can_use_percent"`
+	// Stale reports whether the decision relied on stale quota data.
+	Stale bool `json:"stale"`
+	// Refreshed reports whether a fresh probe was performed for this decision.
+	Refreshed bool `json:"refreshed"`
 }
 
+// RefreshQuotaRequest is the optional body of POST /api/v1/quota/refresh.
 type RefreshQuotaRequest struct {
 	Engine     string `json:"engine,omitempty"`
 	AccountKey string `json:"account_key,omitempty"`
 }
 
+// QuotaRefreshResponse is returned by POST /api/v1/quota/refresh.
 type QuotaRefreshResponse struct {
 	Snapshots []QuotaSnapshot `json:"snapshots,omitempty"`
 	Decision  *QuotaDecision  `json:"decision,omitempty"`
 	FetchedAt string          `json:"fetched_at,omitempty"`
 }
 
+// QuotaDecisionsResponse is returned by GET /api/v1/quota/decisions.
 type QuotaDecisionsResponse struct {
 	Decisions []QuotaDecision `json:"decisions,omitempty"`
 }
 
+// Info fetches worker runtime and configuration details from GET /api/v1/info.
 func (c *Client) Info(ctx context.Context) (*ServerInfo, error) {
 	return doJSON[ServerInfo](c, ctx, http.MethodGet, "/api/v1/info", nil, nil)
 }
 
+// Models returns the list of models supported by the worker.
 func (c *Client) Models(ctx context.Context) ([]ModelEntry, error) {
 	resp, err := doJSON[ModelsResponse](c, ctx, http.MethodGet, "/api/v1/models", nil, nil)
 	if err != nil {
@@ -229,6 +281,7 @@ func (c *Client) Models(ctx context.Context) ([]ModelEntry, error) {
 	return resp.Models, nil
 }
 
+// Quota returns the worker's current quota buckets, snapshots, and decision.
 func (c *Client) Quota(ctx context.Context, fresh bool) (*QuotaResponse, error) {
 	q := url.Values{}
 	if fresh {
@@ -237,6 +290,8 @@ func (c *Client) Quota(ctx context.Context, fresh bool) (*QuotaResponse, error) 
 	return doJSON[QuotaResponse](c, ctx, http.MethodGet, "/api/v1/quota", q, nil)
 }
 
+// RefreshQuota issues an explicit provider quota refresh probe.
+// A 429 response populates APIError.RetryAfter from the Retry-After header.
 func (c *Client) RefreshQuota(ctx context.Context, opts RefreshQuotaRequest) (*QuotaRefreshResponse, error) {
 	var out QuotaRefreshResponse
 	resp, err := c.do(ctx, http.MethodPost, "/api/v1/quota/refresh", nil, opts, &out)
@@ -251,10 +306,12 @@ func (c *Client) RefreshQuota(ctx context.Context, opts RefreshQuotaRequest) (*Q
 	return &out, nil
 }
 
+// QuotaDecisions returns the recent quota decision history.
 func (c *Client) QuotaDecisions(ctx context.Context) (*QuotaDecisionsResponse, error) {
 	return doJSON[QuotaDecisionsResponse](c, ctx, http.MethodGet, "/api/v1/quota/decisions", nil, nil)
 }
 
+// Projects returns all projects registered on the worker.
 func (c *Client) Projects(ctx context.Context) ([]ProjectEntry, error) {
 	resp, err := doJSON[ProjectsResponse](c, ctx, http.MethodGet, "/api/v1/projects", nil, nil)
 	if err != nil {
@@ -263,33 +320,40 @@ func (c *Client) Projects(ctx context.Context) ([]ProjectEntry, error) {
 	return resp.Projects, nil
 }
 
+// ProjectBranches returns the branches and default branch of a project.
 func (c *Client) ProjectBranches(ctx context.Context, project string) (*ProjectBranchesResponse, error) {
 	return doJSON[ProjectBranchesResponse](c, ctx, http.MethodGet, "/api/v1/projects/"+url.PathEscape(project)+"/branches", nil, nil)
 }
 
+// GC triggers garbage collection of old jobs and orphan logs on the worker.
 func (c *Client) GC(ctx context.Context, req GCRequest) (*GCResult, error) {
 	return doJSON[GCResult](c, ctx, http.MethodPost, "/api/v1/gc", nil, req)
 }
 
+// Init runs worker initialization with the given configuration.
 func (c *Client) Init(ctx context.Context, req InitRequest) error {
 	return c.doVoid(ctx, http.MethodPost, "/api/v1/init", nil, req)
 }
 
+// Healthz checks the liveness endpoint (/healthz outside /api/v1).
 func (c *Client) Healthz(ctx context.Context) error {
 	_, _, err := c.doRaw(ctx, http.MethodGet, "/healthz", nil, nil, nil)
 	return err
 }
 
+// Readyz checks the readiness endpoint (/readyz outside /api/v1).
 func (c *Client) Readyz(ctx context.Context) error {
 	_, _, err := c.doRaw(ctx, http.MethodGet, "/readyz", nil, nil, nil)
 	return err
 }
 
+// IsAllowedBankChar reports whether r is valid inside a hindsight bank name.
 func IsAllowedBankChar(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
 		r == '.' || r == '_' || r == '-'
 }
 
+// IsValidBankName reports whether name satisfies hindsight bank naming constraints.
 func IsValidBankName(name string) bool {
 	if name == "" || utf8.RuneCountInString(name) > 64 {
 		return false
@@ -305,6 +369,7 @@ func IsValidBankName(name string) bool {
 	return true
 }
 
+// NormalizeBankName sanitizes an arbitrary string into a valid hindsight bank name.
 func NormalizeBankName(name string) string {
 	var b strings.Builder
 	b.Grow(len(name))
@@ -334,6 +399,7 @@ func NormalizeBankName(name string) string {
 	return res
 }
 
+// ValidateBankName returns nil for an empty or valid hindsight bank name, or a descriptive error.
 func ValidateBankName(name string) error {
 	if name == "" || IsValidBankName(name) {
 		return nil
