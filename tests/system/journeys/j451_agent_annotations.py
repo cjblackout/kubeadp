@@ -229,7 +229,10 @@ def run_connection_heartbeat(ctx, engine):
                      "phase=%r" % ((last[0].get("status") or {}).get("phase")))
             return
 
-        term = "%s/agentsessions/%s/terminal" % (base, session)
+        # RunConnectionHeartbeat is started by the Agent terminal handler
+        # (agent_terminal_handler.go:158: /agents/{agent}/terminal), not the
+        # session terminal route.
+        term = "%s/agents/%s/terminal" % (base, agent)
         conn = ws.connect(term, base=ctx.env.rest.base, token="",
                           timeout_s=10.0)
         try:
