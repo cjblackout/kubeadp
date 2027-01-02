@@ -167,19 +167,15 @@ pub fn bwrap_plan(
             continue;
         }
         // A hidden regular file is bound /dev/null; a hidden directory is
-        // overmounted with an empty tmpfs. A path that does not exist is
-        // SKIPPED: under the new mount order the whole tree is read-only
-        // first, so bubblewrap cannot create a mountpoint for a non-existent
-        // path, and there is nothing to hide anyway (default-deny keeps it
-        // inaccessible). Decided-consequence documented in PROTECTIONS.md.
-        let is_file = hide_real.is_file();
-        let is_dir = hide_real.is_dir();
-        if is_file {
+        // overmounted with an empty tmpfs. A path that is neither (i.e. it
+        // does not exist yet) is planned as a directory hide: the caller
+        // creates every missing hide target before bwrap runs, so it always
+        // has a real mountpoint. It is never silently skipped -- the base is
+        // read-only, not unreadable, so a file that appears there later would
+        // otherwise be readable.
+        if hide_real.is_file() {
             file_hides.push(hide_real.clone());
             continue;
-        }
-        if !is_dir {
-            continue; // not a file and not a dir -> does not exist -> skip
         }
         let mut preserved: Vec<Preserved> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -629,6 +625,24 @@ mod tests {
         assert!(targets.contains(&Path::new("/s")));
         assert!(targets.contains(&Path::new("/j")));
         assert!(targets.contains(&Path::new("/r")));
+    }
+
+    #[test]
+    fn missing_hide_dir_is_planned_not_skipped() {
+        // The base tree is read-only, not unreadable: a file that appears in a
+        // hide path later is readable unless the hide overmounts it. A hide
+        // target that does not exist yet must therefore still be planned as a
+        // directory hide (the caller creates the mountpoint before bwrap runs)
+        // and never silently dropped.
+        let mut policy = base_policy();
+        policy.hide = vec!["/no/such/dir/anywhere".into()];
+        let plan = bwrap_plan(&policy, Path::new("/s"), Path::new("/j"), Path::new("/r"));
+        assert!(
+            plan.hides
+                .iter()
+                .any(|h| h.target == Path::new("/no/such/dir/anywhere")),
+            "a missing hide dir must still be planned as a hide, never skipped"
+        );
     }
 
     #[test]

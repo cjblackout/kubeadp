@@ -138,6 +138,32 @@ pub fn execute_gvisor(
     // Resolve the pod roots while the pod environment is still present, and
     // derive the pure bwrap mount plan from them.
     let spec = MountSpec::from_policy(policy.clone());
+
+    // Create a writeable path that does not exist yet (restored behaviour):
+    // the mount plan binds it back read-write, and a missing writable path
+    // would otherwise make bwrap fail. Fails closed (exit 125) when a path
+    // cannot be created.
+    policy
+        .ensure_writable_dirs(policy.private_tmp_path().as_deref())
+        .map_err(|e| format!("kubeadp-agent sandbox setup error: {e}"))?;
+
+    // Create every hide target that does not exist yet so the hide has a real
+    // mountpoint to cover: the base tree is read-only, so bubblewrap cannot
+    // create a mountpoint itself, and a path appearing later would otherwise
+    // be readable. Best-effort, mirroring the old launcher (created the derived
+    // roots before mounting so the hide has something to cover).
+    let hide_real: Vec<PathBuf> = policy
+        .hide
+        .iter()
+        .map(|h| policy.normalize_policy_path(h, policy.private_tmp_path().as_deref()))
+        .collect();
+    for root in [&spec.state_root, &spec.jobs_root, &spec.repos_root]
+        .into_iter()
+        .chain(hide_real.iter())
+    {
+        let _ = std::fs::create_dir_all(root);
+    }
+
     let plan = bwrap::bwrap_plan(policy, &spec.state_root, &spec.jobs_root, &spec.repos_root);
     let pt = plan.private_tmp.clone();
 
