@@ -1467,12 +1467,55 @@ class Data(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self._serve()
 
+    def _forward(self):
+        # Relay the request to the real service behind (UPSTREAM) and stream
+        # its status, headers and body back unchanged, so the healthy proxy
+        # really passes the service's own answer through (it is not faked).
+        import urllib.request, urllib.error
+        length = int(self.headers.get("Content-Length") or "0")
+        body = self.rfile.read(length) if length else None
+        url = UPSTREAM.rstrip("/") + self.path
+        req = urllib.request.Request(url, data=body, method=self.command)
+        for k, v in self.headers.items():
+            if k.lower() in ("host", "content-length", "connection",
+                             "transfer-encoding"):
+                continue
+            req.add_header(k, v)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                data = r.read()
+                self.send_response(r.getcode())
+                for k, v in r.headers.items():
+                    if k.lower() in ("content-length", "connection",
+                                     "transfer-encoding"):
+                        continue
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            self.send_response(e.code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception:
+            self.send_error(502, "upstream unavailable")
+
     def _serve(self):
         with _LOCK:
             _CNT["n"] += 1
         m = mode()
         if m == "slow":
             time.sleep(3.0)
+            self._forward()
+            return
+        elif m == "off-5-minutes":
+            # hold, then return (recover) exactly once, passing the real
+            # answer through
+            time.sleep(6.0)
+            self._forward()
+            return
         elif m == "refuses":
             self.send_error(500, "Internal Server Error")
             return
@@ -1492,14 +1535,11 @@ class Data(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        # normal / off-5-minutes: pass through to the real service behind
+        # normal: really pass through to the real service behind
         if not UPSTREAM:
             self.send_error(502, "no upstream configured")
             return
-        self.send_response(200)
-        self.send_header("Content-Length", "2")
-        self.end_headers()
-        self.wfile.write(b"ok")
+        self._forward()
 
     def log_message(self, *a):
         pass
