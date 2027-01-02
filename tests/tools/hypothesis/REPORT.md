@@ -137,7 +137,7 @@ Upgrade risks when bumping `hypothesis`:
 
 Pinned additions in `requirements.txt`: `hypothesis-jsonschema==0.23.3`, `jsonschema==4.26.0`, `attrs==26.2.0`, `jsonschema-specifications==2025.9.1`, `referencing==0.37.0`, `rpds-py==2026.12.2`.
 
-Own code for Part 2: [agent_live.py](file:///workspace/kubeadp/jobs/8d403321bc73/tests/tools/hypothesis/agent_live.py) (**281 lines**, within the 300-line limit).
+Own code for Part 2: [agent_live.py](file:///workspace/kubeadp/jobs/8d403321bc73/tests/tools/hypothesis/agent_live.py) (one statement per line, no semicolon-packed lines).
 
 ### Cluster Run Command
 
@@ -149,7 +149,7 @@ KUBECONFIG=/path/to/kubeconfig \
   --report-dir tests/tools/hypothesis/reports/agent-live-1
 ```
 
-Defaults: `--max-rps 5.0` (enforced by `RateLimiter`), `--settle-seconds 20.0` (rule d), `--max-examples 15`, `--step-count 8`. Reuses Part 1's `KUBECONFIG`, `--expect-server`, `kubeadp-trial-*` namespace, label, and cleanup guards.
+Defaults: `--max-rps 5.0` (enforced by `RateLimiter`), `--settle-seconds 20.0` (rule d), `--wait-timeout 180.0` (for `observedGeneration >= generation` on both Agents), `--max-examples 15`, `--step-count 8`. Shrinking is **off by default** in both `machine.py` and `agent_live.py`: failures print the exact sequence, the `seed`, and the replay command (`--seed <seed>`). Pass `--shrink --shrink-minutes 2` to enable bounded shrinking explicitly. Reuses Part 1's `KUBECONFIG`, `--expect-server`, `kubeadp-trial-*` namespace, label, and cleanup guards, and provisions a real base Agent (`Team`, `Project`, mock engines, RBAC) through `truth.Cluster.create_agent` (raising on missing objects, never skipping).
 
 ### Schema Extensions Translated (`translate_schema`)
 
@@ -164,20 +164,25 @@ Counts measured directly from `deploy/crds/kubeadp.io_agents.yaml` (30 top-level
 
 ### Four Product Rules Checked After Every Step
 
-- **(a)** Agent is `Ready=True`, or a condition carries a `reason` or names a changed field.
+All rules wait until `status.observedGeneration >= metadata.generation` for **both** Agents (up to `--wait-timeout`, default `180 s`; timeout fails the step):
+- **(a)** Either the API server refused the apply naming the changed field/value (and managed objects stayed unchanged), OR `Ready=True`, OR `Ready=False` with a `message` naming a changed field or its value (a bare `reason` is not enough).
 - **(b) Same end state**: managed objects (`deployment`, `service`, `configmap`, `pvc`, `networkpolicy`, `role`, `rolebinding`, `serviceaccount`) normalized (no names, times, `resourceVersion`, `generation`, `status`, generated hash keys) equal those of a second fresh `Agent` created with the same `spec`.
 - **(c) Revert equals before**: after `revert_change` / `revert_refused`, normalized managed objects equal the pre-change snapshot.
 - **(d) No endless writes**: `resourceVersion` of every managed object stays still for `--settle-seconds` (default `20.0` s).
 
 ### Verification & Planted Defects
 
-```text
-281 tests/tools/hypothesis/agent_live.py
-[healthy] fields_reached=27/30 avg_step_s=0.0419 steps_in_30m=42962
-[634a9a16 rule d]: ["(d) resourceVersion kept changing during settle window: ['service/live-agent-a-svc']"]
-[eea9ef75 rule c]: ["(b) end-state mismatch vs fresh Agent for ['kubeadpImage']", "(c) reverted state differs from state before ['kubeadpImage']"]
-[fed9a607 rule b]: ["(b) end-state mismatch vs fresh Agent for ['kubeadpImage']"]
-```
+- `test_trial.py` (commit `c857648b`): **12/12 passed in 0.681s** (includes `test_missing_agent_raises_instead_of_skipping` and `test_no_shrink_default_prints_seed_and_replay`).
+- `test_agent_live.py`: **9/9 passed in 10.602s**:
+  - `test_delayed_healthy_fake_passes_and_provisions_agent` (`lag_polls=3`) -> `ok`
+  - `test_never_reconciling_fake_fails` (`never_reconcile=True`) -> `ok`
+  - `test_rule_a_rejects_generic_reason_without_field_or_value` -> `ok`
+  - `test_refused_apply_naming_field_passes_when_unchanged` -> `ok`
+  - `test_planted_defect_fed9a607_detected_by_rule_b` -> `ok`
+  - `test_planted_defect_eea9ef75_detected_by_rule_c` -> `ok`
+  - `test_planted_defect_634a9a16_detected_by_rule_d` -> `ok`
+  - `test_rate_limiter_caps_at_5_rps` -> `ok`
+  - `test_translate_schema_and_forbidden_fields` -> `ok`
 
 - **`fed9a607`** (*fix: propagate agent.image.pullPolicy to agent and repo-sync containers*): detected by **(b)**.
 - **`eea9ef75`** (*fix: an image that an agent names itself keeps its pull policy*): detected by **(c)** (and **(b)**).
