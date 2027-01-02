@@ -219,10 +219,44 @@ pub(super) const HELPER_MARK: &str = "-helper-";
 /// directory and the relay directory are named after `agent_id` and are removed
 /// by the launcher that ends; a helper with the policy of a live run would
 /// remove those of the run.
+///
+/// It also leaves out of the policy everything the helper does not need from
+/// the run it was spawned for: the run's message socket folder
+/// (`<state_root>/a2a-sock/<run>`) and the run's credentials folder. A job may
+/// end while its helper runs, and those folders would then be gone by the time
+/// they are mounted (a bind of a vanished directory fails) -- `finish_policy`
+/// only skips folders that are already gone when it runs, which is a race. The
+/// helper needs neither, so they are dropped before anything is mounted; the
+/// worktree, the repository and the hardened environment the helper DOES need
+/// are untouched.
 fn helper_policy(mut policy: SandboxPolicy, pid: u32) -> SandboxPolicy {
-    let owner = policy.agent_id.as_deref().unwrap_or("agent");
+    let owner = policy.agent_id.as_deref().unwrap_or("agent").to_string();
+    strip_run_only_dirs(&mut policy, &owner);
     policy.agent_id = Some(format!("{owner}{HELPER_MARK}{pid}"));
     policy
+}
+
+/// Removes the run-only directories from a helper policy: the run's message
+/// socket folder (`<state_root>/a2a-sock/<run>`) and the run's credentials
+/// folder (`run_access_dir`). Modelled on the paths the job runner places in
+/// the policy; sessions (one-command helpers) carry neither, so the strip is a
+/// no-op there.
+fn strip_run_only_dirs(policy: &mut SandboxPolicy, owner: &str) {
+    // The message socket folder: `<state_root>/a2a-sock/<owner>`. Matched on its
+    // final two path components so it works for any state root.
+    policy.ro.retain(|p| {
+        let mut tail = p.components().rev();
+        let last = tail.next();
+        let second = tail.next();
+        !(last.as_ref().is_some_and(|c| c.as_os_str() == owner)
+            && second.as_ref().is_some_and(|c| c.as_os_str() == "a2a-sock"))
+    });
+    // The run's credentials folder, the per-run access directory the runner
+    // records on the policy (and adds to `ro`).
+    if let Some(dir) = policy.run_access_dir.clone() {
+        policy.ro.retain(|p| p != &dir);
+    }
+    policy.run_access_dir = None;
 }
 
 /// Removes what helpers left in `tmp` that were killed before their cleanup.
@@ -360,6 +394,66 @@ mod tests {
                 .map(|p| crate::sandbox::relay::relay_dir_path(p.agent_id.as_deref()));
             assert!(relay[0] != relay[1] && relay[0] != relay[2] && relay[1] != relay[2]);
         }
+    }
+
+    #[test]
+    fn test_helper_policy_drops_run_only_dirs() {
+        // A helper is spawned with the policy of the run it serves. It needs
+        // neither the run's message socket folder nor its credentials folder --
+        // and the job may end while the helper runs, so those folders can be
+        // gone before they are mounted (a bind then fails). They must be left
+        // out of the helper policy before anything is mounted, while everything
+        // the helper DOES need (the worktree, the repository) is kept.
+        let worktree = std::path::PathBuf::from("/w/.agent-jobs/job1");
+        let socket_dir = std::path::PathBuf::from("/data/sessions/a2a-sock/job1");
+        let access_dir = std::path::PathBuf::from("/access/jobs/job1");
+        let repo = std::path::PathBuf::from("/repos/work");
+        let run = SandboxPolicy {
+            agent_id: Some("job1".to_string()),
+            ro: vec![
+                worktree.clone(),
+                socket_dir.clone(),
+                access_dir.clone(),
+                repo.clone(),
+            ],
+            rw: vec![worktree.clone()],
+            run_access_dir: Some(access_dir.clone()),
+            ..Default::default()
+        };
+        let helper = helper_policy(run.clone(), 123);
+        // The helper needs neither the message socket folder nor the
+        // credentials folder, so both are gone from `ro` and the field.
+        assert!(
+            !helper.ro.contains(&socket_dir),
+            "socket dir must be dropped: {:?}",
+            helper.ro
+        );
+        assert!(
+            !helper.ro.contains(&access_dir),
+            "access dir must be dropped: {:?}",
+            helper.ro
+        );
+        assert!(
+            helper.run_access_dir.is_none(),
+            "run_access_dir must be cleared"
+        );
+        // The helper keeps its own agent_id and everything it needs.
+        assert!(
+            helper.agent_id.as_deref().unwrap().ends_with("-helper-123"),
+            "agent_id: {:?}",
+            helper.agent_id
+        );
+        assert!(helper.ro.contains(&worktree), "worktree ro must be kept");
+        assert!(helper.ro.contains(&repo), "repository ro must be kept");
+        assert_eq!(helper.rw, run.rw, "rw must be untouched");
+        // A one-command (session) helper carries neither folder: no-op.
+        let plain = SandboxPolicy {
+            agent_id: Some("one-command".to_string()),
+            ..Default::default()
+        };
+        let h = helper_policy(plain.clone(), 7);
+        assert_eq!(h.ro, plain.ro);
+        assert!(h.run_access_dir.is_none());
     }
 
     #[test]

@@ -822,7 +822,9 @@ func (h *JobActionHandler) Cat(w http.ResponseWriter, r *http.Request) {
 }
 
 // Report handles GET .../jobs/{name}/report: the final response of the engine
-// in full (status.worker.result is cut).
+// in full (status.worker.result is cut), plus the job's terminal state and
+// the recorded cause of a non-done outcome (status/error/reason) so the
+// client can say why the job failed.
 func (h *JobActionHandler) Report(w http.ResponseWriter, r *http.Request) {
 	adpClient, _, jobID, err := h.resolveJobWorker(r.Context(), chi.URLParam(r, "namespace"), chi.URLParam(r, "name"))
 	if err != nil {
@@ -834,7 +836,14 @@ func (h *JobActionHandler) Report(w http.ResponseWriter, r *http.Request) {
 		writeWorkerError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"report": result.Response})
+	body := map[string]string{"report": result.Response, "status": result.Status}
+	if result.Error != "" {
+		body["error"] = result.Error
+	}
+	if result.Reason != "" {
+		body["reason"] = result.Reason
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 // Log handles GET .../jobs/{name}/job-log. With format=json it returns the

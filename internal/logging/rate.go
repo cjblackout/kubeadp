@@ -114,6 +114,18 @@ func causeChanged(e *rateEntry, normalized string) bool {
 // the key names the object first) is closed with one closing line. Call it at
 // the end of a successful reconcile, with the object key of the reconcile.
 func Succeeded(key string) {
+	SucceededSince(key, rateNow().Add(time.Nanosecond))
+}
+
+// Now is the clock of the repetition control, for SucceededSince.
+func Now() time.Time {
+	return rateNow()
+}
+
+// SucceededSince is Succeeded for an operation that began at start and may end
+// without an error although one of its steps failed and was reported: what was
+// reported since start is still failing and stays open.
+func SucceededSince(key string, start time.Time) {
 	now := rateNow()
 
 	rateMu.Lock()
@@ -121,6 +133,9 @@ func Succeeded(key string) {
 	prefix := key + ":"
 	for k, e := range rates {
 		if k != key && !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		if !e.lastReport.Before(start) {
 			continue
 		}
 		logRateClosed(k, e, now)

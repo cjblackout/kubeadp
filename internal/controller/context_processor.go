@@ -150,7 +150,7 @@ func resolveContextContentFromReader(reader contextReader, ctx context.Context, 
 		resolvedMountPath := defaultString(mountPath, workspaceDir+"/git-"+name)
 
 		depth := DefaultGitDepth
-		if git.Depth != nil && *git.Depth > 0 {
+		if git.Depth != nil && *git.Depth >= 0 {
 			depth = *git.Depth
 		}
 

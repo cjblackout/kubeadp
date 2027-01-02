@@ -3537,6 +3537,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         }
     }
 
@@ -3827,13 +3828,13 @@ mod tests {
         assert_typed(
             "job_running",
             ErrorKind::Invalid,
-            "Cannot retry job 'x': job is currently running (PID 123). Terminate it first using 'kubeadp-cli job kill x'.",
+            "Cannot retry job 'x': job is currently running (PID 123). Terminate it first using 'kubeadp-cli job stop x'.",
             400,
         );
         assert_typed(
             "job_running",
             ErrorKind::Invalid,
-            "Job 'x' is still running (PID 123). Use 'kubeadp-cli job wait x' or 'kubeadp-cli job tail x' first.",
+            "Job 'x' is still running (PID 123). Use 'kubeadp-cli job wait x' or 'kubeadp-cli job logs x' first.",
             400,
         );
         assert_typed(
@@ -4573,8 +4574,12 @@ mod tests {
             ) -> Result<RunId, EngineError> {
                 Ok("cfg-session".to_string())
             }
-            async fn send_message(&self, _run: &Run, _text: &str) -> Result<(), EngineError> {
-                Ok(())
+            async fn send_message(
+                &self,
+                _run: &Run,
+                _text: &str,
+            ) -> Result<crate::engine::MessageDelivery, EngineError> {
+                Ok(crate::engine::MessageDelivery::Queued)
             }
             async fn stop_session(&self, _run: &Run, _restart: bool) -> Result<(), EngineError> {
                 Ok(())
@@ -4715,7 +4720,8 @@ mod tests {
                 &self,
                 _: &crate::engine::run::Run,
                 _: &str,
-            ) -> Result<(), crate::engine::errors::EngineError> {
+            ) -> Result<crate::engine::MessageDelivery, crate::engine::errors::EngineError>
+            {
                 unimplemented!()
             }
             async fn stop_session(
@@ -4833,7 +4839,8 @@ mod tests {
                 &self,
                 _: &crate::engine::run::Run,
                 _: &str,
-            ) -> Result<(), crate::engine::errors::EngineError> {
+            ) -> Result<crate::engine::MessageDelivery, crate::engine::errors::EngineError>
+            {
                 unimplemented!()
             }
             async fn stop_session(
@@ -5615,6 +5622,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state).unwrap();
 

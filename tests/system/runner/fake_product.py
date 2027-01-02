@@ -1586,7 +1586,7 @@ class FakeCluster:
         job["status"]["phase"] = "Completed"
         job["status"]["completionTime"] = _now()
         self._set_cond(job, "Stopped", "True", "UserStopped",
-                       "Job stopped by user via kubeadp.io/stop annotation")
+                       "Job stopped by user")
         worker = job["status"].setdefault("worker", {})
         if worker.get("status") == "running":
             worker["status"] = "incomplete"

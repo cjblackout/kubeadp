@@ -11,6 +11,7 @@ import (
 
 	"github.com/open-policy-agent/cert-controller/pkg/rotator"
 	"github.com/spf13/cobra"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -56,16 +57,17 @@ Example:
 
 // Controller flags
 var (
-	metricsAddr          string
-	probeAddr            string
-	enableLeaderElection bool
-	secureMetrics        bool
-	enableHTTP2          bool
-	a2aOperatorURL       string
-	defaultAgentImage    string
-	serverCASecret       string
-	serverCAKey          string
-	serverCANamespace    string
+	metricsAddr                 string
+	probeAddr                   string
+	enableLeaderElection        bool
+	secureMetrics               bool
+	enableHTTP2                 bool
+	a2aOperatorURL              string
+	defaultAgentImage           string
+	defaultAgentImagePullPolicy string
+	serverCASecret              string
+	serverCAKey                 string
+	serverCANamespace           string
 
 	leaseDuration time.Duration
 	renewDeadline time.Duration
@@ -144,6 +146,9 @@ func init() {
 	controllerCmd.Flags().StringVar(&defaultAgentImage, "default-agent-image", "",
 		"Default kubeadp-agent server image for Agent pods when Agent.spec.kubeadpImage "+
 			"is unset. Falls back to KUBEADP_DEFAULT_AGENT_IMAGE, then the built-in digest.")
+	controllerCmd.Flags().StringVar(&defaultAgentImagePullPolicy, "default-agent-image-pull-policy", "",
+		"Image pull policy for agent and repo-sync containers (Always, IfNotPresent, or Never). "+
+			"Falls back to KUBEADP_DEFAULT_AGENT_IMAGE_PULL_POLICY, then IfNotPresent.")
 	controllerCmd.Flags().StringVar(&serverCASecret, "server-ca-secret", "",
 		"Name of a Secret (in the controller namespace) holding the CA certificate of the "+
 			"operator server's TLS certificate (key --server-ca-secret-key). When set, the operator "+
@@ -176,6 +181,33 @@ func resolveDefaultImageFlag(flagName, flagVal string, flagChanged bool, envName
 	return "", false, nil
 }
 
+func resolveDefaultPullPolicyFlag(flagName, flagVal string, flagChanged bool, envName string) (corev1.PullPolicy, bool, error) {
+	validate := func(src, raw string) (corev1.PullPolicy, error) {
+		v := corev1.PullPolicy(strings.TrimSpace(raw))
+		switch v {
+		case corev1.PullAlways, corev1.PullIfNotPresent, corev1.PullNever:
+			return v, nil
+		default:
+			return "", fmt.Errorf("invalid %s %q: must be Always, IfNotPresent, or Never", src, raw)
+		}
+	}
+	if flagChanged {
+		p, err := validate("--"+flagName, flagVal)
+		if err != nil {
+			return "", false, err
+		}
+		return p, true, nil
+	}
+	if envVal, ok := os.LookupEnv(envName); ok {
+		p, err := validate(envName, envVal)
+		if err != nil {
+			return "", false, err
+		}
+		return p, true, nil
+	}
+	return "", false, nil
+}
+
 // splitComma splits a comma-separated list, trimming whitespace and dropping
 // empty entries.
 func splitComma(s string) []string {
@@ -199,6 +231,11 @@ func runController(cmd *cobra.Command, args []string) error {
 		return err
 	} else if set {
 		controller.SetDefaultKubeadpImage(img)
+	}
+	if policy, set, err := resolveDefaultPullPolicyFlag("default-agent-image-pull-policy", defaultAgentImagePullPolicy, cmd.Flags().Changed("default-agent-image-pull-policy"), "KUBEADP_DEFAULT_AGENT_IMAGE_PULL_POLICY"); err != nil {
+		return err
+	} else if set {
+		controller.SetDefaultKubeadpImagePullPolicy(policy)
 	}
 	controller.SetOperatorURL(a2aOperatorURL)
 	controller.SetServerCA(serverCASecret, serverCAKey, serverCANamespace)

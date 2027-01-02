@@ -1943,6 +1943,27 @@ fn run_session_iteration(
         return true;
     }
 
+    // The session-clone init container keeps a note next to the workdir of
+    // what it did to the session's repository (the kept folder of a changed
+    // url, or a blocked ref change). Report it to the control plane, which
+    // surfaces it in the AgentSession conditions.
+    let repo_note = crate::orchestrate::session_repo::read_repo_note(&session.workdir);
+    let repo_note_changed = {
+        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+        let sess_st = st
+            .sessions
+            .entry(session.name.clone())
+            .or_insert_with(|| SessionState::new(session.name.clone()));
+        let changed = sess_st.repo_note != repo_note;
+        if changed {
+            sess_st.repo_note = repo_note.clone();
+        }
+        changed
+    };
+    if repo_note_changed {
+        save_shared_state(state_root, shared_state);
+    }
+
     let mut cmd = Command::new(&launch_plan.program);
     cmd.current_dir(&session.workdir);
     cmd.envs(launch_plan.env.iter().cloned());

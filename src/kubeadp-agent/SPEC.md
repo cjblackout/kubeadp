@@ -82,12 +82,21 @@ The library crate name is `kubeadp_agent`.
 ## 2. Job Model and State Store
 
 ### 2.1 Status
-A job has exactly one status (serde `kebab-case`): `running`, `paused`, `done`,
-`failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`.
+A job has exactly one status (serde `kebab-case`): `running`, `paused`,
+`interrupted`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`,
+`quota-exhausted`.
 - `running`: a live process executes the job.
 - `paused`: paused by the operator; the running turn was interrupted, the
   worktree and conversation are preserved, no parallel slot is held, and
   stall/max-runtime timers do not count until resumed.
+- `interrupted`: the operator's interrupt cut the running turn; the worktree
+  and conversation are preserved and the job can be continued. It is terminal
+  for the worker surface (the CLI settles, a pause on it is refused) and it is
+  NOT auto-resumed after an Agent restart, but the operator keeps the Job
+  `Running`, holding its slot, until a message or a retry continues it: a
+  **message** to an interrupted job resumes it with the message as the newest
+  user message of the new turn (compaction off), and a **retry** resumes it
+  the same way, draining the queued messages (§3.7).
 - `done`: structured success result with non-empty response text.
 - `failed`: engine failure (non-zero exit or error result).
 - `self-terminated`: process exited on its own without a structured success.
@@ -102,7 +111,22 @@ A job has exactly one status (serde `kebab-case`): `running`, `paused`, `done`,
   early instead of waiting for the print timeout.
 
 Terminal statuses: `done`, `failed`, `self-terminated`, `killed`, `incomplete`,
-`quota-exhausted`. Non-terminal statuses: `running` and `paused`.
+`quota-exhausted`, `interrupted`. Non-terminal statuses: `running` and `paused`.
+
+A non-done terminal outcome carries its recorded cause in `jobs.reason` (one
+line). A stopped or timed-out job records the kill reason (`stopped by user`,
+`timed out (max runtime reached)`); any other non-done terminal status records
+the engine's error text: for `opencode` the error field of the final
+structured error event, otherwise the last error-bearing line of the last
+attempt (`final_error_text`), falling back to the last plain (non-JSON,
+non-`[agent-run:ctl]`) line of the last attempt's log, prefixed
+`exit code <n>: ` when the exit code is known (`extract_failure_cause`). The
+cause is normalized to one line, secret-redacted and bounded to 500
+characters; it is recorded once at the terminal transition, never overwritten,
+and cleared by a retry. `result` prints it (a stopped or timed-out job prints
+`Job ended: <reason>` instead of repeating the reason as an agent error) and
+exits `1` for every non-done terminal status — `done` exits `0` — and carries
+the cause as `reason` in the machine payload (`data`).
 
 Classification (`compute_status`) follows this order: (1) recorded PID alive
 and its documented start time matches -> `running` (fallback to a command-line
@@ -177,7 +201,8 @@ no conversation, status `done`, is marked finished and holds no parallel slot;
 a retry with a prompt starts a fresh conversation whose first prompt is the
 compact summary of the source worktree plus the new prompt), and
 `idempotency_key` (unique when set; repeated start requests with the same key
-are deduplicated).
+are deduplicated), `reason` (one line; the recorded cause of a non-done
+terminal outcome, §2.1).
 
 ### 2.3 State store
 All durable state of a pod lives in ONE SQLite database,
@@ -216,8 +241,10 @@ file; the exceptions are listed at the end of this section.
 | 16 | `run_meta` compaction status columns | compaction | persisted compaction outcome |
 | 17 | `session_state.remote_control` | session supervisor | per-session remote control flag |
 | 18 | `jobs.compact_before_retry` | job commands | per-job compaction-before-retry override |
+| 19 | `session_events` (index `session_events_session_idx`) | session supervisor | in-memory-only session event log |
+| 20 | `jobs.reason` | job commands and the job monitor | one-line recorded cause of a non-done terminal outcome |
 
-The highest declared migration in `state/migrations.rs` is version `18`.
+The highest declared migration in `state/migrations.rs` is version `20`.
 Recipients, senders and their task views are resolved from the
 operator-pushed policy bundle and directory (§7.3, §7.7).
 
@@ -252,7 +279,7 @@ usage_ledger(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,
        input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
        cost_usd REAL, job_id TEXT, retry_count INTEGER)
 ```
-All 18 migrations above are implemented. Usage is recorded exactly once per
+All 20 migrations above are implemented. Usage is recorded exactly once per
 run attempt: `record_usage` (`core/quota/ledger.rs`) deduplicates on the
 `(job_id, retry_count)` pair (NULL `retry_count` dedups among itself), so a
 retried attempt — same `job_id`, bumped `retry_count` — records its own new
@@ -341,7 +368,16 @@ interrupted; a graceful shutdown therefore stores the end of a job it signalled
 only when that job still succeeded. The worker continues it (same conversation, same worktree) before it
 serves requests, at most 3 times per job (`continuation_count`); after that, or
 without its worktree, the job ends and the reason is in its log. Jobs that were
-finished, failed or killed before the restart are never continued. Sandboxed job
+finished, failed or killed before the restart are never continued. A continuation
+is a bare retry and never compacts first: the job was not asked to, and its
+conversation was fine a moment ago (every interrupted job summarising its
+conversation at once is what breaks them on a restart). A job with credentials
+of its own that is interrupted this way has lost them (they were delivered to
+the pod that went down): it reports the non-terminal status `waiting` instead
+of `self-terminated`, so the operator keeps the job Running and re-delivers its
+per-run credentials and access token; when they arrive the job goes on in the
+same conversation and worktree, and if they do not arrive within a bounded time
+the job ends with a reason that says it timed out waiting for them. Sandboxed job
 processes run at nice 10, so a busy job does not starve the worker.
 
 ### 2.8 Job limits and redaction
@@ -460,8 +496,8 @@ processes run at nice 10, so a busy job does not starve the worker.
   `--permission-mode plan` (plan-only turn); any other mode passes no
   `--permission-mode` flag. The antigravity `--mode` flag is never passed (the claude
   CLI rejects it), `--verbose` is mandatory for `-p --output-format
-  stream-json`, the model is passed as `--model <name>` exactly like antigravity, and
-  a retry resumes the harness conversation via `--resume <conversation_id>`.
+  stream-json`, the model and the effort are passed as `--model <name>` and
+  `--effort <effort>` exactly like antigravity, and a retry resumes the harness conversation via `--resume <conversation_id>`.
 - **Session mode** has two transports, fixed per session at creation and never
   changed by a resume: `pty_remote_control` (the supervisor PTY with
   `--remote-control`, §4.6; required for sessions that must be reachable from
@@ -472,7 +508,7 @@ processes run at nice 10, so a busy job does not starve the worker.
 - **Every start uses `--standalone`**: without it the program starts a background
   server that is never stopped and keeps several hundred megabytes of memory.
 - **Job mode** invokes headless `opencode run --standalone --format json [--model
-  provider/model] [--session <id>] --auto` with the process cwd set to the job
+  provider/model[#effort]] [--session <id>] --auto` with the process cwd set to the job
   worktree. The prompt is
   delivered over piped stdin (closed after writing; `opencode run` reads
   `Bun.stdin.text()` when stdin is not a TTY and accepts an empty positional
@@ -621,7 +657,12 @@ all documented in §5.4.1.
 Implements, purely in the shared layer, what the inner engine lacks. Every
 emulation touches only the run's own worktree and state rows.
 - **interrupt**: process-group SIGTERM escalated to SIGKILL after the grace;
-  the worktree and the conversation are preserved, the run can be continued.
+  the worktree and the conversation are preserved and the job records status
+  `interrupted` (§2.1) — the job is NOT ended: it holds its slot for the
+  operator, and it is continued by a **message** (which resumes it with itself
+  as the newest user message of the new turn, compaction off, answering
+  `delivery: "turn"`) or a **retry** (which drains the queued messages). An
+  interrupted job is not auto-resumed after an Agent restart.
 - **pause**: for jobs across all three engines, persists `run_meta.paused = 1`
   and `run_meta.paused_at`, takes a turn checkpoint, and stops the running turn
   with the same process-group termination as **interrupt** (worktree and
@@ -678,6 +719,32 @@ ordered by `queued_at`, drained at continuation or the next turn boundary as
 ONE continuation prompt, entries joined with `\n`. Exactly one writer drains a
 run's queue at a time; rows arriving during a drain are delivered at the next
 boundary. The bounds of §7.6 apply to this queue as to mesh messages.
+
+The operator's `message` answer is truthful about what happened: `live`
+(stored in the engine's conversation and visible in the turn running now),
+`stored` (saved in the conversation, seen at the next step or turn), `queued`
+(held, delivered at the next resume or retry) or `turn` (the job was
+`interrupted`; the message was stored and the job was resumed with it as the
+newest user message of the new turn, compaction off). An engine that cannot
+take a message on a running run (Claude Code and Antigravity jobs: their
+stdin is consumed by the engine driver) always answers `queued` — the E4 layer
+enqueues the text and the queue is drained at the next turn boundary; for a
+running **opencode** job the `queued` answer is transient, because the queue
+supervisor stores the message into the engine's conversation as soon as the
+run's private `opencode serve` child is reachable (§3.6, §7.14).
+
+Queue supervision: every agent that hosts jobs, with or without sessions, runs
+a supervisor task that watches the queue at start, on every enqueue and on a
+periodic sweep (15 s). For every run that still has pending rows, a live
+**opencode** job whose private `opencode serve` child is reachable gets the
+pending messages stored in the engine's conversation (synthetic, all-or-nothing
+per batch; a failure keeps the batch queued for the next pass) and the rows are
+marked injected with channel `store`. Every injection is appended to the run's
+injection record, and the job status reports the bookkeeping:
+`queued_messages` (the pending rows: id and when they were queued) and
+`delivered_messages` (recent injections: channel — `store`, `resume`, `drain`
+or `turn` — and when), so the operator and the CLI can show what is still held
+and what already reached the engine.
 
 ### 3.8 Run identity and errors
 - `RunId`/`EngineId`/`ContextId` are strings; `RunKind` ∈ `session`, `job`;
@@ -848,6 +915,12 @@ config_hash,source,remote_control}`; `source` is `"file"` or `"api"`, and
 session config JSON.
 `engine_ready` (a boolean) is additionally present for engines with a warm-up
 (opencode) and absent otherwise.
+`repo_note` (a string) is additionally present while the note file the
+session-clone init container wrote next to the session workdir exists
+(`moved-aside <kept> <old-url>`, `ref-blocked <ref>: <reason> | way out: ...`
+or `ref-applied <ref>`, separated by `"; "` when several facts hold): the
+control plane surfaces it in the AgentSession condition `RepositoryInSync`
+(`InSync`, `MovedAside`, `RefChangeBlocked`).
 `remote_control` (`{state,name,url,message}`; `name`/`url`/`message` optional)
 is present for sessions whose engine reports its remote control (Claude Code
 and Antigravity, unless switched off). The engine is asked through its own
@@ -1237,8 +1310,13 @@ daemon advertises the `job.contexts` feature). The start body is capped at
 16 MiB (`413 too_large` above it).
 - The engine is resolved per §3.1 before any other validation; an unregistered
   name answers `400 unknown_engine` and creates nothing.
-- `idempotency_key` deduplicates repeated start requests: a second request with
-  the same key returns the first job and creates nothing.
+- `idempotency_key` deduplicates repeated start requests. The key is checked
+  before any slow work (memory recall, worktree): a second request with the
+  same key answers at once — the first job, unchanged, when it was already
+  launched or reached a final state; `409 start_in_progress` while the first
+  start is still preparing. The key is checked again under the parallel slot
+  lock when the row is claimed, so concurrent requests in this process still
+  create exactly one job.
 - `from_patch_content` is materialized to a temp file, removed after the run.
 - `wait` returns `{job_ids, statuses}` with exit codes 0/2/3 per the core command
   convention.
@@ -1474,10 +1552,11 @@ deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 
 ### 5.8 Remote CLI (`kubeadp-cli`)
 `kubeadp-cli` dispatches to the same core commands as the server:
-`init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`,
+`init`, `start`, `status`, `log`, `diff`, `list`, `projects`, `info`,
 `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`,
-`review`, `commit`, `files`, `cat`, `discard`, `export`, `auth`, `cancel`,
-`watch`, and the job control surface (`interrupt`/`pause`/`message`/`fork`/`compact`/`revert`/`todo`).
+`review`, `commit`, `files`, `cat`, `archive`, `discard`, `export`, `auth`,
+`cancel`, and the job control surface
+(`interrupt`/`pause`/`fork`/`compact`/`revert`/`todo`).
 
 **Deletion confirmation.** The deletion commands (`clean`, `discard`, `gc`
 without `--dry-run`, `session delete`, `session unshare`) ask for confirmation
@@ -1626,7 +1705,14 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   with `live.compacting`, `live.pid_alive` and `live.busy_child` true; kill and
   pause end the compaction and start nothing. When a step before the start
   fails, the attempt is `failed` with the reason `not started: ...`. A restart
-  of the worker in this time is continued like one during a run.
+  of the worker in this time is continued like one during a run. On antigravity
+  the `/compact` line is delivered only after the engine's `init` event, so it
+  is not answered as a text prompt; a clean end with no checkpoint (the engine
+  still loading its commands) is retried up to 3 times with a pause before the
+  retry is refused. A compaction refusal (no confirmed checkpoint after the
+  retries) restores the job to the terminal state it had before the retry (a
+  done job stays done with its exit code) and the log names the way out
+  (`kubeadp-cli job retry <job> --compact off`), instead of marking it failed.
   Engine support (single source of truth: the "Engine Support" table in
   `website/docs/operator-guide/compaction.md`): OpenCode applies `auto`
   (`compaction.auto`), `keep_tokens` (`compaction.keep.tokens`) and `model`
@@ -1658,7 +1744,13 @@ runtime is always auto-detected, never user-overridable.
 worktree, an engine program the agent asks something, a stream-json attach. The
 private tmp and the relay directory are named after `agent_id` and removed by
 the launcher that ends, so a helper uses `<agent_id>-helper-<pid>` for both. The
-next helper removes the directories of helpers that were killed.
+next helper removes the directories of helpers that were killed. The helper
+policy also leaves out what only the run needs: the run's message-socket folder
+(`<state_root>/a2a-sock/<run>`) and its per-run access/credentials folder
+(`run_access_dir`) are dropped before anything is mounted, because the job may
+end while the helper runs and a bind of a vanished directory would fail. The
+worktree, the repository and the hardened environment the helper does need are
+untouched.
 
 ### 6.2 Detection and backends
 Detection order: (1) `/proc/version` contains `gvisor` (case-insensitive) →
@@ -1716,7 +1808,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>` (a helper: `…-helper-<pid>`); else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
 | `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID","GIT_AUTHOR_NAME","GIT_AUTHOR_EMAIL","GIT_COMMITTER_NAME","GIT_COMMITTER_EMAIL","KUBEADP_SERVER_CA_FILE","CLAUDE_CODE_AUTO_COMPACT_WINDOW","DISABLE_AUTO_COMPACT","AGY_CLI_AUTO_COMPACT_OVERRIDE","DISABLE_AUTOUPDATER","OPENCODE_DISABLE_AUTOUPDATE","AGY_CLI_DISABLE_AUTO_UPDATE"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE` - with the single exception of `KUBEADP_TOKEN_FILE` whose value is the `server-token` inside the run's own private directory named by the policy (`run_access_dir`), §6.6a - and `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
-| `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
+| `net` | `host`/`shared`/`relay`/`none` | `host` | `shared` = legacy alias of `host`; §6.7 |
 
 `grants` (`GrantsConfig`): `ro_paths`,
 `rw_paths` (entries may be directories -- granted recursively, read-only for
@@ -2019,17 +2111,25 @@ of the ssh client configuration in place of the original:
   named by `KUBEADP_TOKEN_FILE`. A run acts as its own account and never sees
   a credential of the Agent.
 
+A read-only job (a review, or `plan`) gets its worktree and the parts of its
+repository as `ro` grants: only its own data directory is writable.
+
 ### 6.7 Network modes
 The sandbox does not isolate the network by default: `host`/`shared` (the
 default) retains the pod's network namespace, so a run's egress is whatever
 the cluster allows. Network access limits come from the cluster's
-NetworkPolicies (pod level), not from the sandbox; the only sandbox-level
-network restriction is the opt-in `relay` mode.
+NetworkPolicies (pod level), not from the sandbox; the sandbox-level
+network restrictions are the opt-in `relay` mode and `none`.
 - `host`/`shared`: agent retains the pod netns.
+- `none`: a netns of its own without any way out and without a proxy. The
+  one-command sandbox of a worker-side git command uses it.
 - `relay`: loopback-only netns; no direct external/pod-local connectivity.
-  - Outer proxy runs in the pod netns before fork, on a per-agent Unix socket dir
-    `/tmp/kubeadp-relay-<agent_id|agent>` (0700, owner-checked), socket
-    `<dir>/proxy.sock`; bind failure aborts.
+  - Outer proxy runs in the pod netns as a child process forked before the first
+    unshare (so it keeps the pod netns, may create connection threads, and never
+    holds the run secret or inherited descriptors), on a per-agent Unix socket
+    dir `/tmp/kubeadp-relay-<agent_id|agent>` (0700, owner-checked), socket
+    `<dir>/proxy.sock`; bind/start failure aborts (fail closed), and the proxy
+    dies with the launcher.
   - Inner relay `relay-inner <socket-path>` binds `127.0.0.1:3128` and forwards
     across the Unix socket (gvisor: socket bind-mounted into private tmp; kata/
     runc-Landlock: path used directly).
@@ -2071,9 +2171,12 @@ command verbatim; empty element = `.`; fallback
   and outside the sandbox, for all backends, so no special mount is needed.
   Its in-sandbox path is exported as `KUBEADP_A2A_LOCAL_SOCKET`. The socket
   serves the delivery API of §7.14 for that one run and nothing else; it is
-  removed when the run's process exits. It is the same in `host` and `relay`
-  mode, so the destination filter of §6.7 has no exception: the pod's TCP
-  listener is never reachable through the relay.
+  removed when the run's process exits. Should that process die without
+  cleanup, the daemon sweeps leftover `<state_root>/a2a-sock/<run_id>` folders
+  at startup and periodically (like the credential sweeps), removing only those
+  of runs that are no longer live and never the one of a running job or session.
+  It is the same in `host` and `relay` mode, so the destination filter of §6.7
+  has no exception: the pod's TCP listener is never reachable through the relay.
 - A supervised session launcher exiting `125` records the session's last exit
   reason as `sandbox-setup-failed (rc=125): <reason>` (first non-empty launcher
   output line, capped 200 chars).
@@ -2166,7 +2269,7 @@ not about the run's lifecycle. The safe forms are the only forms:
   object store and its own admin entry are writable, because a diff marks new
   files in the index; the run itself could write both. Nothing else is
   writable, no private tmp, an environment carrying nothing but `PATH`, and
-  relay-only network. The jobs root and the sessions root are added to the
+  no network (`none`). The jobs root and the sessions root are added to the
   policy's hidden paths (so the command cannot read any other run's
   worktree; the grants for the probed place itself take precedence), and the
   agent credentials stay hidden. A filter, fsmonitor or hook a run planted
@@ -2625,9 +2728,9 @@ having to read a mailbox.
 
 | Channel | Claude Code | antigravity | opencode |
 |---|---|---|---|
-| `hook` (next model call) | hooks `PostToolUse` and `UserPromptSubmit` answer `hookSpecificOutput.additionalContext` | native plugin hook `PreInvocation` answers `{"injectSteps":[{"systemMessage":{"systemMessage":"<framed>"}}]}` | harness plugin `experimental.chat.messages.transform` calling `a2a-hook transform`; the framed text is appended to the call's messages (a single-turn `opencode run` job has no serve endpoint, so this is the channel that reaches a RUNNING job mid-turn). It is gated **off** for serve-backed sessions (`KUBEADP_A2A_SYNTHETIC` set on the `opencode serve` process), which use `idle_turn` synthetic delivery instead — it would otherwise race that delivery and turn the message into a user prompt |
+| `hook` (next model call) | hooks `PostToolUse` and `UserPromptSubmit` answer `hookSpecificOutput.additionalContext` | native plugin hook `PreInvocation` answers `{"injectSteps":[{"systemMessage":{"systemMessage":"<framed>"}}]}` | harness plugin `experimental.chat.messages.transform` calling `a2a-hook transform`; the framed text would be appended to the call's messages. It is gated **off** for every opencode run (`KUBEADP_A2A_SYNTHETIC` is set on both the `opencode serve` process of a serve-backed session and the private `opencode serve` child of an `opencode run` job), which use `idle_turn` synthetic delivery instead — it would otherwise race that delivery and turn the message into a user prompt |
 | `tool_result` | `mcp-a2a` appends the queued messages to the result of any of its tools; `wait_message` returns them (§8) | same | `mcp-a2a` server registered in `opencode.json` (`mcp.a2a`) |
-| `idle_turn` (turn boundary) | jobs (running, idle, finished, resumed, and after an interrupt) get the message as a **synthetic user line** — stdin NDJSON `{"type":"user","message":{"role":"user","content":"<framed>"},"parent_tool_use_id":null,"isSynthetic":true}`, which Claude Code stores as `[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]` and never treats as a user prompt (the job's own prompt, a `retry-prompt`, and console text stay ordinary user lines); a PTY session at the turn boundary gets the message from the `Stop` hook, which answers `{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"<framed>"}}` (the turn continues; the text arrives as a plain reminder); an idle PTY session is woken by the `a2a-wait` `asyncRewake` hook — **never pasted into the terminal as if the user typed it** | hooks `PostInvocation` (`injectSteps` + `"terminationBehavior":"force_continue"`) and `Stop` (`{"decision":"continue","reason":"<framed>"}`) stay; a live-mode process idle between turns, or a finished job that is resumed, gets ONE fixed **content-free wake line** on stdin or as the retry prompt — `{"event":"user","message":{"content":"New agent messages are waiting. They follow as system messages."}}` — that carries **nothing from the message**; the framed message itself is claimed and acknowledged by the run's `pre-invocation` hook of the woken turn (one wake line per idle period even for several queued messages; if the hook does not collect it, the ladder re-wakes a bounded number of times — default max 3 with a 30 s cooldown — never an endless series, and the TTL remains the backstop); the same bound holds for a resume of a finished job and for an interrupt | a queued message in a serve-backed session is posted as its own **synthetic message** over the serve API (`POST /api/session/{id}/synthetic`, `delivery: steer`) — stored as its own message kind (`type: synthetic`, its own `description`/`metadata`), **never a user message** (`/prompt` is not posted); the id is derived from the A2A message id so a repeated delivery is not added twice (a `409` for the same id counts as delivered). A finished job is resumed as a retry whose prompt is the framed text (§3.4) |
+| `idle_turn` (turn boundary) | jobs (running, idle, finished, resumed, and after an interrupt) get the message as a **synthetic user line** — stdin NDJSON `{"type":"user","message":{"role":"user","content":"<framed>"},"parent_tool_use_id":null,"isSynthetic":true}`, which Claude Code stores as `[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]` and never treats as a user prompt (the job's own prompt, a `retry-prompt`, and console text stay ordinary user lines); a PTY session at the turn boundary gets the message from the `Stop` hook, which answers `{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"<framed>"}}` (the turn continues; the text arrives as a plain reminder); an idle PTY session is woken by the `a2a-wait` `asyncRewake` hook — **never pasted into the terminal as if the user typed it** | hooks `PostInvocation` (`injectSteps` + `"terminationBehavior":"force_continue"`) and `Stop` (`{"decision":"continue","reason":"<framed>"}`) stay; a live-mode process idle between turns, or a finished job that is resumed, gets ONE fixed **content-free wake line** on stdin or as the retry prompt — `{"event":"user","message":{"content":"New agent messages are waiting. They follow as system messages."}}` — that carries **nothing from the message**; the framed message itself is claimed and acknowledged by the run's `pre-invocation` hook of the woken turn (one wake line per idle period even for several queued messages; if the hook does not collect it, the ladder re-wakes a bounded number of times — default max 3 with a 30 s cooldown — never an endless series, and the TTL remains the backstop); the same bound holds for a resume of a finished job and for an interrupt | a queued message in a serve-backed session is posted as its own **synthetic message** over the serve API (`POST /api/session/{id}/synthetic`, `delivery: steer`) — stored as its own message kind (`type: synthetic`, its own `description`/`metadata`), **never a user message** (`/prompt` is not posted); the id is derived from the A2A message id so a repeated delivery is not added twice (a `409` for the same id counts as delivered). A RUNNING opencode job is reached the same way: an `opencode run` job spawns a private `opencode serve` child, the ladder discovers it from the run's pid, and each claimed message is posted as its own synthetic message to the job's session — stored in the engine's conversation (it survives a restart and a compaction) and steered in at the next model step, **never spliced into a user message**; the store is all-or-nothing per claimed batch (any failure keeps the batch queued for the next pass), and the send is only reported delivered once the serve answered `2xx`. A finished job is resumed as a retry whose prompt is the framed text (§3.4) |
 | `interrupt` | kill-and-resume (§7.11) | same | same |
 
   antigravity, claude, and opencode all support `hook`, `tool_result` and `idle_turn`, so
@@ -2710,12 +2813,17 @@ having to read a mailbox.
 - **Idle and terminal peers**: a message to a job whose turn has ended stays
   `queued` (the send result reports `delivery: "queued"`) and is delivered
   after the `a2a_ack_secs` ack window (default 45 s) through the `idle_turn`
-  step — a finished job is resumed (no kill), a running live-stdin job gets
-  the message on its pipe at the next turn; `interrupt: true` senders get the
-  kill-and-resume. A message to a `killed`, cleaned or unknown job is NOT
-  delivered: the send answers `a2a_send_failed` with the peer's reason
-  (`delivery: "terminal"`), and the message never leaves the queue state
-  visible to the sender.
+  step — a finished job is resumed (no kill), an interrupted job is resumed
+  the same way (its retry forces compaction off, so the resume turn starts
+  straight with the message), a running live-stdin job gets the message on its
+  pipe at the next turn, and a running opencode job has the message stored in
+  its conversation through its private `opencode serve` child (synthetic,
+  steered in at the next model step; the queue supervisor of §3.7 stores
+  claimed messages the same way); `interrupt: true`
+  senders get the kill-and-resume. A message to a `killed`, cleaned or unknown
+  job is NOT delivered: the send answers `a2a_send_failed` with the peer's
+  reason (`delivery: "terminal"`), and the message never leaves the queue
+  state visible to the sender.
 - **Security**: injected text is always the framed block of §7.12; the inbox
   API authenticates with the expiring per-run token and its request body only
   names the run (the host serves its own state root); the state store, the

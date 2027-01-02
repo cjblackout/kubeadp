@@ -7,7 +7,7 @@ After a Job finishes, its changes live on its isolated branch (`job/<id>`) insid
 
 ## 1. Review the diff and files
 
-Open the **Diff** tab on the Job detail page (or run `kubeadp-cli job diff <job> -n <ns>`). Check the **Files** tab to inspect full files, and run **Delete Untracked Files** from **Actions** if the Agent left scratch files behind. To request an automated second check before committing, click **Review** in **Actions**, which starts a new Job tagged with `kubeadp.io/reviewed-from`.
+Open the **Diff** tab on the Job detail page (or run `kubeadp-cli job diff <job> -n <ns>`). Check the **Files** tab to inspect full files, and run **Delete Untracked Files** from **Actions** if the Agent left scratch files behind. To request an automated second check before committing, click **Review** in **Actions**, which starts a new Job tagged with `kubeadp.io/reviewed-from`. The review reads the folder of this Job; the sandbox does not let it change a file.
 
 ## 2. Choose how to take the changes out
 

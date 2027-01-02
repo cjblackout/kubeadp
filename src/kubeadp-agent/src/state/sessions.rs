@@ -149,12 +149,41 @@ impl SessionStore {
                 .collect();
             columns.iter().any(|c| c == "remote_control")
         };
+        // Backward compatibility: databases written before the
+        // repo_note column existed (the reader never migrates).
+        let has_repo_note_column: bool = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(session_state)")
+                .map_err(|e| {
+                    format!(
+                        "Failed to inspect the session_state table in {}: {}",
+                        db_path.display(),
+                        e
+                    )
+                })?;
+            let columns: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| {
+                    format!(
+                        "Failed to read the session_state table in {}: {}",
+                        db_path.display(),
+                        e
+                    )
+                })?
+                .filter_map(|c| c.ok())
+                .collect();
+            columns.iter().any(|c| c == "repo_note")
+        };
         let mut sessions = HashMap::new();
         {
-            let sql = if has_rc_column {
-                "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine, COALESCE(remote_control, '')                      FROM session_state ORDER BY name"
+            let sql = if has_rc_column && has_repo_note_column {
+                "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine, COALESCE(remote_control, ''), COALESCE(repo_note, '')                             FROM session_state ORDER BY name"
+            } else if has_rc_column {
+                "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine, COALESCE(remote_control, ''), ''                             FROM session_state ORDER BY name"
+            } else if has_repo_note_column {
+                "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine, '', COALESCE(repo_note, '')                             FROM session_state ORDER BY name"
             } else {
-                "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine, ''                      FROM session_state ORDER BY name"
+                "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine, '', ''                             FROM session_state ORDER BY name"
             };
             let mut stmt = conn.prepare(sql).map_err(|e| {
                 format!(
@@ -177,6 +206,7 @@ impl SessionStore {
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, Option<String>>(9)?,
                         row.get::<_, Option<String>>(10)?,
+                        row.get::<_, Option<String>>(11)?,
                     ))
                 })
                 .map_err(|e| {
@@ -199,6 +229,7 @@ impl SessionStore {
                     last_health_result,
                     engine,
                     remote_control_raw,
+                    repo_note_raw,
                 ) = row.map_err(|e| {
                     format!("Corrupted session state in {}: {}", db_path.display(), e)
                 })?;
@@ -232,6 +263,7 @@ impl SessionStore {
                         desired_state: None,
                         remote_control,
                         start_blocked_lines: Vec::new(),
+                        repo_note: repo_note_raw.filter(|s| !s.is_empty()),
                     },
                 );
             }
@@ -297,8 +329,9 @@ impl SessionStore {
             tx.execute(
                 "INSERT INTO session_state (
                     name, pid, start_time, start_time_epoch, uptime_secs, restart_count,
-                    last_exit_reason, status, last_health_result, engine, remote_control, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                    last_exit_reason, status, last_health_result, engine, remote_control,
+                    repo_note, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                 ON CONFLICT(name) DO UPDATE SET
                     pid = excluded.pid,
                     start_time = excluded.start_time,
@@ -310,6 +343,7 @@ impl SessionStore {
                     last_health_result = excluded.last_health_result,
                     engine = excluded.engine,
                     remote_control = excluded.remote_control,
+                    repo_note = excluded.repo_note,
                     updated_at = excluded.updated_at",
                 params![
                     session.name,
@@ -326,6 +360,7 @@ impl SessionStore {
                         .remote_control
                         .as_ref()
                         .map(|rc| serde_json::to_string(rc).unwrap_or_default()),
+                    session.repo_note.as_deref(),
                     now,
                 ],
             )
@@ -666,6 +701,7 @@ mod tests {
                     },
                 ),
                 start_blocked_lines: Vec::new(),
+                repo_note: None,
             },
         );
         let st = SupervisorState {
@@ -689,6 +725,56 @@ mod tests {
         assert_eq!(
             rc.url.as_deref(),
             Some("https://antigravity.google.com/r/abc12")
+        );
+    }
+
+    #[test]
+    fn test_save_and_load_round_trips_repo_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StateDb::open(dir.path()).unwrap();
+        let store = SessionStore::new(db.clone());
+        let state = |note: Option<&str>| {
+            let mut sessions = std::collections::HashMap::new();
+            sessions.insert(
+                "note".to_string(),
+                SessionState {
+                    name: "note".to_string(),
+                    pid: None,
+                    start_time: None,
+                    start_time_epoch: None,
+                    uptime_secs: None,
+                    restart_count: 0,
+                    last_exit_reason: None,
+                    status: SessionStatus::Running,
+                    last_health_result: None,
+                    engine: None,
+                    desired_state: None,
+                    remote_control: None,
+                    start_blocked_lines: Vec::new(),
+                    repo_note: note.map(|s| s.to_string()),
+                },
+            );
+            SupervisorState {
+                supervisor_pid: 1234,
+                heartbeat: "2026-01-01T00:00:00Z".to_string(),
+                heartbeat_epoch: 100,
+                heartbeat_epoch_ms: 100_000,
+                status: "running".to_string(),
+                sessions,
+            }
+        };
+        store.save(&state(Some("ref-applied feat"))).unwrap();
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(
+            loaded.sessions.get("note").unwrap().repo_note.as_deref(),
+            Some("ref-applied feat")
+        );
+        // A cleared note is persisted as absent.
+        store.save(&state(None)).unwrap();
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(
+            loaded.sessions.get("note").unwrap().repo_note.as_deref(),
+            None
         );
     }
 

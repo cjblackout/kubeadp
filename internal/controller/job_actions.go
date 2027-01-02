@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -13,12 +14,29 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/logging"
 )
+
+// takeKillBeforeStart reports whether a kill is requested for a Job that has no
+// worker job yet, and records the request as done: there is no worker to ask, so
+// the caller ends the Job the way a stop does.
+func takeKillBeforeStart(job *kubeadpv1alpha1.Job) bool {
+	for _, req := range job.Spec.ActionRequests {
+		done := slices.ContainsFunc(job.Status.Actions, func(a kubeadpv1alpha1.JobAction) bool { return a.ID == req.ID })
+		if req.Type == "kill" && req.ID != "" && !done {
+			job.Status.Actions = append(job.Status.Actions, kubeadpv1alpha1.JobAction{
+				ID: req.ID, Type: req.Type, By: req.By, Time: metav1.Now(), Result: "killed",
+			})
+			return true
+		}
+	}
+	return false
+}
 
 // reconcileJobActions executes any pending declarative actionRequests (and the
 // kubeadp.io/retry=<nonce> shortcut annotation) that have not yet been
@@ -184,10 +202,26 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		}
 		waiting, blocked = nil, nil
 	}
+	// A retry that waited when the user stopped the Job is cancelled. A retry that comes after the
+	// stop was carried out continues the Job: the annotation has done its work and goes away,
+	// otherwise it would stop the new run at once.
+	stopMarked := isJobStoppedByUser(job)
+	cancelRetries := stopMarked && !stopCarriedOut(job)
+	if stopMarked && !cancelRetries && slices.ContainsFunc(pending, func(req kubeadpv1alpha1.JobActionRequest) bool { return consumesSlot(job, req) }) {
+		if err := r.dropStopAnnotation(ctx, job); err != nil {
+			return false, err
+		}
+	}
 	for _, req := range pending {
 		slot := consumesSlot(job, req)
+		// A message to an interrupted job resumes it: the message becomes the
+		// newest user message of the new turn, so the request goes through the
+		// retry path (per-run credentials, compaction forced off) and is
+		// recorded as a message action.
+		asRetry := req.Type == "retry" ||
+			(req.Type == "message" && job.Status.Worker != nil && job.Status.Worker.Status == workerStatusInterrupted)
 		if slot {
-			if isJobStoppedByUser(job) {
+			if cancelRetries {
 				record(req, "", errors.New("cancelled: the Job is stopped"))
 				continue
 			}
@@ -251,7 +285,22 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		var retryCreds *kubeadp.RunCredsPayload
 		var retryCredsHash string
 		var retryAgent *kubeadpv1alpha1.Agent
-		if req.Type == "retry" {
+		if asRetry {
+			if req.Type == "retry" {
+				// Carry the Job's CURRENT compaction.beforeRetry with the retry. The
+				// value is read at retry time, not only at start: a change made to a
+				// finished Job is honoured on the next retry. An explicit request or
+				// the kubeadp.io/retry-compact annotation still wins over the spec.
+				if req.Compact == nil && job.Spec.Compaction != nil && job.Spec.Compaction.BeforeRetry != nil {
+					v := *job.Spec.Compaction.BeforeRetry
+					req.Compact = &v
+				}
+			} else {
+				// A message resuming an interrupted job continues the interrupted
+				// conversation: never compact before it.
+				off := false
+				req.Compact = &off
+			}
 			if err := r.restoreJobAccess(ctx, job); err != nil {
 				record(req, "", err)
 				r.recordActionFailure(job, req, err)
@@ -270,8 +319,8 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			}
 		}
 
-		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req, retryCreds)
-		if actionErr == nil && req.Type == "retry" && retryCreds != nil {
+		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req, retryCreds, asRetry)
+		if actionErr == nil && asRetry && retryCreds != nil {
 			run := jobRunCredsRun(job)
 			if len(retryCreds.Items) == 0 {
 				job.Status.Credentials = nil
@@ -328,13 +377,26 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			}
 		}
 
-		if actionErr == nil && req.Type == "retry" {
+		if actionErr == nil && asRetry {
 			wasFinished := job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted || job.Status.Phase == kubeadpv1alpha1.JobPhaseFailed
-			// The retry is a new start: record the override (event and Agent
-			// counter) if admission flagged it, once per start.
-			r.recordQuotaOverrideStart(ctx, job)
-			resetForRetry(job)
-			if wasFinished && slot {
+			if req.Type == "retry" {
+				// The retry is a new start: record the override (event and Agent
+				// counter) if admission flagged it, once per start.
+				r.recordQuotaOverrideStart(ctx, job)
+			}
+			if req.Type == "message" {
+				// The message resumes the interrupted job in place: the timeout
+				// clock keeps running from the original start (only a pause
+				// pauses it), so reset the mirrored run without moving it.
+				keep := job.Status.StartTime
+				resetForRetry(job)
+				job.Status.StartTime = keep
+			} else {
+				// A retry is a new start of a finished Job: the mirrored run and
+				// the timeout clock both restart.
+				resetForRetry(job)
+			}
+			if req.Type == "retry" && wasFinished && slot {
 				// The retry is a new start: it counts against the Agent's start quota.
 				r.recordRetryStart(ctx, job)
 			}
@@ -373,7 +435,27 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			return false, err
 		}
 	}
+	if cancelRetries && changed && isJobFinished(job.Status.Phase) {
+		return true, r.dropStopAnnotation(ctx, job)
+	}
 	return changed, nil
+}
+
+// stopCarriedOut reports whether the stop of the Job is done and no retry waited for a slot when it came.
+func stopCarriedOut(job *kubeadpv1alpha1.Job) bool {
+	stopped := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeStopped)
+	return isJobFinished(job.Status.Phase) &&
+		stopped != nil && stopped.Status == metav1.ConditionTrue && stopped.Reason == kubeadpv1alpha1.ReasonUserStopped &&
+		!meta.IsStatusConditionTrue(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
+}
+
+// dropStopAnnotation removes the stop mark of a Job and keeps the status the caller holds.
+func (r *JobReconciler) dropStopAnnotation(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	status, before := job.Status, job.DeepCopy()
+	delete(job.Annotations, AnnotationStop)
+	err := r.Patch(ctx, job, client.MergeFrom(before))
+	job.Status = status
+	return err
 }
 
 // refreshFinishedWorkerStatus re-reads the worker job after an action ran on a finished job and
@@ -504,7 +586,10 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1al
 	return kubeadp.New(agent.Status.URL, token)
 }
 
-func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest, retryCreds *kubeadp.RunCredsPayload) (string, error) {
+// executeWorkerAction sends one action to the worker job. asRetry marks a
+// message that resumes an interrupted job: it goes through the retry path
+// (per-run credentials, compaction off) instead of the plain message route.
+func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest, retryCreds *kubeadp.RunCredsPayload, asRetry bool) (string, error) {
 	switch req.Type {
 	case "retry":
 		return "retried", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
@@ -524,9 +609,35 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	case "resume":
 		return "resumed", wc.Resume(ctx, jobID, strings.TrimSpace(req.Prompt))
 	case "message":
+		if asRetry {
+			// The job is interrupted: this message starts the new turn with
+			// itself as the newest user message. The retry path carries the
+			// per-run credentials; compaction is off (set by the caller).
+			return "delivered", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
+				Compact:     req.Compact,
+				Credentials: retryCreds,
+			})
+		}
 		res, err := wc.Message(ctx, jobID, req.Prompt)
 		if err != nil {
 			return "", err
+		}
+		// Record what the worker actually did with the message, not a guess:
+		// "live" (stored in the engine's conversation and visible in the turn
+		// running now) and "turn" (an interrupted job resumed and the new turn
+		// starts with the message) read as delivered; "stored" (saved, seen at
+		// the next step or turn) and "queued" (delivered at the next resume or
+		// retry) read as themselves. Older workers answer without the label;
+		// fall back to the delivered/queued flags they do send.
+		if res != nil && res.Delivery != "" {
+			switch res.Delivery {
+			case "live", "turn":
+				return "delivered", nil
+			case "stored":
+				return "stored", nil
+			default:
+				return "queued", nil
+			}
 		}
 		if res != nil && res.Queued && !res.Delivered {
 			return "queued", nil

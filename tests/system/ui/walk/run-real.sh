@@ -84,6 +84,7 @@ PY
 # 3. Run the walk: 4 shards side by side, per role. Each shard process runs the
 #    device x theme project matrix for its assigned routes; WALKPOINT lines are
 #    collected to the report dir.
+WALK_RC=0
 : > "$REPORT_DIR/points.log"
 for role in $ROLES; do
   echo "== role: $role"
@@ -98,7 +99,7 @@ for role in $ROLES; do
         >>"$REPORT_DIR/points-${role}.log" 2>&1 ) &
     PIDS+=("$!")
   done
-  for p in "${PIDS[@]}"; do wait "$p" || true; done
+  for p in "${PIDS[@]}"; do wait "$p" || WALK_RC=1; done
   cat "$REPORT_DIR/points-${role}.log" >> "$REPORT_DIR/points.log"
 done
 
@@ -134,3 +135,4 @@ else
 fi
 
 echo "walk done. report: $REPORT_DIR"
+exit "$WALK_RC"

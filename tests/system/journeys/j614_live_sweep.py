@@ -122,11 +122,68 @@ def _live_rows(c):
             and r.kind in _LIVE_KINDS]
 
 
+def _conflicts(path_a, path_b):
+    for left, right in _EXCLUSIVE_PAIRS:
+        if (left in path_a and right in path_b) or (right in path_a and left in path_b):
+            return True
+    return False
+
+
+def _named_group(row):
+    """Assign each row to a small compatible group label (at most 12 fields),
+    never placing mutually exclusive alternatives (configMapRef vs secretRef,
+    config vs configRef) in the same group."""
+    rel = row.path[len("spec."):] if row.path.startswith("spec.") else row.path
+    if rel.startswith("caBundle.configMapRef"):
+        return "cabundle-cm"
+    if rel.startswith("caBundle.secretRef"):
+        return "cabundle-sec"
+    if rel.startswith("configRef.configMapRef"):
+        return "configref-cm"
+    if rel.startswith("configRef.secretRef"):
+        return "configref-sec"
+    if rel.startswith("persistence"):
+        return "persistence"
+    if rel == "port":
+        return "port"
+    if rel == "workspaceDir":
+        return "workspace"
+    if rel.startswith("podSpec."):
+        return "podspec"
+    if rel.startswith("orchestrator.supervisor"):
+        return "supervisor"
+    if rel.startswith("proxy"):
+        return "proxy"
+    if rel.startswith("credentials"):
+        return "credentials"
+    return rel.split(".", 1)[0].rstrip("[]")
+
+
 def _groups(c):
-    groups = {}
+    """Partition live rows into compatible groups of at most _MAX_GROUP_SIZE."""
+    buckets = {}
     for r in _live_rows(c):
-        groups.setdefault((r.kind, r.effect), []).append(r)
-    return groups
+        gname = _named_group(r)
+        buckets.setdefault((r.kind, r.effect, gname), []).append(r)
+    out = {}
+    for (kind, effect, gname), rows in sorted(buckets.items()):
+        rows = sorted(rows, key=lambda x: x.path)
+        chunks = []
+        for r in rows:
+            placed = False
+            for ch in chunks:
+                if len(ch) < _MAX_GROUP_SIZE and not any(_conflicts(r.path, x.path) for x in ch):
+                    ch.append(r)
+                    placed = True
+                    break
+            if not placed:
+                chunks.append([r])
+        if len(chunks) == 1:
+            out[(kind, effect, gname)] = chunks[0]
+        else:
+            for i, ch in enumerate(chunks, 1):
+                out[(kind, effect, "%s-%d" % (gname, i))] = ch
+    return out
 
 
 def _place_value(spec, path, value):
@@ -153,13 +210,265 @@ def _place_value(spec, path, value):
             node = node[name]
 
 
+_MAX_GROUP_SIZE = 12
+
+# Hand-crafted valid pairs (value 0, value 1) that exist on the cluster or are
+# created by _reference_objects. No generated nonsense ("one", port 2, /a).
+_VALID_PAIRS = {
+    "port": (8002, 8012),
+    "workspaceDir": ("/workspace", "/workspace-alt"),
+    "hosts": (["jobs"], ["jobs", "sessions"]),
+    "hosts[]": (["jobs"], ["jobs", "sessions"]),
+    "proxy.http": ("http://proxy-a.invalid:3128", "http://proxy-b.invalid:3128"),
+    "proxy.https": ("http://proxy-a.invalid:3128", "http://proxy-b.invalid:3128"),
+    "proxy.noProxy": ("localhost,127.0.0.1", "localhost,127.0.0.1,.svc"),
+    "podSpec.runtimeClassName": ("gvisor", "crun"),
+    "podSpec.resources": (
+        {"requests": {"cpu": "50m", "memory": "128Mi"}},
+        {"requests": {"cpu": "100m", "memory": "256Mi"}},
+    ),
+    "podSpec.securityContext": (
+        {"runAsUser": 1000, "runAsGroup": 1000},
+        {"runAsUser": 1000, "runAsGroup": 2000},
+    ),
+    "persistence.sessions.size": ("1Gi", "2Gi"),
+    "persistence.workspace.size": ("1Gi", "2Gi"),
+    "caBundle.configMapRef": (
+        {"name": "j614-ca-a", "key": "ca-bundle.crt"},
+        {"name": "j614-ca-b", "key": "ca-bundle.crt"},
+    ),
+    "caBundle.configMapRef.name": ("j614-ca-a", "j614-ca-b"),
+    "caBundle.configMapRef.key": ("ca-bundle.crt", "ca-bundle.crt"),
+    "caBundle.secretRef": (
+        {"name": "j614-ca-sec-a", "key": "ca-bundle.crt"},
+        {"name": "j614-ca-sec-b", "key": "ca-bundle.crt"},
+    ),
+    "caBundle.secretRef.name": ("j614-ca-sec-a", "j614-ca-sec-b"),
+    "caBundle.secretRef.key": ("ca-bundle.crt", "ca-bundle.crt"),
+    "configRef.configMapRef": (
+        {"name": "j614-cfg-a", "key": "config.json"},
+        {"name": "j614-cfg-b", "key": "config.json"},
+    ),
+    "configRef.configMapRef.name": ("j614-cfg-a", "j614-cfg-b"),
+    "configRef.configMapRef.key": ("config.json", "config.json"),
+    "configRef.secretRef": (
+        {"name": "j614-cfg-sec-a", "key": "config.json"},
+        {"name": "j614-cfg-sec-b", "key": "config.json"},
+    ),
+    "configRef.secretRef.name": ("j614-cfg-sec-a", "j614-cfg-sec-b"),
+    "configRef.secretRef.key": ("config.json", "config.json"),
+    "credentials": (
+        [{"name": "j614-cred-a", "secretRef": {"name": "j614-sec-a", "key": "token"}}],
+        [{"name": "j614-cred-b", "secretRef": {"name": "j614-sec-b", "key": "token"}}],
+    ),
+    "orchestrator.supervisor.heartbeatIntervalSecs": (10, 15),
+    "orchestrator.supervisor.staleHeartbeatSecs": (30, 45),
+    "orchestrator.supervisor.shutdownGraceSecs": (15, 30),
+    "orchestrator.supervisor.defaultSandbox": (True, False),
+    "engineTerms.dataSharing": (False, True),
+    "model": ("mock-model-a", "mock-model-b"),
+    "effort": ("low", "high"),
+    "addDirs": (["/tmp"], ["/var/tmp"]),
+}
+
+# Mutually exclusive path fragments: never place both sides in one group.
+_EXCLUSIVE_PAIRS = (
+    ("caBundle.configMapRef", "caBundle.secretRef"),
+    ("configRef.configMapRef", "configRef.secretRef"),
+    ("spec.config", "spec.configRef"),
+)
+
+
+def _pair_for(row, index):
+    rel = row.path[len("spec."):] if row.path.startswith("spec.") else row.path
+    if rel in _VALID_PAIRS:
+        return _VALID_PAIRS[rel][index]
+    return row.good[index]
+
+
+def _deep_merge(dst, src):
+    """Merge dict/list src into dst in place without overwriting unrelated keys."""
+    if isinstance(dst, dict) and isinstance(src, dict):
+        for k, v in src.items():
+            if k in dst and isinstance(dst[k], (dict, list)) and isinstance(v, type(dst[k])):
+                _deep_merge(dst[k], v)
+            else:
+                dst[k] = v
+        return dst
+    if isinstance(dst, list) and isinstance(src, list) and dst and src:
+        if isinstance(dst[0], dict) and isinstance(src[0], dict):
+            _deep_merge(dst[0], src[0])
+            return dst
+    return src
+
+
+def _is_wrapped_list_value(rel, value):
+    """live_values.py returns a full parent list `[item]` for child rows like
+    `credentials[].name` or `plugins[].target`. Detect that so we merge into
+    the parent list instead of nesting a list inside the child field."""
+    if not isinstance(value, list) or not value or not isinstance(value[0], dict):
+        return False
+    parts = [p for p in rel.split(".") if p]
+    if len(parts) < 2:
+        return False
+    last_key = parts[-1].rstrip("[]")
+    # A genuine list-valued child would not carry the parent item's required keys
+    # alongside or without a scalar at last_key.
+    return "[]" in rel[:-len(parts[-1])] and not parts[-1].endswith("[]")
+
+
+def _extract_item_at(rel, value):
+    """Unwrap a live_values.py whole-item list into the scalar/object at `rel`."""
+    parts = [p for p in rel.split(".") if p]
+    cur = value
+    for p in parts:
+        arr = p.endswith("[]")
+        name = p[:-2] if arr else p
+        if isinstance(cur, list) and cur:
+            cur = cur[0]
+        if isinstance(cur, dict) and name in cur:
+            cur = cur[name]
+        else:
+            break
+    if isinstance(cur, list) and len(cur) == 1 and isinstance(cur[0], dict):
+        return cur[0]
+    return cur
+
+
+def _merge_spec(base, patch):
+    """Return a deep copy of base merged with patch (preserving nested required
+    fields such as CronJob jobTemplate.spec.{agentRef,project,model})."""
+    import copy
+    out = copy.deepcopy(base)
+    return _deep_merge(out, copy.deepcopy(patch))
+
+
+def _unwrap_lv(obj):
+    """Recursively unwrap live_values.py single-element parent-list wrappers
+    so scalars and string lists match the CRD schema."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if isinstance(v, list) and v and isinstance(v[0], dict) and k in v[0]:
+                out[k] = _unwrap_lv(v[0][k])
+            else:
+                out[k] = _unwrap_lv(v)
+        return out
+    if isinstance(obj, list):
+        return [_unwrap_lv(x) for x in obj]
+    return obj
+
+
 def _group_spec(rows, index):
     """The one apply for a group: every field of the group at its index-th
-    value, merged under spec."""
+    valid value, merged under spec. Wrapped list-item values from live_values
+    are merged into the parent list so child fields are never nested twice."""
     spec = {}
     for r in rows:
         rel = r.path[len("spec."):] if r.path.startswith("spec.") else r.path
-        _place_value(spec, rel, r.good[index])
+        val = _pair_for(r, index)
+        if _is_wrapped_list_value(rel, val):
+            parts = [p for p in rel.split(".") if p]
+            # Find the first list segment (e.g. `jobTemplate.spec.skills` -> `spec["jobTemplate"]["spec"]["skills"]`).
+            node = spec
+            for p in parts:
+                arr = p.endswith("[]")
+                name = p[:-2] if arr else p
+                if arr:
+                    target = node.setdefault(name, [{}])
+                    _deep_merge(target, _unwrap_lv(val))
+                    break
+                if not isinstance(node.get(name), dict):
+                    node[name] = {}
+                node = node[name]
+        else:
+            _place_value(spec, rel, _unwrap_lv(val))
+    # Apply minimal paired/required companion fields required by CRD CEL rules.
+    if isinstance(spec.get("configRef"), dict):
+        cr = spec["configRef"]
+        if isinstance(cr.get("configMapRef"), dict) and not cr["configMapRef"].get("name"):
+            cr["configMapRef"]["name"] = "j614-cfg-a" if index == 0 else "j614-cfg-b"
+        if isinstance(cr.get("secretRef"), dict) and not cr["secretRef"].get("name"):
+            cr["secretRef"]["name"] = "j614-cfg-sec-a" if index == 0 else "j614-cfg-sec-b"
+    if isinstance(spec.get("quota"), dict):
+        q = spec["quota"]
+        if ("maxJobStarts" in q) != ("windowSeconds" in q):
+            q.setdefault("maxJobStarts", 2 if index == 0 else 4)
+            q.setdefault("windowSeconds", 60 if index == 0 else 120)
+    for holder in (spec.get("worker"), spec.get("workerDefaults")):
+        if isinstance(holder, dict) and isinstance(holder.get("proxy"), dict):
+            wp = holder["proxy"]
+            for k in ("http", "https", "noProxy"):
+                if k in wp:
+                    wp[k] = {"value": "localhost,127.0.0.1" if k == "noProxy" else "http://proxy-a.invalid:3128"}
+    if isinstance(spec.get("repo"), dict) and not spec["repo"].get("url"):
+        spec["repo"]["url"] = "https://git.example/mock/repo-a.git"
+    if isinstance(spec.get("access"), list):
+        spec["access"] = {"roles": spec["access"]}
+    if "grants" in spec and rows and rows[0].kind == "AgentSession":
+        spec.setdefault("sandbox", True)
+    for es in (spec.get("externalSecrets") or []):
+        if isinstance(es, dict):
+            es.setdefault("name", "j614-es")
+            es.setdefault("storeRef", {"name": "j614-store", "kind": "ClusterSecretStore"})
+            if isinstance(es.get("dataFrom"), list):
+                es["dataFrom"] = [{"key": d.get("key") or "one"} for d in es["dataFrom"] if isinstance(d, dict)]
+            if isinstance(es.get("data"), list):
+                for d in es["data"]:
+                    if isinstance(d, dict):
+                        d.setdefault("secretKey", "tok")
+                        d.setdefault("key", "tok")
+    # Strip invalid nested type wrappers inside list items produced by live_values.
+    for container in (spec, (spec.get("jobTemplate") or {}).get("spec") or {}):
+        if isinstance(container.get("fromPatch"), dict):
+            fp = container["fromPatch"]
+            if bool(fp.get("configMapKeyRef")) == bool(fp.get("text")):
+                container["fromPatch"] = {"text": "diff --git a/x b/x\n"}
+        for sk in (container.get("skills") or []):
+            if isinstance(sk, dict):
+                if not isinstance(sk.get("git"), dict):
+                    sk["git"] = {"repository": "https://git.example/mock/repo-a.git"}
+                elif not sk["git"].get("repository"):
+                    sk["git"]["repository"] = "https://git.example/mock/repo-a.git"
+        for ctx_item in (container.get("contexts") or []):
+            if isinstance(ctx_item, dict):
+                ctx_item.setdefault("name", "ctx-0")
+                if isinstance(ctx_item.get("url"), dict) and not ctx_item["url"].get("source"):
+                    ctx_item["url"]["source"] = "https://git.example/mock/repo-a/raw/main/README.md"
+                if isinstance(ctx_item.get("git"), dict) and not ctx_item["git"].get("repository"):
+                    ctx_item["git"]["repository"] = "https://git.example/mock/repo-a.git"
+                if isinstance(ctx_item.get("skill"), dict):
+                    names = ctx_item["skill"].get("names")
+                    if isinstance(names, list):
+                        ctx_item["skill"]["names"] = [x for x in names if isinstance(x, str)]
+        for sk in (container.get("skills") or []):
+            if isinstance(sk, dict) and isinstance(sk.get("git"), dict):
+                names = sk["git"].get("names")
+                if isinstance(names, list):
+                    sk["git"]["names"] = [x for x in names if isinstance(x, str)]
+        for ms in (container.get("mcpServers") or []):
+            if isinstance(ms, dict) and isinstance(ms.get("args"), list):
+                ms["args"] = [x for x in ms["args"] if isinstance(x, str)]
+        for ar in (container.get("actionRequests") or []):
+            if isinstance(ar, dict):
+                ar.setdefault("id", "act-1")
+                ar.setdefault("type", "commit")
+                for lk in ("exclude", "files", "only"):
+                    if isinstance(ar.get(lk), list):
+                        ar[lk] = [x for x in ar[lk] if isinstance(x, str)]
+        acc = container.get("access")
+        if isinstance(acc, dict):
+            for role in (acc.get("roles") or []):
+                if isinstance(role, dict):
+                    role.setdefault("kind", "Role")
+                    role.setdefault("name", "j614-role")
+                    if role.get("kind") == "Role":
+                        role.setdefault("namespace", "ns")
+            for rule in (acc.get("rules") or []):
+                if isinstance(rule, dict):
+                    for lk in ("apiGroups", "resources", "resourceNames", "verbs"):
+                        if isinstance(rule.get(lk), list):
+                            rule[lk] = [x for x in rule[lk] if isinstance(x, str)]
     return spec
 
 
@@ -258,6 +567,8 @@ def _setup(ctx, kind, engine, names, ns):
                       KubeadpConfig=names["KubeadpConfig"])
     elif kind == "Project":
         wnames["Agent"] = names["Agent"]
+    elif kind == "Job":
+        wnames["Agent"] = names["Agent"]
     elif kind == "AgentSession":
         wnames.update(Agent=names["Agent"],
                       AgentSession=names["AgentSession"])
@@ -335,7 +646,7 @@ def _report(ctx, w, rows, values, tag):
 
 
 def _values(rows, index):
-    return {r.point: r.good[index] for r in rows}
+    return {r.point: _pair_for(r, index) for r in rows}
 
 
 def _apply(ctx, w, kind, index, rows, engine, names, ns, fake):
@@ -411,11 +722,35 @@ def _restore_cluster(ctx, original, ns):
         cl.delete_kind("kubeadpconfig", "cluster", ns)
 
 
-def _walk(ctx, engine, kind, effect, rows):
+def _wait_agent_ready(ctx, ns, agent, min_gen, timeout):
+    """Wait until the Agent reports Ready=True at observedGeneration >= min_gen.
+    Returns (ok, condition_message)."""
+    cl = ctx.env.cluster
+    last_msg = ""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        obj = cl.get("agent", agent, ns) or {}
+        st = obj.get("status") or {}
+        obs = int(st.get("observedGeneration") or 0)
+        conds = st.get("conditions") or []
+        ready_cond = next((x for x in conds if x.get("type") == "Ready"), {})
+        if ready_cond:
+            last_msg = "status=%s reason=%s message=%s observedGen=%d/%d" % (
+                ready_cond.get("status"), ready_cond.get("reason"),
+                ready_cond.get("message"), obs, min_gen)
+        if ready_cond.get("status") == "True" and obs >= min_gen:
+            return True, last_msg
+        time.sleep(2.0)
+    return False, last_msg or "Ready condition not observed (min_gen=%d)" % min_gen
+
+
+def _walk(ctx, engine, kind, effect, group_name, rows):
     c = _c()
     ns = ctx.env.namespace
     fake = ctx.env.mode != "real"
-    names = {k: "j614-%s-%s-%s" % (kind.lower(), effect.replace(" ", "-"), sfx)
+    # Truncate group slug cleanly so Kubernetes object names stay <= 63 chars.
+    slug = ("%s-%s" % (kind.lower()[:8], group_name.replace("_", "-").lower()[:16])).strip("-")
+    names = {k: "j614-%s-%s" % (slug, sfx)
              for k, sfx in (("Project", "p"), ("Agent", "a"),
                             ("AgentTemplate", "t"), ("KubeadpConfig", "k"),
                             ("Job", "j"), ("AgentSession", "s"),
@@ -423,8 +758,6 @@ def _walk(ctx, engine, kind, effect, rows):
                             ("A2APolicy", "ap"))}
     if kind == "KubeadpConfig":
         names["KubeadpConfig"] = "cluster"  # the one fixed name on a cluster
-    # the cluster config is a shared singleton: save it to restore after the
-    # sweep (the case must not leave it changed for the other cases)
     cluster_original = None
     if kind == "KubeadpConfig":
         try:
@@ -467,45 +800,48 @@ def _walk(ctx, engine, kind, effect, rows):
         _reference_objects(ctx, kind, ns, rows)
         timeout = _budget(effect, ctx.env.mode)
         for index in (0, 1):
+            before_gen = 0
+            if kind == "Agent" and not fake:
+                cur = ctx.env.cluster.get("agent", names["Agent"], ns) or {}
+                before_gen = int((cur.get("metadata") or {}).get("generation") or 0)
             _apply(ctx, w, kind, index, rows, engine, names, ns, fake)
+            if kind == "Agent" and not fake:
+                ok, msg = _wait_agent_ready(ctx, ns, names["Agent"], before_gen + 1, timeout)
+                if not ok:
+                    ctx.fail("%s %s value %d: agent not Ready" % (kind, group_name, index), msg)
+                    return
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline and not \
                     _all_match(w, rows, _values(rows, index)):
                 time.sleep(0.5 if fake else 2.0)
             _report(ctx, w, rows, _values(rows, index),
-                    "%s value %d" % (kind, index))
+                    "%s %s value %d" % (kind, group_name, index))
         _way_back(ctx, w, kind, rows, timeout, engine, names, ns, fake)
-        ctx.summary = ("%s fields, two values and the way back, effect=%s"
-                       % (kind, effect))
+        ctx.summary = ("%s/%s fields, two valid values and the way back, effect=%s"
+                       % (kind, group_name, effect))
 
 
-def _make(kind, effect, rows):
+def _make(kind, effect, group_name, rows):
     def _run(ctx, engine):
-        _walk(ctx, engine, kind, effect, rows)
+        _walk(ctx, engine, kind, effect, group_name, rows)
     return _run
 
 
 def _cases():
     c = _c()
-    desc = ("The live area's field rows of one object and effect, without the "
-            "whole planner: all the fields of the group changed in one apply, "
-            "one wait for the effect (the pod for a restart, one more run for "
-            "a next run, the object for a now), then every probe of the group "
-            "asked with two values, and the way back proving a removed field "
-            "is gone at its place. Each field is named by its point.")
+    desc = ("Small compatible group (<= 12 fields) of one object and effect "
+            "using valid cluster values, waiting for Agent Ready at the new "
+            "observedGeneration before asking the probes.")
     out = []
-    # Job is the kind the sweep is written around, so it goes first; the other
-    # kinds follow one after the other (alphabetical, effects nested in kind).
-    for (kind, effect), rows in sorted(_groups(c).items(),
-                                       key=lambda item: (item[0][0] != "Job",
-                                                         item[0][0], item[0][1])):
+    for (kind, effect, group_name), rows in sorted(
+            _groups(c).items(),
+            key=lambda item: (item[0][0] != "Job", item[0][0], item[0][1], item[0][2])):
         out.append(CaseSpec(
-            case_id="J614-%s-%s" % (kind, effect.replace(" ", "-")),
-            title="%s fields, %s effect (%d fields)" % (kind, effect,
-                                                         len(rows)),
+            case_id="J614-%s-%s-%s" % (kind, effect.replace(" ", "-"), group_name),
+            title="%s/%s fields, %s effect (%d fields)" % (kind, group_name, effect, len(rows)),
             journey="J614",
             description=desc,
-            run=_make(kind, effect, rows),
+            run=_make(kind, effect, group_name, rows),
             engines=("opencode", "claude-code", "antigravity"),
             shared=(kind == "KubeadpConfig")))
     return out

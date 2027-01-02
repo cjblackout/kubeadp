@@ -538,7 +538,7 @@ pub enum JobCommand {
     Start(JobStartCliArgs),
     /// List Jobs
     List(JobListCliArgs),
-    /// Get a Job by name
+    /// Get a Job by name; a job that did not complete prints its cause and exits 1
     Get(JobGetCliArgs),
     /// Stream or print a Job's logs
     Logs(JobLogsCliArgs),
@@ -548,7 +548,7 @@ pub enum JobCommand {
     Wait(WaitArgs),
     /// Show git diff inside the Job's worktree
     Diff(DiffArgs),
-    /// Print the final report (result) of a finished Job
+    /// Print the final report (result) of a finished Job; a job that did not complete exits 1 and prints the recorded cause
     Result(ResultArgs),
     /// List files in a Job's worktree
     Files(FilesArgs),
@@ -594,13 +594,25 @@ impl KubeadpCli {
         let global_json = self.global_opts.json;
         let eff_output = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
         match self.command {
-            TopCommand::Config { command } => run_config_command(command),
-            TopCommand::Auth { command } => run_auth_command(
-                command,
-                self.token.as_deref(),
-                self.server.as_deref(),
-                self.namespace.as_deref(),
-            ),
+            TopCommand::Config { command } => {
+                let token_flag_passed =
+                    self.token.is_some() && args_include_token_flag(std::env::args_os());
+                run_config_command(command, global_json, token_flag_passed)
+            }
+            TopCommand::Auth { command } => {
+                let flag_token = if args_include_token_flag(std::env::args_os()) {
+                    self.token.as_deref()
+                } else {
+                    None
+                };
+                run_auth_command(
+                    command,
+                    flag_token,
+                    self.server.as_deref(),
+                    self.namespace.as_deref(),
+                    global_json,
+                )
+            }
             TopCommand::Get(args) => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
@@ -786,7 +798,7 @@ impl KubeadpCli {
                 Ok(())
             }
             TopCommand::Version => {
-                println!("{}", cli_version());
+                println!("{}", format_version(cli_version(), global_json)?);
                 Ok(())
             }
         }
@@ -950,10 +962,9 @@ fn run_session_command(
             )?;
             let created = v.get("name").and_then(Value::as_str).unwrap_or("");
             println!(
-                "Session \"{}\" created on agent \"{}\".",
-                created, agent_name
+                "{}",
+                format_session_apply(&v, created, agent_name, global_json)?
             );
-            println!("{}", serde_json::to_string_pretty(&v)?);
         }
         SessionCommand::Files { name, path, depth } => print_files(
             client,
@@ -1019,7 +1030,9 @@ fn run_session_command(
                 ns, name
             ))?;
             for line in text.lines() {
-                println!("{}", render_session_log_line(line));
+                if let Some(rendered) = format_session_log_line(line, global_json) {
+                    println!("{}", rendered);
+                }
             }
         }
         SessionCommand::Attach { name, write } => {
@@ -1097,16 +1110,27 @@ fn run_job_command(
             let body =
                 operator_start_job_body(agent_name, &args.start, args.repository.as_deref(), &cwd)?;
             if args.dry_run {
-                println!("{}", render_item_value(&body, eff_output(args.output))?);
+                println!(
+                    "{}",
+                    render_item_value(&body, eff_output(args.output), Some(ResourceKind::Jobs))?
+                );
                 return Ok(());
             }
-            let v = client.post_json(&format!("/api/v1/namespaces/{}/jobs", ns), Some(&body))?;
+            let v = start_job_with_idempotency(
+                client,
+                ns,
+                &body,
+                args.start.idempotency_key.as_deref(),
+            )?;
             let created_name = v
                 .get("name")
                 .or_else(|| v.get("metadata").and_then(|m| m.get("name")))
                 .and_then(Value::as_str)
                 .map(ToString::to_string);
-            println!("{}", render_item_value(&v, eff_output(args.output))?);
+            println!(
+                "{}",
+                render_item_value(&v, eff_output(args.output), Some(ResourceKind::Jobs))?
+            );
             if args.wait {
                 let name = created_name.ok_or_else(|| {
                     anyhow::anyhow!("server response did not include the created Job name")
@@ -1129,15 +1153,30 @@ fn run_job_command(
             )?;
         }
         JobCommand::Get(args) => {
+            let output = eff_output(args.output);
             crate::cli::cluster::run_get(
                 client,
                 ResourceKind::Jobs,
                 Some(&args.name),
                 ns,
                 false,
-                eff_output(args.output),
+                output,
                 false,
             )?;
+            // A job that did not complete says why: the terminal condition
+            // message carries the recorded cause (the worker reports it as
+            // the job's reason). JSON/YAML output already carries it.
+            if !matches!(output, OutputFormat::Json | OutputFormat::Yaml) {
+                let val = client.get_json(&ClusterClient::get_path(
+                    ResourceKind::Jobs,
+                    ns,
+                    &args.name,
+                ))?;
+                if let Some(message) = crate::cli::cluster::job_terminal_cause(&val) {
+                    println!("Reason: {message}");
+                    return Err(CliExit(1).into());
+                }
+            }
         }
         JobCommand::Logs(args) => {
             if args.follow {
@@ -1178,9 +1217,40 @@ fn run_job_command(
             if global_json {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else if let Some(report) = v.get("report").and_then(Value::as_str) {
-                println!("{}", report);
+                if !report.is_empty() {
+                    println!("{}", report);
+                }
             } else {
                 println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+            // A job that did not complete is a non-zero exit and says why:
+            // the recorded cause (reason), or the agent's error text.
+            if !global_json {
+                let failed = v.get("status").and_then(Value::as_str).is_some_and(|s| {
+                    matches!(
+                        s,
+                        "failed" | "incomplete" | "quota-exhausted" | "self-terminated" | "killed"
+                    )
+                });
+                if failed {
+                    let cause = ["reason", "error"]
+                        .iter()
+                        .find_map(|k| v.get(*k).and_then(Value::as_str))
+                        .filter(|s| !s.trim().is_empty());
+                    match (v.get("status").and_then(Value::as_str), cause) {
+                        (Some("killed"), Some(reason)) => {
+                            // Same line the local worker prints: the kill
+                            // reason, not an agent error.
+                            eprintln!("Job ended: {reason}");
+                        }
+                        (Some("killed"), None) => {}
+                        (_, Some(cause)) => {
+                            eprintln!("Error reported by agent: {cause}");
+                        }
+                        (_, None) => {}
+                    }
+                    return Err(CliExit(1).into());
+                }
             }
         }
         JobCommand::Files(args) => {
@@ -1204,7 +1274,7 @@ fn run_job_command(
             let bytes = client.get_bytes(&path)?;
             if let Some(out) = &args.out {
                 std::fs::write(out, &bytes)?;
-                println!("Exported {} bytes to {}", bytes.len(), out);
+                println!("{}", format_job_export_out(out, bytes.len(), global_json)?);
             } else {
                 std::io::stdout().write_all(&bytes)?;
             }
@@ -1843,32 +1913,239 @@ fn resolve_cluster_target(
     Ok((server, namespace, ca_bundle))
 }
 
-fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
+fn format_version(version: &str, json_mode: bool) -> anyhow::Result<String> {
+    if json_mode {
+        Ok(serde_json::to_string_pretty(
+            &json!({ "version": version }),
+        )?)
+    } else {
+        Ok(version.to_string())
+    }
+}
+
+fn format_json_or_text(val: &Value, text: String, json_mode: bool) -> anyhow::Result<String> {
+    if json_mode {
+        Ok(serde_json::to_string_pretty(val)?)
+    } else {
+        Ok(text)
+    }
+}
+
+fn format_config_view(cfg: &CliConfig, json_mode: bool) -> anyhow::Result<String> {
+    if json_mode {
+        Ok(serde_json::to_string_pretty(cfg)?)
+    } else {
+        Ok(toml::to_string_pretty(cfg)?)
+    }
+}
+
+fn format_context_list(cfg: &CliConfig, json_mode: bool) -> anyhow::Result<String> {
+    if json_mode {
+        let items: Vec<Value> = cfg
+            .contexts
+            .iter()
+            .map(|(name, ctx)| {
+                let current = cfg.current_context.as_deref() == Some(name.as_str());
+                json!({
+                    "name": name,
+                    "current": current,
+                    "server": ctx.server,
+                    "namespace": ctx.namespace,
+                    "auth_method": ctx.auth_method,
+                    "ca_bundle": ctx.ca_bundle,
+                    "token_file": ctx.token_file,
+                })
+            })
+            .collect();
+        return Ok(serde_json::to_string_pretty(&items)?);
+    }
+    if cfg.contexts.is_empty() {
+        Ok("No contexts configured.".to_string())
+    } else {
+        let lines: Vec<String> = cfg
+            .contexts
+            .iter()
+            .map(|(name, ctx)| {
+                let marker = if cfg.current_context.as_deref() == Some(name.as_str()) {
+                    "*"
+                } else {
+                    " "
+                };
+                format!("{} {}\t{}\t{}", marker, name, ctx.server, ctx.namespace)
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+}
+
+fn format_session_apply(
+    v: &Value,
+    created: &str,
+    agent_name: &str,
+    json_mode: bool,
+) -> anyhow::Result<String> {
+    let pretty = serde_json::to_string_pretty(v)?;
+    if json_mode {
+        Ok(pretty)
+    } else {
+        Ok(format!(
+            "Session \"{}\" created on agent \"{}\".\n{}",
+            created, agent_name, pretty
+        ))
+    }
+}
+
+fn format_session_log_line(line: &str, json_mode: bool) -> Option<String> {
+    if json_mode {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if serde_json::from_str::<Value>(trimmed).is_ok() {
+            return Some(trimmed.to_string());
+        }
+        return serde_json::to_string(&json!({ "line": trimmed })).ok();
+    }
+    Some(render_session_log_line(line))
+}
+
+fn format_job_export_out(out: &str, bytes_len: usize, json_mode: bool) -> anyhow::Result<String> {
+    format_json_or_text(
+        &json!({ "out": out, "bytes": bytes_len }),
+        format!("Exported {} bytes to {}", bytes_len, out),
+        json_mode,
+    )
+}
+
+fn format_a2a_policy_deleted(name: &str, v: &Value, json_mode: bool) -> anyhow::Result<String> {
+    format_json_or_text(v, format!("a2apolicy/{name} deleted"), json_mode)
+}
+
+fn format_auth_login(
+    server: &str,
+    user: &str,
+    mode: &str,
+    ctx_name: &str,
+    namespace: &str,
+    token_saved: bool,
+    json_mode: bool,
+) -> anyhow::Result<String> {
+    format_json_or_text(
+        &json!({
+            "server": server.trim(),
+            "user": user,
+            "auth_mode": mode,
+            "context": ctx_name,
+            "namespace": namespace.trim(),
+            "token_saved": token_saved,
+        }),
+        format!(
+            "Logged in to {} as {} (auth mode: {}, context \"{}\", namespace \"{}\").",
+            server.trim(),
+            user,
+            mode,
+            ctx_name,
+            namespace.trim()
+        ),
+        json_mode,
+    )
+}
+
+fn format_auth_whoami(
+    user: &str,
+    mode: &str,
+    server: &str,
+    ns: &str,
+    json_mode: bool,
+) -> anyhow::Result<String> {
+    format_json_or_text(
+        &json!({
+            "user": user,
+            "auth_mode": mode,
+            "server": server,
+            "namespace": ns,
+        }),
+        format!(
+            "User: {}\nAuth mode: {}\nServer: {}\nNamespace: {}",
+            user, mode, server, ns
+        ),
+        json_mode,
+    )
+}
+
+fn format_auth_logout(removed: Option<&str>, json_mode: bool) -> anyhow::Result<String> {
+    let text = match removed {
+        Some(active) => format!("Logged out: removed active context \"{}\".", active),
+        None => "No active context configured; nothing to remove.".to_string(),
+    };
+    format_json_or_text(&json!({ "removed": removed }), text, json_mode)
+}
+
+fn format_auth_status(
+    res: Option<&auth::ResolvedToken>,
+    json_mode: bool,
+) -> anyhow::Result<String> {
+    match res {
+        Some(res) => format_json_or_text(
+            &json!({
+                "authenticated": true,
+                "source": res.source.to_string(),
+                "token": "<redacted>",
+            }),
+            format!("Authenticated (source: {}, token: <redacted>)", res.source),
+            json_mode,
+        ),
+        None => format_json_or_text(
+            &json!({ "authenticated": false }),
+            "No credential resolved.".to_string(),
+            json_mode,
+        ),
+    }
+}
+
+fn args_include_token_flag(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    args.into_iter().any(|a| {
+        let s = a.to_string_lossy();
+        s == "--token" || s.starts_with("--token=")
+    })
+}
+
+fn reject_context_add_token(token_flag_passed: bool) -> anyhow::Result<()> {
+    if token_flag_passed {
+        anyhow::bail!(
+            "config context add does not store bearer tokens in config.toml; \
+             use `kubeadp-cli auth login <server> --token-file <PATH>` or set KUBEADP_TOKEN / KUBEADP_TOKEN_FILE when running commands"
+        );
+    }
+    Ok(())
+}
+
+fn run_config_command(
+    cmd: ConfigCommand,
+    global_json: bool,
+    token_flag_passed: bool,
+) -> anyhow::Result<()> {
     let path = config::config_path()?;
     let mut cfg = CliConfig::load_from(&path)?;
     match cmd {
         ConfigCommand::View => {
-            println!("{}", toml::to_string_pretty(&cfg)?);
+            println!("{}", format_config_view(&cfg, global_json)?);
         }
         ConfigCommand::Context { command } => match command {
             ContextCommand::List => {
-                if cfg.contexts.is_empty() {
-                    println!("No contexts configured.");
-                } else {
-                    for (name, ctx) in &cfg.contexts {
-                        let marker = if cfg.current_context.as_deref() == Some(name.as_str()) {
-                            "*"
-                        } else {
-                            " "
-                        };
-                        println!("{} {}\t{}\t{}", marker, name, ctx.server, ctx.namespace);
-                    }
-                }
+                println!("{}", format_context_list(&cfg, global_json)?);
             }
             ContextCommand::Use { name } => {
                 cfg.use_context(&name)?;
                 cfg.save_to(&path)?;
-                println!("Switched to context \"{}\".", name);
+                println!(
+                    "{}",
+                    format_json_or_text(
+                        &json!({ "current_context": name }),
+                        format!("Switched to context \"{}\".", name),
+                        global_json,
+                    )?
+                );
             }
             ContextCommand::Add {
                 name,
@@ -1878,6 +2155,7 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
                 ca_bundle,
                 use_now,
             } => {
+                reject_context_add_token(token_flag_passed)?;
                 let method = match auth_method.to_ascii_lowercase().as_str() {
                     "token" => AuthMethod::Token,
                     "kubeconfig" => AuthMethod::Kubeconfig,
@@ -1893,8 +2171,8 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
                 cfg.add_or_update(
                     name.clone(),
                     ContextEntry {
-                        server,
-                        namespace,
+                        server: server.clone(),
+                        namespace: namespace.clone(),
                         auth_method: method,
                         ca_bundle,
                         token_file: None,
@@ -1902,12 +2180,36 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
                     use_now,
                 );
                 cfg.save_to(&path)?;
-                println!("Context \"{}\" saved.", name);
+                let current = cfg.current_context.as_deref() == Some(name.as_str());
+                println!(
+                    "{}",
+                    format_json_or_text(
+                        &json!({
+                            "name": name,
+                            "server": server,
+                            "namespace": namespace,
+                            "auth_method": auth_method,
+                            "current": current,
+                        }),
+                        format!("Context \"{}\" saved.", name),
+                        global_json,
+                    )?
+                );
             }
             ContextCommand::Delete { name } => {
                 cfg.delete_context(&name)?;
                 cfg.save_to(&path)?;
-                println!("Context \"{}\" deleted.", name);
+                println!(
+                    "{}",
+                    format_json_or_text(
+                        &json!({
+                            "deleted": name,
+                            "current_context": cfg.current_context,
+                        }),
+                        format!("Context \"{}\" deleted.", name),
+                        global_json,
+                    )?
+                );
             }
         },
     }
@@ -2048,6 +2350,7 @@ fn run_auth_command(
     flag_token: Option<&str>,
     flag_server: Option<&str>,
     flag_namespace: Option<&str>,
+    global_json: bool,
 ) -> anyhow::Result<()> {
     match cmd {
         AuthSubcommand::Login {
@@ -2079,22 +2382,32 @@ fn run_auth_command(
                     file: token_file.as_deref(),
                 },
             )?;
-            println!(
-                "Logged in to {} as {} (auth mode: {}, context \"{}\", namespace \"{}\").",
-                server.trim(),
-                user,
-                mode,
-                ctx_name,
-                namespace.trim()
-            );
-            if token_stdin
+            let unsaved = token_stdin
                 || (token_file.is_none()
                     && std::env::var_os("KUBEADP_TOKEN").is_none()
-                    && flag_token.is_some())
-            {
-                println!(
-                    "The token is not saved. Set KUBEADP_TOKEN or KUBEADP_TOKEN_FILE for the next commands."
-                );
+                    && flag_token.is_some());
+            println!(
+                "{}",
+                format_auth_login(
+                    &server,
+                    &user,
+                    &mode,
+                    &ctx_name,
+                    &namespace,
+                    !unsaved,
+                    global_json,
+                )?
+            );
+            if unsaved {
+                if global_json {
+                    eprintln!(
+                        "The token is not saved. Set KUBEADP_TOKEN or KUBEADP_TOKEN_FILE for the next commands."
+                    );
+                } else {
+                    println!(
+                        "The token is not saved. Set KUBEADP_TOKEN or KUBEADP_TOKEN_FILE for the next commands."
+                    );
+                }
             }
             Ok(())
         }
@@ -2115,35 +2428,25 @@ fn run_auth_command(
                 .and_then(|m| m.as_str())
                 .unwrap_or("unknown");
             println!(
-                "User: {}\nAuth mode: {}\nServer: {}\nNamespace: {}",
-                user, mode, server, ns
+                "{}",
+                format_auth_whoami(user, mode, &server, &ns, global_json)?
             );
             Ok(())
         }
         AuthSubcommand::Logout => {
             let path = config::config_path()?;
             let mut cfg = CliConfig::load_from(&path)?;
-            if let Some(active) = cfg.current_context.clone() {
-                cfg.delete_context(&active)?;
+            let removed = cfg.current_context.clone();
+            if let Some(active) = &removed {
+                cfg.delete_context(active)?;
                 cfg.save_to(&path)?;
-                println!("Logged out: removed active context \"{}\".", active);
-            } else {
-                println!("No active context configured; nothing to remove.");
             }
+            println!("{}", format_auth_logout(removed.as_deref(), global_json)?);
             Ok(())
         }
         AuthSubcommand::Status | AuthSubcommand::Token => {
-            match auth::resolve_bearer_token(flag_token, flag_server)? {
-                Some(res) => {
-                    println!(
-                        "Authenticated (source: {:?}, token: <redacted>)",
-                        res.source
-                    );
-                }
-                None => {
-                    println!("No credential resolved.");
-                }
-            }
+            let resolved = auth::resolve_bearer_token(flag_token, flag_server)?;
+            println!("{}", format_auth_status(resolved.as_ref(), global_json)?);
             Ok(())
         }
     }
@@ -2255,6 +2558,149 @@ fn print_file(
     Ok(())
 }
 
+const START_ARGUMENTS_ANNOTATION: &str = "kubeadp.io/start-arguments";
+
+/// Derive a deterministic DNS-1123 Job object name from an idempotency key.
+fn idempotency_job_name(key: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
+    let mut hex = String::with_capacity(32);
+    for byte in &digest.as_ref()[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    format!("job-idem-{hex}")
+}
+
+fn write_canonical_json(out: &mut String, value: &Value) {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by_key(|(k, _)| *k);
+            out.push('{');
+            for (i, (k, v)) in entries.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(k).expect("serialize JSON key"));
+                out.push(':');
+                write_canonical_json(out, v);
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(out, v);
+            }
+            out.push(']');
+        }
+        other => {
+            out.push_str(&serde_json::to_string(other).expect("serialize JSON scalar"));
+        }
+    }
+}
+
+/// Compute the SHA-256 hex digest of the canonical `CreateJobRequest` JSON
+/// body without `name` and without the `kubeadp.io/start-arguments` annotation.
+fn start_arguments_hash(body: &Value) -> String {
+    let mut normalized = body.clone();
+    if let Some(obj) = normalized.as_object_mut() {
+        obj.remove("name");
+        let remove_annotations =
+            if let Some(ann) = obj.get_mut("annotations").and_then(Value::as_object_mut) {
+                ann.remove(START_ARGUMENTS_ANNOTATION);
+                ann.is_empty()
+            } else {
+                false
+            };
+        if remove_annotations {
+            obj.remove("annotations");
+        }
+    }
+    let mut canonical = String::new();
+    write_canonical_json(&mut canonical, &normalized);
+    let digest = ring::digest::digest(&ring::digest::SHA256, canonical.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn set_start_arguments_annotation(body: &mut Value, hash: &str) {
+    if let Some(obj) = body.as_object_mut() {
+        let ann = obj
+            .entry("annotations".to_string())
+            .or_insert_with(|| json!({}));
+        if let Some(map) = ann.as_object_mut() {
+            map.insert(START_ARGUMENTS_ANNOTATION.to_string(), json!(hash));
+        }
+    }
+}
+
+fn start_job_with_idempotency(
+    client: &ClusterClient,
+    ns: &str,
+    body: &Value,
+    idempotency_key: Option<&str>,
+) -> anyhow::Result<Value> {
+    let key = idempotency_key.map(str::trim).filter(|k| !k.is_empty());
+    let mut req_body = body.clone();
+    let expected_hash = key.map(|k| {
+        if let Some(obj) = req_body.as_object_mut() {
+            let has_name = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if !has_name {
+                obj.insert("name".to_string(), json!(idempotency_job_name(k)));
+            }
+        }
+        let hash = start_arguments_hash(&req_body);
+        set_start_arguments_annotation(&mut req_body, &hash);
+        hash
+    });
+
+    let post_path = format!("/api/v1/namespaces/{}/jobs", ns);
+    match client.post_json(&post_path, Some(&req_body)) {
+        Ok(v) => Ok(v),
+        Err(err) => {
+            let is_conflict = err
+                .downcast_ref::<crate::cli::cluster::HttpStatusError>()
+                .is_some_and(|e| e.status == 409);
+            if let (Some(key), Some(expected_hash), true) = (key, expected_hash, is_conflict) {
+                let name = req_body
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow::anyhow!("missing Job name for idempotency"))?;
+                let job_path = format!("/api/v1/namespaces/{}/jobs/{}", ns, urlencode(name));
+                let raw_yaml = client.get_text(&format!("{job_path}?output=yaml"))?;
+                let existing_obj: Value = serde_yaml_ng::from_str(&raw_yaml).map_err(|e| {
+                    anyhow::anyhow!("failed to parse existing job {name:?} YAML: {e}")
+                })?;
+                let existing_hash = existing_obj
+                    .get("metadata")
+                    .and_then(|m| m.get("annotations"))
+                    .and_then(|a| a.get(START_ARGUMENTS_ANNOTATION))
+                    .and_then(Value::as_str);
+                if existing_hash == Some(expected_hash.as_str()) {
+                    return client.get_json(&job_path);
+                }
+                anyhow::bail!(
+                    "HTTP 409 Conflict: idempotency key {:?} is already used by job {:?} with different arguments",
+                    key,
+                    name
+                );
+            }
+            Err(err)
+        }
+    }
+}
+
 /// Converts CLI `StartArgs` (resolved against `caller_cwd`) into the kubeadp
 /// server's `CreateJobRequest` JSON for `POST /api/v1/namespaces/{ns}/jobs`.
 fn operator_start_job_body(
@@ -2342,6 +2788,24 @@ fn operator_start_job_body(
     }
     if !hs.is_empty() {
         dst.insert("hindsight".to_string(), Value::Object(hs));
+    }
+    if let Some(key) = args
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        if !out
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            out.as_object_mut()
+                .expect("object literal")
+                .insert("name".to_string(), json!(idempotency_job_name(key)));
+        }
+        let hash = start_arguments_hash(&out);
+        set_start_arguments_annotation(&mut out, &hash);
     }
     Ok(out)
 }
@@ -2525,26 +2989,26 @@ fn run_a2a_command(
         A2aCommand::Directory { output } => {
             let path = format!("/api/v1/a2a/v1/directory?namespace={namespace}");
             let val = client.get_json(&path)?;
-            println!("{}", render_list_value(&val, "entries", eff(output))?);
+            println!("{}", render_list_value(&val, "entries", eff(output), None)?);
             Ok(())
         }
         A2aCommand::Policies { command } => match command {
             A2aPoliciesCommand::List { output } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies");
                 let val = client.get_json(&path)?;
-                println!("{}", render_list_value(&val, "items", eff(output))?);
+                println!("{}", render_list_value(&val, "items", eff(output), None)?);
                 Ok(())
             }
             A2aPoliciesCommand::Get { name, output } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies/{name}");
                 let val = client.get_json(&path)?;
-                println!("{}", render_item_value(&val, eff(output))?);
+                println!("{}", render_item_value(&val, eff(output), None)?);
                 Ok(())
             }
             A2aPoliciesCommand::Delete { name } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies/{name}");
-                let _ = client.delete_json(&path)?;
-                println!("a2apolicy/{name} deleted");
+                let v = client.delete_json(&path)?;
+                println!("{}", format_a2a_policy_deleted(&name, &v, global_json)?);
                 Ok(())
             }
         },
@@ -2557,7 +3021,7 @@ fn run_a2a_command(
                 println!("Audit is off (no A2A audit events recorded).");
                 return Ok(());
             }
-            println!("{}", render_list_value(&val, "rows", output)?);
+            println!("{}", render_list_value(&val, "rows", output, None)?);
             Ok(())
         }
     }
@@ -3389,5 +3853,603 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The (group, subcommand) pairs the binary really offers, from the clap
+    /// tree. A message that names a real group may only follow it with a
+    /// subcommand that group actually has.
+    fn cli_ref_allowed() -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+        let mut allowed = std::collections::HashMap::new();
+        for top in KubeadpCli::command().get_subcommands() {
+            let top_name = top.get_name().to_string();
+            if top_name == "help" {
+                continue;
+            }
+            let subs: std::collections::HashSet<String> = top
+                .get_subcommands()
+                .map(|sub| sub.get_name().to_string())
+                .filter(|name| name != "help")
+                .collect();
+            allowed.insert(top_name, subs);
+        }
+        allowed
+    }
+
+    fn is_cli_word(token: &str) -> bool {
+        let mut chars = token.chars();
+        match chars.next() {
+            Some(c) if c.is_ascii_lowercase() => {}
+            _ => return false,
+        }
+        chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    }
+
+    /// The `kubeadp-cli <group> <command>` references a text makes that the
+    /// clap tree does not offer. Only real groups are checked, so prose that
+    /// merely mentions the binary is never a violation.
+    fn cli_ref_violations(
+        text: &str,
+        allowed: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    ) -> Vec<String> {
+        let mut violations = Vec::new();
+        for line in text.lines() {
+            let mut from = 0usize;
+            while let Some(rel) = line[from..].find("kubeadp-cli") {
+                let at = from + rel;
+                let bounded = line[..at]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_alphanumeric() && c != '-' && c != '_');
+                if bounded {
+                    let tokens: Vec<&str> = line[at + "kubeadp-cli".len()..]
+                        .split_whitespace()
+                        .take(2)
+                        .collect();
+                    if tokens.len() == 2 && is_cli_word(tokens[0]) && is_cli_word(tokens[1]) {
+                        if let Some(subs) = allowed.get(tokens[0]) {
+                            if !subs.contains(tokens[1]) {
+                                violations.push(format!("kubeadp-cli {} {}", tokens[0], tokens[1]));
+                            }
+                        }
+                    }
+                }
+                from = at + "kubeadp-cli".len();
+            }
+        }
+        violations
+    }
+
+    /// Every `kubeadp-cli <group> <command>` reference in the repository's
+    /// Rust and Go sources, checked against the clap tree.
+    fn walk_repo_cli_refs(
+        root: &std::path::Path,
+        allowed: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    ) -> Vec<String> {
+        let mut bad = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if path.is_dir() {
+                    let skip = matches!(
+                        name.as_str(),
+                        "target" | "vendor" | "node_modules" | ".git" | ".worktree"
+                    );
+                    if !skip {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                let is_source = matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("rs") | Some("go")
+                );
+                if !is_source {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let rel = path.strip_prefix(root).unwrap_or(&path);
+                for (i, line) in text.lines().enumerate() {
+                    for pair in cli_ref_violations(line, allowed) {
+                        bad.push(format!("{}:{}: {}", rel.display(), i + 1, pair));
+                    }
+                }
+            }
+        }
+        bad
+    }
+
+    /// Help and error messages may only name commands the CLI really has: a
+    /// real group followed by one of its real subcommands.
+    #[test]
+    fn cli_references_name_only_real_commands() {
+        let allowed = cli_ref_allowed();
+
+        // The detector flags a real group followed by a subcommand it does
+        // not have, and accepts a real pair. The fake name is built at run
+        // time so this file does not carry a violation itself.
+        assert!(
+            !cli_ref_violations(
+                &format!("stop it with kubeadp-cli job {}", "tail x"),
+                &allowed
+            )
+            .is_empty(),
+            "a reference to a removed command must be flagged"
+        );
+        assert!(
+            cli_ref_violations(
+                &format!("stop it with kubeadp-cli job {}", "stop x"),
+                &allowed
+            )
+            .is_empty(),
+            "a reference to a real command must not be flagged"
+        );
+        // Prose that is not a command reference is not checked.
+        assert!(cli_ref_violations("the kubeadp-cli and the bundled engines", &allowed).is_empty());
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .canonicalize()
+            .expect("repo root");
+        let bad = walk_repo_cli_refs(&root, &allowed);
+        assert!(
+            bad.is_empty(),
+            "messages must only name real kubeadp-cli commands:\n{}",
+            bad.join("\n")
+        );
+    }
+
+    fn collect_leaf_commands(cmd: &clap::Command, prefix: &str, out: &mut Vec<String>) {
+        let subs: Vec<&clap::Command> = cmd
+            .get_subcommands()
+            .filter(|s| s.get_name() != "help")
+            .collect();
+        if subs.is_empty() {
+            if !prefix.is_empty() {
+                out.push(prefix.to_string());
+            }
+            return;
+        }
+        for sub in subs {
+            let next = if prefix.is_empty() {
+                sub.get_name().to_string()
+            } else {
+                format!("{prefix} {}", sub.get_name())
+            };
+            collect_leaf_commands(sub, &next, out);
+        }
+    }
+
+    /// Every leaf command in the CLI must declare how it handles `--json`, and
+    /// every command with its own formatter is verified to emit valid JSON.
+    #[test]
+    fn every_command_supports_json_output() {
+        let mut leaves = Vec::new();
+        collect_leaf_commands(&KubeadpCli::command(), "", &mut leaves);
+
+        // Commands that either stream raw content, open an interactive
+        // terminal, print shell completions, or produce no stdout.
+        let raw_or_interactive = [
+            "agent attach",
+            "completion",
+            "job cat",
+            "job diff",
+            "job logs",
+            "job wait",
+            "session attach",
+            "session cat",
+        ];
+
+        // Commands that always serialize JSON or delegate to eff_output /
+        // global_json in execute().
+        let always_json_or_eff_output = [
+            "a2a audit",
+            "a2a directory",
+            "a2a policies get",
+            "a2a policies list",
+            "agent auth",
+            "agent auth-cancel",
+            "agent gc",
+            "agent info",
+            "agent init",
+            "agent models",
+            "agent projects",
+            "agent quota",
+            "agent quota-refresh",
+            "agent repair",
+            "agent resume",
+            "agent suspend",
+            "cronjob resume",
+            "cronjob suspend",
+            "cronjob trigger",
+            "describe",
+            "get",
+            "job clean",
+            "job commit",
+            "job compact",
+            "job delete",
+            "job discard",
+            "job files",
+            "job fork",
+            "job get",
+            "job interrupt",
+            "job list",
+            "job message",
+            "job pause",
+            "job quota-override",
+            "job result",
+            "job retry",
+            "job revert",
+            "job review",
+            "job start",
+            "job stop",
+            "job todo",
+            "job watch",
+            "list",
+            "session delete",
+            "session files",
+            "session get",
+            "session ls",
+            "session message",
+            "session restart",
+            "session share",
+            "session start",
+            "session stop",
+            "session unshare",
+            "team describe",
+            "team ls",
+            "template describe",
+            "template get",
+        ];
+
+        let cfg = CliConfig::default();
+        let mut formatted: Vec<(&str, String)> = vec![
+            (
+                "config view",
+                format_config_view(&cfg, true).expect("config view json"),
+            ),
+            (
+                "config context list",
+                format_context_list(&cfg, true).expect("context list json"),
+            ),
+            (
+                "config context use",
+                format_json_or_text(
+                    &json!({ "current_context": "dev" }),
+                    "Switched to context \"dev\".".to_string(),
+                    true,
+                )
+                .expect("context use json"),
+            ),
+            (
+                "config context add",
+                format_json_or_text(
+                    &json!({ "name": "dev", "server": "https://s", "namespace": "default", "auth_method": "token", "current": true }),
+                    "Context \"dev\" saved.".to_string(),
+                    true,
+                )
+                .expect("context add json"),
+            ),
+            (
+                "config context delete",
+                format_json_or_text(
+                    &json!({ "deleted": "dev", "current_context": Value::Null }),
+                    "Context \"dev\" deleted.".to_string(),
+                    true,
+                )
+                .expect("context delete json"),
+            ),
+            (
+                "auth login",
+                format_auth_login("https://s", "alice", "token", "dev", "default", false, true)
+                    .expect("auth login json"),
+            ),
+            (
+                "auth whoami",
+                format_auth_whoami("alice", "token", "https://s", "default", true)
+                    .expect("auth whoami json"),
+            ),
+            (
+                "auth logout",
+                format_auth_logout(Some("dev"), true).expect("auth logout json"),
+            ),
+            (
+                "auth status",
+                format_auth_status(None, true).expect("auth status json"),
+            ),
+            (
+                "auth token",
+                format_auth_status(None, true).expect("auth token json"),
+            ),
+            (
+                "session apply",
+                format_session_apply(&json!({ "name": "s1" }), "s1", "a1", true)
+                    .expect("session apply json"),
+            ),
+            (
+                "session logs",
+                format_session_log_line("hello log line", true).expect("session logs json"),
+            ),
+            (
+                "a2a policies delete",
+                format_a2a_policy_deleted("p1", &json!({ "deleted": true }), true)
+                    .expect("a2a policies delete json"),
+            ),
+            (
+                "job export",
+                format_job_export_out("out.patch", 42, true).expect("job export json"),
+            ),
+            ("version", format_version("1.0.0", true).expect("version json")),
+        ];
+
+        for (name, out) in &formatted {
+            let parsed: Result<Value, _> = serde_json::from_str(out);
+            assert!(
+                parsed.is_ok(),
+                "command `{name}` with --json did not emit valid JSON: {out:?}"
+            );
+        }
+
+        let formatted_names: Vec<&str> = formatted.drain(..).map(|(n, _)| n).collect();
+        let mut missing = Vec::new();
+        for leaf in &leaves {
+            let s = leaf.as_str();
+            if !raw_or_interactive.contains(&s)
+                && !always_json_or_eff_output.contains(&s)
+                && !formatted_names.contains(&s)
+            {
+                missing.push(s);
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "new or unclassified commands missing --json coverage: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn context_add_refuses_token_flag_without_leaking_value() {
+        let secret = "super-secret-inline-token-xyz";
+        let argv = [
+            "kubeadp-cli",
+            "config",
+            "context",
+            "add",
+            "dev",
+            "--server",
+            "https://example.test",
+            "--token",
+            secret,
+        ];
+        assert!(args_include_token_flag(
+            argv.iter().map(std::ffi::OsString::from)
+        ));
+        assert!(args_include_token_flag(
+            ["kubeadp-cli", "--token=abc", "config", "context", "add"]
+                .iter()
+                .map(std::ffi::OsString::from)
+        ));
+        assert!(!args_include_token_flag(
+            [
+                "kubeadp-cli",
+                "config",
+                "context",
+                "add",
+                "dev",
+                "--server",
+                "https://example.test"
+            ]
+            .iter()
+            .map(std::ffi::OsString::from)
+        ));
+
+        let err = reject_context_add_token(true).expect_err("must refuse --token");
+        let msg = err.to_string();
+        assert!(msg.contains("does not store bearer tokens"));
+        assert!(msg.contains("token-file"));
+        assert!(!msg.contains(secret));
+        assert!(reject_context_add_token(false).is_ok());
+    }
+
+    #[test]
+    fn operator_start_job_body_derives_deterministic_name_from_idempotency_key() {
+        let parse = |key: &str| {
+            let parsed = KubeadpCli::try_parse_from([
+                "kubeadp-cli",
+                "--agent",
+                "worker-a",
+                "job",
+                "start",
+                "my-proj",
+                "do the task",
+                "--model",
+                "m1",
+                "--idempotency-key",
+                key,
+            ])
+            .unwrap();
+            let TopCommand::Job { command } = parsed.command else {
+                panic!("expected Job");
+            };
+            let JobCommand::Start(args) = *command else {
+                panic!("expected Start");
+            };
+            operator_start_job_body("worker-a", &args.start, None, Path::new(".")).unwrap()
+        };
+
+        let b1 = parse("req-123");
+        let b2 = parse("req-123");
+        let b3 = parse("req-456");
+        let n1 = b1["name"].as_str().expect("name must be set");
+        assert_eq!(n1, b2["name"].as_str().unwrap());
+        assert_ne!(n1, b3["name"].as_str().unwrap());
+        assert!(n1.starts_with("job-idem-"));
+        assert!(n1.len() <= 63);
+        assert!(n1
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+    }
+
+    #[test]
+    fn start_arguments_hash_ignores_name_annotation_and_key_order() {
+        let a: Value = serde_json::from_str(
+            r#"{"name":"job-a","project":"p","agentRef":{"name":"w"},"addDirs":["/x"],"annotations":{"kubeadp.io/start-arguments":"old"}}"#,
+        )
+        .unwrap();
+        let b: Value = serde_json::from_str(
+            r#"{"addDirs":["/x"],"agentRef":{"name":"w"},"name":"job-b","project":"p"}"#,
+        )
+        .unwrap();
+        assert_eq!(start_arguments_hash(&a), start_arguments_hash(&b));
+
+        let mut c = b.clone();
+        c["fromWorktree"] = json!("/tmp/wt");
+        assert_ne!(start_arguments_hash(&b), start_arguments_hash(&c));
+
+        let mut d = b.clone();
+        d["addDirs"] = json!(["/y"]);
+        assert_ne!(start_arguments_hash(&b), start_arguments_hash(&d));
+    }
+
+    #[test]
+    fn start_job_with_idempotency_returns_existing_or_409_on_mismatch() {
+        use std::io::Read;
+        use std::net::TcpListener;
+
+        fn spawn_conflict_server(
+            existing_yaml: &str,
+            existing_json: &str,
+            expected_reqs: usize,
+        ) -> (String, std::thread::JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            let existing_yaml = existing_yaml.to_string();
+            let existing_json = existing_json.to_string();
+            let handle = std::thread::spawn(move || {
+                for stream in listener.incoming().take(expected_reqs).flatten() {
+                    let mut stream = stream;
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf);
+                    let req = String::from_utf8_lossy(&buf);
+                    let (status, ctype, body) = if req.starts_with("POST ") {
+                        (
+                            "409 Conflict",
+                            "application/json",
+                            r#"{"error":"already exists"}"#.to_string(),
+                        )
+                    } else if req.contains("output=yaml") {
+                        ("200 OK", "application/x-yaml", existing_yaml.clone())
+                    } else {
+                        ("200 OK", "application/json", existing_json.clone())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            });
+            (format!("http://{addr}"), handle)
+        }
+
+        let name = idempotency_job_name("k-1");
+        let base_body = json!({
+            "name": name,
+            "agentRef": { "name": "worker-a" },
+            "project": "my-proj",
+            "description": "do the task",
+            "model": "m1",
+            "repository": "web",
+            "addDirs": ["/dir-a"],
+            "fromWorktree": "/wt-a",
+        });
+        let hash = start_arguments_hash(&base_body);
+        let existing_yaml = format!(
+            "apiVersion: kubeadp.io/v1alpha1\nkind: Job\nmetadata:\n  name: {name}\n  annotations:\n    {START_ARGUMENTS_ANNOTATION}: \"{hash}\"\n"
+        );
+        let existing_json = serde_json::to_string(&json!({
+            "name": name,
+            "namespace": "default",
+            "agentRef": { "name": "worker-a" },
+            "project": "my-proj",
+            "description": "do the task",
+            "model": "m1",
+            "repository": "web",
+        }))
+        .unwrap();
+
+        // Identical body (with different JSON key order) returns the existing job.
+        let same_reordered: Value = serde_json::from_str(&format!(
+            r#"{{"repository":"web","model":"m1","fromWorktree":"/wt-a","description":"do the task","project":"my-proj","addDirs":["/dir-a"],"agentRef":{{"name":"worker-a"}},"name":"{name}"}}"#
+        ))
+        .unwrap();
+        let (url, h) = spawn_conflict_server(&existing_yaml, &existing_json, 3);
+        let client = ClusterClient::new(url, None, None).unwrap();
+        let got = start_job_with_idempotency(&client, "default", &same_reordered, Some("k-1"))
+            .expect("same args must return existing job");
+        h.join().unwrap();
+        assert_eq!(got["name"], name);
+
+        // Differing only in fromWorktree must be refused.
+        let mut diff_wt = base_body.clone();
+        diff_wt["fromWorktree"] = json!("/wt-b");
+        let (url2, h2) = spawn_conflict_server(&existing_yaml, &existing_json, 2);
+        let client2 = ClusterClient::new(url2, None, None).unwrap();
+        let err_wt = start_job_with_idempotency(&client2, "default", &diff_wt, Some("k-1"))
+            .expect_err("different fromWorktree must fail with 409");
+        h2.join().unwrap();
+        assert!(err_wt.to_string().contains("409"));
+
+        // Differing only in addDirs must be refused.
+        let mut diff_dirs = base_body.clone();
+        diff_dirs["addDirs"] = json!(["/dir-b"]);
+        let (url3, h3) = spawn_conflict_server(&existing_yaml, &existing_json, 2);
+        let client3 = ClusterClient::new(url3, None, None).unwrap();
+        let err_dirs = start_job_with_idempotency(&client3, "default", &diff_dirs, Some("k-1"))
+            .expect_err("different addDirs must fail with 409");
+        h3.join().unwrap();
+        assert!(err_dirs.to_string().contains("409"));
+
+        // Existing object without the annotation counts as different.
+        let no_ann_yaml =
+            format!("apiVersion: kubeadp.io/v1alpha1\nkind: Job\nmetadata:\n  name: {name}\n");
+        let (url4, h4) = spawn_conflict_server(&no_ann_yaml, &existing_json, 2);
+        let client4 = ClusterClient::new(url4, None, None).unwrap();
+        let err_no_ann = start_job_with_idempotency(&client4, "default", &base_body, Some("k-1"))
+            .expect_err("missing start-arguments annotation must fail with 409");
+        h4.join().unwrap();
+        assert!(err_no_ann.to_string().contains("409"));
+    }
+
+    #[test]
+    fn auth_status_formats_env_and_env_file_sources() {
+        let env_tok = auth::ResolvedToken {
+            token: "secret".to_string(),
+            source: auth::TokenSource::Env,
+        };
+        let text = format_auth_status(Some(&env_tok), false).unwrap();
+        assert!(text.contains("KUBEADP_TOKEN"));
+        assert!(!text.contains("secret"));
+        let j: Value = serde_json::from_str(&format_auth_status(Some(&env_tok), true).unwrap())
+            .expect("valid json");
+        assert_eq!(j["source"], "KUBEADP_TOKEN");
+
+        let file_tok = auth::ResolvedToken {
+            token: "secret".to_string(),
+            source: auth::TokenSource::EnvFile(std::path::PathBuf::from("/run/tok")),
+        };
+        let text = format_auth_status(Some(&file_tok), false).unwrap();
+        assert!(text.contains("KUBEADP_TOKEN_FILE (/run/tok)"));
+        assert!(!text.contains("secret"));
+        let j: Value = serde_json::from_str(&format_auth_status(Some(&file_tok), true).unwrap())
+            .expect("valid json");
+        assert_eq!(j["source"], "KUBEADP_TOKEN_FILE (/run/tok)");
     }
 }

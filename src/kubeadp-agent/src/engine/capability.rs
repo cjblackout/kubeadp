@@ -607,6 +607,7 @@ mod tests {
             forked_from: None,
             continuation_count: 0,
             compact_before_retry: None,
+            reason: None,
         };
         let prompt = "do the thing";
 

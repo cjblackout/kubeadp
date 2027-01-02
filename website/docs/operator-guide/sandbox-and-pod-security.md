@@ -10,7 +10,9 @@ kubeadp isolates workloads at two layers: Kubernetes pod security for the Agent 
 
 ## What the sandbox protects and what it does not
 
-Sandboxed runs get a private `/tmp` and `HOME` and see only read-only system roots (`/usr`, `/lib`, `/bin`, `/sbin`, `/etc`, `/opt/tools`), context mounts, `/skills`, `/plugins`, `/tools`, their own worktree, the home of the Agent (read-only, except for shared caches), and their own per-run credential or access directory (`0700`/`0600`).
+Sandboxed runs get a private `/tmp` and `HOME` and see only read-only system roots (`/usr`, `/lib`, `/bin`, `/sbin`, `/etc`, `/opt/tools`, and on OpenCode Agents the prebaked dependency tree `/opt/opencode-deps`), context mounts, `/skills`, `/plugins`, `/tools`, their own worktree, the home of the Agent (read-only, except for shared caches), and their own per-run credential or access directory (`0700`/`0600`).
+
+The `/opt/opencode-deps` grant is what makes the OpenCode first start fast: the worker links the config dir's `node_modules` into the tree the agent image ships instead of copying it, so the engine resolves `@opencode/plugin` from it without a first-start install, and an updated image reaches the Agent without a reinstall. A read-only path that does not exist on the node (the tree on images that do not ship it) is skipped with a note and does not fail the start.
 
 Inside a sandboxed run:
 
@@ -64,6 +66,10 @@ spec:
 ```
 
 After applying, verify `SandboxReady=True` on the Agent. Extra mounts outside visible roots (especially under `/tmp`) and non-allow-listed environment variables are reported on `MountsVisible=False`.
+
+## Kata Containers
+
+Set `podSpec.runtimeClassName` to the RuntimeClass of Kata on your cluster. Each Agent pod then runs in its own virtual machine. The CPU and memory limits of the pod are the size of this machine: with a CPU limit of less than `1`, its start can take longer than Kata waits (10 seconds). The pod then stays in `ContainerCreating`, and its events contain the text "failed to connect to Vsock". Use a CPU limit of at least `1` and a memory limit that fits the engine, for example `1Gi`.
 
 ## Common `podSpec` settings
 

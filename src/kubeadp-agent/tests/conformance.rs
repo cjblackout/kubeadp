@@ -194,8 +194,8 @@ impl Engine for SyntheticEngine {
         &self,
         _run: &Run,
         _text: &str,
-    ) -> Result<(), kubeadp_agent::engine::EngineError> {
-        Ok(())
+    ) -> Result<kubeadp_agent::engine::MessageDelivery, kubeadp_agent::engine::EngineError> {
+        Ok(kubeadp_agent::engine::MessageDelivery::Queued)
     }
     async fn stop_session(
         &self,
@@ -1310,6 +1310,7 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
         finished_at: None,
         forked_from: None,
         continuation_count: 0,
+        reason: None,
     };
     meta.save(&hcfg.config.state_root).unwrap();
 
@@ -1428,8 +1429,7 @@ async fn job_control_surface_answers_usable_bodies() {
             "{engine_name} todo data must carry a todos array: {v}"
         );
 
-        // interrupt: POST (no body) -> 2xx; the job is done, so the emulated
-        // interrupt records a note instead of signalling a process.
+        // interrupt: POST on a finished job is refused with 409 Conflict.
         let (s, v) = body_json(
             app.clone()
                 .oneshot(post_json(&format!("/api/v1/jobs/{job_id}/interrupt"), ""))
@@ -1437,8 +1437,17 @@ async fn job_control_surface_answers_usable_bodies() {
                 .unwrap(),
         )
         .await;
-        sm("interrupt", s, &v);
-        assert_eq!(v["data"]["interrupted"], true, "{engine_name}: {v}");
+        assert_eq!(
+            s,
+            StatusCode::CONFLICT,
+            "{engine_name} interrupt on finished job must be 409 Conflict, got {s}: {v}"
+        );
+        assert!(
+            v["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("not running") && e.contains("done")),
+            "{engine_name} interrupt conflict must explain job is not running: {v}"
+        );
 
         // pause: POST on a finished job is refused with 409 Conflict.
         let (s, v) = body_json(

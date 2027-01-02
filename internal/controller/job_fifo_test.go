@@ -195,3 +195,29 @@ func TestWaiterSinceIgnoresNonWaitingJobs(t *testing.T) {
 		t.Fatalf("a queued Job waits since its queuedAt: %v %v", s, ok)
 	}
 }
+
+// A kill of a Job that waits for a slot ends it at once; it never starts.
+func TestKillOfAQueuedJobEndsIt(t *testing.T) {
+	e := newSchedEnv(t, i32(1), func(a *kubeadpv1alpha1.Agent) { a.Status.Ready = false })
+	e.freshJob("waits", time.Now().Truncate(time.Second).Add(-10*time.Second))
+	job := e.rec("waits")
+	if job.Status.Phase != kubeadpv1alpha1.JobPhaseQueued {
+		t.Fatalf("phase before the kill = %q, want Queued", job.Status.Phase)
+	}
+	job.Spec.ActionRequests = []kubeadpv1alpha1.JobActionRequest{{ID: "k1", Type: "kill", By: "user"}}
+	if err := e.cl.Update(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second pass must not repeat the kill
+		job = e.rec("waits")
+	}
+	if job.Status.Phase != kubeadpv1alpha1.JobPhaseCompleted || job.Status.JobID != "" {
+		t.Errorf("after the kill: phase %q, worker job %q, want Completed and none", job.Status.Phase, job.Status.JobID)
+	}
+	if !meta.IsStatusConditionTrue(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeStopped) {
+		t.Error("the Stopped condition is missing")
+	}
+	if len(job.Status.Actions) != 1 || job.Status.Actions[0].ID != "k1" || job.Status.Actions[0].Result != "killed" {
+		t.Errorf("recorded actions = %+v, want the one kill", job.Status.Actions)
+	}
+}

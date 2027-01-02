@@ -89,15 +89,16 @@ pub fn a2a_echo_enabled() -> bool {
     }
 }
 
-/// The environment variable that marks a serve-backed opencode session, where
-/// A2A messages are delivered as synthetic messages over the `serve` API by the
-/// escalation ladder instead of through the harness `a2a-hook transform`
-/// channel. The `opencode serve` launch plan sets it; the hook is a child of
-/// that process and inherits it, so the `transform` event must not drain the
-/// session's inbox (it would race the synthetic delivery and turn the message
-/// into a user prompt). `opencode run` jobs (single process, no serve endpoint)
-/// leave it unset and keep the hook channel for mid-run delivery. The
-/// `KUBEADP_*` prefix keeps it inside the default sandbox `env_allow` pattern.
+/// The environment variable that marks a serve-backed opencode run, where A2A
+/// messages are stored in the engine's conversation as synthetic messages over
+/// the `serve` API by the escalation ladder instead of through the harness
+/// `a2a-hook transform` channel. Both serve-backed opencode sessions (the
+/// supervised `opencode serve`) and opencode jobs (their `run --standalone`
+/// process spawns a private serve child) set it; the hook is a child of that
+/// process and inherits it, so the `transform` event must not drain the inbox
+/// (it would race the synthetic store and turn the message into a user
+/// prompt). The `KUBEADP_*` prefix keeps it inside the default sandbox
+/// `env_allow` pattern.
 pub const A2A_SYNTHETIC_ENV: &str = "KUBEADP_A2A_SYNTHETIC";
 
 /// Whether this run is a serve-backed opencode session (A2A delivered as
@@ -112,6 +113,23 @@ pub fn a2a_synthetic_enabled() -> bool {
             .as_deref(),
         Some("1" | "true" | "yes" | "on")
     )
+}
+
+/// A synthetic message id for an A2A message: keeps only ASCII alphanumerics,
+/// `_` and `-` (opencode only requires the `msg_` prefix, but the id must be
+/// safe to store and compare), so a repeated delivery of the same message
+/// yields the same id (the server answers 409, which counts as delivered).
+/// Falls back to `a2a` when nothing survives, so the result is never empty.
+pub fn sanitize_synthetic_id(message_id: &str) -> String {
+    let cleaned: String = message_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if cleaned.is_empty() {
+        "a2a".to_string()
+    } else {
+        cleaned
+    }
 }
 
 /// The echo line for ONE message: `A2A <direction> <peer> (hop <hop>): <text>`

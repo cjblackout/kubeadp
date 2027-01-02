@@ -24,8 +24,8 @@ use crate::engine::run::{
     Compaction, ContextId, EngineEvent, EngineId, ExitInfo, Role, Run, RunId, RunKind, RunStatus,
 };
 use crate::engine::{
-    Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
-    StdinMode, Transport, TurnInput,
+    Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, MessageDelivery, ResumeMode, SessionDef,
+    SessionSpec, StdinMode, Transport, TurnInput,
 };
 use async_trait::async_trait;
 use std::collections::{HashMap, VecDeque};
@@ -748,9 +748,13 @@ impl Engine for ClaudeCodeEngine {
         Ok(name)
     }
 
-    async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+    async fn send_message(&self, run: &Run, text: &str) -> Result<MessageDelivery, EngineError> {
+        // A claude job has no live channel for mid-turn messages (its stdin is
+        // consumed by the driver); only the interactive PTY session can carry
+        // a message live. Jobs answer unsupported and the E4 layer queues.
         let adapter = self.adapter("session.message")?;
-        adapter.send_message(&run.id, text)
+        adapter.send_message(&run.id, text)?;
+        Ok(MessageDelivery::Live)
     }
 
     async fn stop_session(&self, run: &Run, restart: bool) -> Result<(), EngineError> {
@@ -814,6 +818,11 @@ impl Engine for ClaudeCodeEngine {
         if let Some(m) = &job.model {
             args.push("--model".to_string());
             args.push(m.clone());
+        }
+
+        if let Some(effort) = job.effort.as_deref().filter(|e| !e.is_empty()) {
+            args.push("--effort".to_string());
+            args.push(effort.to_string());
         }
 
         // The harness-owned `mcp-a2a` server is the agent's only way to send
@@ -3824,6 +3833,7 @@ exit 0
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         }
     }
 
@@ -3834,6 +3844,7 @@ exit 0
         let mut meta = test_job_meta("claude-start-1", Path::new("/tmp/claude-wt"));
         meta.mode = "normal".to_string();
         meta.model = Some("claude-3-5-sonnet-20241022".to_string());
+        meta.effort = Some("high".to_string());
 
         let plan = engine
             .job_command(
@@ -3858,6 +3869,8 @@ exit 0
                 "--verbose",
                 "--model",
                 "claude-3-5-sonnet-20241022",
+                "--effort",
+                "high",
             ]
             .into_iter()
             .map(String::from)
@@ -4776,6 +4789,7 @@ exit 0
             forked_from: None,
             continuation_count: 0,
             compact_before_retry: None,
+            reason: None,
         }
     }
 

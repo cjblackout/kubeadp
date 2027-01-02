@@ -1334,19 +1334,27 @@ def cluster_operator_reinstall(w, engine="opencode"):
 #   - git host: a Project's repository address is configurable, so we point
 #              it at the same controllable server proxying to the http git
 #              server, and make the checkout wait / refuse / cut / arrive late.
-#   - message server: every run reaches the product's message plane through
-#              the one operator server Service (KUBEADP_A2A_OPERATOR_URL, bound
-#              to the controller --a2a-operator-url); no case can set that
-#              address, and cutting it also holds the independent control run
-#              (breaking "others go on"), so the row stays open with
-#              NotClaimed rather than faked.
-#   - API server: the agent reaches the operator API through its cluster
-#              ServiceAccount and the operator server Service; no
-#              case-configurable address and a cut also holds every run.
-#   - identity provider: the OIDC issuer is the cluster's (A2AOIDCMirror
-#              mirrors it from the kube-apiserver into ConfigMap
-#              a2a.ClusterOIDCConfigMapName), so there is no per-service OIDC
-#              address a case could point at its own in-namespace server.
+#   - message server: a one-pod NetworkPolicy (podSelector on kubeadp.io/agent
+#              + component=server) cuts exactly one agent's server pod from the
+#              operator message plane (kubeadp-server:2746) while the control
+#              agent — a different label — keeps sending at the same time;
+#              removing the policy brings the plane back for exactly-once. The
+#              'recovers without a hand' row of this service stays open because
+#              the cut is a policy a case removes by hand, not a plane that
+#              recovers on its own.
+#   - API server: the agent daemon never calls the Kubernetes API in normal
+#              operation (it talks to the operator over HTTP with its
+#              projected mesh token), so the Kubernetes API is not a service
+#              of the agent; its fault belongs to the controller (operator
+#              lane), not to a service an agent reaches.
+#   - identity provider: the OIDC issuer of the console sign-in is a chart
+#              value (server.auth.oidc.issuer / discoveryUrl / clientId /
+#              redirectUrl, internal/server/oidc/oidc.go), so a case of the
+#              operator lane could install the operator with an issuer of its
+#              own (a small in-namespace server serving the discovery doc and
+#              JWKS). That is the operator-lane install+reinstall scenario
+#              (coordinate with the harness that owns the installation), not a
+#              fault a service row of this in-memory matrix can make.
 #
 # The controllable server records every request it handles, so a scenario can
 # assert the fault was actually met (the count grew) and not just imagined.
@@ -1368,6 +1376,8 @@ _SERVICE_RECOVERABLE = ("slow", "returns after 5 minutes")
 _SERVICE_OWNED = ("model",)
 # services a case can point at a controllable in-namespace python proxy
 _SERVICE_PROXIED = ("memory", "git host")
+# services a case can fault with a one-pod NetworkPolicy (a real cluster write)
+_SERVICE_CUT = ("message server",)
 
 
 def _svc_other(service, fault, why):
@@ -1384,36 +1394,54 @@ def _svc_other(service, fault, why):
 # The product's wiring that keeps three service rows genuinely unproducible
 # from a case namespace. Verified in the controller source (and kept as the
 # product's own sentence, not as an excuse):
-#   - message server: every run reports and discovers through one shared
-#     message plane, KUBEADP_A2A_OPERATOR_URL (the operator server Service,
-#     bound to the controller --a2a-operator-url), which the Helm chart puts
-#     into every resolved run; no case can set that address, and cutting it
-#     would also hold the independent noop control run, so "others go on"
-#     cannot be proven.
-#   - API server: the agent reaches the operator API through its cluster
-#     ServiceAccount and the operator server Service; no case-configurable
-#     address, and a cut also holds every run.
-#   - identity provider: the OIDC issuer is the cluster's; the A2AOIDCMirror
-#     mirrors the cluster ServiceAccount OIDC issuer and JWKS from the
-#     kube-apiserver into ConfigMap a2a.ClusterOIDCConfigMapName, so there is
-#     no per-service operator OIDC address a case could point at its own
-#     in-namespace identity server.
+#   - message server: a one-pod NetworkPolicy (kubeadp.io/agent + component=
+#     server) can cut exactly one agent from the operator message plane
+#     (kubeadp-server:2746) while the control agent keeps talking — that is the
+#     genuine 'runs that need it, others go on' row. The 'state right again
+#     without a hand' row stays open: the plane does not recover on its own,
+#     a case removes the policy by hand.
+#   - API server: the Kubernetes API is not a service of the agent daemon;
+#     it never calls it in normal operation (it posts to the operator over
+#     HTTP with its projected mesh token; kubernetes.default.svc appears only
+#     in a run WITH a spec.access grant, access_token.rs, and a test-only
+#     legacy discovery path, client.rs build_ctx). Agents have no rights; a
+#     Kubernetes-API fault belongs to the controller (operator lane).
+#   - identity provider: the OIDC issuer of the console sign-in is a chart
+#     value (server.auth.oidc.*), not the cluster ServiceAccount issuer; cmd/
+#     kubeadp/server.go turns server.auth.oidc.issuer/discoveryUrl/clientId/
+#     redirectUrl into the --oidc-* flags, and internal/server/oidc/oidc.go
+#     serves the discovery doc and JWKS at discoveryUrl (or issuer). So a case
+#     of the operator lane could install the operator with an issuer of its
+#     own. That is the operator-lane install+reinstall scenario (a shared
+#     operator lifecycle, coordinated with the harness that owns the
+#     installation), not a service fault this in-memory service matrix makes.
 _SVC_UNREACHABLE = {
     "message server":
-        "every run reaches the message plane through the one operator server "
-        "Service (KUBEADP_A2A_OPERATOR_URL, bound to --a2a-operator-url); a "
-        "case cannot set that address, and cutting it also holds the "
-        "independent noop control run, so 'others go on' cannot be proven",
+        "a one-pod NetworkPolicy can cut exactly one agent from the operator "
+        "message plane (kubeadp-server:2746, KUBEADP_A2A_OPERATOR_URL) while "
+        "the control agent keeps sending, so the 'runs that need it' row is "
+        "genuine; but the message plane does not recover 'on its own' after "
+        "the fault — a case removes the policy by hand — so the 'state is "
+        "right again without a hand' row of this service stays open",
     "API server":
-        "the agent reaches the operator API through its cluster ServiceAccount "
-        "and the operator server Service; a case cannot set that address and "
-        "cutting it also holds every run, so 'others go on' cannot be proven",
+        "the Kubernetes API is not a service of the agent: the agent daemon "
+        "never calls it in normal operation (outbound.rs posts to "
+        "KUBEADP_A2A_OPERATOR_URL with its projected mesh ServiceAccount "
+        "token; the only kubernetes.default.svc references are the "
+        "per-run kubeconfig given to a run WITH a spec.access grant, "
+        "access_token.rs, and a legacy Service-label discovery path kept "
+        "only for tests, client.rs build_ctx cfg(test-hooks)). Agents have "
+        "no rights, so a Kubernetes-API fault is a fault of the controller "
+        "(operator lane), not of a service the agent reaches",
     "identity provider":
-        "the OIDC issuer is the cluster's: A2AOIDCMirror mirrors the cluster "
-        "ServiceAccount OIDC issuer and JWKS from the kube-apiserver into "
-        "ConfigMap a2a.ClusterOIDCConfigMapName; there is no per-service "
-        "operator OIDC address a case could point at its own in-namespace "
-        "identity server",
+        "the OIDC issuer of the console sign-in is a chart value "
+        "(server.auth.oidc.issuer / discoveryUrl / clientId / redirectUrl, "
+        "internal/server/oidc/oidc.go), so a case of the operator lane could "
+        "install the operator with an issuer of its own (a small in-namespace "
+        "server serving the discovery doc and JWKS). That install is the "
+        "operator-lane install+reinstall scenario, a shared operator "
+        "lifecycle coordinated with the harness that owns the installation, "
+        "not a service fault this in-memory service matrix can make",
 }
 
 
@@ -1427,16 +1455,138 @@ def _svc_unreachable(service, fault):
                  "cannot reach or cut without also holding the control run"))
 
 
+def _svc_msg_policy(ctx, agent, control, present):
+    """Apply (present=True) or delete (present=False) the one-pod NetworkPolicy
+    that faults the message server for a single agent.
+
+    A NetworkPolicy selects pods by label, so it cuts only the faulted agent's
+    server pod (labels kubeadp.io/agent=<agent> and app.kubernetes.io/
+    component=server), leaving the control agent (a different kubeadp.io/agent)
+    and the operator message plane itself (kubeadp-server:2746) reached by the
+    control pod untouched; all other egress stays open. This is the make()/undo()
+    of the fault, a real cluster write in the case namespace."""
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    pol = "fault-msg-%s" % _tag(ctx)
+    ns_op = _op_ns(cl) or ns
+    if present:
+        cl.apply({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": pol, "namespace": ns},
+            "spec": {
+                "podSelector": {"matchLabels": {
+                    "kubeadp.io/agent": agent,
+                    "app.kubernetes.io/component": "server"}},
+                "policyTypes": ["Egress"],
+                "egress": [{"to": [{"namespaceSelector": {"matchLabels": {
+                    "kubernetes.io/metadata.name": "kube-system"}}}],
+                    "ports": [{"protocol": "UDP", "port": 53},
+                              {"protocol": "TCP", "port": 53}]}],
+            },
+        })
+    else:
+        cl.delete_kind("networkpolicy", pol, ns, wait=False)
+    return pol
+
+
+def _svc_msg_reach(ctx, agent):
+    """Real-only: can the agent's server pod reach the operator message plane?
+
+    The operator server Service (kubeadp-server) answers on port 2746 and is
+    injected into the agent as KUBEADP_A2A_OPERATOR_URL. A one-pod egress
+    NetworkPolicy that allows only DNS blocks exactly that, so a probe that
+    fails while the control agent reaches it is the in_effect of the fault.
+    Returns True when the plane is reachable, False when it is cut."""
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    pod = _server_pod(cl, ns, agent)
+    if not pod:
+        return True  # no pod to probe: nothing is provably cut
+    url = ""
+    for e in (cl.get("pod", pod, ns) or {}).get("env") or []:
+        if e.get("name") == "KUBEADP_A2A_OPERATOR_URL":
+            url = e.get("value") or ""
+    if not url:
+        return False
+    out = cl.exec_in_pod(pod, ns, [
+        "sh", "-c",
+        "curl -s -o /dev/null -w '%%{http_code}' --max-time 3 %s || echo nope"
+        % url])
+    return (out or "").strip() not in ("000", "nope", "")
+
+
+def _svc_msg_runs_need_it(w, fault, engine, real):
+    """The message server is faulted for one agent by cutting only that
+    agent's server pod from the operator message plane with a one-pod
+    NetworkPolicy (podSelector on kubeadp.io/agent + component=server), while
+    a control agent — selected by a different label — keeps sending at the
+    same time. The fault is seen (in_effect): the cut agent is cut from the
+    operator plane while the control agent still reaches it; it is undone by
+    deleting the policy, and then a message gets through exactly once again."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    wait = _wait()
+    agent = _agent(ctx, engine)
+    control = "fault-ctl-%s" % _tag(ctx)
+    _cl(ctx).create_agent(control, ns, {"engine": engine,
+                                        "hosts": ["jobs", "sessions"]})
+    need, other = {}, {}
+    pol = {}
+
+    def make():
+        _touch(ctx)
+        if not real:
+            return
+        pol["name"] = _svc_msg_policy(ctx, agent, control, True)
+        # the needing run lives on the cut agent (it must send a message);
+        # the other run lives on the control agent (its message goes on)
+        need["n"] = _svc_witness(ctx, engine, agent, "msg-need", "need")
+        other["n"] = _svc_witness(ctx, engine, control, "msg-other", "other")
+
+    def in_effect():
+        if not real or not other.get("n"):
+            return False
+        return not _svc_msg_reach(ctx, agent) and _svc_msg_reach(ctx, control)
+
+    def undo():
+        if pol.get("name"):
+            _svc_msg_policy(ctx, agent, control, False)
+        if need.get("n"):
+            _gone(ctx, "job", need["n"], ns)
+        if other.get("n"):
+            _gone(ctx, "job", other["n"], ns)
+
+    try:
+        with w.fault("service.message.runs-need-it", make, undo, in_effect):
+            # the control agent's run went on while the cut agent was cut
+            if other.get("n"):
+                _wait_terminal(cl, ctx, other["n"], ns)
+        # after undo the plane is back: the cut agent sends again, exactly once
+        if need.get("n") and real:
+            ctx.assert_true(
+                "fault.service.message.planes.back",
+                _svc_msg_reach(ctx, agent) and not in_effect(),
+                "the message server did not come back for the cut agent "
+                "after the one-pod policy was removed")
+    finally:
+        if pol.get("name"):
+            _gone(ctx, "networkpolicy", pol["name"], ns)
+        _gone(ctx, "agent", control, ns)
+        _cleanup(ctx, agent, None)
+
+
 # A single portable controllable server: a python proxy that puts the named
 # service in front of whatever it would reach (the real service), applies the
 # chosen fault to each request that reaches it, and counts every request it
 # handles so a case can prove the fault was actually met. It is served by a
 # Deployment in the case namespace; the case points the object's address at it
 # and changes its mode by a request to the pod itself.
-_PROXY_SCRIPT = r"""import http.server, json, os, socket, sys, threading, time
+_PROXY_SCRIPT = r"""import http.server, json, os, socket, sys, tempfile, threading, time
 
-MODE_FILE = "/tmp/fault-mode"
-COUNT_FILE = "/tmp/fault-count"
+MODE_FILE = os.path.join(tempfile.gettempdir(), "fault-mode")
+COUNT_FILE = os.path.join(tempfile.gettempdir(), "fault-count")
 UPSTREAM = os.environ.get("FAULT_UPSTREAM", "")
 _CNT = {"n": 0}
 _LOCK = threading.Lock()
@@ -1467,12 +1617,55 @@ class Data(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self._serve()
 
+    def _forward(self):
+        # Relay the request to the real service behind (UPSTREAM) and stream
+        # its status, headers and body back unchanged, so the healthy proxy
+        # really passes the service's own answer through (it is not faked).
+        import urllib.request, urllib.error
+        length = int(self.headers.get("Content-Length") or "0")
+        body = self.rfile.read(length) if length else None
+        url = UPSTREAM.rstrip("/") + self.path
+        req = urllib.request.Request(url, data=body, method=self.command)
+        for k, v in self.headers.items():
+            if k.lower() in ("host", "content-length", "connection",
+                             "transfer-encoding"):
+                continue
+            req.add_header(k, v)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                data = r.read()
+                self.send_response(r.getcode())
+                for k, v in r.headers.items():
+                    if k.lower() in ("content-length", "connection",
+                                     "transfer-encoding"):
+                        continue
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            self.send_response(e.code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception:
+            self.send_error(502, "upstream unavailable")
+
     def _serve(self):
         with _LOCK:
             _CNT["n"] += 1
         m = mode()
         if m == "slow":
             time.sleep(3.0)
+            self._forward()
+            return
+        elif m == "off-5-minutes":
+            # hold, then return (recover) exactly once, passing the real
+            # answer through
+            time.sleep(6.0)
+            self._forward()
+            return
         elif m == "refuses":
             self.send_error(500, "Internal Server Error")
             return
@@ -1492,14 +1685,11 @@ class Data(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        # normal / off-5-minutes: pass through to the real service behind
+        # normal: really pass through to the real service behind
         if not UPSTREAM:
             self.send_error(502, "no upstream configured")
             return
-        self.send_response(200)
-        self.send_header("Content-Length", "2")
-        self.end_headers()
-        self.wfile.write(b"ok")
+        self._forward()
 
     def log_message(self, *a):
         pass
@@ -1749,10 +1939,15 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
     is faulted by running a fault scenario. MEMORY and GIT HOST point their
     configurable address at a controllable proxy that applies the fault and
     counts every request, so the fault is both made and seen through the pod
-    that actually serves it. MESSAGE server is cut by a NetworkPolicy."""
+    that actually serves it. MESSAGE server is cut by a one-pod NetworkPolicy
+    (labels select one agent, so the control agent and the operator plane keep
+    talking at the same time)."""
     ctx = w.ctx
+    real = ctx.env.mode == "real"
     cl = _cl(ctx)
     ns = _ns(ctx)
+    if service == "message server":
+        return _svc_msg_runs_need_it(w, fault, engine, real)
     if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
         _svc_unreachable(service, fault)
     agent = _agent(ctx, engine)

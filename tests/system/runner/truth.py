@@ -608,6 +608,10 @@ class Cluster:
         spec = dict(spec)
         if max_runtime is not None and not spec.get("timeout"):
             spec["timeout"] = duration_str(max_runtime)
+        # The agent refuses a job without a prompt: one that names neither a
+        # description nor contexts runs the scenario it was asked for.
+        if not spec.get("description") and not spec.get("contexts"):
+            spec["description"] = ("scenario:%s %s" % (scenario, prompt)).strip()
         obj = {
             "apiVersion": "kubeadp.io/v1alpha1",
             "kind": "Job",
