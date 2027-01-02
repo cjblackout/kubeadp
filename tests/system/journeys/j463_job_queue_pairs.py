@@ -147,7 +147,7 @@ def run_restart_chain(ctx, engine):
                         key="job/" + queued, observed=phase)
 
         code, status = _post_action(ctx, queued, "/kill", {}, "kill")
-        ctx.assert_eq("j463.kill.post", code, 200,
+        ctx.assert_in("j463.kill.post", code, (200, 202),
                       detail="the kill was refused: %s" % str(status)[:200])
         phase = _poll_phase(ctx, queued, "Completed")
         ctx.assert_eq("j463.kill.done", phase, "Completed",

@@ -659,6 +659,12 @@ class FakeCluster:
     def exec_in_pod(self, pod, ns: str, cmd, container: str = None):
         return ""
 
+    def cut_off(self, pod, ns: str) -> None:
+        return None
+
+    def reconnect(self, pod, ns: str) -> None:
+        return None
+
     def _cond(self, ctype: str, status: str, reason: str, message: str) -> Dict[str, Any]:
         """A k8s condition exactly as the CRD requires: all five fields set."""
         return {"type": ctype, "status": status, "reason": reason,

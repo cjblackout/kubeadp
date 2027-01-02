@@ -1,6 +1,6 @@
 """Journey J467: what follows an unreachable worker.
 
-When the agent's daemon freezes (kill -STOP on its server pod), the
+When the agent's daemon is cut off from the network, the
 controller keeps the run in phase Running and marks the worker
 unreachable (job_state.go decideUnreachableJobState). From that state
 the user forks, kills, pauses and stops the run, the engine ends it
@@ -72,7 +72,7 @@ def _observe_unreachable(ctx, cluster, ns, name, tag):
     job = cluster.get("job", name, ns) or {}
     agent = ((job.get("spec") or {}).get("agentRef") or {}).get("name", "")
     pod = _agent_pod(ctx, cluster, ns, agent, tag)
-    cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+    cluster.cut_off(pod, ns)
     try:
         def _unreachable():
             obj = cluster.get("job", name, ns) or {}
@@ -90,7 +90,7 @@ def _observe_unreachable(ctx, cluster, ns, name, tag):
         ctx.observe("job", "worker-unreachable", "Running", "Running",
                     key="job/" + name, observed=_phase(ctx, name))
     finally:
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+        cluster.reconnect(pod, ns)
 
 
 def _wait_reachable(ctx, cluster, ns, name):
@@ -289,7 +289,7 @@ def run_unreachable_stall_abort(ctx, engine):
                             agent, spec=dict(_STALL_SPEC))
         job_obj = cluster.get("job", job, ns) or {}
         stall_pod = _agent_pod(ctx, cluster, ns, agent, "stall")
-        cluster.exec_in_pod(stall_pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(stall_pod, ns)
         try:
             def _unreachable():
                 obj = cluster.get("job", job, ns) or {}
@@ -310,7 +310,7 @@ def run_unreachable_stall_abort(ctx, engine):
             # silent for longer than the policy allows once it answers.
             time.sleep(35.0)
         finally:
-            cluster.exec_in_pod(stall_pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(stall_pod, ns)
 
         last = [""]
         try:

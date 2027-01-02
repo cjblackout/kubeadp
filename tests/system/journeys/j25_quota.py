@@ -100,6 +100,15 @@ def run_cached_read(ctx, engine):
                           events=["DeploymentCreated", "ServiceCreated"],
                           label="quota.cached.agent")
     code, body = ctx.env.rest.get_json(_agent_path(ctx, AGENT) + "/quota")
+    if ctx.env.mode == "real" and not ((body or {}).get("snapshots")):
+        def _has_snaps():
+            c, b = ctx.env.rest.get_json(_agent_path(ctx, AGENT) + "/quota")
+            return (c, b) if c == 200 and (b or {}).get("snapshots") else None
+        try:
+            code, body = poll_until(_has_snaps, timeout=60.0, interval=2.0,
+                                    desc="agent %s cached quota snapshots" % AGENT)
+        except TimeoutError:
+            code, body = ctx.env.rest.get_json(_agent_path(ctx, AGENT) + "/quota")
     ctx.assert_eq("quota.cached.code", code, 200)
     ctx.assert_eq("quota.cached.isobject", isinstance(body, dict), True)
     ctx.prove("rest", "GET " + _agent_path(ctx, AGENT) + "/quota",
@@ -302,7 +311,8 @@ def run_unreadable(ctx, engine):
                   "Warn", "quota.unreadable.mode")
         return
     # Real: an unreachable provider in Warn mode holds a new job labelled
-    # 'quota-unreadable', and even the quota-override does not start it.
+    # 'quota-unreadable' (internal/controller/job_provider_quota_test.go:550),
+    # and even the quota-override does not start it.
     job = ctx.env.create_job(ctx.case.case_id, engine, USAGE,
                              "scenario:%s" % USAGE, agent=AGENT, wait_terminal=False)
     held = _poll_phase(ctx, job["metadata"]["name"], "Pending", timeout_s=60.0)
