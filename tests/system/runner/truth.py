@@ -1211,7 +1211,6 @@ class Cluster:
                            engine: str = "") -> str:
         """The agent daemon's own /metrics, read with the Agent's bearer token
         (obs.rs:166-170 puts /metrics behind BearerAuthLayer)."""
-        import base64
         name = real_agent_name(agent, engine) if engine else agent
         pods = self.list_labeled("pod", namespace, "kubeadp.io/agent", name)
         if not pods:
@@ -1220,19 +1219,13 @@ class Cluster:
                if isinstance(pods[0], dict) else str(pods[0]))
         if not pod:
             return ""
-        obj = self.get("agent", name, namespace) or {}
-        port = (obj.get("spec") or {}).get("port") or 4096
-        secret = self.get("Secret", "%s-kubeadp" % name, namespace) or {}
-        tok_b64 = ((secret.get("data") or {}).get("api-token") or "")
-        if not tok_b64:
-            return ""
-        token = base64.b64decode(tok_b64).decode("utf-8", "replace")
+        # the token is read in the pod, so that it never stands in a command
         out = self.exec_in_pod(
             pod, namespace,
-            ["curl", "-sf", "-m", "10",
-             "-H", "Authorization: Bearer %s" % token,
-             "http://127.0.0.1:%d/metrics" % int(port)],
-            "server")
+            ["sh", "-c",
+             'curl -sf -m 10 -H "Authorization: Bearer $(cat /etc/kubeadp/api-token)" '
+             '"http://127.0.0.1:${AGENT_RUN_API_LISTEN##*:}/metrics"'],
+            "kubeadp-agent")
         return out or ""
 
     def metrics_text(self, pod: str, namespace: str, port: int) -> str:
