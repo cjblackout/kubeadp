@@ -1041,6 +1041,26 @@ def run_port_profile_proxy(ctx, engine):
                   and (envs.get("AGENT_RUN_HTTPS_PROXY") or {}).get("value") == px["httpsProxy"]
                   and (envs.get("AGENT_RUN_NO_PROXY") or {}).get("value") == px["noProxy"],
                   True, "field.agent.proxy.env")
+        if ctx.env.mode == "real":
+            ag_obj = ctx.env.cluster.get("agent", agent, ns) or {}
+            ag_st = ag_obj.get("status") or {}
+            ctx.prove("crd", "Agent.status.deploymentName",
+                      ag_st.get("deploymentName"), "%s-server" % agent,
+                      "field.agent.status.deploymentName")
+            ctx.prove("crd", "Agent.status.serviceName",
+                      ag_st.get("serviceName"), agent,
+                      "field.agent.status.serviceName")
+            ctx.assert_in("field.agent.status.url", agent, ag_st.get("url") or "")
+            for env_key in ("HOME", "SHELL", "WORKSPACE_DIR"):
+                ctx.assert_true("field.agent.env." + env_key.lower(),
+                                env_key in envs, "env=%r" % sorted(envs))
+            ctx.prove("crd", "Agent.env.WORKSPACE_DIR",
+                      (envs.get("WORKSPACE_DIR") or {}).get("value"), "/ws",
+                      "field.agent.env.workspace_dir.value")
+            if engine == "opencode":
+                ctx.prove("crd", "Agent.env.OPENCODE_PERMISSION",
+                          (envs.get("OPENCODE_PERMISSION") or {}).get("value"),
+                          '{"*":"allow"}', "field.agent.env.opencode_permission")
     finally:
         ctx.env.cluster.delete_agent(agent, ns)
 

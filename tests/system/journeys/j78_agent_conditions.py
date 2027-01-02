@@ -349,6 +349,11 @@ def _case_template_ready_valid(ctx, engine):
         "spec": {"engine": "opencode", "workspaceDir": "/workspace"},
     })
     _wait_cond(cluster, "agenttemplate", tpl, ns, "Ready", "True", "Valid")
+    tpl_obj = cluster.get("agenttemplate", tpl, ns) or {}
+    if ctx.env.mode == "real":
+        ctx.assert_true("j78.template.observedGeneration",
+                        ((tpl_obj.get("status") or {}).get("observedGeneration") or 0) > 0,
+                        "status=%r" % (tpl_obj.get("status") or {}))
     prove_outcome(ctx, "AgentTemplate", tpl,
                   conditions=(("Ready", "True", "Valid"),),
                   label="j78.template.ready")
