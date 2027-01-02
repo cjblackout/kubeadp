@@ -92,6 +92,10 @@ class StubCluster:
         # The broken product exposes no counters: a delta check fails here.
         return ""
 
+    def controller_metrics_text(self) -> str:
+        # The broken product exposes no controller counters.
+        return ""
+
     def metrics_text(self, pod: str, namespace: str, port: int) -> str:
         """The stub answers nothing."""
         return ""

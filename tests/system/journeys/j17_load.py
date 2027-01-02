@@ -269,7 +269,7 @@ def run_busy_day(ctx, engine) -> None:
         return planes
 
     mem_before = _plane_memory() if not fake else {}
-    metric_before = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    metric_before = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                              agent=agents[0], engine=engine)
 
     day_start = time.time()
@@ -359,7 +359,7 @@ def run_busy_day(ctx, engine) -> None:
                  if seq and seq[-1].get("reason") != "UserStopped")
     observe.prove_outcome(ctx, "job", "", label="load.metrics",
                           before=metric_before,
-                          metrics=(("server", "kubeadp_jobs_total", len(submitted) - len(dropped)),
+                          metrics=(("controller", "kubeadp_jobs_total", len(submitted) - len(dropped)),
                                    ("server", "kubeadp_job_state_decisions_total", len(submitted) - len(dropped)),
                                    ("agent", "agent_requests_total", len(ran))),
                           agent=agents[0], engine=engine)

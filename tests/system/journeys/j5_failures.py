@@ -133,7 +133,7 @@ def _wait_lost(ctx, name: str, base_s=420.0):
 def run_model_error(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, FAILED_AGENT, {"engine": engine})
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=FAILED_AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, MODEL_ERROR,
                              "scenario:%s" % MODEL_ERROR, agent=FAILED_AGENT)
@@ -159,7 +159,7 @@ def run_model_error(ctx, engine):
                           conditions=[("Succeeded", "False", "Failed")],  # ReasonJobFailed = "Failed"
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=FAILED_AGENT, engine=engine, label="j5.outcome")
 
@@ -171,7 +171,7 @@ def run_model_error(ctx, engine):
 def run_quota(ctx, engine):
     ns = ctx.env.namespace
     _agent(ctx, FAILED_AGENT, {"engine": engine})
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=FAILED_AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, QUOTA,
                              "scenario:%s" % QUOTA, agent=FAILED_AGENT)
@@ -192,7 +192,7 @@ def run_quota(ctx, engine):
                           conditions=[("Succeeded", "False", "QuotaExhausted")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=FAILED_AGENT, engine=engine, label="j5.outcome")
 

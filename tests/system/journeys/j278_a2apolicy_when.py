@@ -82,19 +82,22 @@ def run_a2apolicy_when(ctx, engine) -> None:
         c.env.cluster.create_agent(a, ns, {"engine": engine})
         c.env.cluster.create_agent(b, ns, {"engine": engine})
         # A rule whose when is TRUE for an agent sender.
+        # internal/a2a/bundle.go:247 qualifies compiled rule names as
+        # namespace/policy/rule.
+        expected_rule = "%s/%s/when-agent" % (ns, p_true)
         _apply_policy(c, ns, p_true, [{
             "name": "when-agent", "effect": "Allow",
             "from": {"agent": a}, "to": {"agent": b},
             "when": 'sender.principalKind == "agent"',
         }])
         try:
-            poll_until(lambda: _cm(c, ns, a, b, "send") == ("allowed", "when-agent"),
+            poll_until(lambda: _cm(c, ns, a, b, "send") == ("allowed", expected_rule),
                        timeout=60, interval=2,
-                       desc="the true-when rule allows send (allowed by when-agent)")
+                       desc="the true-when rule allows send (allowed by %s)" % expected_rule)
             decision, rule = _cm(c, ns, a, b, "send")
             c.prove("rest", "J278 when==agent allows send", decision, "allowed",
                     "a rule whose when is true for the sender allows the action")
-            c.prove("rest", "J278 the true-when rule is named", rule, "when-agent",
+            c.prove("rest", "J278 the true-when rule is named", rule, expected_rule,
                     "the send decision names the true-when rule")
             c.env.cluster.delete_kind("a2apolicy", p_true, ns)
             poll_until(lambda: _cm(c, ns, a, b, "send")[0] == "denied_by_default",

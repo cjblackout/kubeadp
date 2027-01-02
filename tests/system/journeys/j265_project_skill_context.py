@@ -30,6 +30,7 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec  # noqa: E402
 from probes import find_skill_dir_sh  # noqa: E402
+from truth import wait_worker_worktree  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -76,13 +77,14 @@ def run_project_skill(ctx, engine) -> None:
             # (run_settings.rs:312-316); locate via runner/probes.py (node).
             "description": (
                 "RUN: %s; "
-                "cat \"$P/README.md\" > .sk 2>/dev/null; "
+                "if [ -n \"$P\" ] && [ -f \"$P/README.md\" ]; then cat \"$P/README.md\" > .sk; fi; "
                 "echo ok > .done" % find_skill_dir_sh("pubskill", engine)
             ),
         }
         j = c.env.cluster.create_job(job, ns, spec, "noop", engine,
                                      "j265 skill repository fetch",
                                      max_runtime=30, wait_terminal=True)
+        j = wait_worker_worktree(c.env.cluster, job, ns)
         pfs = c.env.pod_fs(j)
         c.prove("podfs", "skill.repository fetched into the run",
                 pfs.read(".sk").strip(), "repo repo-a @ HEAD",

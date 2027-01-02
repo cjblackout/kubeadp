@@ -89,14 +89,14 @@ def _job_path(ctx, name: str) -> str:
 # J1-01 status: the job really ran (CRD + worker status truth)
 # ---------------------------------------------------------------------------
 def run_status(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     ctx.assert_eq("crd.phase", (job.get("status") or {}).get("phase"), "Completed")
@@ -118,14 +118,14 @@ def run_result(ctx, engine):
     # There is no /result REST route: the result + normalized usage the
     # controller mirrors onto the Job CR (status.worker) are the REST truth,
     # and the engine-native terminal line is the log truth.
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -153,14 +153,14 @@ def run_result(ctx, engine):
 # J1-03 log: the engine-native terminal line is in the job log
 # ---------------------------------------------------------------------------
 def run_log(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -178,14 +178,14 @@ def run_log(ctx, engine):
 # J1-04 events: SSE stream ends `done` and carries the result text
 # ---------------------------------------------------------------------------
 def run_events(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -207,14 +207,14 @@ def run_events(ctx, engine):
 # J1-05 files: listing + pod filesystem agree with the scripted files
 # ---------------------------------------------------------------------------
 def run_files(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -248,14 +248,14 @@ def run_files(ctx, engine):
 # J1-06 cat: REST content == scripted file == pod exec cat
 # ---------------------------------------------------------------------------
 def run_cat(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -272,14 +272,14 @@ def run_cat(ctx, engine):
 # J1-07 diff: raw diff shows the scripted additions
 # ---------------------------------------------------------------------------
 def run_diff(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -301,14 +301,14 @@ def run_diff(ctx, engine):
 def run_diff_stat(ctx, engine):
     # /diff?stat=true is plain text (the worker's stat listing), NOT JSON:
     # one `{status}  {size}  {path}` line per changed file, size right-aligned.
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -335,14 +335,14 @@ def run_diff_stat(ctx, engine):
 # J1-09 export: tar.gz entries and bytes equal the scripted files
 # ---------------------------------------------------------------------------
 def run_export(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -423,14 +423,14 @@ def run_export(ctx, engine):
 # base-relative (the job's base is fixed, so the committed work remains visible)
 # ---------------------------------------------------------------------------
 def run_commit(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -469,14 +469,14 @@ def run_commit(ctx, engine):
 # J1-11 discard: the requested file is gone, the kept file remains (pod truth)
 # ---------------------------------------------------------------------------
 def run_discard(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, DISCARD, "scenario:%s" % DISCARD, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]
@@ -494,14 +494,14 @@ def run_discard(ctx, engine):
 # J1-12 review: the review action is recorded in the CRD without error
 # ---------------------------------------------------------------------------
 def run_review(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j1.outcome")
     name = job["metadata"]["name"]

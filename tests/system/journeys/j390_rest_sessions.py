@@ -47,7 +47,8 @@ def _phase(ctx, name) -> str:
     code, body = ctx.env.rest.get_json(_path(ctx, name))
     if code != 200 or not isinstance(body, dict):
         return ""
-    return (body.get("status") or {}).get("phase") or ""
+    # types.AgentSessionResponse exposes phase at the top level (types.go:32).
+    return body.get("phase") or (body.get("status") or {}).get("phase") or ""
 
 
 def _wait_phase(ctx, name, want, timeout_s=120.0) -> str:

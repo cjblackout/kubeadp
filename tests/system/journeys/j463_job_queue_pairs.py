@@ -64,14 +64,34 @@ def _retry_queued(ctx, name, tag):
 def run_failed_retry_queue(ctx, engine):
     """The retried run is stopped while it waits, and another one starts
     once the queue is drained."""
+    ns = ctx.env.namespace
+    cap = "sys-j463-q-%s" % engine
+    cluster = ctx.env.cluster
     with CleanupStack() as cleanup:
+        cleanup.add(lambda: cluster.delete_agent(cap, ns), "delete agent " + cap)
+        cluster.create_agent(cap, ns, {"maxConcurrentJobs": 1})
         stopped = ctx.env.create_job(
             "J463", engine, "j5_model_error", "scenario:j5_model_error",
-            wait_terminal=True)["metadata"]["name"]
-        cleanup.add(lambda n=stopped: ctx.env.cluster.delete_job(n, ctx.env.namespace),
+            agent=cap, wait_terminal=True)["metadata"]["name"]
+        cleanup.add(lambda n=stopped: cluster.delete_job(n, ns),
                     "delete job " + stopped)
         ctx.assert_eq("j463.stopped.failed", _phase(ctx, stopped), "Failed",
                       detail="the fault run did not fail")
+        started = ctx.env.create_job(
+            "J463", engine, "j5_model_error", "scenario:j5_model_error",
+            agent=cap, wait_terminal=True)["metadata"]["name"]
+        cleanup.add(lambda n=started: cluster.delete_job(n, ns),
+                    "delete job " + started)
+        ctx.assert_eq("j463.started.failed", _phase(ctx, started), "Failed",
+                      detail="the fault run did not fail")
+
+        holder = ctx.env.create_job(
+            "J463", engine, "j5_stall", "scenario:j5_stall", agent=cap,
+            wait_terminal=False)["metadata"]["name"]
+        cleanup.add(lambda n=holder: cluster.delete_job(n, ns),
+                    "delete job " + holder)
+        _poll_phase(ctx, holder, "Running", timeout=240.0)
+
         _retry_queued(ctx, stopped, "stop")
         code, status = _post_action(ctx, stopped, "/stop", {}, "stop")
         ctx.assert_eq("j463.stop.post", code, 200,
@@ -82,15 +102,10 @@ def run_failed_retry_queue(ctx, engine):
         ctx.observe("job", "stop", "Queued", "Completed", key="job/" + stopped,
                     observed=phase)
 
-        started = ctx.env.create_job(
-            "J463", engine, "j5_model_error", "scenario:j5_model_error",
-            wait_terminal=True)["metadata"]["name"]
-        cleanup.add(lambda n=started: ctx.env.cluster.delete_job(n, ctx.env.namespace),
-                    "delete job " + started)
-        ctx.assert_eq("j463.started.failed", _phase(ctx, started), "Failed",
-                      detail="the fault run did not fail")
         _retry_queued(ctx, started, "start")
-        ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+        cluster.free_job(holder, ns)
+        _poll_phase(ctx, holder, "Completed", timeout=180.0)
+        cluster.dequeue(ns, cap)
         phase = _poll_phase(ctx, started, "Running")
         ctx.assert_eq("j463.start.running", phase, "Running",
                       detail="the retried run never started: %r" % phase)

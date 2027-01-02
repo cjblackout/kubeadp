@@ -41,14 +41,19 @@ def parse_prom(text):
 def snapshot_metrics(ctx, sources=("server",), agent="", engine=""):
     """Read the product's counters before a state change.
 
-    'server' is the operator server's /metrics (the controller, A2A and
-    webhook registries, server.go:456 promhttp.Handler); 'agent' is the agent
-    daemon's own /metrics read through the API server's pod proxy."""
+    'server' is the operator server's /metrics (A2A audit metrics,
+    server.go:457 promhttp.Handler); 'controller' is the controller pod's
+    /metrics (:8080, controller-runtime registry, internal/controller/metrics.go);
+    'agent' is the agent daemon's own /metrics read through the API server's
+    pod proxy."""
     snap = {}
     for source in sources:
         if source == "server":
             code, text = ctx.env.rest.get_text("/metrics")
             snap[source] = parse_prom(text) if code == 200 else {}
+        elif source == "controller":
+            text = ctx.env.cluster.controller_metrics_text()
+            snap[source] = parse_prom(text) if text else {}
         elif source == "agent":
             text = ctx.env.cluster.agent_metrics_text(
                 agent, ctx.env.namespace, engine)

@@ -40,6 +40,7 @@ sys.path.insert(0, "/tests/system/runner")
 from framework import CaseSpec  # noqa: E402
 from probes import find_skill_dir_sh  # noqa: E402
 from gitea import ensure_gitea  # noqa: E402
+from truth import wait_worker_worktree  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -59,12 +60,11 @@ def _skill_repo(ctx, repo):
 # directory in the access root (${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent},
 # src/kubeadp-agent/src/core/access_token.rs:110-114) by its name and copies
 # its README to a worktree file for pod_fs proof.
-def _skill_probe(name):
+def _skill_probe(name, engine="opencode"):
     return (
-        "RUN: P=$(find \"${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}\" -type d -name %s "
-        "-path '*/skills/*' 2>/dev/null | head -1); "
-        "if [ -n \"$P\" ]; then cat \"$P/README.md\" > .sk; fi; "
-        "echo ok > .done" % name
+        "RUN: %s; "
+        "if [ -n \"$P\" ] && [ -f \"$P/README.md\" ]; then cat \"$P/README.md\" > .sk; fi; "
+        "echo ok > .done" % find_skill_dir_sh(name, engine, var="P")
     )
 
 
@@ -94,10 +94,11 @@ def run_skill_plain(ctx, engine) -> None:
                 "agentRef": {"name": ag},
                 "project": proj,
                 "model": "mock-model-a",
-                "description": _skill_probe("sk"),
+                "description": _skill_probe("sk", engine),
             },
             "noop", engine, "probe the skill", max_runtime=30,
             wait_terminal=True)
+        jo = wait_worker_worktree(c.env.cluster, job, ns)
         pfs = c.env.pod_fs(jo)
         c.prove("podfs", "j273.01 skill fetched into the run",
                 pfs.read(".sk").strip(), "repo repo-a @ HEAD",
@@ -147,9 +148,9 @@ def run_skill_ref(ctx, engine) -> None:
                 # (run_settings.rs:312-316); locate via runner/probes.py (node).
                 "description": (
                     "RUN: %s; "
-                    "[ -n \"$P\" ] && cat \"$P/README.md\" > .rel; "
+                    "if [ -n \"$P\" ] && [ -f \"$P/README.md\" ]; then cat \"$P/README.md\" > .rel; fi; "
                     "%s; "
-                    "[ -n \"$Q\" ] && cat \"$Q/README.md\" > .plain; "
+                    "if [ -n \"$Q\" ] && [ -f \"$Q/README.md\" ]; then cat \"$Q/README.md\" > .plain; fi; "
                     "echo ok > .done"
                     % (find_skill_dir_sh("rel", engine, var="P"),
                        find_skill_dir_sh("plain", engine, var="Q"))
@@ -157,6 +158,7 @@ def run_skill_ref(ctx, engine) -> None:
             },
             "noop", engine, "probe the skill ref and the skill list",
             max_runtime=30, wait_terminal=True)
+        jo = wait_worker_worktree(c.env.cluster, job, ns)
         pfs = c.env.pod_fs(jo)
         c.prove("podfs", "j273.02 skill ref content",
                 pfs.read(".rel").strip(), "repo repo-e @ release",

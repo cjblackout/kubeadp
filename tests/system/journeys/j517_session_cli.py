@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import uuid
 
 _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
@@ -84,7 +85,8 @@ def _session(ctx, engine):
         {"name": sess, "agentName": agent, "project": "mock-project",
          "model": "mock-model-a",
          "spec": {"acceptTerms": True, "sandbox": True,
-                  "sessionId": "COOL-conv-%s" % engine}})
+                  "sessionId": str(uuid.uuid5(uuid.NAMESPACE_DNS,
+                                              "j517-" + engine))}})
     ctx.assert_eq("j517.session.create.status", code, 201)
     return agent, sess
 

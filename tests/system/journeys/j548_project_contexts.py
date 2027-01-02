@@ -27,7 +27,7 @@ from truth import wait_worker_worktree  # noqa: E402
 
 AGENT = "j548-orch"
 EDIT = "j1_edit"
-REPO = "j548-skills-repo"
+REPO = "repo-a"
 
 
 def _offline_marker(ctx, label) -> None:
@@ -113,7 +113,7 @@ def run_project_context_fields(ctx, engine) -> None:
                            "optional": True}},
             {"type": "Git", "name": "j548-repo",
              "description": "the docs checkout", "mountPath": "vendor",
-             "git": {"repository": src, "path": "docs", "depth": 1,
+             "git": {"repository": src, "depth": 1,
                      "ref": "main", "recurseSubmodules": False,
                      "sync": {"enabled": True, "interval": "120s",
                               "policy": "HotReload"}}},
