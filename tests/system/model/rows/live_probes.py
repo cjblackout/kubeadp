@@ -176,29 +176,55 @@ def live_mount(world, row, value):
     return seen, "present"
 
 
+def _server_deployment(world):
+    """Return the Agent's server Deployment (<agent>-server,
+    internal/controller/server_builder.go:29,379-381,1292)."""
+    name = _resolve_agent(world)
+    if not name:
+        return {}
+    return _get(world, "Deployment", "%s-server" % name) or _get(world, "Deployment", name)
+
+
 @c.probe("live_deployment")
 def live_deployment(world, row, value):
     """A field of the agent's server Deployment the controller made; read from
-    the Deployment object, not from the Agent that was written."""
+    the Deployment object (<agent>-server, server_builder.go:380), not from
+    the Agent that was written."""
     _pk, place, _conv = la.place_for(row.kind, row.path)
-    name = _agent(world)
-    dep = _get(world, "Deployment", "kubeadp-agent-%s" % name) or _get(world, "Deployment", name)
-    seen = _walk((dep.get("spec") or {}).get("template", {}).get("spec", {}), place) \
-        if place.startswith("containers") or place.startswith("initContainers") \
-        or place.startswith("securityContext") or place.startswith("runtimeClassName") \
-        else _walk(dep, place)
+    dep = _server_deployment(world)
+    if place.startswith("metadata."):
+        seen = _walk((dep.get("spec") or {}).get("template", {}).get("metadata", {}),
+                     place[len("metadata."):])
+    elif (place.startswith("containers") or place.startswith("initContainers")
+          or place.startswith("securityContext") or place.startswith("runtimeClassName")
+          or place.startswith("affinity") or place.startswith("tolerations")
+          or place.startswith("nodeSelector") or place.startswith("volumes")
+          or place.startswith("imagePullSecrets") or place.startswith("serviceAccountName")):
+        seen = _walk((dep.get("spec") or {}).get("template", {}).get("spec", {}), place)
+    else:
+        seen = _walk(dep, place)
     return seen, value
 
 
 @c.probe("live_configmap")
 def live_configmap(world, row, value):
-    """A field of a ConfigMap the controller made (the configRef of an Agent)."""
+    """A field of a ConfigMap the controller reads/creates (configRef of an
+    Agent or instructions of a Project/Agent/Job/Session)."""
     _pk, place, _conv = la.place_for(row.kind, row.path)
-    obj = world.get("Agent") if row.kind == "Agent" else {}
-    ref = (obj.get("spec") or {}).get("configRef") or {}
+    obj = _get(world, row.kind, world.names.get(row.kind, "")) if world.names.get(row.kind) else {}
+    spec = obj.get("spec") or {}
+    if "instructions" in row.path:
+        ref = spec.get("instructions") or {}
+        if isinstance(ref, dict) and isinstance(ref.get("global"), dict):
+            ref = ref.get("global") or {}
+    else:
+        ref = spec.get("configRef") or {}
+        if isinstance(ref, dict) and isinstance(ref.get("configMapRef"), dict):
+            ref = ref.get("configMapRef") or {}
     name = ref.get("name") if isinstance(ref, dict) else ref
     cm = _get(world, "ConfigMap", name) if name else {}
-    seen = _walk(cm.get("data") or {}, str(value)) if cm else None
+    key = ref.get("key") if isinstance(ref, dict) else ""
+    seen = (cm.get("data") or {}).get(key) if (cm and key) else (_walk(cm.get("data") or {}, str(value)) if cm else None)
     return seen, value
 
 
@@ -358,14 +384,13 @@ def live_externalsecret(world, row, value):
 
 @c.probe("live_mcp")
 def live_mcp(world, row, value):
-    """The mcpServers of a project: their packages reach the agent as the
-    PLUGIN_PACKAGES variable of the plugin-init container the controller made."""
+    """The mcpServers of a project/run: their packages reach the agent as the
+    PLUGIN_PACKAGES variable of the plugin-init container
+    (internal/controller/pod_builder.go:608)."""
     items = list(value) if isinstance(value, (list, tuple)) else [value]
     pkgs = [str(it.get("package")) for it in items
             if isinstance(it, dict) and it.get("package")]
-    name = _agent(world)
-    dep = _get(world, "Deployment", "kubeadp-agent-%s" % name) \
-        or _get(world, "Deployment", name)
+    dep = _server_deployment(world)
     raw = _container_env(dep, "plugin-init", "PLUGIN_PACKAGES")
     try:
         seen_pkgs = json.loads(raw) if raw else []
