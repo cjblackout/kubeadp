@@ -247,16 +247,24 @@ def _case_agent_validation_events(ctx, engine):
     ctx.prove_in("event", "InvalidWorkerConfig", "InvalidWorkerConfig", reasons,
                  "j76.val.invalid_worker_config")
 
-    # 3. Valid maxConcurrentJobs + ConfigMap context referencing a missing ConfigMap.
+    # 3. Valid maxConcurrentJobs + Project ConfigMap context referencing a missing ConfigMap.
+    cluster.apply({
+        "apiVersion": "kubeadp.io/v1alpha1",
+        "kind": "Project",
+        "metadata": {"name": proj, "namespace": ns},
+        "spec": {
+            "displayName": proj,
+            "contexts": [{
+                "name": "missing-cm",
+                "type": "ConfigMap",
+                "configMap": {"name": "j76-no-such-configmap"},
+                "mountPath": "notes/missing.txt",
+            }],
+        },
+    })
     cluster.apply(_base_agent(name, ns, proj, {
         "teamRef": {"name": team},
         "maxConcurrentJobs": 1,
-        "contexts": [{
-            "name": "missing-cm",
-            "type": "ConfigMap",
-            "configMap": {"name": "j76-no-such-configmap"},
-            "mountPath": "notes/missing.txt",
-        }],
     }))
     reasons = _wait_event(cluster, "Agent", name, ns, "InvalidContexts")
     ctx.prove_in("event", "InvalidContexts", "InvalidContexts", reasons,
