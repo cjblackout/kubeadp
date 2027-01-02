@@ -20,8 +20,8 @@
 //!     Kubernetes ServiceAccount token directory
 //!     `/var/run/secrets/kubernetes.io`, and any `hide` entry that is a git
 //!     repository (its object store must not be readable through a sibling).
-//! - Access flags are chosen by path type: regular files get file-only flags,
-//!   directories get the directory access set (see `access_flags_for_path`).
+//! - Landlock access is granted via the `landlock` crate
+//!   (`apply_landlock_domain`), applying a whole-tree default-deny ruleset.
 //! - Landlock scopes `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` and
 //!   `LANDLOCK_SCOPE_SIGNAL` (both ABI >= 6, required here).
 //! - Subreaper supervision (`prctl(PR_SET_CHILD_SUBREAPER, 1)`) + tree-kill on agent exit.
@@ -69,24 +69,6 @@ pub const KATA_SHM_PRIVATE_OPTS: &str = "size=64m,nr_inodes=65536,mode=0700";
 /// `/dev/shm`, so the shared guest `/dev/shm` is never opened up.
 static PRIVATE_SHM_MOUNTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-
-// Landlock access fs flags
-pub const LANDLOCK_ACCESS_FS_EXECUTE: u64 = 1 << 0;
-pub const LANDLOCK_ACCESS_FS_WRITE_FILE: u64 = 1 << 1;
-pub const LANDLOCK_ACCESS_FS_READ_FILE: u64 = 1 << 2;
-pub const LANDLOCK_ACCESS_FS_READ_DIR: u64 = 1 << 3;
-pub const LANDLOCK_ACCESS_FS_REMOVE_DIR: u64 = 1 << 4;
-pub const LANDLOCK_ACCESS_FS_REMOVE_FILE: u64 = 1 << 5;
-pub const LANDLOCK_ACCESS_FS_MAKE_CHAR: u64 = 1 << 6;
-pub const LANDLOCK_ACCESS_FS_MAKE_DIR: u64 = 1 << 7;
-pub const LANDLOCK_ACCESS_FS_MAKE_REG: u64 = 1 << 8;
-pub const LANDLOCK_ACCESS_FS_MAKE_SOCK: u64 = 1 << 9;
-pub const LANDLOCK_ACCESS_FS_MAKE_FIFO: u64 = 1 << 10;
-pub const LANDLOCK_ACCESS_FS_MAKE_BLOCK: u64 = 1 << 11;
-pub const LANDLOCK_ACCESS_FS_MAKE_SYM: u64 = 1 << 12;
-pub const LANDLOCK_ACCESS_FS_REFER: u64 = 1 << 13;
-pub const LANDLOCK_ACCESS_FS_TRUNCATE: u64 = 1 << 14;
-pub const LANDLOCK_ACCESS_FS_IOCTL_DEV: u64 = 1 << 15;
 
 /// Minimum Landlock ABI the Kata backend runs on.
 ///
@@ -158,130 +140,6 @@ fn restore_launcher_signals(
             libc::sigaction(sig, &action, std::ptr::null_mut());
         }
     }
-}
-
-/// Calculates handled FS flags for given Landlock ABI version (ABI 1 through 7).
-pub fn landlock_handled_fs_flags(abi: u32) -> u64 {
-    let mut flags = LANDLOCK_ACCESS_FS_EXECUTE
-        | LANDLOCK_ACCESS_FS_WRITE_FILE
-        | LANDLOCK_ACCESS_FS_READ_FILE
-        | LANDLOCK_ACCESS_FS_READ_DIR
-        | LANDLOCK_ACCESS_FS_REMOVE_DIR
-        | LANDLOCK_ACCESS_FS_REMOVE_FILE
-        | LANDLOCK_ACCESS_FS_MAKE_CHAR
-        | LANDLOCK_ACCESS_FS_MAKE_DIR
-        | LANDLOCK_ACCESS_FS_MAKE_REG
-        | LANDLOCK_ACCESS_FS_MAKE_SOCK
-        | LANDLOCK_ACCESS_FS_MAKE_FIFO
-        | LANDLOCK_ACCESS_FS_MAKE_BLOCK
-        | LANDLOCK_ACCESS_FS_MAKE_SYM;
-
-    if abi >= 2 {
-        flags |= LANDLOCK_ACCESS_FS_REFER;
-    }
-    if abi >= 3 {
-        flags |= LANDLOCK_ACCESS_FS_TRUNCATE;
-    }
-    if abi >= 5 {
-        flags |= LANDLOCK_ACCESS_FS_IOCTL_DEV;
-    }
-    flags
-}
-
-/// Read-only access for a DIRECTORY: list the directory (`READ_DIR`) and read
-/// or execute the files beneath it (`READ_FILE`, `EXECUTE`).
-///
-/// A `path_beneath` rule on a directory grants its `allowed_access` both to
-/// the directory and to the files beneath it, so `READ_FILE` and `EXECUTE` are
-/// what let the agent read and run things under the directory; they are not
-/// redundant with `READ_DIR`.
-pub fn landlock_ro_fs_flags(_abi: u32) -> u64 {
-    LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR
-}
-
-/// Read-write access for a DIRECTORY: the handled set for the given ABI, which
-/// covers creating/removing entries in the directory (directory flags) and
-/// reading/writing the files beneath it (file flags).
-pub fn landlock_rw_fs_flags(abi: u32) -> u64 {
-    landlock_handled_fs_flags(abi)
-}
-
-/// Read-only access for a single regular FILE (e.g. the `antigravity` binary or a
-/// config file): read and execute it.
-fn file_ro_flags() -> u64 {
-    LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE
-}
-
-/// Read-write access for a single regular FILE: read, execute, write and
-/// truncate it.
-fn file_rw_flags() -> u64 {
-    LANDLOCK_ACCESS_FS_EXECUTE
-        | LANDLOCK_ACCESS_FS_READ_FILE
-        | LANDLOCK_ACCESS_FS_WRITE_FILE
-        | LANDLOCK_ACCESS_FS_TRUNCATE
-}
-
-/// Chooses the Landlock access flags for `path` by inspecting the path type:
-/// a regular file (e.g. the `antigravity` binary or a single config file) gets
-/// file-only access flags, while a directory (or a path that does not exist,
-/// treated as a directory) gets the directory access set.
-///
-/// Passing directory-only flags such as `READ_DIR` to a regular file makes
-/// `landlock_add_rule` fail or drop the rule; this helper keeps the two cases
-/// distinct. `writable` selects the read-only vs read-write set.
-pub fn access_flags_for_path(path: &Path, writable: bool) -> u64 {
-    let dir_flags = if writable {
-        landlock_rw_fs_flags(KATA_MIN_LANDLOCK_ABI)
-    } else {
-        landlock_ro_fs_flags(KATA_MIN_LANDLOCK_ABI)
-    };
-    match fs::metadata(path) {
-        Ok(m) if m.is_dir() => dir_flags,
-        Ok(_) => {
-            // Regular file (or other non-directory path): file-only flags.
-            if writable {
-                file_rw_flags()
-            } else {
-                file_ro_flags()
-            }
-        }
-        // Missing/unclassifiable: default to the directory set; `add_rule`
-        // skips paths that do not exist, so the exact flags never matter here.
-        Err(_) => dir_flags,
-    }
-}
-
-/// Returns the file-only Landlock access mask for read-only or read-write access.
-fn file_allowed_mask(writable: bool) -> u64 {
-    if writable {
-        file_rw_flags()
-    } else {
-        file_ro_flags()
-    }
-}
-
-/// Chooses the Landlock access flags for an already-opened file descriptor by
-/// calling `fstat(fd)`, avoiding any TOCTOU race between path classification
-/// and `landlock_add_rule` (e.g. SQLite `-shm`/`-wal` sidecars appearing or
-/// disappearing between `stat` and `open`).
-pub fn access_flags_for_fd(
-    fd: std::os::unix::io::RawFd,
-    writable: bool,
-) -> Result<u64, std::io::Error> {
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstat(fd, &mut st) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let is_dir = (st.st_mode & libc::S_IFMT) == libc::S_IFDIR;
-    Ok(if is_dir {
-        if writable {
-            landlock_rw_fs_flags(KATA_MIN_LANDLOCK_ABI)
-        } else {
-            landlock_ro_fs_flags(KATA_MIN_LANDLOCK_ABI)
-        }
-    } else {
-        file_allowed_mask(writable)
-    })
 }
 
 /// Kubernetes ServiceAccount token directory, mounted by kubelet into every
@@ -1782,45 +1640,6 @@ mod tests {
     use super::*;
     use crate::sandbox::policy::SecretConfig;
 
-    #[test]
-    fn test_landlock_flag_calculation() {
-        let f1 = landlock_handled_fs_flags(1);
-        assert_eq!(f1 & LANDLOCK_ACCESS_FS_REFER, 0);
-        assert_eq!(f1 & LANDLOCK_ACCESS_FS_TRUNCATE, 0);
-
-        let f2 = landlock_handled_fs_flags(2);
-        assert_ne!(f2 & LANDLOCK_ACCESS_FS_REFER, 0);
-        assert_eq!(f2 & LANDLOCK_ACCESS_FS_TRUNCATE, 0);
-
-        let f3 = landlock_handled_fs_flags(3);
-        assert_ne!(f3 & LANDLOCK_ACCESS_FS_TRUNCATE, 0);
-
-        let f7 = landlock_handled_fs_flags(7);
-        assert_ne!(f7 & LANDLOCK_ACCESS_FS_IOCTL_DEV, 0);
-    }
-
-    #[test]
-    fn test_landlock_path_allowlist_builder() {
-        let policy = SandboxPolicy {
-            rw: vec![PathBuf::from("/workspace/job1")],
-            ro: vec![PathBuf::from("/usr"), PathBuf::from("/lib")],
-            shared_rw: vec![PathBuf::from("/home/agent")],
-            ..Default::default()
-        };
-
-        let ro_access = landlock_ro_fs_flags(5);
-        let rw_access = landlock_rw_fs_flags(5);
-
-        assert_eq!(
-            ro_access,
-            LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR
-        );
-        assert_eq!(rw_access, landlock_handled_fs_flags(5));
-        assert!(rw_access > ro_access);
-        assert_eq!(policy.rw.len(), 1);
-        assert_eq!(policy.ro.len(), 2);
-    }
-
     // H6a: the Kata backend requires Landlock ABI >= 6.
     #[test]
     fn test_kata_abi_gate() {
@@ -1831,47 +1650,6 @@ mod tests {
         for abi in 6..=7 {
             assert!(kata_abi_ok(abi), "ABI {abi} must be accepted");
         }
-    }
-
-    // H6b: access flags are chosen by path type.
-    #[test]
-    fn test_access_flags_by_path_type() {
-        let tmp = tempfile::tempdir().unwrap();
-
-        // A real regular file gets file-only flags, no directory flag.
-        let file = tmp.path().join("antigravity");
-        std::fs::write(&file, b"bin").unwrap();
-        let ro_file = access_flags_for_path(&file, false);
-        assert_eq!(ro_file, file_ro_flags());
-        assert_eq!(
-            ro_file & LANDLOCK_ACCESS_FS_READ_DIR,
-            0,
-            "a file must not get the dir flag"
-        );
-        assert_ne!(ro_file & LANDLOCK_ACCESS_FS_READ_FILE, 0);
-        assert_ne!(ro_file & LANDLOCK_ACCESS_FS_EXECUTE, 0);
-        let rw_file = access_flags_for_path(&file, true);
-        assert_eq!(rw_file, file_rw_flags());
-        assert_ne!(rw_file & LANDLOCK_ACCESS_FS_WRITE_FILE, 0);
-        assert_ne!(rw_file & LANDLOCK_ACCESS_FS_TRUNCATE, 0);
-        assert_eq!(rw_file & LANDLOCK_ACCESS_FS_READ_DIR, 0);
-
-        // A real directory keeps the directory flag (ro) / handled set (rw).
-        let dir = tmp.path().join("dir");
-        std::fs::create_dir(&dir).unwrap();
-        assert_eq!(access_flags_for_path(&dir, false), landlock_ro_fs_flags(6));
-        assert_eq!(access_flags_for_path(&dir, true), landlock_rw_fs_flags(6));
-        assert_ne!(
-            access_flags_for_path(&dir, false) & LANDLOCK_ACCESS_FS_READ_DIR,
-            0
-        );
-
-        // A missing path is treated as a directory (add_rule skips it anyway).
-        let missing = tmp.path().join("does-not-exist");
-        assert_eq!(
-            access_flags_for_path(&missing, false),
-            landlock_ro_fs_flags(6)
-        );
     }
 
     // H6c: the deny set covers the ServiceAccount token dir and hidden repos.
@@ -2948,44 +2726,5 @@ mod tests {
             code2, 0,
             "child 2 saw child 1's file or failed private /dev/shm setup"
         );
-    }
-
-    #[test]
-    fn test_access_flags_for_fd_file_dir_and_missing() {
-        use std::os::unix::ffi::OsStrExt;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let file_path = tmp.path().join("state.sqlite-shm");
-        let missing_path = tmp.path().join("does-not-exist");
-
-        // Missing path: O_PATH open fails with ENOENT (skipped silently by add_rule).
-        let c_missing = CString::new(missing_path.as_os_str().as_bytes()).unwrap();
-        let missing_fd = unsafe { libc::open(c_missing.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
-        assert!(missing_fd < 0);
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ENOENT)
-        );
-
-        // Regular file created right before open: fstat on the opened fd yields file-only flags.
-        fs::write(&file_path, b"shm").unwrap();
-        let c_file = CString::new(file_path.as_os_str().as_bytes()).unwrap();
-        let file_fd = unsafe { libc::open(c_file.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
-        assert!(file_fd >= 0);
-        let ro_file = access_flags_for_fd(file_fd, false).unwrap();
-        let rw_file = access_flags_for_fd(file_fd, true).unwrap();
-        unsafe { libc::close(file_fd) };
-        assert_eq!(ro_file, file_ro_flags());
-        assert_eq!(rw_file, file_rw_flags());
-
-        // Directory: fstat on the opened fd yields directory flags.
-        let c_dir = CString::new(tmp.path().as_os_str().as_bytes()).unwrap();
-        let dir_fd = unsafe { libc::open(c_dir.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
-        assert!(dir_fd >= 0);
-        let ro_dir = access_flags_for_fd(dir_fd, false).unwrap();
-        let rw_dir = access_flags_for_fd(dir_fd, true).unwrap();
-        unsafe { libc::close(dir_fd) };
-        assert_eq!(ro_dir, landlock_ro_fs_flags(KATA_MIN_LANDLOCK_ABI));
-        assert_eq!(rw_dir, landlock_rw_fs_flags(KATA_MIN_LANDLOCK_ABI));
     }
 }

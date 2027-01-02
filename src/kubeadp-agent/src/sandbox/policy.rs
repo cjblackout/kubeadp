@@ -610,8 +610,8 @@ impl SandboxPolicy {
     ///   created is a launch failure (exit 125), not a quietly-weaker domain.
     ///
     /// Relative writable paths are resolved against `private_tmp` (the agent's
-    /// scratch), matching `plan_mounts`; if no private tmp is configured they
-    /// are used as-is. Absolute paths are used verbatim. An existing path
+    /// scratch), matching the bubblewrap plan; if no private tmp is configured
+    /// they are used as-is. Absolute paths are used verbatim. An existing path
     /// (directory or regular file) is kept as-is; a missing path is created
     /// as a directory, and an error names the first path that could not be
     /// created.
@@ -1587,7 +1587,7 @@ mod tests {
     }
 
     // F2: a relative writable path is resolved against the private tmp, so it
-    // lands inside the agent's own scratch (matching plan_mounts).
+    // lands inside the agent's own scratch (matching the bubblewrap plan).
     #[test]
     fn test_ensure_writable_dirs_resolves_relative_against_private_tmp() {
         let dir = tempfile::tempdir().unwrap();
