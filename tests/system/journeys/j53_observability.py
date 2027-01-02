@@ -84,13 +84,11 @@ def run_observability(ctx, engine) -> None:
         ctx.assert_true("metrics.server.%s.sample" % name,
                         val is not None and val >= 0.0,
                         "server /metrics missing non-negative sample for %s (got %r)" % (name, val))
-        ctx.prove("metric", name, val >= 0.0, True, "the %s metric is served with a non-negative value" % name)
     for name in AGENT_METRICS:
         val = a_samples.get(name)
         ctx.assert_true("metrics.agent.%s.sample" % name,
                         val is not None and val >= 0.0,
                         "agent /metrics missing non-negative sample for %s (got %r)" % (name, val))
-        ctx.prove("metric", name, val >= 0.0, True, "the %s metric is served with a non-negative value" % name)
 
     # --- kubeadp.io/agent: the agent's server pod carries the label.
     pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", AGENT)
