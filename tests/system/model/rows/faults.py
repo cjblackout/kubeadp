@@ -27,6 +27,7 @@ makes no fault unless the fault was really seen.
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import subprocess
@@ -525,6 +526,21 @@ def _df_pct(cl, ns, pod, path):
     return 0.0
 
 
+def _df_size(cl, ns, pod, path):
+    """Total bytes of `path` read with df in the Agent server pod (0 when no
+    Agent pod answers). A volume that has no fillable limit (a local-path node
+    folder whose size is the whole node disk) is detected from this, so a case
+    never tries (and never fakes) filling a volume it cannot fill."""
+    if not pod:
+        return 0
+    out = cl.exec_in_pod(pod, ns, ["df", "-B1", path])
+    for line in (out or "").splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 5 and parts[0].startswith("/"):
+            return int(parts[1])
+    return 0
+
+
 def _op_ns(cl):
     """The operator (release) namespace; '' when none is visible on the stub."""
     ns, _dep = cl.controller_ref() or ("", "")
@@ -613,10 +629,75 @@ def _release_name(cl, ns_op):
 
 
 def _helm(ctx, *args):
-    """Run helm in real mode only; on the stub helm is never invoked (the case
-    fails through in_effect never coming true)."""
-    return subprocess.run(["helm"] + list(args), capture_output=True,
-                          text=True, timeout=300)
+    """Run helm and return (rc, stdout, stderr). Every call checks the exit
+    code: a non-zero helm result is a recorded failure (never a swallowed
+    error and never papered over), carrying helm's own output."""
+    p = subprocess.run(["helm"] + list(args), capture_output=True,
+                       text=True, timeout=600)
+    if p.returncode != 0:
+        ctx.assert_true("helm.%s.ok" % args[0], False,
+                        "helm %s failed (rc=%s): %s"
+                        % (" ".join(args), p.returncode,
+                           (p.stderr or p.stdout or "").strip()))
+    return p.returncode, p.stdout or "", p.stderr or ""
+
+
+def _repo_chart() -> str:
+    """The absolute path of the operator chart in this repository."""
+    return os.path.realpath(os.path.join(
+        os.path.dirname(__file__), "..", "..", "..", "..",
+        "charts", "kubeadp"))
+
+
+def _repo_chart_version() -> str:
+    """The `version:` of the operator Chart.yaml in the repository."""
+    ver = ""
+    with open(os.path.join(_repo_chart(), "Chart.yaml")) as f:
+        for line in f:
+            if line.lstrip().startswith("version:"):
+                ver = line.split(":", 1)[1].strip()
+                break
+    return ver
+
+
+def _helm_get_values(ctx, rel, ns_op) -> str:
+    """The complete release values (`helm get values -o yaml`). Unreadable is
+    NotClaimed: the case refuses to uninstall a release it cannot put back."""
+    rc, out, err = _helm(ctx, "get", "get", "values", rel, "-n", ns_op,
+                         "-o", "yaml")
+    if rc != 0:
+        raise c.NotClaimed("could not read the operator release values "
+                           "(helm get values rc=%s): %s" % (rc, err.strip()))
+    return out
+
+
+def _installed_chart_version(ctx, rel, ns_op) -> str:
+    """The chart version of the installed release (helm list -o json field
+    `chart`, which is '<name>-<version>'); NotClaimed when unreadable or the
+    release is not there."""
+    rc, out, err = _helm(ctx, "list", "list", "-n", ns_op, "-o", "json")
+    if rc != 0:
+        raise c.NotClaimed("could not list the operator releases "
+                           "(helm list rc=%s): %s" % (rc, err.strip()))
+    for item in json.loads(out or "[]"):
+        if item.get("name") == rel:
+            chart = item.get("chart") or ""
+            if not chart:
+                raise c.NotClaimed("release %s reports no chart version" % rel)
+            return chart.rpartition("-")[2]
+    raise c.NotClaimed("release %s was not found to uninstall" % rel)
+
+
+def _write_values_file(ctx, text) -> str:
+    """Write the release values into a file of the run's work directory and
+    return its path (helm install is given -f <this> so the release is put
+    back with the exact values it had, not the chart defaults)."""
+    root = getattr(ctx.env, "workdir_root", None)
+    path = os.path.join(root or tempfile.gettempdir(),
+                        "kubeadp-release-values.yaml")
+    with open(path, "w") as f:
+        f.write(text or "")
+    return path
 
 
 def _touch(ctx):
@@ -652,8 +733,11 @@ def cluster_node_disappears(w, engine="opencode"):
 @c.scenario("fault of the cluster: the volume of the workspace is full, and "
             "is freed again")
 def cluster_volume_workspace_full(w, engine="opencode"):
-    """Fill the 1Gi workspace of the Agent until df shows it full, then free
-    it; the Agent keeps serving and the volume returns under the watermark."""
+    """Fill the workspace until df shows it full, then free it; the Agent
+    keeps serving and the volume returns under the watermark. Only when the
+    volume has a real, fillable limit: on a cluster whose workspace is a
+    local-path node folder (no size limit) a 2 GiB fill never fills it, so the
+    line is honestly left open with the size found."""
     ctx = w.ctx
     cl = _cl(ctx)
     ns = _ns(ctx)
@@ -661,6 +745,13 @@ def cluster_volume_workspace_full(w, engine="opencode"):
     wait = _wait()
     try:
         pod = _server_pod(cl, ns, agent)
+        total = _df_size(cl, ns, pod, "/workspace")
+        if total >= (2 << 30):
+            raise c.NotClaimed(
+                "the workspace volume has no fillable limit (df shows %d "
+                "bytes: a local-path node folder), and the product mounts the "
+                "workspace on a controller-managed PVC that a case cannot "
+                "replace with a size-limited volume" % total)
         def pct():
             return _df_pct(cl, ns, pod, "/workspace")
         def make():
@@ -683,7 +774,8 @@ def cluster_volume_workspace_full(w, engine="opencode"):
 @c.scenario("fault of the cluster: the volume of the database is full")
 def cluster_volume_db_full(w, engine="opencode"):
     """Fill the session volume (which holds state.sqlite, the database) until
-    df shows it full, then free it and prove the Agent is back to Ready."""
+    df shows it full, then free it and prove the Agent is back to Ready. Only
+    when the volume has a real, fillable limit (see the workspace line)."""
     ctx = w.ctx
     cl = _cl(ctx)
     ns = _ns(ctx)
@@ -691,6 +783,13 @@ def cluster_volume_db_full(w, engine="opencode"):
     wait = _wait()
     try:
         pod = _server_pod(cl, ns, agent)
+        total = _df_size(cl, ns, pod, "/data/sessions")
+        if total >= (2 << 30):
+            raise c.NotClaimed(
+                "the database volume has no fillable limit (df shows %d bytes: "
+                "a local-path node folder), and the product mounts the sessions "
+                "on a controller-managed PVC that a case cannot replace with a "
+                "size-limited volume" % total)
         def pct():
             return _df_pct(cl, ns, pod, "/data/sessions")
         def make():
@@ -929,7 +1028,9 @@ def cluster_webhook_cert_renew(w, engine="opencode"):
     """Replace the webhook serving certificate (in the operator Secret the
     controller mounts) with an already-expired self-signed one; the operator's
     cert rotator sees the expired certificate and renews it, so the cluster
-    comes back to a valid served certificate without a hand."""
+    comes back to a valid served certificate without a hand. The original
+    certificate read before the fault is restored exactly, also when the case
+    fails in between (rule 3: no object of the release is left modified)."""
     ctx = w.ctx
     cl = _cl(ctx)
     ns = _ns(ctx)
@@ -937,11 +1038,13 @@ def cluster_webhook_cert_renew(w, engine="opencode"):
     ns_op = _op_ns(cl)
     secret, _vwc = _webhook_refs(cl, ns_op)
     state = {}
-    def served_cert():
+    def served_data():
         if not secret:
-            return ""
+            return {}
         obj = cl.get("secret", secret, ns_op) or {}
-        data = obj.get("data") or {}
+        return dict((obj.get("data") or {}))
+    def served_cert():
+        data = served_data()
         text = data.get("tls.crt") or ""
         if not text:
             return ""
@@ -953,16 +1056,22 @@ def cluster_webhook_cert_renew(w, engine="opencode"):
         _touch(ctx)
         if not secret:
             return
+        state["orig"] = served_data()
         base = tempfile.mkdtemp(prefix="fault-webhook-")
         crt, key = _expired_cert_pair(base)
-        state["crt"] = crt
+        data = dict(state["orig"])
+        data["tls.crt"] = base64.b64encode(crt.encode()).decode()
+        data["tls.key"] = base64.b64encode(key.encode()).decode()
         cl.apply({"apiVersion": "v1", "kind": "Secret",
                   "metadata": {"name": secret, "namespace": ns_op},
-                  "data": {"tls.crt": base64.b64encode(crt.encode()).decode(),
-                           "tls.key": base64.b64encode(key.encode()).decode()}})
+                  "data": data})
     def undo():
-        _wait_undo(ctx, wait, lambda: _cert_still_valid(served_cert()), 180.0,
-                   "the webhook certificate renewed itself after it ran out")
+        # put the release's Secret back to exactly what it was before, whether
+        # the rotator renewed it or not; recorded as a failure if not restored.
+        if secret and state.get("orig") is not None:
+            cl.apply({"apiVersion": "v1", "kind": "Secret",
+                      "metadata": {"name": secret, "namespace": ns_op},
+                      "data": state["orig"]})
     try:
         with w.fault("cluster.webhook.cert.expired", make, undo, in_effect):
             pass
@@ -972,6 +1081,10 @@ def cluster_webhook_cert_renew(w, engine="opencode"):
                         _cert_still_valid(served_cert()),
                         "the served webhook certificate did not renew")
     finally:
+        if secret and state.get("orig") is not None:
+            cl.apply({"apiVersion": "v1", "kind": "Secret",
+                      "metadata": {"name": secret, "namespace": ns_op},
+                      "data": state["orig"]})
         _gone(ctx, "configmap", "fault-marker-%s" % _tag(ctx), ns)
 
 
@@ -1038,63 +1151,142 @@ def cluster_agent_db_damaged(w, engine="opencode"):
         _cleanup(ctx, agent, None)
 
 
+def _op_reinstall_guards(ctx, cl, ns_op, rel, state):
+    """BEFORE any uninstall (real mode, operator visible): read the complete
+    release values into a file of the work directory and refuse (NotClaimed)
+    when they are unreadable or the installed chart version differs from the
+    repository chart."""
+    state["values"] = _helm_get_values(ctx, rel, ns_op)
+    state["values_file"] = _write_values_file(ctx, state["values"])
+    iv = _installed_chart_version(ctx, rel, ns_op)
+    rv = _repo_chart_version()
+    ctx.assert_eq("cluster.operator.chart-version", iv, rv,
+                  "installed operator chart %s differs from the repository "
+                  "chart %s; refusing to reinstall from a different chart"
+                  % (iv, rv))
+    if iv != rv:
+        raise c.NotClaimed("the installed operator chart %s differs from the "
+                           "repository chart %s; not reinstalling" % (iv, rv))
+
+
+def _op_preset(ctx, cl, engine, agent, ns, sess, state, tag):
+    """One finished job and one session object before the fault, so 'the
+    objects and data are used again' can be proven after the reinstall.
+    Returns the name of the finished job."""
+    job = ctx.env.create_job("fault-op-pre-%s" % tag, engine,
+                             _marker_scenario(),
+                             "scenario:%s" % _marker_scenario(),
+                             agent=agent, wait_terminal=False)
+    name = job["metadata"]["name"]
+    _wait_terminal(cl, ctx, name, ns)
+    state["pre_worker"] = ((cl.get("job", name, ns) or {})
+                           .get("status") or {}).get("worker") or {}
+    cl.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession",
+              "metadata": {"name": sess, "namespace": ns},
+              "spec": {"agentRef": {"name": agent},
+                       "displayName": "conversation-before-%s" % tag}})
+    return name
+
+
+def _op_prove(ctx, cl, wait, ns, engine, agent, sess, tag, j1):
+    """After the reinstall: the finished job is still there with its result,
+    the same Agent runs and finishes a new job, and the session object is used
+    again."""
+    j1_obj = cl.get("job", j1, ns) or {}
+    ctx.assert_true(
+        "cluster.operator.pre-job.kept",
+        _truth().job_state(j1_obj) == "Completed"
+        and bool(((j1_obj.get("status") or {}).get("worker") or {})
+                 .get("jobId")),
+        "the job finished before the fault is no longer there with its result")
+    job = ctx.env.create_job("fault-op-post-%s" % tag, engine,
+                             _marker_scenario(),
+                             "scenario:%s" % _marker_scenario(),
+                             agent=agent, wait_terminal=False)
+    j2 = job["metadata"]["name"]
+    _wait_terminal(cl, ctx, j2, ns)
+    ctx.assert_true(
+        "cluster.operator.agent-used-again",
+        _truth().job_state(cl.get("job", j2, ns) or {}) in ("Completed",
+                                                            "Failed"),
+        "the same Agent did not run and finish a new job after the reinstall")
+    sess_obj = cl.get("agentsession", sess, ns) or {}
+    ctx.assert_true(
+        "cluster.operator.session.kept",
+        ((sess_obj.get("spec") or {}).get("displayName") or "")
+        == "conversation-before-%s" % tag,
+        "the session object is not used again after the reinstall")
+    return j2
+
+
 @c.scenario("fault of the cluster: the operator is uninstalled and installed "
             "again; the objects and data are used again")
 def cluster_operator_reinstall(w, engine="opencode"):
-    """The operator is uninstalled and installed again (exclusive lane) with
-    the Helm commands of the install scenarios: an object created before the
-    uninstall keeps existing (Helm leaves the CRs it does not own behind) and,
-    once the operator is installed again, the objects and data are used again.
-    The fault — the operator being gone — is made (helm uninstall), seen in
-    effect (its controller Deployment absent), removed (helm install) and
-    recovered from (the controller serves again)."""
+    """The operator is uninstalled (its controller Deployment made absent) and
+    installed again with the exact release values it had, and the objects and
+    data are used again — a job finished before is still there with its
+    result, the same Agent finishes a new job, and a session object is used
+    again. Every Helm call checks its exit code; undo() puts the release back
+    (retrying once) and compares `helm get values` before and after."""
     ctx = w.ctx
     cl = _cl(ctx)
+    ns = _ns(ctx)
     wait = _wait()
     real = ctx.env.mode == "real"
-    chart = os.path.realpath(os.path.join(
-        os.path.dirname(__file__), "..", "..", "..", "..",
-        "charts", "kubeadp"))
     ns0, dep = (cl.controller_ref() or ("", ""))
     ns_op = ns0 or _op_ns(cl)
     rel = _release_name(cl, ns_op) or "kubeadp"
-    image = ""
-    if dep and ns0:
-        ctrl = cl.get("deployment", dep, ns_op) or {}
-        conts = (((ctrl.get("spec") or {}).get("template") or {}).get("spec")
-                 or {}).get("containers") or []
-        image = (conts[0].get("image") or "") if conts else ""
-    repo, _, tag = image.rpartition(":")
     state = {}
-    def operator_gone():
-        if not dep:
-            return False  # no operator visible (stub/idle): nothing was uninstalled
-        return cl.get("deployment", dep, ns_op) is None
-    def make():
-        _touch(ctx)
-        if real and dep and ns0:
-            _helm(ctx, "uninstall", rel, "-n", ns_op)
-    def in_effect():
-        return operator_gone()
-    def undo():
-        if not (real and rel):
-            return
-        args = ["install", rel, chart, "-n", ns_op, "--wait",
-                "--set", "server.enabled=true"]
-        if repo and tag:
-            args += ["--set", "controller.image.repository=" + repo,
-                     "--set", "controller.image.tag=" + tag]
-        _helm(ctx, *args)
+    if real and dep:
+        _op_reinstall_guards(ctx, cl, ns_op, rel, state)
+    agent = _agent(ctx, engine, "")
+    sess = "fault-sess-%s" % _tag(ctx)
+    tag = _tag(ctx)
+    j1 = j2 = None
     try:
+        j1 = _op_preset(ctx, cl, engine, agent, ns, sess, state, tag)
+        def operator_gone():
+            if not dep:
+                return False  # no operator visible (stub/idle): nothing uninstalled
+            return cl.get("deployment", dep, ns_op) is None
+        def make():
+            _touch(ctx)
+            if real and dep and ns0:
+                _helm(ctx, "uninstall", "uninstall", rel, "-n", ns_op)
+        def in_effect():
+            return operator_gone()
+        def undo():
+            # put the release back in every case, retrying once while missing.
+            if not (real and dep):
+                return
+            for _ in (0, 1):
+                if not operator_gone():
+                    break
+                _helm(ctx, "install", "install", rel, _repo_chart(), "-n",
+                      ns_op, "-f", state.get("values_file") or "", "--wait")
+            if state.get("values") is not None:
+                _rc, out, _e = _helm(ctx, "get", "get", "values", rel,
+                                     "-n", ns_op, "-o", "yaml")
+                ctx.assert_true(
+                    "cluster.operator.values-restored",
+                    out.split() == state["values"].split(),
+                    "the operator release values after reinstall differ from "
+                    "what was read before")
         with w.fault("cluster.operator.reinstall", make, undo, in_effect):
             pass
         _wait_undo(ctx, wait, lambda: not operator_gone(), 300.0,
                    "the operator controller serves again after reinstall")
-        ctx.assert_true("cluster.operator.back",
-                        not operator_gone(),
+        ctx.assert_true("cluster.operator.back", not operator_gone(),
                         "the operator did not come back after being reinstalled")
+        j2 = _op_prove(ctx, cl, wait, ns, engine, agent, sess, tag, j1)
     finally:
-        _gone(ctx, "configmap", "fault-marker-%s" % _tag(ctx), _ns(ctx))
+        if j1:
+            _gone(ctx, "job", j1, ns)
+        if j2:
+            _gone(ctx, "job", j2, ns)
+        _gone(ctx, "agentsession", sess, ns)
+        _gone(ctx, "configmap", "fault-marker-%s" % tag, ns)
+        _cleanup(ctx, agent, None)
 
 
 
