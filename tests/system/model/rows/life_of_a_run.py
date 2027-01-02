@@ -178,8 +178,9 @@ def _job_extras(world, name):
         except ValueError:
             continue
         if r.get("mode") == "job":
-            extra = r.get("extra") or {}
-            recs.append(extra)
+            # common.invocation_log (mocks/common.py:79-80) flattens extra
+            # into the top-level JSON entry rather than nesting under "extra".
+            recs.append(r)
     return recs
 
 
