@@ -61,6 +61,11 @@ ROUTE_RE = re.compile(
     r'(?:,\s*Subresource:\s*"([^"]+)")?\s*\}'
 )
 
+ROUTE_ROW_RE = re.compile(
+    r'\{http\.(Method\w+),\s*"([^"]+)",\s*'
+    r'(?:rbac\("([^"]*)",\s*"([^"]*)",\s*"([^"]*)"\)|right\{kind:\s*(\w+)\})'
+)
+
 UI_ROUTE_RE = re.compile(
     r'<Route\s+(?:index|path="([^"]+)")\s+element=\{<(\w+)'
 )
@@ -128,7 +133,21 @@ def _controller_files() -> list[pathlib.Path]:
 
 
 def load_rest_routes() -> list[dict[str, str]]:
-    """Return every route entry from internal/server/authz.go RouteAuthzTable."""
+    """Return every route of the server: from the one route table in
+    internal/server/routes.go, or, where that does not exist yet, from
+    RouteAuthzTable in authz.go and the registrations in server.go."""
+    table = REPO_ROOT / "internal" / "server" / "routes.go"
+    if table.exists():
+        rows = ROUTE_ROW_RE.findall(read_text(table))
+        out = []
+        for method, pattern, resource, verb, sub, kind in _require("internal/server/routes.go routes", rows):
+            row = {"method": HTTP_METHODS.get(method, method), "pattern": pattern,
+                   "resource": resource, "verb": verb, "subresource": sub}
+            if resource:
+                out.append(row)
+            elif kind != "kSignedIn" and not pattern.endswith("/jobs"):  # /jobs/ is the same route
+                out.append({**row, "pattern": pattern.rstrip("/"), "public": "true"})
+        return _merge_public_routes(out)
     text = read_text(REPO_ROOT / "internal" / "server" / "authz.go")
     routes: list[dict[str, str]] = []
     for m in ROUTE_RE.finditer(text):
