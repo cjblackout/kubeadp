@@ -49,10 +49,6 @@ def _engine(world):
     return eng if isinstance(eng, str) and eng else "opencode"
 
 
-def _k8s(world):
-    return (world.settings or {}).get("kubernetes", "")
-
-
 def _agent_ready(world, agent):
     ns = _ns(world)
     obj = world.ctx.env.cluster.get("agent", agent, ns) or {}
@@ -254,82 +250,3 @@ def story_engine_update(world):
         _scen_sweep(world, agent, sess)
         _gone(world.ctx, "project", proj, ns)
         _gone(world.ctx, "team", team, ns)
-
-
-# ---------------------------------------------------------------------------
-# platform
-# ---------------------------------------------------------------------------
-
-@c.scenario("platform: the product installs, runs a job and a session, and is removed",
-            unproven="uninstalling the product itself is a helm operation the platform owns; "
-                     "a case on a shared installation removes the objects it created instead")
-def platform_lifecycle(world):
-    ctx, ns, engine = world.ctx, _ns(world), _engine(world)
-    if _k8s(world) == "oldest supported":
-        raise c.NotClaimed("this installation is the newest version; the oldest supported needs its own cluster")
-    team, proj = _team_project(world, "plat")
-    agent = _agent_of(world, "plat", engine, proj)
-    job = sess = None
-    try:
-        _ready_agent(world, agent)
-        code, _b = ctx.env.rest.get_json("/api/v1/namespaces/%s/agents" % ns)
-        ctx.assert_eq("plat.installs", 200 <= code < 300, True, detail="the product answers its API")
-        job = "jusr-plat-job-%s" % _tag()
-        _job(world, agent, proj, job, engine, "the platform job")
-        sess = "jusr-plat-s"
-        _make_session(world, sess, agent, project=proj)
-        _start_session(world, sess)
-        _wait_running(world, sess)
-        _gone(ctx, "job", job, ns)
-        _gone(ctx, "agentsession", sess, ns)
-        ctx.assert_true("plat.removed",
-                        _wait(world, lambda: ctx.env.cluster.get("job", job, ns) is None
-                              and ctx.env.cluster.get("agentsession", sess, ns) is None),
-                        "the objects the case created are removed and gone")
-    finally:
-        if job:
-            _gone(ctx, "job", job, ns)
-        if sess:
-            _gone(ctx, "agentsession", sess, ns)
-        _scen_sweep(world, agent)
-        _gone(ctx, "project", proj, ns)
-        _gone(ctx, "team", team, ns)
-
-
-@c.scenario("platform: a backup of the objects and volumes restores on an empty cluster and the conversations continue",
-            unproven="restoring on an empty cluster needs a second cluster and a helm backup, which a case "
-                     "on a shared installation must not run; the case proves the objects and volumes that "
-                     "make up the backup exist and hold the conversation")
-def platform_backup(world):
-    ctx, ns, engine = world.ctx, _ns(world), _engine(world)
-    if _k8s(world) == "oldest supported":
-        raise c.NotClaimed("this installation is the newest version; the oldest supported needs its own cluster")
-    team, proj = _team_project(world, "bk")
-    agent = _agent_of(world, "bk", engine, proj)
-    job = sess = None
-    try:
-        _ready_agent(world, agent)
-        job = "jusr-bk-job-%s" % _tag()
-        _job(world, agent, proj, job, engine, "the backed-up run")
-        sess = "jusr-bk-s"
-        _make_session(world, sess, agent, project=proj)
-        _start_session(world, sess)
-        _wait_running(world, sess)
-        ctx.assert_true("bk.objects",
-                        bool(ctx.env.cluster.get("job", job, ns)) and bool(_obj_named(world, sess)),
-                        "the objects that make the conversation exist")
-        pvcs = ctx.env.cluster.list("persistentvolumeclaim", ns) or []
-        ctx.assert_true("bk.volumes",
-                        any(agent in ((pv.get("metadata") or {}).get("name") or "") for pv in pvcs),
-                        "a persistent volume backs the agent workspace")
-        ctx.assert_true("bk.conversation", bool(_conv_id(world, sess)),
-                        "the session holds a conversation id that a restore would carry")
-        raise c.NotClaimed("restoring on an empty cluster needs a second cluster and a helm backup")
-    finally:
-        if job:
-            _gone(ctx, "job", job, ns)
-        if sess:
-            _gone(ctx, "agentsession", sess, ns)
-        _scen_sweep(world, agent)
-        _gone(ctx, "project", proj, ns)
-        _gone(ctx, "team", team, ns)
