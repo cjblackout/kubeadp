@@ -329,5 +329,5 @@ READBACK = {
     "j506_agent_config.py:run_agent_config": 1,
     "j576_session_conditions.py:run_session_conditions": 1,
     "j601_session_life.py:run_least_fields": 2,
-    "j617_rest_effects.py:_case_job_actions": 14,
+    "j618_rest_effects.py:_case_job_actions": 14,
 }

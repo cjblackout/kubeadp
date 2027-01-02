@@ -1,5 +1,5 @@
 # Copyright Contributors to the kubeadp project
-"""J617: the operator REST routes do their work (list and read routes).
+"""J618: the operator REST routes do their work (list and read routes).
 
 The runner records a REST route as applied when it answers, but a route is
 PROVEN only when its content or its effect is shown.  A status code says the
@@ -171,7 +171,7 @@ def _case_lists(ctx, engine):
             ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/storageclasses",
                       sorted(names), k8s_sc,
                       "the cluster storage classes match Kubernetes")
-    ctx.summary = "J617-01: cluster and namespaced list routes show the objects they list"
+    ctx.summary = "J618-01: cluster and namespaced list routes show the objects they list"
 
 
 def _case_reads(ctx, engine):
@@ -232,7 +232,7 @@ def _case_reads(ctx, engine):
             text = json.dumps(body) if body is not None else ""
             ctx.prove("rest", "GET /api/v1/schemas/{kind}", "Agent" in text, True,
                       "the agent schema is returned for the kind")
-    ctx.summary = "J617-02: single-object read routes return the stored object"
+    ctx.summary = "J618-02: single-object read routes return the stored object"
 
 
 def _case_writes(ctx, engine):
@@ -311,7 +311,7 @@ def _case_writes(ctx, engine):
                             "PUT clusterrole answered %s, read-back rules=%r" % (code, cr_rules_put))
             ctx.prove("rest", "PUT /api/v1/clusterroles/{name}",
                       cr_rules_put, rules_b, "PUT replaces the clusterrole rules")
-    ctx.summary = "J617-04: create, update and delete write routes change the stored object"
+    ctx.summary = "J618-04: create, update and delete write routes change the stored object"
 
 
 def _case_worker_gets(ctx, engine):
@@ -376,7 +376,7 @@ def _case_worker_gets(ctx, engine):
             ctx.prove("worker", surface, eps.get("compact"), "native",
                       "the capability table reports compaction as native "
                       "(endpoints=%r)" % eps)
-    ctx.summary = "J617-03: the worker's sign-in methods and capability table match the docs"
+    ctx.summary = "J618-03: the worker's sign-in methods and capability table match the docs"
 
 
 def _case_can_message(ctx, engine):
@@ -1216,57 +1216,57 @@ def _case_crd_roundtrip(ctx, engine):
 
 
 CASES = [
-    CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
+    CaseSpec("J618-01", "operator REST list routes show their objects", "J618",
              "the cluster and namespaced list routes return the objects they list",
              _case_lists, engines=("opencode",)),
-    CaseSpec("J617-02", "operator REST read routes return the stored object", "J617",
+    CaseSpec("J618-02", "operator REST read routes return the stored object", "J618",
              "single-object and cluster read routes return the stored object",
              _case_reads, engines=("opencode",)),
-    CaseSpec("J617-03", "operator REST: the ready worker answers its read routes", "J617",
+    CaseSpec("J618-03", "operator REST: the ready worker answers its read routes", "J618",
              "the live agent's worker answers /worker/auth/methods, /worker/auth/status "
              "and /worker/capabilities with structured data",
              _case_worker_gets, engines=("opencode",)),
-    CaseSpec("J617-04", "operator REST write routes change the stored object", "J617",
+    CaseSpec("J618-04", "operator REST write routes change the stored object", "J618",
              "create, update and delete routes change the stored object, proven by read-back",
              _case_writes, engines=("opencode",)),
-    CaseSpec("J617-05", "can-message is decided by the A2APolicy rule", "J617",
+    CaseSpec("J618-05", "can-message is decided by the A2APolicy rule", "J618",
              "the can-message route answers the A2A policy decision, and the rule's "
              "name, effect and agent selectors are what decide it",
              _case_can_message, engines=("opencode",)),
-    CaseSpec("J617-06", "the job content routes return what the run produced", "J617",
+    CaseSpec("J618-06", "the job content routes return what the run produced", "J618",
              "files, cat, diff, job-log, logs, report, events and export return the "
              "run file, engine log, result, event stream and export bundle",
              _case_job_gets, engines=("opencode",)),
-    CaseSpec("J617-07", "the agent worker and lifecycle routes take effect", "J617",
+    CaseSpec("J618-07", "the agent worker and lifecycle routes take effect", "J618",
               "worker gc, init and jobs-repair report their result, and suspend/resume "
               "flip spec.suspend on the agent",
               _case_agent_writes, engines=("opencode",)),
-              CaseSpec("J617-08", "the CronJob lifecycle is read back and observed", "J617",
+              CaseSpec("J618-08", "the CronJob lifecycle is read back and observed", "J618",
                        "create, trigger, update and delete a CronJob: the stored schedule, the child Job the trigger spawns, the updated schedule, and its disappearance",
                        _case_cron_lifecycle, engines=("opencode",)),
-    CaseSpec("J617-09", "the Project lifecycle is read back and observed", "J617",
+    CaseSpec("J618-09", "the Project lifecycle is read back and observed", "J618",
              "create, update, patch and delete a Project: the stored displayName, the changed one, the field a patch adds, and its disappearance",
              _case_project_lifecycle, engines=("opencode",)),
-    CaseSpec("J617-10", "the Agent lifecycle is read back and observed", "J617",
+    CaseSpec("J618-10", "the Agent lifecycle is read back and observed", "J618",
              "create and update an Agent by manifest: the stored project, and the project an update replaces it with",
              _case_agent_lifecycle, engines=("opencode",)),
-    CaseSpec("J617-11", "a live session is created, messaged, logged, restarted, shared and deleted", "J617",
+    CaseSpec("J618-11", "a live session is created, messaged, logged, restarted, shared and deleted", "J618",
              "the operator's session routes: create a session (the id the case put in), start it "
              "to Running, deliver the case's message to its log, list its files, restart it to "
              "Running, share it (the token issued), and delete it (it is gone)",
              _case_agentsession, engines=("opencode",)),
-    CaseSpec("J617-12", "each job action route records the action the run asked for", "J617",
+    CaseSpec("J618-12", "each job action route records the action the run asked for", "J618",
              "the operator's job action routes: message, retry, commit, discard, clean, review, "
              "fork, revert and resume are read back with the value they were POSTed with, "
              "interrupt, pause, compact, unrevert and kill by the type recorded, and stop by the "
              "annotation it sets",
              _case_job_actions, engines=("opencode",)),
-    CaseSpec("J617-13", "the agent's daemon answers the case's own data", "J617",
+    CaseSpec("J618-13", "the agent's daemon answers the case's own data", "J618",
               "the daemon's routes are reached from inside the Agent pod (curl): the project the "
               "case attached and the job the case ran both appear in the daemon's list routes, "
               "and the job's status route answers for the job the case put there",
               _case_daemon_jobs, engines=("opencode",)),
-    CaseSpec("J617-14", "the Team and A2APolicy fields the case sets are stored", "J617",
+    CaseSpec("J618-14", "the Team and A2APolicy fields the case sets are stored", "J618",
               "a Team and an A2APolicy created by the case are read back from the cluster, and "
               "every field the case put there (the team's description, the rule's name, actions, "
               "sender/target selectors, ttl and when) is proved by that stored value",
