@@ -8,6 +8,7 @@ content or effect, never a status, and uses the exact authz route pattern.
 """
 import json
 import sys
+import uuid
 from pathlib import Path
 
 _SYSTEM_DIR = Path(__file__).resolve().parents[2]
@@ -773,6 +774,173 @@ def _case_agent_lifecycle(ctx, engine):
                             "the project the agent left is still attached after the replace")
 
 
+def _file_names(files):
+    """Every name-like string in a /files answer, whatever its nesting."""
+    out = []
+
+    def _walk(x):
+        if isinstance(x, dict):
+            for k in ("name", "path", "file", "fileName", "id"):
+                if isinstance(x.get(k), str):
+                    out.append(x[k])
+            for v in x.values():
+                _walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                _walk(v)
+
+    _walk(files)
+    return out
+
+
+def _case_agentsession(ctx, engine):
+    """Create, message, log, files, restart, share and delete one live session
+    through the operator's session routes, each proven by the effect the live
+    session shows: the conversation id the case put in, the message the case
+    sent reaching the session's log, the files the session serves, the Running
+    phase a restart restores, the token a share issues, and the session
+    disappearing on delete.
+    """
+    if not _guard(ctx, "j617.sess"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-sessagent-%s" % engine
+    sess = "j617-sess-%s" % engine
+    sid = str(uuid.uuid5(uuid.NAMESPACE_DNS, "j617-sess-" + engine))
+    mark = "j617sessmark%s" % engine
+    base = "/api/v1/namespaces/%s/agentsessions" % ns
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agentsession", sess, ns), "session")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        ctx.env.cluster.create_agent(agent, ns, {"hosts": ["sessions"], "engine": engine})
+        _agent_ready(ctx, agent)
+
+        def _body():
+            code, body = ctx.env.rest.get_json(base + "/" + sess)
+            if code != 200 or not isinstance(body, dict):
+                return {}
+            return body
+
+        def _phase():
+            body = _body()
+            st = body.get("status") if isinstance(body.get("status"), dict) else {}
+            return body.get("phase") or st.get("phase") or ""
+
+        def _sid():
+            body = _body()
+            st = body.get("status") if isinstance(body.get("status"), dict) else {}
+            return body.get("sessionId") or st.get("sessionId") or ""
+
+        def _log():
+            code, text = ctx.env.rest.get_text(base + "/" + sess + "/log")
+            return text if code == 200 else ""
+
+        with ctx.part("POST .../agentsessions/ creates the session"):
+            code, resp = ctx.env.rest.post_json(base + "/", {
+                "name": sess, "agentName": agent, "project": "mock-project",
+                "model": "mock-model-a",
+                "spec": {"acceptTerms": True, "sandbox": True, "sessionId": sid}})
+            ctx.assert_eq("sess.create.status", code, 201, detail=resp)
+            got_sid = ""
+            try:
+                poll_until(lambda: _sid(), 90.0, name="j617.sess.create")
+                got_sid = _sid()
+            except TimeoutError:
+                got_sid = _sid()
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/",
+                      got_sid.lower(), sid,
+                      "the session is created with the id the case put in")
+
+        with ctx.part("POST .../agentsessions/{name}/start reaches Running"):
+            code, resp = ctx.env.rest.post_json(base + "/" + sess + "/start")
+            ctx.assert_eq("sess.start.status", code, 200, detail=resp)
+            running = ""
+            try:
+                poll_until(lambda: _phase() == "Running", 120.0, name="j617.sess.running")
+                running = _phase()
+            except TimeoutError:
+                running = _phase()
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/start",
+                      running, "Running", "start moves the live session to Running")
+
+        with ctx.part("POST .../agentsessions/{name}/message delivers the case's text"):
+            code, resp = ctx.env.rest.post_json(
+                base + "/" + sess + "/message", {"text": mark})
+            ctx.assert_eq("sess.message.status", code, 202, detail=resp)
+            logtext = ""
+            try:
+                poll_until(lambda: mark in _log(), 120.0, name="j617.sess.message")
+                logtext = _log()
+            except TimeoutError:
+                logtext = _log()
+            ctx.prove_in("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message",
+                         mark, logtext, "the message the case sent reaches the session's log")
+
+        with ctx.part("GET .../agentsessions/{name}/log streams the session's log"):
+            code, text = ctx.env.rest.get_text(base + "/" + sess + "/log")
+            ctx.assert_eq("sess.log.status", code, 200)
+            ctx.prove_in("rest", "GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log",
+                         mark, (text or ""), "the log route serves the text the case put in")
+
+        with ctx.part("GET .../agentsessions/{name}/files lists the file the session wrote"):
+            code, resp = ctx.env.rest.post_json(
+                base + "/" + sess + "/message",
+                {"text": "Create a file named %s with content %s" % (mark, mark)})
+            ctx.assert_eq("sess.files.write.status", code, 202, detail=resp)
+
+            def _names():
+                _c, _f = ctx.env.rest.get_json(base + "/" + sess + "/files")
+                return _file_names(_f) if _c == 200 else []
+            try:
+                poll_until(lambda: any(mark in n for n in _names()), 90.0,
+                           name="j617.sess.files")
+            except TimeoutError:
+                pass
+            names = _names()
+            ctx.assert_true("sess.files.listed", any(mark in n for n in names),
+                            "the file the session wrote must appear in its listing")
+            ctx.prove_in("rest", "GET /api/v1/namespaces/{namespace}/agentsessions/{name}/files",
+                         mark, " ".join(names), "the file the session wrote is listed")
+
+        with ctx.part("POST .../agentsessions/{name}/restart returns it to Running"):
+            code, resp = ctx.env.rest.post_json(base + "/" + sess + "/restart")
+            ctx.assert_eq("sess.restart.status", code, 200, detail=resp)
+            restarted = ""
+            try:
+                poll_until(lambda: _phase() == "Running", 120.0, name="j617.sess.restart")
+                restarted = _phase()
+            except TimeoutError:
+                restarted = _phase()
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart",
+                      restarted, "Running", "restart returns the session to Running")
+
+        with ctx.part("POST .../agentsessions/{name}/share issues a share link"):
+            code, resp = ctx.env.rest.post_json(base + "/" + sess + "/share",
+                                                {"enabled": True})
+            ctx.assert_eq("sess.share.status", code, 200, detail=resp)
+            code, share = ctx.env.rest.get_json(base + "/" + sess + "/share")
+            ctx.assert_eq("sess.share.get.status", code, 200)
+            share = share if isinstance(share, dict) else {}
+            token = share.get("token") or ""
+            ctx.assert_true("sess.share.issued", bool(share.get("token")),
+                            "enabling the share must issue a token")
+            _cr = ctx.env.cluster.get("agentsession", sess, ns) or {}
+            _ss = ((_cr.get("spec") or {}).get("share") or {})
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/share",
+                      _ss.get("enabled"), True, "enabling the share stores it on the session")
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/agentsessions/{name}/share",
+                      share.get("path"), "/s/" + token,
+                      "the share path is the issued token")
+
+        with ctx.part("DELETE .../agentsessions/{name} removes the session"):
+            code, _h, _d = ctx.env.rest.delete(base + "/" + sess)
+            ctx.assert_eq("sess.delete.status", code, 204)
+            gone, _b = ctx.env.rest.get_json(base + "/" + sess)
+            ctx.prove("rest", "DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}",
+                      gone, 404, "the session is gone after the delete")
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -808,4 +976,9 @@ CASES = [
     CaseSpec("J617-10", "the Agent lifecycle is read back and observed", "J617",
              "create and update an Agent by manifest: the stored project, and the project an update replaces it with",
              _case_agent_lifecycle, engines=("opencode",)),
+    CaseSpec("J617-11", "a live session is created, messaged, logged, restarted, shared and deleted", "J617",
+             "the operator's session routes: create a session (the id the case put in), start it "
+             "to Running, deliver the case's message to its log, list its files, restart it to "
+             "Running, share it (the token issued), and delete it (it is gone)",
+             _case_agentsession, engines=("opencode",)),
 ]
