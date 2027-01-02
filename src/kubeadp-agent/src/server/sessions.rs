@@ -1473,16 +1473,8 @@ fn message_response(name: &str, outcome: DeliverOutcome) -> Response {
             Json(json!({ "error": format!("no session named '{name}'"), "code": "session_not_found" })),
         )
             .into_response(),
-        DeliverOutcome::Empty => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "message text must not be empty", "code": "invalid_body" })),
-        )
-            .into_response(),
-        DeliverOutcome::TooLarge => (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(json!({ "error": "message text is too large", "code": "too_large" })),
-        )
-            .into_response(),
+        DeliverOutcome::Empty => api_error(StatusCode::BAD_REQUEST, "invalid_body", "message text must not be empty"),
+        DeliverOutcome::TooLarge => api_error(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "message text is too large"),
         DeliverOutcome::RateLimited { retry_after_secs } => (
             StatusCode::TOO_MANY_REQUESTS,
             [
@@ -1495,24 +1487,12 @@ fn message_response(name: &str, outcome: DeliverOutcome) -> Response {
             Json(json!({ "code": "rate_limited" })),
         )
             .into_response(),
-        DeliverOutcome::NotReady => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
-                "code": "not_ready",
-                "error": "the session engine is still starting; retry the call"
-            })),
-        )
-            .into_response(),
+        DeliverOutcome::NotReady => api_error(StatusCode::SERVICE_UNAVAILABLE, "not_ready", "the session engine is still starting; retry the call"
+            ),
         DeliverOutcome::NotRunning => (StatusCode::CONFLICT, Json(json!({ "code": "not_running" }))).into_response(),
         DeliverOutcome::InteractiveAttached => (StatusCode::CONFLICT, Json(json!({ "code": "interactive_tui_attached" }))).into_response(),
-        DeliverOutcome::EngineSetupRequired(reason) => (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "code": "engine_setup_required",
-                "error": reason
-            })),
-        )
-            .into_response(),
+        DeliverOutcome::EngineSetupRequired(reason) => api_error(StatusCode::CONFLICT, "engine_setup_required", reason
+            ),
     }
 }
 

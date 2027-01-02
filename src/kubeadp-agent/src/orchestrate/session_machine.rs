@@ -1,14 +1,9 @@
 //! Pure state machine for a single supervised agent session.
-//!
-//! `Session::step` performs no I/O, clock reads, process spawning, or logging.
-//! It transitions `Phase` on each `Input` and returns `Vec<Action>` for the
-//! imperative runner to execute.
 
 use std::time::Instant;
 
 use crate::orchestrate::state::SessionStatus;
 
-/// Lifecycle phase of a supervised session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Preparing,
@@ -24,7 +19,6 @@ pub enum Phase {
 }
 
 impl Phase {
-    /// Maps the internal phase to the published API status.
     pub fn as_status(self) -> SessionStatus {
         match self {
             Phase::Preparing | Phase::Starting | Phase::Restarting => SessionStatus::Starting,
@@ -36,7 +30,6 @@ impl Phase {
     }
 }
 
-/// Control commands arriving from the sessions REST API.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiCommand {
     Start,
@@ -47,7 +40,6 @@ pub enum ApiCommand {
     SwitchRemoteControl { enabled: bool },
 }
 
-/// Every event that can drive the session state machine.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Input {
     StartIteration,
@@ -84,7 +76,6 @@ pub enum Input {
     Signal,
 }
 
-/// Side effects emitted by `Session::step` for the runner to execute.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Spawn,
@@ -114,7 +105,6 @@ pub enum Action {
     },
 }
 
-/// Pure session state grouped by concern.
 #[derive(Debug, Clone)]
 pub struct Session {
     pub phase: Phase,
@@ -156,40 +146,31 @@ impl Session {
         }
     }
 
-    /// Pure state transition function: no I/O, clock reads, or side effects.
     pub fn step(&mut self, input: Input, now: Instant) -> Vec<Action> {
-        let mut actions = Vec::new();
+        let mut out = Vec::new();
         match input {
             Input::Signal => {
-                self.transition(Phase::Stopping, None, &mut actions);
-                if self.pid.is_some() {
-                    actions.push(Action::Kill {
-                        reason: "shutdown signal".to_string(),
-                    });
-                }
-                actions.push(Action::MemoryFlush { final_flush: true });
-                actions.push(Action::Save);
+                self.stop_with("shutdown signal", true, &mut out);
             }
             Input::StartIteration => {
-                self.transition(Phase::Preparing, None, &mut actions);
-                actions.push(Action::Save);
+                self.go(Phase::Preparing, None, &mut out);
+                out.push(Action::Save);
             }
-            Input::EngineReady => {
-                if self.phase == Phase::Preparing {
-                    self.transition(Phase::Starting, None, &mut actions);
-                    actions.push(Action::Spawn);
-                }
+            Input::EngineReady if self.phase == Phase::Preparing => {
+                self.go(Phase::Starting, None, &mut out);
+                out.push(Action::Spawn);
             }
+            Input::EngineReady => {}
             Input::EngineUnavailable { reason } => {
-                self.transition(Phase::CoolingDown, Some(reason.clone()), &mut actions);
-                actions.push(Action::RecordEvent {
-                    event: "error".to_string(),
+                self.go(Phase::CoolingDown, Some(reason.clone()), &mut out);
+                out.push(Action::RecordEvent {
+                    event: "error".into(),
                     message: reason,
                 });
-                actions.push(Action::Schedule {
+                out.push(Action::Schedule {
                     after_secs: self.base_backoff_secs,
                 });
-                actions.push(Action::Save);
+                out.push(Action::Save);
             }
             Input::Spawned { pid } => {
                 self.pid = Some(pid);
@@ -199,33 +180,15 @@ impl Session {
                 } else {
                     Phase::NeedsSignIn
                 };
-                self.transition(next, None, &mut actions);
-                actions.push(Action::RecordEvent {
-                    event: "started".to_string(),
+                self.go(next, None, &mut out);
+                out.push(Action::RecordEvent {
+                    event: "started".into(),
                     message: format!("session process started (pid {pid})"),
                 });
-                actions.push(Action::Save);
+                out.push(Action::Save);
             }
             Input::SpawnFailed { reason } => {
-                self.pid = None;
-                self.crash_count = self.crash_count.saturating_add(1);
-                let next = if self.crash_count >= self.max_crashes {
-                    Phase::Failed
-                } else {
-                    Phase::CoolingDown
-                };
-                self.transition(next, Some(reason.clone()), &mut actions);
-                actions.push(Action::RecordEvent {
-                    event: "error".to_string(),
-                    message: reason,
-                });
-                let delay = if next == Phase::Failed {
-                    self.failed_cooldown_secs
-                } else {
-                    self.base_backoff_secs
-                };
-                actions.push(Action::Schedule { after_secs: delay });
-                actions.push(Action::Save);
+                self.fail_or_backoff(Some(reason.clone()), Some(("error", reason)), &mut out);
             }
             Input::OutputLine { line } => {
                 self.last_output_at = Some(now);
@@ -235,42 +198,35 @@ impl Session {
                     } else {
                         Phase::NeedsSignIn
                     };
-                    self.transition(next, None, &mut actions);
+                    self.go(next, None, &mut out);
                 }
                 if line.contains("compact_boundary") {
-                    actions.push(Action::RecordEvent {
-                        event: "compacted".to_string(),
-                        message: "conversation compacted".to_string(),
+                    out.push(Action::RecordEvent {
+                        event: "compacted".into(),
+                        message: "conversation compacted".into(),
                     });
                 }
             }
             Input::EngineEvent { kind, detail } => {
                 self.last_output_at = Some(now);
                 match kind.as_str() {
-                    "turn_started" => {
-                        if self.phase == Phase::Ready {
-                            self.transition(Phase::Busy, None, &mut actions);
-                        }
+                    "turn_started" if self.phase == Phase::Ready => {
+                        self.go(Phase::Busy, None, &mut out);
                     }
                     "turn_finished" => {
-                        actions.push(Action::MemoryFlush { final_flush: false });
+                        out.push(Action::MemoryFlush { final_flush: false });
                         if self.pending_restart || self.pending_rc_switch.is_some() {
                             self.pending_restart = false;
                             self.pending_rc_switch = None;
-                            self.transition(Phase::Restarting, None, &mut actions);
-                            actions.push(Action::Kill {
-                                reason: "deferred restart".to_string(),
-                            });
+                            self.restart_with("deferred restart", &mut out);
                         } else if self.phase == Phase::Busy {
-                            self.transition(Phase::Ready, None, &mut actions);
+                            self.go(Phase::Ready, None, &mut out);
                         }
                     }
-                    "compacted" => {
-                        actions.push(Action::RecordEvent {
-                            event: "compacted".to_string(),
-                            message: detail.unwrap_or_else(|| "compacted".to_string()),
-                        });
-                    }
+                    "compacted" => out.push(Action::RecordEvent {
+                        event: "compacted".into(),
+                        message: detail.unwrap_or_else(|| "compacted".into()),
+                    }),
                     _ => {}
                 }
             }
@@ -282,107 +238,71 @@ impl Session {
                 self.signed_in = signed_in;
                 self.sign_in_gen = generation;
                 if !signed_in && matches!(self.phase, Phase::Ready | Phase::Busy) {
-                    self.transition(
+                    self.go(
                         Phase::NeedsSignIn,
                         Some("sign-in required".into()),
-                        &mut actions,
+                        &mut out,
                     );
-                    actions.push(Action::Save);
+                    out.push(Action::Save);
                 } else if renewed && self.phase == Phase::NeedsSignIn {
-                    self.transition(Phase::Restarting, None, &mut actions);
-                    if self.pid.is_some() {
-                        actions.push(Action::Kill {
-                            reason: "sign-in renewed".to_string(),
-                        });
-                    }
-                    actions.push(Action::Save);
+                    self.restart_with("sign-in renewed", &mut out);
+                    out.push(Action::Save);
                 }
             }
             Input::CredentialsDelivered | Input::SettingsChanged => {
                 if self.phase == Phase::Ready {
-                    self.transition(Phase::Restarting, None, &mut actions);
-                    if self.pid.is_some() {
-                        actions.push(Action::Kill {
-                            reason: "settings updated".to_string(),
-                        });
-                    }
+                    self.restart_with("settings updated", &mut out);
                 } else if self.phase == Phase::Busy {
                     self.pending_restart = true;
                 }
             }
             Input::Timer => {
-                if self.hang_timeout_secs > 0.0
+                let hung = self.hang_timeout_secs > 0.0
                     && matches!(self.phase, Phase::Ready | Phase::Busy)
                     && self.last_output_at.is_some_and(|t| {
                         now.saturating_duration_since(t).as_secs_f64() >= self.hang_timeout_secs
-                    })
-                {
-                    actions.push(Action::RecordEvent {
-                        event: "hang".to_string(),
-                        message: "hang timeout exceeded".to_string(),
                     });
-                    actions.push(Action::Kill {
-                        reason: "hang timeout".to_string(),
+                if hung {
+                    out.push(Action::RecordEvent {
+                        event: "hang".into(),
+                        message: "hang timeout exceeded".into(),
+                    });
+                    out.push(Action::Kill {
+                        reason: "hang timeout".into(),
                     });
                 } else if matches!(self.phase, Phase::CoolingDown | Phase::Failed) {
                     self.crash_count = 0;
-                    self.transition(Phase::Preparing, None, &mut actions);
+                    self.go(Phase::Preparing, None, &mut out);
                 }
             }
             Input::ApiCommand(cmd) => match cmd {
-                ApiCommand::Stop => {
-                    self.transition(Phase::Stopping, None, &mut actions);
-                    if self.pid.is_some() {
-                        actions.push(Action::Kill {
-                            reason: "stop requested".to_string(),
-                        });
-                    }
-                    actions.push(Action::Save);
+                ApiCommand::Stop => self.stop_with("stop requested", false, &mut out),
+                ApiCommand::Delete => self.stop_with("session deleted", true, &mut out),
+                ApiCommand::Start
+                    if matches!(self.phase, Phase::Ended | Phase::Stopping | Phase::Failed) =>
+                {
+                    self.crash_count = 0;
+                    self.go(Phase::Preparing, None, &mut out);
+                    out.push(Action::Save);
                 }
-                ApiCommand::Delete => {
-                    self.transition(Phase::Stopping, None, &mut actions);
-                    if self.pid.is_some() {
-                        actions.push(Action::Kill {
-                            reason: "session deleted".to_string(),
-                        });
-                    }
-                    actions.push(Action::MemoryFlush { final_flush: true });
-                    actions.push(Action::Save);
-                }
-                ApiCommand::Start => {
-                    if matches!(self.phase, Phase::Ended | Phase::Stopping | Phase::Failed) {
-                        self.crash_count = 0;
-                        self.transition(Phase::Preparing, None, &mut actions);
-                        actions.push(Action::Save);
-                    }
-                }
+                ApiCommand::Start => {}
                 ApiCommand::Restart => {
                     if self.phase == Phase::Busy {
                         self.pending_restart = true;
                     } else {
-                        self.transition(Phase::Restarting, None, &mut actions);
-                        if self.pid.is_some() {
-                            actions.push(Action::Kill {
-                                reason: "restart requested".to_string(),
-                            });
-                        }
+                        self.restart_with("restart requested", &mut out);
                     }
                 }
                 ApiCommand::SwitchRemoteControl { enabled } => {
                     if self.phase == Phase::Busy {
                         self.pending_rc_switch = Some(enabled);
                     } else {
-                        self.transition(Phase::Restarting, None, &mut actions);
-                        if self.pid.is_some() {
-                            actions.push(Action::Kill {
-                                reason: format!("remote control -> {enabled}"),
-                            });
-                        }
+                        self.restart_with(&format!("remote control -> {enabled}"), &mut out);
                     }
                 }
                 ApiCommand::Message { text, .. } => {
                     if matches!(self.phase, Phase::Ready | Phase::Busy) && !text.trim().is_empty() {
-                        actions.push(Action::Write {
+                        out.push(Action::Write {
                             data: text.into_bytes(),
                         });
                     }
@@ -396,48 +316,86 @@ impl Session {
                 self.pid = None;
                 self.restart_count = self.restart_count.saturating_add(1);
                 if self.phase == Phase::Stopping {
-                    self.transition(Phase::Ended, reason, &mut actions);
-                    actions.push(Action::MemoryFlush { final_flush: true });
-                    actions.push(Action::Save);
+                    self.go(Phase::Ended, reason, &mut out);
+                    out.push(Action::MemoryFlush { final_flush: true });
+                    out.push(Action::Save);
                 } else if self.phase == Phase::Restarting {
-                    self.transition(Phase::Preparing, None, &mut actions);
-                    actions.push(Action::Save);
+                    self.go(Phase::Preparing, None, &mut out);
+                    out.push(Action::Save);
                 } else if code == Some(0) && uptime_secs >= 30.0 {
                     self.crash_count = 0;
-                    self.transition(Phase::CoolingDown, reason, &mut actions);
-                    actions.push(Action::Schedule {
+                    self.go(Phase::CoolingDown, reason, &mut out);
+                    out.push(Action::Schedule {
                         after_secs: self.base_backoff_secs,
                     });
-                    actions.push(Action::Save);
+                    out.push(Action::Save);
                 } else {
-                    self.crash_count = self.crash_count.saturating_add(1);
-                    let next = if self.crash_count >= self.max_crashes {
-                        Phase::Failed
-                    } else {
-                        Phase::CoolingDown
-                    };
-                    self.transition(next, reason, &mut actions);
-                    let delay = if next == Phase::Failed {
-                        self.failed_cooldown_secs
-                    } else {
-                        self.base_backoff_secs
-                    };
-                    actions.push(Action::Schedule { after_secs: delay });
-                    actions.push(Action::Save);
+                    self.fail_or_backoff(reason, None, &mut out);
                 }
             }
         }
-        actions
+        out
     }
 
-    fn transition(&mut self, next: Phase, reason: Option<String>, actions: &mut Vec<Action>) {
+    fn go(&mut self, next: Phase, reason: Option<String>, out: &mut Vec<Action>) {
         if self.phase != next {
             self.phase = next;
-            actions.push(Action::Publish {
+            out.push(Action::Publish {
                 status: next.as_status(),
                 reason,
             });
         }
+    }
+
+    fn stop_with(&mut self, reason: &str, flush: bool, out: &mut Vec<Action>) {
+        self.go(Phase::Stopping, None, out);
+        if self.pid.is_some() {
+            out.push(Action::Kill {
+                reason: reason.into(),
+            });
+        }
+        if flush {
+            out.push(Action::MemoryFlush { final_flush: true });
+        }
+        out.push(Action::Save);
+    }
+
+    fn restart_with(&mut self, reason: &str, out: &mut Vec<Action>) {
+        self.go(Phase::Restarting, None, out);
+        if self.pid.is_some() {
+            out.push(Action::Kill {
+                reason: reason.into(),
+            });
+        }
+    }
+
+    fn fail_or_backoff(
+        &mut self,
+        reason: Option<String>,
+        ev: Option<(&str, String)>,
+        out: &mut Vec<Action>,
+    ) {
+        self.pid = None;
+        self.crash_count = self.crash_count.saturating_add(1);
+        let next = if self.crash_count >= self.max_crashes {
+            Phase::Failed
+        } else {
+            Phase::CoolingDown
+        };
+        self.go(next, reason, out);
+        if let Some((event, message)) = ev {
+            out.push(Action::RecordEvent {
+                event: event.into(),
+                message,
+            });
+        }
+        let after_secs = if next == Phase::Failed {
+            self.failed_cooldown_secs
+        } else {
+            self.base_backoff_secs
+        };
+        out.push(Action::Schedule { after_secs });
+        out.push(Action::Save);
     }
 }
 
@@ -467,7 +425,6 @@ mod tests {
         );
         assert_eq!(s.phase, Phase::Busy);
 
-        // Restart while busy is deferred until turn_finished.
         let a = s.step(Input::ApiCommand(ApiCommand::Restart), now);
         assert_eq!(s.phase, Phase::Busy);
         assert!(a.is_empty());
