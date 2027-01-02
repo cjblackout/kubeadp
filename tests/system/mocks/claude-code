@@ -295,7 +295,8 @@ def cmd_job(flags):
     # echo the session id early so the worker captures the resume key
     common.emit({"type": "system", "subtype": "init", "session_id": sid})
     _extra = {"model": flags.get("--model"), "effort": flags.get("--effort"),
-              "session_id": sid, "resumed": bool(resume)}
+              "session_id": sid, "resumed": bool(resume),
+              "worktree": workdir}
     if (sc or {}).get("status") == "cut-recover" and not resume:
         # A transient loss: the FIRST attempt is cut (nonzero exit, no clean
         # finish); a resumed attempt of the same conversation answers normally.
