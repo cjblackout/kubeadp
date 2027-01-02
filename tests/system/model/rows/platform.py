@@ -2677,8 +2677,14 @@ def _up_wf(ctx, frm, tag):
             "/api/v1/namespaces/%s/agentsessions/%s/message" % (ns, sess),
             {"text": "before the upgrade"})
         ctx.assert_eq(tag + ".session.message", code, 200, detail="resp=%r" % resp)
-        session_id = ((ctx.env.cluster.get("agentsession", sess, ns) or {}).get("status")
-                      or {}).get("id")
+        # The conversation took an id (the worker attached the session);
+        # the upgrade below must keep it.  The status field is sessionId.
+        def _sess_id():
+            st = ((ctx.env.cluster.get("agentsession", sess, ns) or {})
+                  .get("status") or {})
+            return st.get("sessionId") or ""
+        session_id = wlib.poll_until(_sess_id, timeout=180.0, interval=3.0,
+                                     desc="the conversation took an id")
         # The upgrade: CRDs once, then the release.
         _up_crds(ctx, _UP_TO)
         _up_helm(ctx, _UP_TO, upgrade=True)
@@ -2753,7 +2759,8 @@ def up_running_sessions(w, from_):
         wlib.poll_until(_running, timeout=300.0, interval=5.0,
                         desc="session %s running after upgrade" % sess)
         status = (ctx.env.cluster.get("agentsession", sess, ns) or {}).get("status") or {}
-        ctx.assert_eq("up.sessions.id_kept", status.get("id"), h["session_id"],
+        ctx.assert_eq("up.sessions.id_kept", status.get("sessionId"),
+                      h["session_id"],
                       "the conversation id changed across the upgrade")
         code, resp = ctx.env.rest.post_json(
             "/api/v1/namespaces/%s/agentsessions/%s/message" % (ns, sess),
@@ -2840,7 +2847,8 @@ def up_data_kept(w, from_):
         # (the mock engines keep no engine-side transcript; see areas file).
         sess_status = ((ctx.env.cluster.get("agentsession", h["session"], ns)
                         or {}).get("status") or {})
-        ctx.assert_eq("up.data.session_id", sess_status.get("id"), h["session_id"])
+        ctx.assert_eq("up.data.session_id", sess_status.get("sessionId"),
+                      h["session_id"])
     finally:
         _up_uninstall(ctx)
         ctx.env.cluster._run("kubectl", "delete", "namespace", h["ns"],
@@ -5527,7 +5535,7 @@ def obs_health_false(w):
         wlib.poll_until(lambda: ready_replicas() == 0, timeout=60,
                         interval=2,
                         desc="the agent part cannot work (no ready replica)")
-        ctx.assert_eq(tag + ".ready.down", 0, 0,
+        ctx.assert_eq(tag + ".ready.down", ready_replicas(), 0,
                       "while the part cannot work, its replicas answer "
                       "ready: %d" % ready_replicas())
         rc = _inst(ctx, "kubectl", "exec", pod, "-n", ns, "--", "sh", "-c",
