@@ -405,7 +405,7 @@ def run_capacity_stop_kill(ctx, engine):
     ctx.observe("job", "stop", "Running", "Completed", key="job/%s" % queued)
     rc, _b = ctx.env.rest.post_json(_job_path(ctx, queued) + "/retry",
                                     {"prompt": "scenario:%s" % STALL})
-    ctx.assert_in("stop.retry.code", rc, (200, 202))
+    ctx.assert_true("stop.retry.code", rc in (200, 202), "%s %r" % (rc, _b))
     ctx.observe("job", "retry", "Completed", "Queued", key="job/%s" % queued)
     _poll_phase(ctx, queued, "Running", timeout=90.0)
     ctx.observe("job", "worker-start", "Queued", "Running", key="job/%s" % queued)
