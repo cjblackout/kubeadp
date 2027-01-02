@@ -159,11 +159,24 @@ _K = (  # KubeadpConfig: defaults arrive at the agent via agentDefaults
     ("agentDefaults", ENV, "agent defaults", "merged into the Agent"),
 )
 
-_P = (  # Project: repos/skills/contexts are delivered to the agent's workspace
-    ("repos",   MOUNT, "workspace contexts <repo>", "git clone"),
-    ("skills",  MOUNT, "/skills/<name>", "git clone"),
-    ("contexts", MOUNT, "context mount", "context-init"),
-    ("mcpServers", MCP, "plugin-init PLUGIN_PACKAGES", "delivered to the run"),
+_P = (  # Project: repos/skills/contexts/secrets/plugins/grants/hindsight delivered to attached agents
+    ("repos",             MOUNT, "workspace contexts <repo>", "git clone"),
+    ("repos[]",           MOUNT, "workspace contexts <repo>", "git clone"),
+    ("skills",            MOUNT, "/skills/<name>", "git clone"),
+    ("skills[]",          MOUNT, "/skills/<name>", "git clone"),
+    ("contexts",          MOUNT, "context mount", "context-init"),
+    ("contexts[]",        MOUNT, "context mount", "context-init"),
+    ("mcpServers",        MCP, "plugin-init PLUGIN_PACKAGES", "delivered to the run"),
+    ("mcpServers[]",      MCP, "plugin-init PLUGIN_PACKAGES", "delivered to the run"),
+    ("credentials",       SECRET, "credential secretRef", "env/volume buildCredentials"),
+    ("credentials[]",     SECRET, "credential secretRef", "env/volume buildCredentials"),
+    ("externalSecrets",   EXTERNALSECRET, "ExternalSecret", None),
+    ("externalSecrets[]", EXTERNALSECRET, "ExternalSecret", None),
+    ("plugins",           MOUNT, "plugin dir", "plugin-init"),
+    ("plugins[]",         MOUNT, "plugin dir", "plugin-init"),
+    ("instructions",      CONFIGMAP, "instructions configMap", None),
+    ("grants",            ENV, "KUBEADP_SANDBOX_RO_PATHS", "roPaths"),
+    ("hindsight",         ENV, "AGENT_RUN_HINDSIGHT_*", None),
 )
 
 _T = (  # A2APolicy: the daemon enforces the rules
