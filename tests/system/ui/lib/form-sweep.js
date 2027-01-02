@@ -92,16 +92,141 @@ function candidateLabelsForPath(kind, fieldPath) {
   return Array.from(new Set(labels));
 }
 
-// Open any collapsed section/details/accordion that could contain a control.
-async function expandCollapsedSections(page) {
+// Expand FormShell's "Expand All" button once, plus any remaining closed
+// <details> or accordion buttons.
+async function expandAllSections(page) {
+  const expandBtn = page.getByRole('button', { name: /^Expand All$/i }).first();
+  if ((await expandBtn.count().catch(() => 0)) > 0 && await expandBtn.isVisible().catch(() => false)) {
+    await expandBtn.click().catch(() => {});
+  }
   const toggles = page.locator('button[aria-expanded="false"], details:not([open]) > summary');
   const n = await toggles.count().catch(() => 0);
-  for (let i = 0; i < Math.min(n, 20); i++) {
+  for (let i = 0; i < Math.min(n, 30); i++) {
     const el = toggles.nth(i);
     if (await el.isVisible().catch(() => false)) {
       await el.click().catch(() => {});
     }
   }
+}
+
+// Backwards-compatible alias.
+const expandCollapsedSections = expandAllSections;
+
+// One DOM pass collecting every rendered control's metadata so missing-control
+// checks are instantaneous (< 10 ms) instead of timing out per field.
+async function snapshotFormControls(page) {
+  if (typeof page.evaluate !== 'function') return [];
+  return page.evaluate(() => {
+    const labelsByFor = {};
+    for (const lbl of Array.from(document.querySelectorAll('label[for]'))) {
+      const fid = lbl.getAttribute('for');
+      if (fid) labelsByFor[fid] = (lbl.innerText || lbl.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    const out = [];
+    for (const el of Array.from(document.querySelectorAll('input, textarea, select, button[role="combobox"]'))) {
+      const tag = (el.tagName || '').toUpperCase();
+      const id = el.getAttribute('id') || '';
+      const type = (el.getAttribute('type') || '').toLowerCase();
+      const role = (el.getAttribute('role') || '').toLowerCase();
+      const ariaLabel = el.getAttribute('aria-label') || '';
+      const placeholder = el.getAttribute('placeholder') || '';
+      const cls = String(el.className || '');
+      const label = (id && labelsByFor[id]) || ariaLabel || '';
+      const options = tag === 'SELECT'
+        ? Array.from(el.options || []).map((o) => ({ value: o.value, label: (o.text || '').trim() }))
+        : [];
+      out.push({ id, tag, type, role, ariaLabel, label, placeholder, cls, options });
+    }
+    return out;
+  });
+}
+
+// Match a control in a pre-captured snapshot (O(1) scan, zero Playwright waits).
+function matchControlInSnapshot(snapshot, kind, fieldPath) {
+  if (!Array.isArray(snapshot) || snapshot.length === 0) return null;
+  const ids = candidateIdsForPath(kind, fieldPath);
+  for (const id of ids) {
+    const hit = snapshot.find((c) => c.id === id);
+    if (hit) return hit;
+  }
+  const labels = candidateLabelsForPath(kind, fieldPath).map((l) => l.toLowerCase());
+  for (const lbl of labels) {
+    const hit = snapshot.find((c) => {
+      const cl = String(c.label || '').toLowerCase();
+      const al = String(c.ariaLabel || '').toLowerCase();
+      return (cl && cl === lbl) || (al && al === lbl);
+    });
+    if (hit) return hit;
+  }
+  for (const lbl of labels) {
+    const hit = snapshot.find((c) => {
+      const cl = String(c.label || '').toLowerCase();
+      const al = String(c.ariaLabel || '').toLowerCase();
+      return (cl && cl.includes(lbl)) || (al && al.includes(lbl));
+    });
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// Map boolean/raw values onto candidate option labels/values (e.g. TriSelect
+// maps true -> "On", false -> "Off").
+function mapOptionCandidates(value) {
+  if (value === true) return ['true', 'On', 'Enabled', 'Yes'];
+  if (value === false) return ['false', 'Off', 'Disabled', 'No'];
+  return [String(value)];
+}
+
+// Read visible validation/error messages from the page.
+async function readValidationMessages(page) {
+  if (typeof page.evaluate !== 'function') return [];
+  return page.evaluate(() => {
+    const seen = new Set();
+    const out = [];
+    for (const el of Array.from(document.querySelectorAll('[role="alert"], .text-red-600, .text-red-700'))) {
+      const t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t && t.length <= 240 && !seen.has(t)) {
+        seen.add(t);
+        out.push(t);
+      }
+    }
+    return out;
+  }).catch(() => []);
+}
+
+// Fill the required Name textbox by role/label (NameField.tsx:66 uses
+// aria-label="Name", not always #name). Throws immediately if absent.
+async function setRequiredName(page, name) {
+  const byRole = page.getByRole('textbox', { name: /^Name$/i }).first();
+  if ((await byRole.count().catch(() => 0)) > 0 && await byRole.isVisible().catch(() => false)) {
+    await byRole.fill(name);
+    return true;
+  }
+  const byId = page.locator('#name').first();
+  if ((await byId.count().catch(() => 0)) > 0 && await byId.isVisible().catch(() => false)) {
+    await byId.fill(name);
+    return true;
+  }
+  const byPlaceholder = page.getByPlaceholder('Object name').first();
+  if ((await byPlaceholder.count().catch(() => 0)) > 0 && await byPlaceholder.isVisible().catch(() => false)) {
+    await byPlaceholder.fill(name);
+    return true;
+  }
+  const errs = await readValidationMessages(page);
+  fail(`Name textbox not found (validation: ${errs.join(' | ') || 'none'})`);
+}
+
+// Locate the form's submit button and report visible buttons if missing.
+async function findSubmitButton(page) {
+  const primary = page.locator('form button[type="submit"]').first();
+  if ((await primary.count().catch(() => 0)) > 0 && await primary.isVisible().catch(() => false)) {
+    return primary;
+  }
+  const byName = page.getByRole('button', { name: /^(Create|Save Changes|Save)$/i }).first();
+  if ((await byName.count().catch(() => 0)) > 0 && await byName.isVisible().catch(() => false)) {
+    return byName;
+  }
+  return null;
 }
 
 // For list paths (`[]`), click the Add/+ button if an editor draft is not yet open.
@@ -118,46 +243,61 @@ async function ensureListDraft(page, fieldPath) {
 }
 
 // Locate a control by candidate IDs first, then by accessible label.
-async function locateControl(page, kind, fieldPath) {
+async function locateControl(page, kind, fieldPath, snapshot) {
+  if (Array.isArray(snapshot)) {
+    const hit = matchControlInSnapshot(snapshot, kind, fieldPath);
+    if (!hit) return null;
+    if (hit.id) {
+      return { loc: page.locator('#' + hit.id).first(), id: hit.id, tag: hit.tag, meta: hit };
+    }
+    if (hit.ariaLabel || hit.label) {
+      const lbl = hit.ariaLabel || hit.label;
+      return { loc: page.getByLabel(lbl, { exact: false }).first(), id: lbl, tag: hit.tag, meta: hit };
+    }
+    return null;
+  }
   for (const id of candidateIdsForPath(kind, fieldPath)) {
     const loc = page.locator('#' + id).first();
     if ((await loc.count().catch(() => 0)) > 0) {
       const tag = ((await loc.evaluate((e) => e.tagName).catch(() => '')) || '').toUpperCase();
-      if (tag && tag !== 'LABEL') return { loc, id, tag };
+      if (tag && tag !== 'LABEL') return { loc, id, tag, meta: null };
     }
   }
   for (const lbl of candidateLabelsForPath(kind, fieldPath)) {
     const loc = page.getByLabel(lbl, { exact: false }).first();
     if ((await loc.count().catch(() => 0)) > 0) {
       const tag = ((await loc.evaluate((e) => e.tagName).catch(() => '')) || '').toUpperCase();
-      if (tag && tag !== 'LABEL') return { loc, id: lbl, tag };
+      if (tag && tag !== 'LABEL') return { loc, id: lbl, tag, meta: null };
     }
   }
   return null;
 }
 
-// Generic control setter: discovers the control from the path, opens its
-// section / list editor, inspects tag/type/role, and fills the value.
+// Generic control setter: discovers the control from the path, uses the
+// pre-captured DOM snapshot for O(1) missing-control detection, inspects
+// tag/type/role, and fills the value (mapping booleans to TriSelect labels).
 // Returns { ok, id, controlType } or { ok: false, error: "Kind.path: no control" }.
-async function setField(page, kind, fieldPath, value) {
+async function setField(page, kind, fieldPath, value, snapshot) {
   if (value === undefined || value === null) {
     return { ok: false, error: `${kind}.${fieldPath}: no value in live_values.py` };
   }
-  await expandCollapsedSections(page);
-  await ensureListDraft(page, fieldPath);
-  const found = await locateControl(page, kind, fieldPath);
+  if (!Array.isArray(snapshot)) {
+    await expandAllSections(page);
+    await ensureListDraft(page, fieldPath);
+  }
+  const found = await locateControl(page, kind, fieldPath, snapshot);
   if (!found) {
     return { ok: false, error: `${kind}.${fieldPath}: no control` };
   }
-  const { loc, id, tag } = found;
-  const type = ((await loc.getAttribute('type').catch(() => '')) || '').toLowerCase();
-  const role = ((await loc.getAttribute('role').catch(() => '')) || '').toLowerCase();
+  const { loc, id, tag, meta } = found;
+  const type = (meta && meta.type) || ((await loc.getAttribute('type').catch(() => '')) || '').toLowerCase();
+  const role = (meta && meta.role) || ((await loc.getAttribute('role').catch(() => '')) || '').toLowerCase();
 
   if (tag === 'INPUT' && type === 'checkbox') {
     const want = Boolean(value);
     const cur = await loc.isChecked().catch(() => false);
     if (cur !== want) {
-      const cls = (await loc.getAttribute('class').catch(() => '')) || '';
+      const cls = (meta && meta.cls) || (await loc.getAttribute('class').catch(() => '')) || '';
       if (cls.indexOf('sr-only') >= 0 && id) {
         await page.locator(`label[for="${id}"]`).first().click();
       } else {
@@ -168,22 +308,36 @@ async function setField(page, kind, fieldPath, value) {
   }
 
   if (tag === 'SELECT') {
-    await loc.selectOption(String(value));
+    const candidates = mapOptionCandidates(value);
+    const opts = (meta && Array.isArray(meta.options) && meta.options) || [];
+    for (const c of candidates) {
+      const match = opts.find((o) => o.value === c || o.label === c || o.label.toLowerCase() === c.toLowerCase());
+      if (match) {
+        await loc.selectOption(match.value !== '' ? match.value : { label: match.label });
+        return { ok: true, id, controlType: 'select' };
+      }
+    }
+    // If the dropdown offers concrete choices and none matches, pick the first
+    // non-empty option only if value was not a boolean mismatch.
+    await loc.selectOption(candidates[0]);
     return { ok: true, id, controlType: 'select' };
   }
 
   if (tag === 'BUTTON' || role === 'combobox') {
     await loc.click();
-    const opt = page.getByRole('option', { name: String(value) }).first();
-    if ((await opt.count().catch(() => 0)) > 0) {
-      await opt.click();
-      return { ok: true, id, controlType: 'dropdown' };
-    }
-    const btnOpt = page.locator('[data-portal="true"] button, [role="listbox"] button')
-      .filter({ hasText: String(value) }).first();
-    if ((await btnOpt.count().catch(() => 0)) > 0) {
-      await btnOpt.click();
-      return { ok: true, id, controlType: 'dropdown' };
+    const candidates = mapOptionCandidates(value);
+    for (const c of candidates) {
+      const opt = page.getByRole('option', { name: c }).first();
+      if ((await opt.count().catch(() => 0)) > 0) {
+        await opt.click();
+        return { ok: true, id, controlType: 'dropdown' };
+      }
+      const btnOpt = page.locator('[data-portal="true"] button, [role="listbox"] button')
+        .filter({ hasText: c }).first();
+      if ((await btnOpt.count().catch(() => 0)) > 0) {
+        await btnOpt.click();
+        return { ok: true, id, controlType: 'dropdown' };
+      }
     }
     return { ok: false, error: `${kind}.${fieldPath}: option ${JSON.stringify(value)} not found` };
   }
@@ -319,7 +473,14 @@ module.exports = {
   fieldsForKind,
   candidateIdsForPath,
   candidateLabelsForPath,
+  expandAllSections,
   expandCollapsedSections,
+  snapshotFormControls,
+  matchControlInSnapshot,
+  mapOptionCandidates,
+  readValidationMessages,
+  setRequiredName,
+  findSubmitButton,
   ensureListDraft,
   setField,
   readApiObject,

@@ -10,6 +10,8 @@ const {
   fieldsForKind,
   candidateIdsForPath,
   candidateLabelsForPath,
+  matchControlInSnapshot,
+  mapOptionCandidates,
   setField,
   getAtPath,
   flattenLeaves,
@@ -115,6 +117,18 @@ async function run() {
   const rMiss = await setField(page, 'Agent', 'spec.noSuchField', 'val');
   assert.strictEqual(rMiss.ok, false);
   assert.strictEqual(rMiss.error, 'Agent.spec.noSuchField: no control');
+
+  // Snapshot matching & TriSelect boolean mapping
+  const snap = [
+    { id: 'worker-a2a-enabled', tag: 'SELECT', type: '', role: '', ariaLabel: '', label: 'A2A Enabled', options: [{ value: '', label: 'Default' }, { value: 'true', label: 'On' }, { value: 'false', label: 'Off' }] },
+  ];
+  assert.strictEqual(matchControlInSnapshot(snap, 'Agent', 'spec.worker.a2a.enabled').id, 'worker-a2a-enabled');
+  assert.strictEqual(matchControlInSnapshot(snap, 'Agent', 'spec.nonExistent'), null);
+  assert.deepStrictEqual(mapOptionCandidates(true), ['true', 'On', 'Enabled', 'Yes']);
+  assert.deepStrictEqual(mapOptionCandidates(false), ['false', 'Off', 'Disabled', 'No']);
+  const rSnapMiss = await setField(page, 'Agent', 'spec.nonExistent', 'val', snap);
+  assert.strictEqual(rSnapMiss.ok, false);
+  assert.strictEqual(rSnapMiss.error, 'Agent.spec.nonExistent: no control');
 
   // 5. getAtPath, flattenLeaves, compareObjectPaths, assertNoUnexpectedChanges.
   const obj = { spec: { displayName: 'Alpha', a2a: { enabled: true }, rules: [{ name: 'r1', effect: 'Allow' }] } };
