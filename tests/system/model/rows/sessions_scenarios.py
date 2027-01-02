@@ -337,6 +337,21 @@ def session_two_viewers(world, engine=None, **_):
     finally:
         _scen_sweep(world, agent, name)
 
+def _share_ws_ready(world, token, mode="ro", timeout_s=120.0):
+    """A share websocket whose handshake is retried while the server
+    answers its documented, retryable 503 (the agent not ready yet, or the
+    daemon's engine still warming up); any other refused handshake is
+    raised at once."""
+    from ws import WsError
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            return _share_ws(world, token, mode=mode)
+        except WsError as e:
+            if "503" not in str(e) or time.monotonic() >= deadline:
+                raise
+            time.sleep(2.0)
+
 @c.scenario("session: is shared by a link read-only, and by a link that may write")
 def session_share_links(world, engine=None, **_):
     """The share link bridges the same terminal: with readOnly on, pasted
@@ -352,7 +367,15 @@ def session_share_links(world, engine=None, **_):
         ctx.env.rest.post_json(_session_url(world, name) + "/share",
                                {"enabled": True, "readOnly": True})
         token = _share_token(world, name)
+        # The info route answers 503 'The agent of this session is not
+        # running. Try again later.' (share_handler.go errShareWaiting)
+        # while the agent's Ready status lags the session that is already
+        # running: retry that documented answer, nothing else.
         code, info = ctx.env.rest.get_json("/s/%s/info" % token)
+        deadline = time.monotonic() + 120.0
+        while code == 503 and time.monotonic() < deadline:
+            time.sleep(2.0)
+            code, info = ctx.env.rest.get_json("/s/%s/info" % token)
         ctx.assert_eq("session-share.info.read-only",
                       (code, (info or {}).get("readOnly")), (200, True))
         # The CLI refuses a share of a session that is not there: non-zero
@@ -366,7 +389,7 @@ def session_share_links(world, engine=None, **_):
                            "--server", rest.base, "--token", rest.token,
                            "-n", ns],
                           "HTTP 404", code=1, refusal="no such object")
-        link = _open_ws(lambda: _share_ws(world, token, "ro"))
+        link = _open_ws(lambda: _share_ws_ready(world, token, "ro"))
         ctx.assert_eq("session-share.link.open", link is not None, True,
                       "the share link opens as a websocket")
         try:
@@ -387,7 +410,7 @@ def session_share_links(world, engine=None, **_):
             if link is not None:
                 link.close()
         _patch_spec(world, name, {"share": {"enabled": True, "readOnly": False}})
-        link = _open_ws(lambda: _share_ws(world, token, "rw"))
+        link = _open_ws(lambda: _share_ws_ready(world, token, "rw"))
         ctx.assert_eq("session-share.link.reopen", link is not None, True)
         try:
             if link is None:
