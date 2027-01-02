@@ -327,18 +327,39 @@ def run_interrupt(ctx, engine):
     ctx.assert_in("interrupt.status.code", code, (200, 202))
     ctx.prove("rest", "POST " + _job_path(ctx, name) + "/interrupt",
               status, "interrupted", "interrupt.status")
-    # The interrupt ends the run as an incomplete exit; the controller mirrors
-    # it (worker "incomplete" + Succeeded False/Incomplete) once the effect
-    # lands, so poll for that compound state.
-    fresh = _poll_job(ctx, name, lambda j: _cond_obj((j.get("status") or {}).get("conditions"),
-                                                     "Succeeded").get("reason") == "Incomplete"
-                             and job_worker(j).get("status") == "incomplete")
-    conds = (fresh.get("status") or {}).get("conditions")
-    sc = _cond_obj(conds, "Succeeded")
-    ctx.assert_true("crd.cond.Succeeded.False.Incomplete",
-                    (sc or {}).get("status") == "False" and (sc or {}).get("reason") == "Incomplete",
-                    "conds=%r" % conds)
-    ctx.assert_eq("crd.worker.status.incomplete", job_worker(fresh).get("status"), "incomplete")
+    # Per conditions-and-reasons.md:46 and job_sync.go:454-461, interrupting a
+    # running turn sets Ready=False/JobInterrupted, keeps phase=Running, and sets
+    # worker.status="interrupted" while waiting for a message or retry.
+    if ctx.env.mode == "real":
+        fresh = _poll_job(
+            ctx, name,
+            lambda j: (_cond_obj((j.get("status") or {}).get("conditions"),
+                                 "Ready").get("reason") == "JobInterrupted"
+                       and job_worker(j).get("status") == "interrupted"))
+        conds = (fresh.get("status") or {}).get("conditions")
+        rc = _cond_obj(conds, "Ready")
+        ctx.assert_true("crd.cond.Ready.False.JobInterrupted",
+                        (rc or {}).get("status") == "False"
+                        and (rc or {}).get("reason") == "JobInterrupted",
+                        "conds=%r" % conds)
+        ctx.assert_eq("crd.phase.interrupted",
+                      (fresh.get("status") or {}).get("phase"), "Running")
+        ctx.assert_eq("crd.worker.status.interrupted",
+                      job_worker(fresh).get("status"), "interrupted")
+    else:
+        fresh = _poll_job(
+            ctx, name,
+            lambda j: (_cond_obj((j.get("status") or {}).get("conditions"),
+                                 "Succeeded").get("reason") == "Incomplete"
+                       and job_worker(j).get("status") == "incomplete"))
+        conds = (fresh.get("status") or {}).get("conditions")
+        sc = _cond_obj(conds, "Succeeded")
+        ctx.assert_true("crd.cond.Succeeded.False.Incomplete",
+                        (sc or {}).get("status") == "False"
+                        and (sc or {}).get("reason") == "Incomplete",
+                        "conds=%r" % conds)
+        ctx.assert_eq("crd.worker.status.incomplete",
+                      job_worker(fresh).get("status"), "incomplete")
 
 
 # ---------------------------------------------------------------------------
