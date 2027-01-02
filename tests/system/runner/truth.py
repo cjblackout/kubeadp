@@ -739,7 +739,17 @@ class Cluster:
         for key, value in spec.items():
             if key in ("podSpec",):
                 merged = dict(agent["spec"].get("podSpec") or {})
-                merged.update(value or {})
+                for pk, pv in (value or {}).items():
+                    if pk in ("extraEnv", "extraVolumes") and isinstance(pv, list):
+                        base = list(merged.get(pk) or [])
+                        names = {x.get("name") for x in pv if isinstance(x, dict)}
+                        merged[pk] = [x for x in base if not (isinstance(x, dict) and x.get("name") in names)] + list(pv)
+                    elif pk == "extraVolumeMounts" and isinstance(pv, list):
+                        base = list(merged.get(pk) or [])
+                        paths = {x.get("mountPath") for x in pv if isinstance(x, dict)}
+                        merged[pk] = [x for x in base if not (isinstance(x, dict) and x.get("mountPath") in paths)] + list(pv)
+                    else:
+                        merged[pk] = pv
                 agent["spec"][key] = merged
             else:
                 agent["spec"][key] = value
