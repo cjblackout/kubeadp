@@ -608,7 +608,7 @@ fn behavior_contract_table() {
             run: case_model_and_arg_change,
         },
         BehaviorCase {
-            name: "late_credentials_compaction_memory_and_supervisor_restart",
+            name: "supervisor_restart",
             run: case_late_credentials_compaction_memory_and_supervisor_restart,
         },
     ];
