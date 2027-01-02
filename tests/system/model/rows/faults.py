@@ -1334,12 +1334,19 @@ def cluster_operator_reinstall(w, engine="opencode"):
 #   - git host: a Project's repository address is configurable, so we point
 #              it at the same controllable server proxying to the http git
 #              server, and make the checkout wait / refuse / cut / arrive late.
-#   - message server: the product lets no case set the message address (it is
-#              the product-internal A2A mesh), and the API server and the
-#              identity provider are cluster-wide operator services. A fault
-#              of them needs operator-lane reach, and a cut that would also
-#              hold the independent control run (breaking "others go on"), so
-#              those rows stay open with NotClaimed rather than faked.
+#   - message server: every run reaches the product's message plane through
+#              the one operator server Service (KUBEADP_A2A_OPERATOR_URL, bound
+#              to the controller --a2a-operator-url); no case can set that
+#              address, and cutting it also holds the independent control run
+#              (breaking "others go on"), so the row stays open with
+#              NotClaimed rather than faked.
+#   - API server: the agent reaches the operator API through its cluster
+#              ServiceAccount and the operator server Service; no
+#              case-configurable address and a cut also holds every run.
+#   - identity provider: the OIDC issuer is the cluster's (A2AOIDCMirror
+#              mirrors it from the kube-apiserver into ConfigMap
+#              a2a.ClusterOIDCConfigMapName), so there is no per-service OIDC
+#              address a case could point at its own in-namespace server.
 #
 # The controllable server records every request it handles, so a scenario can
 # assert the fault was actually met (the count grew) and not just imagined.
@@ -1372,6 +1379,52 @@ def _svc_other(service, fault, why):
     raise c.NotClaimed(
         "fault of the %r service (%r) is not runnable here: %s. Left open "
         "rather than faked." % (service, fault, why))
+
+
+# The product's wiring that keeps three service rows genuinely unproducible
+# from a case namespace. Verified in the controller source (and kept as the
+# product's own sentence, not as an excuse):
+#   - message server: every run reports and discovers through one shared
+#     message plane, KUBEADP_A2A_OPERATOR_URL (the operator server Service,
+#     bound to the controller --a2a-operator-url), which the Helm chart puts
+#     into every resolved run; no case can set that address, and cutting it
+#     would also hold the independent noop control run, so "others go on"
+#     cannot be proven.
+#   - API server: the agent reaches the operator API through its cluster
+#     ServiceAccount and the operator server Service; no case-configurable
+#     address, and a cut also holds every run.
+#   - identity provider: the OIDC issuer is the cluster's; the A2AOIDCMirror
+#     mirrors the cluster ServiceAccount OIDC issuer and JWKS from the
+#     kube-apiserver into ConfigMap a2a.ClusterOIDCConfigMapName, so there is
+#     no per-service operator OIDC address a case could point at its own
+#     in-namespace identity server.
+_SVC_UNREACHABLE = {
+    "message server":
+        "every run reaches the message plane through the one operator server "
+        "Service (KUBEADP_A2A_OPERATOR_URL, bound to --a2a-operator-url); a "
+        "case cannot set that address, and cutting it also holds the "
+        "independent noop control run, so 'others go on' cannot be proven",
+    "API server":
+        "the agent reaches the operator API through its cluster ServiceAccount "
+        "and the operator server Service; a case cannot set that address and "
+        "cutting it also holds every run, so 'others go on' cannot be proven",
+    "identity provider":
+        "the OIDC issuer is the cluster's: A2AOIDCMirror mirrors the cluster "
+        "ServiceAccount OIDC issuer and JWKS from the kube-apiserver into "
+        "ConfigMap a2a.ClusterOIDCConfigMapName; there is no per-service "
+        "operator OIDC address a case could point at its own in-namespace "
+        "identity server",
+}
+
+
+def _svc_unreachable(service, fault):
+    """The reason a (service, fault) row of a cluster-wide shared service is
+    left open: the confirmed wiring that makes it unproducible in a case
+    namespace and that forbids cutting it without breaking the scenarios' own
+    'others go on' assertion."""
+    _svc_other(service, fault, _SVC_UNREACHABLE.get(
+        service, "it is a cluster-wide operator service a case namespace "
+                 "cannot reach or cut without also holding the control run"))
 
 
 # A single portable controllable server: a python proxy that puts the named
@@ -1701,10 +1754,7 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
     cl = _cl(ctx)
     ns = _ns(ctx)
     if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
-        _svc_other(service, fault,
-                   "no settable address and not a run-local broken service; "
-                   "a %r is operator-wide and its fault would also hold the "
-                   "independent control run" % service)
+        _svc_unreachable(service, fault)
     agent = _agent(ctx, engine)
     need, other = {}, {}
     proxy_ref = {}
@@ -1784,9 +1834,7 @@ def fault_service_state_right_again(w, service, fault, engine="opencode"):
             "after 5 minutes) proves this row; %r has no self-recovery"
             % fault)
     if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
-        _svc_other(service, fault,
-                   "a %r has no settable address / nothing that returns on "
-                   "its own in a case namespace" % service)
+        _svc_unreachable(service, fault)
     cl = _cl(ctx)
     ns = _ns(ctx)
     agent = _agent(ctx, engine)
