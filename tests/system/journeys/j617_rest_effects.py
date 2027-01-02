@@ -554,12 +554,21 @@ def _case_job_gets(ctx, engine):
 def _case_agent_writes(ctx, engine):
     """Suspend scales the agent's worker to zero, so its pod goes away; resume
     brings the pod back and the worker answers again -- both read from the pod
-    list and the worker, not from the action's own answer. gc, init and
-    jobs/repair need a retention setting, a removed workspace or a corrupted
-    record INSIDE the pod, which this case cannot make reliably, so those points
-    stay open (no proof is better than a hollow one) at the worker routes
-    POST /api/v1/gc (mod.rs:140), /init (mod.rs:141) and /jobs/repair
-    (mod.rs:111) in src/kubeadp-agent/src/server/mod.rs.
+    list and the worker, not from the action's own answer.
+
+    gc, init and jobs/repair each need a precondition INSIDE the running
+    agent's pod that this case cannot make reliably, so those points stay open
+    (no proof is better than a hollow one) at the worker routes POST /api/v1/gc,
+    /init and /jobs/repair (src/kubeadp-agent/src/server/mod.rs):
+    - gc (core/commands/gc.rs) only prunes jobs aged past its retention
+      (GC_MIN_AGE_FOR_MAX_JOBS_HOURS = 24), and a fresh agent has nothing due;
+      proving the effect means faking a job's age in the live agent's state;
+    - init (core/commands/init.rs) with no flags only re-ensures the state store
+      the running agent already has, so its 200 proves nothing unless I first
+      delete the live agent's state store;
+    - jobs/repair (core/commands/repair.rs, all=true) reports healthy on an
+      undamaged worktree, so proving the effect means damaging a worktree the
+      live agent owns.
     """
     if not _guard(ctx, "j617.agentw"):
         return
