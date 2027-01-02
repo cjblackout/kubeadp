@@ -126,8 +126,25 @@ def _submit_phase(ctx, sess):
     # engine and model when it takes the session), not from a live phase
     # that may already read Running. The controller emits no event for the
     # submit, so the log is the independent record here.
-    _c, log_text = ctx.env.rest.get_text(_sess_base(ctx, sess) + "/log")
-    events = _log_events(log_text)
+    # Poll the session log briefly: the controller starts the session
+    # asynchronously after POST /agentsessions returns 201, so the very first
+    # read can still see events=[].
+    events = []
+    if ctx.env.mode == "real":
+        def _has_started():
+            nonlocal events
+            _c, log_text = ctx.env.rest.get_text(_sess_base(ctx, sess) + "/log")
+            events = _log_events(log_text)
+            return "started" in events
+        try:
+            poll_until(_has_started, timeout=60.0, interval=2.0,
+                       desc="session %s started event in log" % sess)
+        except TimeoutError:
+            _c, log_text = ctx.env.rest.get_text(_sess_base(ctx, sess) + "/log")
+            events = _log_events(log_text)
+    else:
+        _c, log_text = ctx.env.rest.get_text(_sess_base(ctx, sess) + "/log")
+        events = _log_events(log_text)
     ctx.assert_eq("j391.submit.started", "started" in events, True,
                   "the daemon started the session after the submit "
                   "(events=%r)" % (events,))

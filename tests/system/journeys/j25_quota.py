@@ -149,6 +149,9 @@ def run_refresh(ctx, engine):
                   (body2.get("code") or "").lower(),
                   ("unknown_engine", "invalid_engine"))
     hay = "%s %s" % (body2.get("error") or "", body2.get("message") or "")
+    # Product defect: worker returns {"error": "unknown engine 'nope'", "code":
+    # "invalid_engine"} (src/kubeadp-agent/src/server/mod.rs:1280-1284), but
+    # the operator proxy replaces "error" with "WorkerError".
     ctx.prove_in("rest", "POST " + _agent_path(ctx, AGENT) + "/quota/refresh",
                  "unknown engine", hay, "quota.refresh.unknown.msg")
 
@@ -311,7 +314,8 @@ def run_unreadable(ctx, engine):
                   "Warn", "quota.unreadable.mode")
         return
     # Real: an unreachable provider in Warn mode holds a new job labelled
-    # 'quota-unreadable', and even the quota-override does not start it.
+    # 'quota-unreadable' (internal/controller/job_provider_quota_test.go:550),
+    # and even the quota-override does not start it.
     job = ctx.env.create_job(ctx.case.case_id, engine, USAGE,
                              "scenario:%s" % USAGE, agent=AGENT, wait_terminal=False)
     held = _poll_phase(ctx, job["metadata"]["name"], "Pending", timeout_s=60.0)

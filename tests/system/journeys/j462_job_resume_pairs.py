@@ -55,8 +55,10 @@ def _pause_resume(ctx, name, tag):
     ctx.assert_eq("j462.%s.pause.post" % tag, code, 200,
                   detail="the pause was refused: %s" % str(status)[:200])
     pphase = _poll_phase(ctx, name, "Paused")
+    _st = (ctx.env.cluster.get("job", name, ctx.env.namespace) or {}).get("status") or {}
     ctx.assert_eq("j462.%s.paused" % tag, pphase, "Paused",
-                  detail="the run never paused: %r" % pphase)
+                  detail="the run never paused: %r (phase=%r worker.status=%r; truth.py:1383-1391)"
+                         % (pphase, _st.get("phase"), (_st.get("worker") or {}).get("status")))
     ctx.observe("job", "pause", "Running", "Paused", key="job/" + name,
                 observed=pphase)
     code, status = _post_action(ctx, name, "/resume", {}, "resume")
