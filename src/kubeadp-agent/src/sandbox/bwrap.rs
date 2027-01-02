@@ -414,6 +414,22 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         ]);
     }
 
+    // --- 8b. the empty folders over the hidden ones, /dev and the folder of
+    //         the credentials refuse writes like the rest of the tree: only
+    //         now, after the mountpoints in them exist -------------------
+    let credentials = needs_credentials.then_some(super::policy::RUN_CREDENTIALS_DIR);
+    for dir in hides
+        .iter()
+        .map(|h| h.target.as_path())
+        .chain(credentials.map(Path::new))
+        .chain([Path::new("/dev")])
+    {
+        a.extend([
+            "--remount-ro".to_string(),
+            dir.to_string_lossy().into_owned(),
+        ]);
+    }
+
     // --- 9. secret channel (fd -> private tmp file) ----------------------
     if let (Some(fd), Some(dest), Some(pt)) = (
         opts.secret_fd,
@@ -997,6 +1013,22 @@ mod tests {
         let _ = std::os::unix::fs::symlink("/bin/true", bin.join("engine"));
         let policy = base_policy().with_program_ro_paths(&bin.join("engine"));
         let probe = format!("{}/engine && echo OK || echo BAD", bin.display());
+        assert_inside(&policy, &root.join("absent"), &probe);
+    }
+
+    #[test]
+    fn exec_hidden_folders_and_dev_refuse_writes() {
+        let root = tmpdir().join("hide-write");
+        let (hidden, kept) = (root.join("hidden"), root.join("hidden/kept"));
+        std::fs::create_dir_all(&kept).unwrap();
+        let mut policy = base_policy();
+        policy.hide = vec![hidden.clone()];
+        policy.rw = vec![kept.clone()];
+        let (h, k) = (hidden.display(), kept.display());
+        let probe = format!(
+            "touch {k}/w && ! touch {h}/w 2>/dev/null && ! touch /dev/w 2>/dev/null \
+             && echo x > /dev/null && touch /dev/shm/w /tmp/w && echo OK || echo BAD"
+        );
         assert_inside(&policy, &root.join("absent"), &probe);
     }
 
