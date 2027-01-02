@@ -2334,10 +2334,12 @@ def iso_grants(w, engine, runtime):
         pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
 
         def _policy():
+            # core/git.rs:728-742 writes session policies to
+            # <state_root>/logs/session-policy-<key>.policy.json (/data/sessions/logs).
             return ctx.env.cluster.exec_in_pod(
                 pod, ns, ["sh", "-c",
-                          "grep -rl \"iso-grants-ro\" /workspace/.agent-run "
-                          "2>/dev/null | head -1 | xargs -r cat"],
+                          "grep -rl \"iso-grants-ro\" /data/sessions/logs "
+                          "/workspace/.agent-run 2>/dev/null | head -1 | xargs -r cat"],
                 container=container) or ""
         raw = None
         try:
@@ -2348,7 +2350,7 @@ def iso_grants(w, engine, runtime):
         import json as _json
         ctx.assert_true("iso.grants.policy_found", raw,
                         "no sandbox policy file carrying the grants was found "
-                        "under /workspace/.agent-run")
+                        "under /data/sessions/logs or /workspace/.agent-run")
         pol = _json.loads(raw)
         grants = pol.get("grants") or {}
         ctx.assert_true("iso.grants.ro_in_policy",
