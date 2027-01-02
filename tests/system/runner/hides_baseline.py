@@ -315,7 +315,6 @@ LITERAL = {
     "platform.py:doc_recipes": 1,
     "platform.py:iso_actions": 1,
     "platform.py:iso_creds": 1,
-    "platform.py:iso_envlink": 1,
     "platform.py:iso_grants": 1,
     "platform.py:iso_net": 1,
     "platform.py:iso_procs": 1,
