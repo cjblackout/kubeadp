@@ -40,20 +40,34 @@ _POOL = 20
 
 
 def _check_rule(cl, ns, kind, rule):
-    """The two dry runs for one rule: an open reason, or
+    """The two dry runs for one rule: an open reason, a defaulted-required
+    check (the server fills the default instead of refusing), or
     (valid accepted, violation refused, names the field, fits the keyword,
-    the refusal text)."""
+    the valid refusal text, the violation refusal text)."""
     schema = lr._spec_schema(kind)
     violated, reason = lr.violated_object(kind, rule, ns, schema)
     if violated == "transition":
         return ("transition", None)  # the immutable rule: the transition case
     if violated is None:
         return ("open", reason)
-    vrc, _vout = cl.check(lr.valid_object(kind, rule, ns, schema))
+    has_def, def_val = lr.default_of_rule(kind, rule, schema)
+    if has_def:
+        rc, obj = cl.check_create_object(violated)
+        if rc != 0:
+            _, err = cl.check_create(violated)
+            return ("defaulted", False,
+                    "the object without the field is not accepted (rc %s): %s"
+                    % (rc, err.strip()))
+        if obj is None:
+            return ("defaulted", False, "the dry run returned no object")
+        got = lr._value_at(obj.get("spec", {}), lr.parts_of(rule))
+        return ("defaulted", got == def_val,
+                "the server returned %r, the default is %r" % (got, def_val))
+    vrc, vout = cl.check(lr.valid_object(kind, rule, ns, schema))
     orc, oout = cl.check(violated)
     return (vrc == 0, orc != 0,
             lr.field_name(rule) in oout, lr.expected_message(rule) in oout,
-            oout[:240])
+            vout.strip(), oout.strip())
 
 
 def _make(kind):
@@ -75,20 +89,28 @@ def _make(kind):
             if res[0] == "open":
                 open_.append("%s (%s)" % (rule["id"], res[1]))
                 continue
-            valid_ok, refused, named, fit, detail = res
             rid = rule["id"]
+            if res[0] == "defaulted":
+                ok, detail = res[1], res[2]
+                with ctx.part(rid):
+                    ctx.assert_true(
+                        "J615 %s: required field with default is filled by the server"
+                        % rid, ok, detail)
+                    ctx.prove("crd_rule", rid, ok, True, "J615 %s" % rid)
+                continue
+            valid_ok, refused, named, fit, vdetail, odetail = res
             with ctx.part(rid):
                 ctx.assert_true("J615 %s: the valid value is accepted" % rid,
-                                valid_ok, detail)
+                                valid_ok, vdetail)
                 ctx.assert_true("J615 %s: the violation is refused" % rid,
-                                refused, detail)
+                                refused, odetail)
                 ctx.assert_true("J615 %s: the refusal names the field" % rid,
                                 named,
-                                "field %r: %s" % (lr.field_name(rule), detail))
+                                "field %r: %s" % (lr.field_name(rule), odetail))
                 ctx.assert_true("J615 %s: the refusal fits the keyword" % rid,
                                 fit,
                                 "keyword %r: %s"
-                                % (lr.expected_message(rule), detail))
+                                % (lr.expected_message(rule), odetail))
                 ctx.prove("crd_rule", rid,
                           valid_ok and refused and named and fit,
                           True, "J615 %s" % rid)
@@ -106,7 +128,9 @@ def _check_default(cl, ns, kind, d):
     base = lr.default_base(kind, ns, schema, d["path"])
     rc, obj = cl.check_create_object(base)
     if rc != 0:
-        return (False, "the object without the field is not accepted (rc %s)" % rc)
+        _, err = cl.check_create(base)
+        return (False, "the object without the field is not accepted (rc %s): %s"
+                % (rc, err.strip()))
     if obj is None:
         return (False, "the dry run returned no object")
     got = lr._value_at(obj.get("spec", {}), lr.lv._parts(d["path"]))
