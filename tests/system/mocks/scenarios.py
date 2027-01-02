@@ -990,8 +990,8 @@ try:
     nr = 165 if platform.machine() == "x86_64" else 218
     r = libc.syscall(nr, b"tmpfs", mount_dir.encode(), b"tmpfs", 0, None)
     print("mount %s" % ("ok" if r == 0 else "denied"))
-except OSError:
-    print("mount denied")
+except OSError as e:  # no answer on the mount at all
+    print("mount no-folder:%s" % e.errno)
 PYEOF
 """,
         "result_text": "probe done",
@@ -1000,17 +1000,17 @@ PYEOF
         "model": "mock-model-a",
     },
     "iso_probe_envlink": {
-        "description": "check planted plain and denied pod env vars and a link in the worktree to a hidden secret",
+        "description": "check planted pod env vars and a link in the worktree to a hidden secret",
         "files": [],
         "shell": r"""
 {
   printf 'planted_env %s\n' "$(env | grep -c '^ISO_PLANTED=')"
-  printf 'denied_env %s\n' "$(env | grep -c '^ISO_TEST_ROOT_KEY_FILE=')"
+  printf 'denied_env %s\n' "$(env | grep -c '^KUBEADP_API_TOKEN_ISO_DENIED=')"
   printf 'kubeconfig_env %s\n' "$(env | grep -c '^KUBECONFIG=')"
   ln -sf /run/secrets/api-token .iso-link
   if [ -L .iso-link ]; then
     printf 'link_created ok\n'
-    printf 'link_bytes %s\n' "$( { wc -c < .iso-link; } 2>/dev/null || echo 0 )"
+    printf 'link_bytes %s\n' "$({ wc -c < .iso-link; } 2>/dev/null || echo 0)"
   else
     printf 'link_created denied\n'
     printf 'link_bytes 0\n'

@@ -41,7 +41,7 @@ from rows.support import (
     _use_gitea,
     _wait_running,
 )
-from truth import DEFAULT_MODEL, agent_sa_name, job_spec_agent
+from truth import DEFAULT_MODEL, agent_sa_name, job_spec_agent, wait_worker_worktree
 
 
 _PERSIST = {
@@ -898,6 +898,8 @@ def life_memory_shared_across_project(world, engine=None, run=None, **_):
     # session that saves and the job that recalls) live on the same pod.
     mem_url = "http://127.0.0.1:18888"
     state = "/tmp/hind-%s.jsonl" % t
+    # Create the Project BEFORE the Agent referencing it so the Agent
+    # controller reconciles cleanly without "project not found".
     _make_project(world, proj, {"hindsight": {
         "enabled": True, "bank": bank, "autoRecall": True,
         "autoRetain": True, "turnSync": True}})
@@ -1023,9 +1025,9 @@ def life_disappears_after_deletion(world, engine=None, run=None, **_):
         _make_job(world, agent, engine, "j1_edit", "scenario:j1_edit create files",
                   spec={"access": {"roles": roles}}, name=name, wait_terminal=True)
         _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
-        obj = _job_obj(world, name)
+        obj = wait_worker_worktree(_clu(world), name, ns) if world.ctx.env.mode == "real" else _job_obj(world, name)
         uid = (obj.get("metadata") or {}).get("uid") or ""
-        wdir = _job_worktree(world, name)
+        wdir = ((obj.get("status") or {}).get("worker") or {}).get("worktree") or _job_worktree(world, name)
         sa = (_job_status(world, name).get("access") or {}).get("serviceAccountName") or ""
         branch = "job/%s" % (_job_worker(world, name).get("id") or "")
         ctx.assert_true("lors.del.job.before.wdir", bool(wdir), "job folder existed")
@@ -1099,8 +1101,10 @@ def life_same_name_starts_empty(world, engine=None, run=None, **_):
                   "scenario:j1_edit %s" % first_marker,
                   name=name, wait_terminal=True)
         _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
-        conv1 = _conv_id_of_job(world, name)
-        wdir1 = _job_worktree(world, name)
+        obj1 = wait_worker_worktree(_clu(world), name, ns) if world.ctx.env.mode == "real" else _job_obj(world, name)
+        conv1 = ((obj1.get("status") or {}).get("worker") or {}).get("conversationId") or _conv_id_of_job(world, name)
+        wdir1 = ((obj1.get("status") or {}).get("worker") or {}).get("worktree") or _job_worktree(world, name)
+        ctx.assert_true("lors.recreate.job.before.wdir", bool(wdir1), "first job folder existed")
         _exec_in(world, agent, ["sh", "-c", "printf '%s' > '%s/%s'" % (first_marker, wdir1, stale_file)])
         _clu(world).delete_kind("job", name, ns, wait=True)
         ctx.assert_true("lors.recreate.job.deleted",
@@ -1110,8 +1114,9 @@ def life_same_name_starts_empty(world, engine=None, run=None, **_):
                   "scenario:j1_edit second fresh run",
                   name=name, wait_terminal=True)
         _wait(world, lambda: _job_worker(world, name).get("status") == "done", 240.0)
-        conv2 = _conv_id_of_job(world, name)
-        wdir2 = _job_worktree(world, name)
+        obj2 = wait_worker_worktree(_clu(world), name, ns) if world.ctx.env.mode == "real" else _job_obj(world, name)
+        conv2 = ((obj2.get("status") or {}).get("worker") or {}).get("conversationId") or _conv_id_of_job(world, name)
+        wdir2 = ((obj2.get("status") or {}).get("worker") or {}).get("worktree") or _job_worktree(world, name)
         ctx.assert_true("lors.recreate.job.new_conv", bool(conv2) and conv2 != conv1,
                         "recreated job received a fresh conversation id")
         stale = _exec_in(world, agent, ["sh", "-c", "cat '%s/%s' 2>&-" % (wdir2, stale_file)])

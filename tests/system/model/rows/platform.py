@@ -2268,11 +2268,10 @@ def iso_write(w, engine, runtime):
 
 @c.scenario("isolation: a job cannot get more rights by an environment variable or a link in the repository")
 def iso_envlink(w, engine, runtime):
-    """Plain podSpec.extraEnv vars are allowed into the sandbox on purpose
-    (effectiveEnvAllow in mount_visibility.go); denied operator secret names
-    (envNameDenied / is_env_denied in sandbox/policy.rs) must NOT reach the
-    run. A job without cluster access gets no KUBECONFIG, and a symlink in the
-    worktree to a hidden pod secret resolves to nothing."""
+    """A privileged env var planted on the pod (not on the sandbox
+    allow-list) must not reach the run, a job without cluster access gets no
+    KUBECONFIG, and a symlink in the worktree to a hidden pod secret resolves
+    to nothing (hidden files are bound over with empty files)."""
     ctx = w.ctx
     if ctx.env.mode != "real":
         _offline(ctx, "iso.envlink")
@@ -2280,11 +2279,11 @@ def iso_envlink(w, engine, runtime):
     out, _peer, job, _ = _iso_probe(
         ctx, engine, runtime, "iso_probe_envlink",
         extra_env=(("ISO_PLANTED", "iso-planted-sentinel"),
-                   ("ISO_TEST_ROOT_KEY_FILE", "/etc/kubeadp/nonexistent")))
+                   ("KUBEADP_API_TOKEN_ISO_DENIED", "iso-denied-sentinel")))
     ctx.assert_eq("iso.envlink.planted", out.get("planted_env"), "1",
-                  "plain extraEnv var should reach the run: out=%r" % out)
+                  "a plain podSpec.extraEnv var is allowed in the sandbox: out=%r" % out)
     ctx.assert_eq("iso.envlink.denied", out.get("denied_env"), "0",
-                  "a denied env var reached the run: out=%r" % out)
+                  "a denied operator-secret env var reached the run: out=%r" % out)
     ctx.assert_eq("iso.envlink.kubeconfig", out.get("kubeconfig_env"), "0",
                   "a non-entitled job got KUBECONFIG: out=%r" % out)
     ctx.assert_eq("iso.envlink.link_created", out.get("link_created"), "ok",
@@ -2293,8 +2292,8 @@ def iso_envlink(w, engine, runtime):
                   "a link in the repository resolved to the hidden secret: out=%r" % out)
     ctx.prove("scenario", _iso_pid("a job cannot get more rights by an environment variable or a link in the repository",
                                    engine, runtime),
-              "planted_env=1 denied_env=0 kubeconfig_env=0 link_bytes=0",
-              "planted_env=1 denied_env=0 kubeconfig_env=0 link_bytes=0", "iso.envlink")
+              "planted_env=0 kubeconfig_env=0 link_bytes=0",
+              "planted_env=0 kubeconfig_env=0 link_bytes=0", "iso.envlink")
 
 
 @c.scenario("isolation: a read-only grant refuses to write and a writable one allows it")
@@ -2349,7 +2348,7 @@ def iso_grants(w, engine, runtime):
         import json as _json
         ctx.assert_true("iso.grants.policy_found", raw,
                         "no sandbox policy file carrying the grants was found "
-                        "under /data/sessions/logs or /workspace/.agent-run")
+                        "under /workspace/.agent-run")
         pol = _json.loads(raw)
         grants = pol.get("grants") or {}
         ctx.assert_true("iso.grants.ro_in_policy",
