@@ -211,6 +211,19 @@ def run_connection_heartbeat(ctx, engine):
         ctx.assert_eq("j451.session.start", code, 200,
                       detail="start refused: %s" % str(raw)[-200:])
 
+        def _running():
+            obj = cluster.get("agentsession", session, ns) or {}
+            last[0] = obj
+            return obj if (obj.get("status") or {}).get("phase") == "Running" else None
+
+        try:
+            poll_until(_running, timeout=180.0, interval=2.0,
+                       desc="j451 session running")
+        except TimeoutError:
+            ctx.fail("j451.session.running",
+                     "phase=%r" % ((last[0].get("status") or {}).get("phase")))
+            return
+
         term = "%s/agentsessions/%s/terminal" % (base, session)
         conn = ws.connect(term, base=ctx.env.rest.base, token="",
                           timeout_s=10.0)
