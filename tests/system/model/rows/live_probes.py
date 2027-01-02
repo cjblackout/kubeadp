@@ -289,6 +289,32 @@ def live_add_dir(world, row, value):
     return (",".join(present) if present else ""), (",".join(str(d) for d in dirs))
 
 
+@c.probe("live_binding")
+def live_binding(world, row, value):
+    """A RoleBinding the controller created for spec.access.roles; read from
+    the RoleBinding object itself, never from the Agent/Job/Session CR."""
+    name = _agent(world) or _job(world) or world.names.get("AgentSession", "")
+    rb = _get(world, "RoleBinding", name) or _get(world, "RoleBinding", "kubeadp-agent-%s" % name)
+    if not rb:
+        return None, value
+    return rb.get("roleRef"), value
+
+
+@c.probe("live_externalsecret")
+def live_externalsecret(world, row, value):
+    """An ExternalSecret the controller created for spec.externalSecrets
+    (project_external.go:34); read from the ExternalSecret object itself."""
+    proj = world.names.get("Project", "")
+    es = _get(world, "ExternalSecret", proj) if proj else {}
+    if not es and isinstance(value, list) and value and isinstance(value[0], dict):
+        ename = value[0].get("name", "")
+        if proj and ename:
+            es = _get(world, "ExternalSecret", "%s-%s" % (proj, ename))
+    if not es:
+        return None, value
+    return es.get("spec"), value
+
+
 @c.probe("live_mcp")
 def live_mcp(world, row, value):
     """The mcpServers of a project: their packages reach the agent as the
