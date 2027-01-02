@@ -274,6 +274,54 @@ class StateMachineAndDefectTests(unittest.TestCase):
         resumed = adapter.get_session()
         self.assertEqual(resumed["status"]["phase"], "Running")
 
+    def test_transient_pending_after_resume_passes_and_records_duration(self) -> None:
+        cluster = FakeCluster()
+        pending_reads = [2]
+        orig_get = cluster.get
+
+        def _delayed_get(kind: str, name: str, namespace: str):
+            obj = orig_get(kind, name, namespace)
+            if kind == "agentsession" and obj is not None and not cluster.agent_suspended and pending_reads[0] > 0:
+                pending_reads[0] -= 1
+                obj["status"]["phase"] = "Pending"
+            return obj
+
+        cluster.get = _delayed_get  # type: ignore[method-assign]
+        adapter = machine.SessionAdapter(
+            cluster, "kubeadp-trial-pend", transient_timeout=2.0, poll_interval=0.01,
+        )
+        cls = machine.build_machine_class(adapter)
+        m = cls()
+        m.create(suspended=True, has_repo=False)
+        m.suspend_agent()
+        m.resume_agent()
+        m.state_matches_model()
+        self.assertEqual(len(cls.transient_pending_s), 1)
+        self.assertGreaterEqual(cls.transient_pending_s[0], 0.0)
+
+    def test_stuck_pending_after_resume_fails(self) -> None:
+        cluster = FakeCluster()
+        orig_get = cluster.get
+
+        def _stuck_get(kind: str, name: str, namespace: str):
+            obj = orig_get(kind, name, namespace)
+            if kind == "agentsession" and obj is not None and not cluster.agent_suspended:
+                obj["status"]["phase"] = "Pending"
+            return obj
+
+        cluster.get = _stuck_get  # type: ignore[method-assign]
+        adapter = machine.SessionAdapter(
+            cluster, "kubeadp-trial-stuck", transient_timeout=0.05, poll_interval=0.01,
+        )
+        cls = machine.build_machine_class(adapter)
+        m = cls()
+        m.create(suspended=True, has_repo=False)
+        m.suspend_agent()
+        m.resume_agent()
+        with self.assertRaises(AssertionError) as ctx:
+            m.state_matches_model()
+        self.assertIn("stayed in transient Pending/mismatch", str(ctx.exception))
+
     def test_missing_agent_raises_instead_of_skipping(self) -> None:
         cluster = FakeCluster()
         cluster.get = lambda kind, name, ns: None  # type: ignore[method-assign]

@@ -465,6 +465,54 @@ class AgentLiveTests(unittest.TestCase):
         errs = agent_live.check_rules(adapter, base, None, ["port"], is_revert=False)
         self.assertTrue(any(e.startswith("(d)") for e in errs), errs)
 
+    def test_round_robin_reaches_all_fields_and_fresh_only_at_teardown(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        cluster = FakeAgentCluster()
+        with tempfile.TemporaryDirectory() as rdir:
+            res = agent_live.run_live(
+                cluster,
+                "kubeadp-trial-rr",
+                budget_minutes=1.0,
+                seed=123,
+                report_dir=Path(rdir),
+                max_rps=1000.0,
+                settle_seconds=0.0,
+                wait_timeout=2.0,
+                max_examples=3,
+                step_count=8,
+                batch_size=6,
+                min_fields=20,
+            )
+        self.assertEqual(res["status"], "passed", res)
+        self.assertGreaterEqual(res["fields_reached"], 20, res)
+        self.assertEqual(res["fields_attempted"], 30, res)
+        self.assertLess(res["fresh_checks"], 10, res)
+
+    def test_insufficient_coverage_fails_nonzero(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        cluster = FakeAgentCluster()
+        with tempfile.TemporaryDirectory() as rdir:
+            res = agent_live.run_live(
+                cluster,
+                "kubeadp-trial-lowcov",
+                budget_minutes=1.0,
+                seed=123,
+                report_dir=Path(rdir),
+                max_rps=1000.0,
+                settle_seconds=0.0,
+                wait_timeout=2.0,
+                max_examples=1,
+                step_count=1,
+                batch_size=1,
+                min_fields=20,
+            )
+        self.assertEqual(res["status"], "insufficient_coverage", res)
+        self.assertIn("minimum required: 20", res["error"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

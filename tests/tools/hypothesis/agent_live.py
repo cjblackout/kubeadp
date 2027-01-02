@@ -478,6 +478,8 @@ def check_rules(
     patch: Optional[Dict[str, Any]] = None,
     apply_accepted: bool = True,
     apply_error: str = "",
+    compare_fresh: bool = True,
+    check_stable: bool = True,
 ) -> List[str]:
     """Check product rules (a), (b), (c), and (d) after observedGeneration catches up."""
     patch = patch or {}
@@ -522,33 +524,35 @@ def check_rules(
         adapter.managed_objects(adapter.agent_name),
         adapter.agent_name,
     )
-    # Product rule (not documented): live-updated Agent must match a fresh Agent with the same spec.
-    ok_b, err_b = adapter.apply_agent(adapter.fresh_name, spec)
-    if not ok_b:
-        errs.append(f"(b) fresh Agent {adapter.fresh_name} refused spec that live Agent accepted: {err_b}")
-    else:
-        try:
-            adapter.wait_observed(adapter.fresh_name)
-        except TimeoutError as exc:
-            errs.append(f"(b) timed out waiting for observedGeneration on {adapter.fresh_name}: {exc}")
-            return errs
-        norm_b = normalize_objects(
-            adapter.managed_objects(adapter.fresh_name),
-            adapter.fresh_name,
-        )
-        if norm_a != norm_b:
-            details = "; ".join(diff_objects(norm_a, norm_b))
-            errs.append(f"(b) end-state mismatch vs fresh Agent for {changed_fields}: {details}")
+    if compare_fresh:
+        # Product rule (not documented): live-updated Agent must match a fresh Agent with the same spec.
+        ok_b, err_b = adapter.apply_agent(adapter.fresh_name, spec)
+        if not ok_b:
+            errs.append(f"(b) fresh Agent {adapter.fresh_name} refused spec that live Agent accepted: {err_b}")
+        else:
+            try:
+                adapter.wait_observed(adapter.fresh_name)
+            except TimeoutError as exc:
+                errs.append(f"(b) timed out waiting for observedGeneration on {adapter.fresh_name}: {exc}")
+                return errs
+            norm_b = normalize_objects(
+                adapter.managed_objects(adapter.fresh_name),
+                adapter.fresh_name,
+            )
+            if norm_a != norm_b:
+                details = "; ".join(diff_objects(norm_a, norm_b))
+                errs.append(f"(b) end-state mismatch vs fresh Agent for {changed_fields}: {details}")
 
     # Product rule (not documented): reverting a change must restore the prior managed state.
     if is_revert and prev_norm is not None and norm_a != prev_norm:
         details = "; ".join(diff_objects(norm_a, prev_norm))
         errs.append(f"(c) reverted state differs from state before {changed_fields}: {details}")
 
-    # internal/controller/agent_controller.go:1068,1393,1513 (not documented: no writes of unchanged objects)
-    changed_rvs = adapter.wait_stable(adapter.agent_name)
-    if changed_rvs:
-        errs.append(f"(d) resourceVersion kept changing during settle window: {changed_rvs}")
+    if check_stable:
+        # internal/controller/agent_controller.go:1068,1393,1513 (not documented: no writes of unchanged objects)
+        changed_rvs = adapter.wait_stable(adapter.agent_name)
+        if changed_rvs:
+            errs.append(f"(d) resourceVersion kept changing during settle window: {changed_rvs}")
     return errs
 
 
@@ -557,13 +561,27 @@ def build_agent_machine(
     field_strategies: Dict[str, Any],
     base_spec: Dict[str, Any],
     deadline_monotonic: Optional[float] = None,
+    *,
+    batch_size: int = 6,
 ) -> type[RuleBasedStateMachine]:
     selectable = sorted(field_strategies.keys())
+    rr_idx = [0]
     metrics: Dict[str, Any] = {
         "fields_reached": set(),
+        "fields_attempted": set(),
         "step_times": [],
         "failure_steps": [],
+        "fresh_checks": 0,
     }
+
+    def _next_fields() -> List[str]:
+        if not selectable:
+            return []
+        count = min(max(1, batch_size), len(selectable))
+        start = rr_idx[0]
+        picked = [selectable[(start + i) % len(selectable)] for i in range(count)]
+        rr_idx[0] = (start + count) % len(selectable)
+        return picked
 
     class AgentLiveMachine(RuleBasedStateMachine):
         def __init__(self) -> None:
@@ -572,6 +590,8 @@ def build_agent_machine(
             self.history: List[Tuple[Dict[str, Any], Dict[str, Any], List[str]]] = []
             self.steps: List[str] = []
             self.refused_active = False
+            self.last_changed: List[str] = []
+            self.example_failed = False
             ok, err = adapter.apply_agent(adapter.agent_name, self.spec)
             if not ok:
                 raise ClusterError(f"failed to apply base Agent spec: {err}")
@@ -590,6 +610,8 @@ def build_agent_machine(
             patch: Optional[Dict[str, Any]] = None,
             apply_accepted: bool = True,
             apply_error: str = "",
+            compare_fresh: bool = False,
+            check_stable: bool = False,
         ) -> None:
             t0 = time.monotonic()
             errs = check_rules(
@@ -601,9 +623,12 @@ def build_agent_machine(
                 patch=patch,
                 apply_accepted=apply_accepted,
                 apply_error=apply_error,
+                compare_fresh=compare_fresh,
+                check_stable=check_stable,
             )
             metrics["step_times"].append(time.monotonic() - t0)
             if errs:
+                self.example_failed = True
                 if not metrics["failure_steps"] or len(self.steps) <= len(metrics["failure_steps"]):
                     metrics["failure_steps"] = list(self.steps)
                 steps_txt = "\n".join(
@@ -611,13 +636,23 @@ def build_agent_machine(
                 )
                 raise AssertionError("; ".join(errs) + "\nSteps:\n" + steps_txt)
 
+        def teardown(self) -> None:
+            if self.example_failed or not self.steps or self.refused_active:
+                return
+            metrics["fresh_checks"] += 1
+            self._assert(
+                None,
+                self.last_changed or ["end-of-example"],
+                is_revert=False,
+                compare_fresh=True,
+                check_stable=True,
+            )
+
         @precondition(lambda self: not self.refused_active)
-        @rule(
-            data=st.data(),
-            fields=st.lists(st.sampled_from(selectable), min_size=1, max_size=3, unique=True),
-        )
-        def change_fields(self, data: st.DataObject, fields: List[str]) -> None:
+        @rule(data=st.data())
+        def change_fields(self, data: st.DataObject) -> None:
             self._guard()
+            fields = _next_fields()
             prev_spec = copy.deepcopy(self.spec)
             prev_norm = normalize_objects(
                 adapter.managed_objects(adapter.agent_name),
@@ -625,11 +660,13 @@ def build_agent_machine(
             )
             patch: Dict[str, Any] = {}
             for f in fields:
+                metrics["fields_attempted"].add(f)
                 val = data.draw(field_strategies[f], label=f)
                 if val is not None:
                     patch[f] = val
                     self.spec[f] = val
                     metrics["fields_reached"].add(f)
+            self.last_changed = list(patch.keys()) or fields
             self.history.append((prev_spec, prev_norm, fields))
             self.steps.append(f"change_fields({patch})")
             ok, err = adapter.apply_agent(adapter.agent_name, self.spec)
@@ -642,6 +679,8 @@ def build_agent_machine(
                 patch=patch,
                 apply_accepted=ok,
                 apply_error=err,
+                compare_fresh=False,
+                check_stable=False,
             )
 
         @precondition(lambda self: bool(self.history) and not self.refused_active)
@@ -719,6 +758,8 @@ def run_live(
     wait_timeout: float = 180.0,
     max_examples: int = 15,
     step_count: int = 8,
+    batch_size: int = 6,
+    min_fields: int = 20,
     allow_shrink: bool = False,
 ) -> Dict[str, Any]:
     """Callable entry point for kubeadp-test (tests/system/RULES.md:49)."""
@@ -738,7 +779,7 @@ def run_live(
         wait_timeout=wait_timeout,
     )
     base = adapter.provision_base_agent()
-    cls = build_agent_machine(adapter, strategies, base, deadline)
+    cls = build_agent_machine(adapter, strategies, base, deadline, batch_size=batch_size)
     cls.TestCase.settings = settings(
         max_examples=max_examples,
         stateful_step_count=step_count,
@@ -758,6 +799,8 @@ def run_live(
         "seed": chosen_seed,
         "namespace": namespace,
         "budget_minutes": budget_minutes,
+        "batch_size": batch_size,
+        "min_fields": min_fields,
         "total_top_fields": len(strategies),
         "schema_stats": stats,
     }
@@ -771,14 +814,20 @@ def run_live(
         out["failure_steps"] = list(cls.metrics.get("failure_steps") or [])
     m = cls.metrics
     avg_s = sum(m["step_times"]) / len(m["step_times"]) if m["step_times"] else 0.0
+    reached = len(m["fields_reached"])
     out.update(
         {
             "api_calls": adapter.limiter.calls,
-            "fields_reached": len(m["fields_reached"]),
+            "fields_reached": reached,
+            "fields_attempted": len(m["fields_attempted"]),
+            "fresh_checks": m["fresh_checks"],
             "avg_step_s": round(avg_s, 3),
             "est_steps_30m": int(1800 / avg_s) if avg_s > 0 else 0,
         }
     )
+    if out["status"] in ("passed", "budget_exhausted") and reached < min_fields:
+        out["status"] = "insufficient_coverage"
+        out["error"] = f"only {reached}/{len(strategies)} fields reached (minimum required: {min_fields})"
     (report_dir / "agent_live_report.json").write_text(
         json.dumps(out, indent=2) + "\n",
         encoding="utf-8",
@@ -796,6 +845,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--wait-timeout", type=float, default=180.0)
     ap.add_argument("--max-examples", type=int, default=15)
     ap.add_argument("--step-count", type=int, default=8)
+    ap.add_argument("--batch-size", type=int, default=6)
+    ap.add_argument("--min-fields", type=int, default=20)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--shrink", action="store_true", help="Enable shrinking (off by default)")
     ap.add_argument("--shrink-minutes", type=float, default=2.0)
@@ -832,6 +883,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             wait_timeout=args.wait_timeout,
             max_examples=args.max_examples,
             step_count=args.step_count,
+            batch_size=args.batch_size,
+            min_fields=args.min_fields,
             allow_shrink=args.shrink,
         )
         out["server"] = server
@@ -840,7 +893,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             encoding="utf-8",
         )
         print(json.dumps(out, indent=2))
-        if out["status"] == "failed":
+        if out["status"] in ("failed", "insufficient_coverage"):
             replay = (
                 f"python3 tests/tools/hypothesis/agent_live.py "
                 f"--expect-server {server} --budget-minutes {args.budget_minutes} "

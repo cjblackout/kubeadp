@@ -136,12 +136,16 @@ class SessionAdapter:
         agent: str = DEFAULT_AGENT,
         session: str = DEFAULT_SESSION,
         wait_timeout: float = 120.0,
+        transient_timeout: float = 90.0,
+        poll_interval: float = 2.0,
     ) -> None:
         self.cluster = cluster
         self.namespace = namespace
         self.agent = agent
         self.session = session
         self.wait_timeout = wait_timeout
+        self.transient_timeout = transient_timeout
+        self.poll_interval = poll_interval
 
     def get_session(self) -> Optional[Dict[str, Any]]:
         return self.cluster.get("agentsession", self.session, self.namespace)
@@ -294,6 +298,7 @@ def build_machine_class(
 ) -> type[RuleBasedStateMachine]:
     """Build a Hypothesis RuleBasedStateMachine bound to one SessionAdapter."""
     failure_trace: List[List[str]] = []
+    transient_pending_s: List[float] = []
 
     class AgentSessionMachine(RuleBasedStateMachine):
         def __init__(self) -> None:
@@ -388,19 +393,45 @@ def build_machine_class(
 
         @invariant()
         def state_matches_model(self) -> None:
-            obj = adapter.get_session()
-            if obj is not None and self.model.has_repo:
-                note = ((obj.get("status") or {}).get("repoNote"))
-                if note is not None:
-                    self.model.repo_note = str(note)
-            errs = check_invariants(
-                self.model,
-                obj,
-                adapter.list_sessions(),
-                adapter.list_pods(),
-                delivered_messages=adapter.delivered_messages(),
-                daemon_sessions=adapter.daemon_sessions(),
-            )
+            def _eval() -> Tuple[Optional[Dict[str, Any]], List[str]]:
+                obj = adapter.get_session()
+                if obj is not None and self.model.has_repo:
+                    note = (obj.get("status") or {}).get("repoNote")
+                    if note is not None:
+                        self.model.repo_note = str(note)
+                return obj, check_invariants(
+                    self.model,
+                    obj,
+                    adapter.list_sessions(),
+                    adapter.list_pods(),
+                    delivered_messages=adapter.delivered_messages(),
+                    daemon_sessions=adapter.daemon_sessions(),
+                )
+
+            obj, errs = _eval()
+            want_phase = self.model.expected_phase()
+            # Pending between resume and Stopped/Running is a passing transition state; wait up to 90 s.
+            if (
+                errs
+                and self.model.exists
+                and not self.model.deleting
+                and want_phase in ("Running", "Stopped")
+                and obj is not None
+                and ((obj.get("status") or {}).get("phase") == "Pending")
+            ):
+                t0 = time.monotonic()
+                deadline = t0 + adapter.transient_timeout
+                while errs and time.monotonic() < deadline:
+                    time.sleep(min(adapter.poll_interval, max(0.01, deadline - time.monotonic())))
+                    obj, errs = _eval()
+                    cur_phase = ((obj or {}).get("status") or {}).get("phase")
+                    if cur_phase != "Pending":
+                        break
+                waited = round(time.monotonic() - t0, 3)
+                transient_pending_s.append(waited)
+                if errs:
+                    errs.append(f"stayed in transient Pending/mismatch for {waited}s (limit {adapter.transient_timeout}s)")
+
             if errs:
                 if not failure_trace or len(self.steps) <= len(failure_trace[0]):
                     failure_trace[:] = [list(self.steps)]
@@ -409,6 +440,7 @@ def build_machine_class(
                 raise AssertionError(f"{joined}\nShortest steps so far ({len(self.steps)}):\n{steps_txt}")
 
     AgentSessionMachine.failure_trace = failure_trace  # type: ignore[attr-defined]
+    AgentSessionMachine.transient_pending_s = transient_pending_s  # type: ignore[attr-defined]
     return AgentSessionMachine
 
 
@@ -474,6 +506,9 @@ def run_state_machine(
             f"python3 tests/tools/hypothesis/machine.py{suffix} --seed {chosen_seed}"
         )
     outcome["elapsed_s"] = round(time.monotonic() - started, 3)
+    pending_list = list(getattr(machine_cls, "transient_pending_s", []))
+    outcome["transient_pending_s"] = pending_list
+    outcome["max_pending_s"] = max(pending_list) if pending_list else 0.0
     return outcome
 
 
