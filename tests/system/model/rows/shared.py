@@ -144,3 +144,79 @@ def probe_job(world, prompt, agent=None, project=None):
     finally:
         if job_obj is not None:
             gone(ctx, "job", job, ns)
+
+
+
+def _cr(kind, name, ns, spec):
+    if kind == "Role":
+        # Role is Kubernetes RBAC, not a kubeadp CRD.
+        return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
+                "metadata": {"name": name, "namespace": ns},
+                "rules": spec["rules"]}
+    return {"apiVersion": "kubeadp.io/v1alpha1", "kind": kind,
+            "metadata": {"name": name, "namespace": ns}, "spec": spec}
+
+
+def _cleanup(ctx, extra):
+    for k, n in extra:
+        gone(ctx, k, n, ctx.env.namespace)
+
+
+def _mesh_pair(world, engine):
+    """Two agents that can talk: a team, a project, one live job each, and a
+    per-agent mesh token; the caller cleans p.extra up."""
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    tg = tag()
+    team, proj = "org-msg-team-%s" % tg, "org-msg-proj-%s" % tg
+    a, b = "org-msg-a-%s" % tg, "org-msg-b-%s" % tg
+    ja, jb = "org-msg-ja-%s" % tg, "org-msg-jb-%s" % tg
+
+    class P:
+        pass
+    p = P()
+    p.ns, p.team, p.proj, p.a, p.b, p.ja, p.jb = ns, team, proj, a, b, ja, jb
+    p.extra = [("team", team), ("project", proj), ("agent", a), ("agent", b),
+               ("job", ja), ("job", jb)]
+    cluster.apply(_cr("Team", team, ns, {}))
+    cluster.create_project(proj, ns, {})
+    for agent in (a, b):
+        cluster.create_agent(agent, ns, {"engine": engine, "workspaceDir": "/workspace",
+                                         "projects": [{"name": proj}],
+                                         "teamRef": {"name": team}})
+    for job, agent in ((ja, a), (jb, b)):
+        cluster.create_job(job, ns, {"agentRef": {"name": agent}, "project": proj,
+                                     "model": "mock-model-a"},
+                           "j5_stall", engine, "org msg", wait_terminal=False)
+
+    try:
+        def _pair_ready():
+            if not (mesh_token(world, a) and mesh_token(world, b)):
+                return False
+            for jn in (ja, jb):
+                ph = ((cluster.get("job", jn, ns) or {}).get("status") or {}).get("phase")
+                if ph != "Running":
+                    return False
+            return True
+        if not within(world, _pair_ready, timeout=300.0):
+            ctx.fail("org.messages.mesh-token",
+                     "mesh tokens or Running jobs not ready")
+    except BaseException:
+        _cleanup(ctx, p.extra)
+        raise
+    p.token = lambda agent: mesh_token(world, agent)
+    p.cleanup = lambda: _cleanup(ctx, p.extra)
+    return p
+
+
+def _msg(p, mid, src_agent, src, dst_agent, dst):
+    """One a2a message: from the sender's live job run to the receiver's run
+    (the sender is verified from the token, never trusted from the body)."""
+    return {"messageId": mid, "text": "org", "hop": 0,
+            "from": {"kind": "job", "name": src},
+            "to": {"namespace": p.ns, "agent": dst_agent, "kind": "job", "name": dst}}
+
+
+def _reply(body):
+    """The delivery answer as a dict (an error reply carries the cause)."""
+    return body if isinstance(body, dict) else {}
