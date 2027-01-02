@@ -306,6 +306,13 @@ def _case_can_message(ctx, engine):
             "/api/v1/namespaces/%s/a2a/can-message?from=%s&to=%s" % (ns, a, b))
         ctx.assert_eq("can-message.status", code, 200)
         decision = body.get("decision")
+
+        def other(sender, receiver):
+            """The rule must not decide for a pair it does not name."""
+            _c, answer = ctx.env.rest.get(
+                "/api/v1/namespaces/%s/a2a/can-message?from=%s&to=%s" % (ns, sender, receiver))
+            return (answer or {}).get("rule") or "", (answer or {}).get("decision") or ""
+
         with ctx.part("can-message routes through the A2APolicy rule"):
             ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/a2a/can-message",
                       decision, "denied_by_rule", "the Deny rule decides the answer")
@@ -314,10 +321,14 @@ def _case_can_message(ctx, engine):
                       body.get("rule"), "j617-deny", "the matching rule is named in the answer")
             ctx.prove("crd_field", "A2APolicy.spec.rules[].effect",
                       decision, "denied_by_rule", "effect Deny refuses the message")
+            rule, answered = other(b, b)
+            ctx.assert_in("can-message.other-sender.decision", answered, ("allowed", "denied_by_default"))
             ctx.prove("crd_field", "A2APolicy.spec.rules[].from.agent",
-                      decision, "denied_by_rule", "from.agent selects the sender")
+                      rule == "j617-deny", False, "another sender is not met by the rule")
+            rule, answered = other(a, a)
+            ctx.assert_in("can-message.other-receiver.decision", answered, ("allowed", "denied_by_default"))
             ctx.prove("crd_field", "A2APolicy.spec.rules[].to.agent",
-                      decision, "denied_by_rule", "to.agent selects the receiver")
+                      rule == "j617-deny", False, "another receiver is not met by the rule")
 
 
 CASES = [

@@ -83,6 +83,8 @@ def _reused_proofs(fn) -> int:
     with more than two others: one 'the file exists' is no proof for the
     timeout, the headers and the credential of the download."""
     local = {n.name for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n is not fn}
+    written = [(n.id, n.lineno) for n in ast.walk(fn)
+               if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
     points = {}
     for call in ast.walk(fn):
         if not isinstance(call, ast.Call):
@@ -94,7 +96,10 @@ def _reused_proofs(fn) -> int:
             point, seen = call.args[0], call.args[1]  # a shorthand for prove
         else:
             continue
-        points.setdefault(ast.dump(seen), set()).add(ast.dump(point))
+        # a name that was written again since is another observation
+        since = tuple(max((line for name, line in written if name == n.id and line < call.lineno),
+                          default=0) for n in ast.walk(seen) if isinstance(n, ast.Name))
+        points.setdefault((ast.dump(seen), since), set()).add(ast.dump(point))
     return sum(len(p) for p in points.values() if len(p) > 2)
 
 

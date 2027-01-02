@@ -628,14 +628,14 @@ def _release_name(cl, ns_op):
             ).get("app.kubernetes.io/instance") or ""
 
 
-def _helm(ctx, *args):
-    """Run helm and return (rc, stdout, stderr). Every call checks the exit
+def _helm(ctx, step, *args):
+    """Run `helm <args>` and return (rc, stdout, stderr); `step` names the check. Every call checks the exit
     code: a non-zero helm result is a recorded failure (never a swallowed
     error and never papered over), carrying helm's own output."""
     p = subprocess.run(["helm"] + list(args), capture_output=True,
                        text=True, timeout=600)
     if p.returncode != 0:
-        ctx.assert_true("helm.%s.ok" % args[0], False,
+        ctx.assert_true("helm.%s.ok" % step, False,
                         "helm %s failed (rc=%s): %s"
                         % (" ".join(args), p.returncode,
                            (p.stderr or p.stdout or "").strip()))
@@ -1263,7 +1263,7 @@ def cluster_operator_reinstall(w, engine="opencode"):
                 if not operator_gone():
                     break
                 _helm(ctx, "install", "install", rel, _repo_chart(), "-n",
-                      ns_op, "-f", state.get("values_file") or "", "--wait")
+                      ns_op, "-f", state["values_file"], "--wait")
             if state.get("values") is not None:
                 _rc, out, _e = _helm(ctx, "get", "get", "values", rel,
                                      "-n", ns_op, "-o", "yaml")
