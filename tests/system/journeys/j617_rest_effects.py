@@ -34,6 +34,10 @@ def _ns_path(ctx, res):
     return "/api/v1/namespaces/%s/%s/" % (ctx.env.namespace, res)
 
 
+def _ns_item(ctx, res, name):
+    return "/api/v1/namespaces/%s/%s/%s" % (ctx.env.namespace, res, name)
+
+
 def _guard(ctx, tag):
     if ctx.env.mode != "real":
         ctx.assert_eq(tag + ".real-only", ctx.env.mode, "fake")
@@ -173,6 +177,85 @@ def _case_reads(ctx, engine):
     ctx.summary = "J617-02: single-object read routes return the stored object"
 
 
+def _case_writes(ctx, engine):
+    if not _guard(ctx, "j617.writes"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    tmpl = "j617-wt-%s" % engine
+    role = "j617-wr-%s" % engine
+    cr = "j617-wc-%s" % engine
+    rules_a = [{"apiGroups": [""], "resources": ["jobs"], "verbs": ["get"]}]
+    rules_b = [{"apiGroups": [""], "resources": ["jobs"], "verbs": ["get", "list", "watch"]}]
+    with CleanupStack() as cleanup:
+        with ctx.part("POST /api/v1/namespaces/{namespace}/agenttemplates/"):
+            code, _made = ctx.env.rest.post_json(
+                _ns_path(ctx, "agenttemplates"),
+                {"metadata": {"name": tmpl, "namespace": ns}, "spec": {"engine": engine}})
+            cleanup.add(lambda: ctx.env.cluster.delete_kind("agenttemplate", tmpl, ns), "template")
+            _code, got = ctx.env.rest.get_json(_ns_item(ctx, "agenttemplates", tmpl))
+            engine_now = (got or {}).get("spec", {}).get("engine")
+            ctx.assert_eq("template.created.status", code, 201)
+            ctx.assert_true("template.created", engine_now == engine,
+                            "POST agenttemplate read-back spec.engine=%r" % engine_now)
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agenttemplates/",
+                      engine_now, engine, "POST stores the template spec")
+
+        with ctx.part("POST /api/v1/namespaces/{namespace}/roles/"):
+            code, _made = ctx.env.rest.post_json(_ns_path(ctx, "roles"), {"name": role, "rules": rules_a})
+            cleanup.add(lambda: ctx.env.cluster.delete_kind("role", role, ns), "role")
+            _code, got = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
+            rules_now = (got or {}).get("rules")
+            ctx.assert_eq("role.created.status", code, 201)
+            ctx.assert_true("role.created", rules_now == rules_a,
+                            "POST role read-back rules=%r" % rules_now)
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/roles/",
+                      rules_now, rules_a, "POST stores the role rules")
+
+        with ctx.part("PUT /api/v1/namespaces/{namespace}/roles/{name}"):
+            _code, item = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
+            rv = (item or {}).get("resourceVersion", "")
+            code, _h, _b = ctx.env.rest.put(_ns_item(ctx, "roles", role),
+                                            {"name": role, "resourceVersion": rv, "rules": rules_b})
+            _code, got = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
+            rules_now = (got or {}).get("rules")
+            ctx.assert_true("role.updated", code == 200 and rules_now == rules_b,
+                            "PUT role answered %s, read-back rules=%r" % (code, rules_now))
+            ctx.prove("rest", "PUT /api/v1/namespaces/{namespace}/roles/{name}",
+                      rules_now, rules_b, "PUT replaces the role rules")
+
+        with ctx.part("DELETE /api/v1/namespaces/{namespace}/roles/{name}"):
+            code, _b = ctx.env.rest.delete(_ns_item(ctx, "roles", role))
+            ctx.assert_eq("role.deleted.status", code, 200)
+            _code, lst = ctx.env.rest.get(_ns_path(ctx, "roles"))
+            ctx.prove("rest", "DELETE /api/v1/namespaces/{namespace}/roles/{name}",
+                      role not in _names(lst), True, "the deleted role is absent from the role list")
+
+        with ctx.part("POST /api/v1/clusterroles"):
+            code, _made = ctx.env.rest.post_json("/api/v1/clusterroles", {"name": cr, "rules": rules_a})
+            cleanup.add(lambda: ctx.env.cluster.delete_kind("clusterrole", cr, ns), "clusterrole")
+            _code, got = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
+            rules_now = (got or {}).get("rules")
+            ctx.assert_eq("clusterrole.created.status", code, 201)
+            ctx.assert_true("clusterrole.created", rules_now == rules_a,
+                            "POST clusterrole read-back rules=%r" % rules_now)
+            ctx.prove("rest", "POST /api/v1/clusterroles",
+                      rules_now, rules_a, "POST stores the clusterrole rules")
+
+        with ctx.part("PUT /api/v1/clusterroles/{name}"):
+            _code, item = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
+            rv = (item or {}).get("resourceVersion", "")
+            code, _h, _b = ctx.env.rest.put("/api/v1/clusterroles/%s" % cr,
+                                            {"name": cr, "resourceVersion": rv, "rules": rules_b})
+            _code, got = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
+            rules_now = (got or {}).get("rules")
+            ctx.assert_true("clusterrole.updated", code == 200 and rules_now == rules_b,
+                            "PUT clusterrole answered %s, read-back rules=%r" % (code, rules_now))
+            ctx.prove("rest", "PUT /api/v1/clusterroles/{name}",
+                      rules_now, rules_b, "PUT replaces the clusterrole rules")
+    ctx.summary = "J617-04: create, update and delete write routes change the stored object"
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -180,4 +263,7 @@ CASES = [
     CaseSpec("J617-02", "operator REST read routes return the stored object", "J617",
              "single-object and cluster read routes return the stored object",
              _case_reads, engines=("opencode",)),
+    CaseSpec("J617-04", "operator REST write routes change the stored object", "J617",
+             "create, update and delete routes change the stored object, proven by read-back",
+             _case_writes, engines=("opencode",)),
 ]
