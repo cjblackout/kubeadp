@@ -216,7 +216,7 @@ def live_daemon_answer(world, row, value):
             return body.get("displayName"), value
         if row.path.endswith("model"):
             return body.get("model"), value
-    if row.kind in ("Job", "CronJob"):
+    if row.kind == "CronJob":
         job = _job(world)
         code, body = rest.get_json("/api/v1/namespaces/%s/jobs/%s" % (ns, job)) if job else (0, {})
         if code != 200 or not isinstance(body, dict):

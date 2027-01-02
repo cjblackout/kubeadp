@@ -32,6 +32,7 @@ sys.path.insert(0, "/tests/system/runner")
 from framework import CaseSpec  # noqa: E402
 from gitea import ensure_gitea, ensure_git_secret  # noqa: E402
 from lib.wait import poll_until  # noqa: E402
+from probes import find_skill_dir_sh  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -122,7 +123,7 @@ def run_project_repos_and_skills(ctx, engine) -> None:
                 "agentRef": {"name": ag},
                 "project": proj,
                 "model": "mock-model-a",
-                "description": ("RUN: cat /skills/j560-skill/README.md > .sk; "
+                "description": ("RUN: " + find_skill_dir_sh("j560-skill", engine) + '; cat "$P/README.md" > .sk; '
                                 "cat README.md > .rp; echo ok > .done"),
             },
             "noop", engine, "probe the project repo and skill",
