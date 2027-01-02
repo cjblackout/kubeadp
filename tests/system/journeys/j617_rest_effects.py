@@ -280,6 +280,46 @@ def _case_worker_gets(ctx, engine):
     ctx.summary = "J617-03: the ready worker answers its own read routes"
 
 
+def _case_can_message(ctx, engine):
+    """The can-message route is decided by the A2APolicy rule, not just answered."""
+    if not _guard(ctx, "j617.canmsg"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    a = "j617-snd-%s" % engine
+    b = "j617-rcv-%s" % engine
+    with CleanupStack() as cleanup:
+        ctx.env.cluster.create_agent(a, ns, {"engine": engine})
+        ctx.env.cluster.create_agent(b, ns, {"engine": engine})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", a, ns), "agent a")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", b, ns), "agent b")
+        _agent_ready(ctx, a)
+        _agent_ready(ctx, b)
+        ctx.env.cluster.apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "A2APolicy",
+            "metadata": {"name": "j617-deny", "namespace": ns},
+            "spec": {"rules": [{"name": "j617-deny", "effect": "Deny",
+                                 "from": {"agent": a}, "to": {"agent": b},
+                                 "actions": ["send", "receive"]}]}})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("a2apolicy", "j617-deny", ns), "policy")
+        code, body = ctx.env.rest.get(
+            "/api/v1/namespaces/%s/a2a/can-message?from=%s&to=%s" % (ns, a, b))
+        ctx.assert_eq("can-message.status", code, 200)
+        decision = body.get("decision")
+        with ctx.part("can-message routes through the A2APolicy rule"):
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/a2a/can-message",
+                      decision, "denied_by_rule", "the Deny rule decides the answer")
+        with ctx.part("A2APolicy selector and effect fields"):
+            ctx.prove("crd_field", "A2APolicy.spec.rules[].name",
+                      body.get("rule"), "j617-deny", "the matching rule is named in the answer")
+            ctx.prove("crd_field", "A2APolicy.spec.rules[].effect",
+                      decision, "denied_by_rule", "effect Deny refuses the message")
+            ctx.prove("crd_field", "A2APolicy.spec.rules[].from.agent",
+                      decision, "denied_by_rule", "from.agent selects the sender")
+            ctx.prove("crd_field", "A2APolicy.spec.rules[].to.agent",
+                      decision, "denied_by_rule", "to.agent selects the receiver")
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -294,4 +334,8 @@ CASES = [
     CaseSpec("J617-04", "operator REST write routes change the stored object", "J617",
              "create, update and delete routes change the stored object, proven by read-back",
              _case_writes, engines=("opencode",)),
+    CaseSpec("J617-05", "can-message is decided by the A2APolicy rule", "J617",
+             "the can-message route answers the A2A policy decision, and the rule's "
+             "name, effect and agent selectors are what decide it",
+             _case_can_message, engines=("opencode",)),
 ]
