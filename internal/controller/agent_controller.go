@@ -1065,6 +1065,9 @@ func (r *AgentReconciler) reconcileService(ctx context.Context, agent *kubeadpv1
 	// Update the Service if needed
 	// Preserve ClusterIP as it's immutable
 	desired.Spec.ClusterIP = existing.Spec.ClusterIP
+	if equality.Semantic.DeepDerivative(desired.Spec, existing.Spec) && equality.Semantic.DeepEqual(desired.Labels, existing.Labels) {
+		return nil
+	}
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels
 	if err := r.Update(ctx, &existing); err != nil {
@@ -1387,6 +1390,9 @@ func (r *AgentReconciler) reconcileWorkerConfigMap(ctx context.Context, agent *k
 		return fmt.Errorf("failed to get worker config ConfigMap: %w", err)
 	}
 
+	if equality.Semantic.DeepEqual(desired.Data, existing.Data) && equality.Semantic.DeepEqual(desired.Labels, existing.Labels) {
+		return nil
+	}
 	existing.Data = desired.Data
 	existing.Labels = desired.Labels
 	if err := r.Update(ctx, &existing); err != nil {
@@ -1504,6 +1510,9 @@ func (r *AgentReconciler) reconcileContextConfigMap(ctx context.Context, agent *
 	}
 
 	// Update ConfigMap data
+	if equality.Semantic.DeepEqual(desired.Data, existing.Data) && equality.Semantic.DeepEqual(desired.Labels, existing.Labels) {
+		return nil
+	}
 	existing.Data = desired.Data
 	existing.Labels = desired.Labels
 	if err := r.Update(ctx, &existing); err != nil {
