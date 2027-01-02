@@ -105,13 +105,25 @@ def _case_controller_capacity_queue(ctx, engine):
         cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns),
                     "agent " + agent)
 
+        # kubeadp_agent_capacity and kubeadp_agent_queue_length are only written
+        # inside JobReconciler.checkAgentCapacity (job_controller.go:1056-1057),
+        # which runs when a Job is reconciled against an Agent with
+        # maxConcurrentJobs > 0. Run one quick warmup Job so the baseline
+        # gauges exist before we measure changes.
+        j0 = ctx.env.create_job(ctx.case.case_id, engine, "noop",
+                                "scenario:noop", agent=agent,
+                                wait_terminal=True)
+        j0_name = j0["metadata"]["name"]
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", j0_name, ns),
+                    "delete " + j0_name)
+
         def _cap_ready():
             s = _controller_samples(ctx)
             return observe.series_sum(
                 s, "kubeadp_agent_capacity", agent=agent, namespace=ns)
 
         cap_before = poll_until(_cap_ready, timeout=120.0, interval=3.0,
-                                desc="initial kubeadp_agent_capacity")
+                                desc="initial kubeadp_agent_capacity after warmup job")
         s0 = _controller_samples(ctx)
         running_before = observe.series_sum(
             s0, "kubeadp_jobs_total", namespace=ns, phase="Running") or 0.0
@@ -134,13 +146,20 @@ def _case_controller_capacity_queue(ctx, engine):
         cleanup.add(lambda: ctx.env.cluster.free_job(j1_name, ns), "free " + j1_name)
         _wait_phase(ctx, j1_name, "Running")
 
-        # Queue a second job behind the full maxConcurrentJobs=1 agent.
+        # Queue two jobs behind the full maxConcurrentJobs=1 agent: ahead counts
+        # waiters strictly before self, so j3 guarantees ahead >= 1.
         j2 = ctx.env.create_job(ctx.case.case_id, engine, "noop",
                                 "scenario:noop", agent=agent,
                                 wait_terminal=False)
         j2_name = j2["metadata"]["name"]
         cleanup.add(lambda: ctx.env.cluster.free_job(j2_name, ns), "free " + j2_name)
+        j3 = ctx.env.create_job(ctx.case.case_id, engine, "noop",
+                                "scenario:noop", agent=agent,
+                                wait_terminal=False)
+        j3_name = j3["metadata"]["name"]
+        cleanup.add(lambda: ctx.env.cluster.free_job(j3_name, ns), "free " + j3_name)
         _wait_phase(ctx, j2_name, "Queued")
+        _wait_phase(ctx, j3_name, "Queued")
 
         def _busy_metrics():
             s = _controller_samples(ctx)
@@ -168,9 +187,10 @@ def _case_controller_capacity_queue(ctx, engine):
                   d_now > decisions_before, True,
                   label="j597.job_state_decisions.increased")
 
-        # Release j1 so j2 runs and completes.
+        # Release j1 so j2 and j3 run and complete.
         ctx.env.cluster.free_job(j1_name, ns)
         _wait_phase(ctx, j2_name, "Completed", timeout_s=240.0)
+        _wait_phase(ctx, j3_name, "Completed", timeout_s=240.0)
 
         def _drained():
             s = _controller_samples(ctx)
