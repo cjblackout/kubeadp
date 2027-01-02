@@ -157,7 +157,7 @@ def agent_template_and_own(world, engine=None, **_):
     tpl, agent = "alife-tpl", "alife-tpl-agent"
     try:
         _apply_agenttemplate(world, tpl,
-                             {"hosts": ["jobs"], "maxConcurrentJobs": 3,
+                             {"engine": e, "hosts": ["jobs"], "maxConcurrentJobs": 3,
                               "workspaceDir": "/template-ws"})
         _clu(world).create_agent(agent, ns, {"engine": e},
                                  wait_ready=False)
@@ -192,14 +192,14 @@ def agent_follows_changed_template(world, engine=None, **_):
     e = _engine(world, engine)
     tpl, agent = "alife-follow", "alife-follow-agent"
     try:
-        _apply_agenttemplate(world, tpl, {"hosts": ["jobs"], "maxConcurrentJobs": 3})
+        _apply_agenttemplate(world, tpl, {"engine": e, "hosts": ["jobs"], "maxConcurrentJobs": 3})
         _clu(world).create_agent(agent, ns, {"engine": e}, wait_ready=False)
         full = _agent_obj(world, agent)
         full["spec"]["templateRef"] = {"name": tpl}
         _clu(world).put(full)
         ctx.assert_true("agent-follow.ready-ready", _wait_ready(world, agent),
                         "the templated agent became ready")
-        _apply_agenttemplate(world, tpl, {"hosts": ["jobs", "sessions"],
+        _apply_agenttemplate(world, tpl, {"engine": e, "hosts": ["jobs", "sessions"],
                                           "maxConcurrentJobs": 3})
         ctx.assert_true("agent-follow.followed",
                         _within(world, lambda: sorted(
