@@ -53,7 +53,7 @@ spec:
           interval: 300s
 ```
 
-When the Agent starts, the `repo-sync` init container clones the repository before the worker becomes ready. If the Secret is missing or lacks `password`, the init container fails and the Agent reports `WorkerReachable=False`.
+When the Agent starts, the `repo-sync` init container tries every repository before the worker becomes ready. A repository that cannot be cloned (for example a missing credential) does not stop the Agent: the Agent starts with the repositories it has, that Project is refused until its repository can be cloned, and the Agent reports it with the `RepositoriesReady` condition (reason `RepositoryUnavailable`). The sidecar keeps retrying with its backoff, so fixing the Secret (or rolling the pod for a change `repo-sync` has not reloaded yet) lets the repository be cloned and the Project becomes usable without a restart of the Agent.
 
 ## How per-host credentials work
 

@@ -3411,7 +3411,10 @@ Agent (`internal/controller/server_builder.go`):
   (`/home/agent`) and workspace (`/workspace`).
 - Git contexts are cloned by the `repo-sync` init container (`repo-sync --once`)
   and kept current by the `repo-sync` sidecar (`repo-sync --loop`, config at
-  `/etc/kubeadp-agent/repo-sync.toml`).
+  `/etc/kubeadp-agent/repo-sync.toml`). A repository that cannot be cloned yet
+  does not stop the start: it leaves a marker with a one-line reason beside its
+  source, the Agent starts with the repositories it has, and jobs or sessions of
+  that Project are refused with that reason until the sidecar clones it.
 - Mesh identity: projected token volume `kubeadp-mesh-token` mounted at
   `/var/run/secrets/kubeadp/mesh`, with `KUBEADP_A2A_OPERATOR_URL`,
   `KUBEADP_A2A_SA_TOKEN_FILE`, and `KUBEADP_A2A_AUDIT`.

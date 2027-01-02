@@ -1486,12 +1486,33 @@ fn announce_place(repo: &Repo) -> Result<()> {
         return fs::write(&marker, "")
             .with_context(|| format!("failed to write {}", marker.display()));
     }
+    // A real checkout stands: the marker goes, so runs may start. When no
+    // checkout exists yet the marker is left in place (or written later by
+    // a failed sync) so the reason survives.
+    if !repo.link.exists() {
+        return Ok(());
+    }
     match fs::remove_file(&marker) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             Err(e).with_context(|| format!("failed to remove {}", marker.display()))
         }
         _ => Ok(()),
     }
+}
+
+/// Leaves the marker that says the checkout of `repo` is not in its place yet,
+/// holding the one-line `reason` (no credential). `announce_place` removes it
+/// after the first successful sync.
+fn announce_no_checkout(repo: &Repo, reason: &str) -> Result<()> {
+    let Some(marker) = crate::core::source::place_taken_marker(&repo.root) else {
+        return Ok(());
+    };
+    if let Some(dir) = marker.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
+    }
+    let one_line = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    fs::write(&marker, format!("{one_line}\n"))
+        .with_context(|| format!("failed to write {}", marker.display()))
 }
 
 /// Prunes worktrees beyond the keep-count grace period; returns count removed.
@@ -1971,12 +1992,13 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
 }
 
 /// Runs one cycle per repo (`repo-sync --once`, before the server starts).
-/// Every repository is tried. A repository that fails but has a checkout from
-/// an earlier start does not stop the start (the loop keeps retrying it); one
-/// without any checkout does, after the others are done.
+/// Every repository is tried and none of them stops the start: a repository
+/// that fails keeps its marker beside the source with the reason and is
+/// retried by the loop, while the Agent starts with the checkouts it has.
+/// Only an error that is not about one repository (git setup) still ends the
+/// start.
 pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
     setup_git_defaults()?;
-    let mut missing = None;
     for repo in &cfg.repos {
         announce_place(repo)?;
         match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
@@ -1990,16 +2012,24 @@ pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
                 return Ok(());
             }
             // `exists` follows the link: it is true only for a real checkout.
-            Err(e) if repo.link.exists() => {
-                tracing::warn!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), action = "degraded", "sync failed; starting with the existing checkout");
-            }
+            // An existing checkout keeps the Agent; a missing one leaves the
+            // marker with the reason. Either way the start moves on.
             Err(e) => {
-                tracing::error!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), action = "gave-up", "sync failed");
-                missing.get_or_insert(e);
+                let err_msg = format!("{e:#}");
+                tracing::warn!(
+                    component = "repo-sync",
+                    repo = %repo.name,
+                    error = %err_msg,
+                    action = "degraded",
+                    "sync failed; the agent starts and the repository is retried"
+                );
+                if !repo.link.exists() {
+                    announce_no_checkout(repo, &err_msg)?;
+                }
             }
         }
     }
-    missing.map_or(Ok(()), Err)
+    Ok(())
 }
 
 /// Per-repository loop state: when it was last attempted and how many
@@ -2137,13 +2167,22 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
                 }
                 Err(e) => {
                     st.fail(Instant::now());
-                    let action = if should_abort(st.consecutive_failures, cfg.max_failures) {
+                    let err_msg = format!("{e:#}");
+                    // A repository without a checkout never counts toward the
+                    // abort: it is expected to keep retrying until the
+                    // credential works, so it must not take the sidecar down.
+                    let has_checkout = repo.link.exists();
+                    if !has_checkout {
+                        announce_no_checkout(repo, &err_msg)?;
+                    }
+                    let action = if has_checkout
+                        && should_abort(st.consecutive_failures, cfg.max_failures)
+                    {
                         "gave-up"
                     } else {
                         "retry"
                     };
                     let key = format!("repo-sync:{}", repo.name);
-                    let err_msg = format!("{e:#}");
                     let decision = crate::logging::rate_check(
                         &key,
                         &crate::logging::FailureContext {
@@ -2166,7 +2205,7 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
                             "sync failed"
                         );
                     }
-                    if should_abort(st.consecutive_failures, cfg.max_failures) {
+                    if has_checkout && should_abort(st.consecutive_failures, cfg.max_failures) {
                         return Err(anyhow::anyhow!(
                             "too many consecutive failures for '{}' ({} >= {}), aborting",
                             repo.name,
