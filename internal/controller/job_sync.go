@@ -49,13 +49,10 @@ func logJobTransitionFields(job *kubeadpv1alpha1.Job) []logging.Field {
 	return fields
 }
 func setCond(job *kubeadpv1alpha1.Job, typ string, status metav1.ConditionStatus, reason, msg string) {
-	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
-		Type:               typ,
-		Status:             status,
-		Reason:             reason,
-		Message:            msg,
-		ObservedGeneration: job.Generation,
-	})
+	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{Type: typ, Status: status, Reason: reason, Message: msg, ObservedGeneration: job.Generation})
+}
+func setAmend(job *kubeadpv1alpha1.Job, typ string, status metav1.ConditionStatus, reason, msg string) {
+	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{Type: typ, Status: status, Reason: reason, Message: msg})
 }
 func (r *JobReconciler) writeJobStatus(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	res, err := r.writeStatus(ctx, job, "update job status")
@@ -593,23 +590,16 @@ func isMemorySettled(st *kubeadpv1alpha1.HindsightMemoryStatus) bool {
 	if st == nil || st.WaitingItems > 0 {
 		return false
 	}
-	if st.LastSuccessfulSave != "" && st.LastError == "" {
-		return true
-	}
-	if st.LastError != "" {
-		return true
-	}
-	return false
+	return st.LastSuccessfulSave != "" || st.LastError != ""
 }
 func finishedJobMemoryBackoff(age time.Duration) time.Duration {
-	switch {
-	case age < 30*time.Second:
+	if age < 30*time.Second {
 		return 5 * time.Second
-	case age < 5*time.Minute:
-		return 30 * time.Second
-	default:
-		return 5 * time.Minute
 	}
+	if age < 5*time.Minute {
+		return 30 * time.Second
+	}
+	return 5 * time.Minute
 }
 func earlierRequeue(a, b ctrl.Result) ctrl.Result {
 	switch {
@@ -718,18 +708,13 @@ func mirrorJobLiveness(live *kubeadp.JobLiveness) *kubeadpv1alpha1.WorkerJobLive
 		ChildCount:        live.ChildCount,
 		Compacting:        live.Compacting,
 	}
-	if live.LastActivityAt != "" {
-		if t, err := time.Parse(time.RFC3339, live.LastActivityAt); err == nil {
-			mt := metav1.NewTime(t)
-			out.LastActivityAt = &mt
-		}
+	if t, err := time.Parse(time.RFC3339, live.LastActivityAt); err == nil {
+		mt := metav1.NewTime(t)
+		out.LastActivityAt = &mt
 	}
 	return out
 }
 func parseWorkerTimestamp(s string) *metav1.Time {
-	if s == "" {
-		return nil
-	}
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
 		return nil
@@ -747,10 +732,8 @@ func parseWorkerLiveness(live *kubeadp.JobLiveness) *WorkerLiveness {
 		HasBusyChild:      live.HasBusyChild,
 		ChildCount:        live.ChildCount,
 	}
-	if live.LastActivityAt != "" {
-		if t, err := time.Parse(time.RFC3339, live.LastActivityAt); err == nil {
-			out.LastActivityAt = &t
-		}
+	if t, err := time.Parse(time.RFC3339, live.LastActivityAt); err == nil {
+		out.LastActivityAt = &t
 	}
 	return out
 }
@@ -780,43 +763,23 @@ func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 	}
 	switch status {
 	case "done":
-		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
-			Status:  metav1.ConditionTrue,
-			Reason:  "Completed",
-			Message: "Job completed successfully",
-		})
+		setAmend(job, kubeadpv1alpha1.ConditionTypeSucceeded, metav1.ConditionTrue, "Completed", "Job completed successfully")
 		setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionTrue, "Completed", "Job completed successfully")
 	case "failed", "incomplete", "quota-exhausted":
 		reason := workerStatusReason(status)
 		msg := workerOutcomeMessage("Job finished with status "+status, workerReason(job))
-		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
-			Status:  metav1.ConditionFalse,
-			Reason:  reason,
-			Message: msg,
-		})
+		setAmend(job, kubeadpv1alpha1.ConditionTypeSucceeded, metav1.ConditionFalse, reason, msg)
 		setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse, reason, msg)
 	case "self-terminated", "killed":
 		reason := workerStatusReason(status)
 		msg := workerOutcomeMessage("Job stopped with status "+status, workerReason(job))
-		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeStopped,
-			Status:  metav1.ConditionTrue,
-			Reason:  reason,
-			Message: msg,
-		})
+		setAmend(job, kubeadpv1alpha1.ConditionTypeStopped, metav1.ConditionTrue, reason, msg)
 		setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse, reason, msg)
 	case "lost":
 		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 		reason := workerStatusReason(status)
 		msg := fmt.Sprintf("Job lost with status %s", status)
-		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeJobLost,
-			Status:  metav1.ConditionTrue,
-			Reason:  reason,
-			Message: msg,
-		})
+		setAmend(job, kubeadpv1alpha1.ConditionTypeJobLost, metav1.ConditionTrue, reason, msg)
 		setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse, reason, msg)
 	}
 }
@@ -863,11 +826,10 @@ func workerOutcomeMessage(base, reason string) string {
 	if reason == "" {
 		return base
 	}
-	short := reason
-	if len(short) > maxConditionMessageLen {
-		short = truncateUTF8(short, maxConditionMessageLen)
+	if len(reason) > maxConditionMessageLen {
+		reason = truncateUTF8(reason, maxConditionMessageLen)
 	}
-	return base + ": " + short
+	return base + ": " + reason
 }
 func isTerminalJobStatus(s string) bool {
 	switch s {
@@ -892,9 +854,6 @@ func parseDiffStat(diff string) *kubeadpv1alpha1.DiffStat {
 		return &kubeadpv1alpha1.DiffStat{Files: int32(len(wrapper.Files))}
 	}
 	lines := strings.Split(trimmed, "\n")
-	if len(lines) == 0 {
-		return nil
-	}
 	lastLine := strings.TrimSpace(lines[len(lines)-1])
 	if strings.Contains(lastLine, "changed") {
 		var files, adds, dels int32
