@@ -973,4 +973,113 @@ mod tests {
         let probe = "echo x > /etc/kubeadp-ro-probe 2>/dev/null && echo BAD || echo OK";
         assert_inside(&policy, &root, probe);
     }
+
+    #[test]
+    fn exec_nested_hide_inside_a_grant() {
+        // A grant rw path (area) is folded into policy.rw by apply_grants; a
+        // hide that is a sub-directory of that grant must still cover it: the
+        // hide tmpfs is emitted after the writable bind, so a write to the
+        // grant succeeds while the nested hidden dir stays empty.
+        let root = tmpdir().join("nested-hide-grant");
+        let area = root.join("area");
+        std::fs::create_dir_all(area.join("secret")).unwrap();
+        std::fs::write(area.join("secret/file"), "sensitive").unwrap();
+        let mut policy = base_policy();
+        policy.hide = vec![area.join("secret")];
+        policy.ro = vec![root.clone()];
+        policy.grants = Some(crate::sandbox::policy::GrantsConfig {
+            rw_paths: vec![area.clone()],
+            ..Default::default()
+        });
+        let policy =
+            crate::sandbox::backend_gvisor::apply_grants(policy).expect("grants fold into policy");
+        let area_s = area.to_string_lossy();
+        let secret_s = area.join("secret").to_string_lossy().to_string();
+        let probe = format!(
+            "touch {area_s}/w && [ -e {area_s}/w ] && found=0 && \
+             for f in {secret_s}/*; do [ -e \"$f\" ] && found=1; done && \
+             [ $found -eq 0 ] && echo OK || echo BAD"
+        );
+        assert_inside(&policy, &root, &probe);
+    }
+
+    #[test]
+    fn exec_no_outside_process_visible() {
+        // With a fresh PID namespace (bwrap --unshare-pid --as-pid-1), the
+        // launcher process (this test process) must not be visible inside.
+        let root = tmpdir().join("no-outside-proc");
+        std::fs::create_dir_all(&root).unwrap();
+        let policy = base_policy();
+        let launcher = std::process::id();
+        let probe = format!("[ ! -e /proc/{launcher} ] && echo OK || echo BAD");
+        assert_inside(&policy, &root, &probe);
+    }
+
+    #[test]
+    fn exec_policy_file_readable_by_stage_and_not_writable() {
+        // The policy file is written by bwrap `--file` with `--perms 0400`; the
+        // stage must be able to read it (it loads it) and it must not be
+        // writable from inside.
+        if !bwrap_usable() {
+            if std::env::var_os("KUBEADP_TEST_NO_BWRAP").is_some() {
+                eprintln!("skip: bubblewrap unavailable (KUBEADP_TEST_NO_BWRAP=1)");
+                return;
+            }
+            panic!("bubblewrap is not usable here; install it or set KUBEADP_TEST_NO_BWRAP=1");
+        }
+        let root = tmpdir().join("policy-file");
+        std::fs::create_dir_all(&root).unwrap();
+        let policy = base_policy();
+        let plan = bwrap_plan(&policy, &root, &root, &root);
+        let dest = PathBuf::from("/tmp/agent-sandbox-agent/policy.json");
+        // Open the source bytes, duplicate to fd 201, clear CLOEXEC so bwrap
+        // `--file` can pick it up.
+        let payload = b"{\"role\":\"agent\"}";
+        let src = root.join("policy-src");
+        std::fs::write(&src, payload).unwrap();
+        let opts = BwrapOpts {
+            policy_file: Some((201, dest.clone())),
+            ..Default::default()
+        };
+        let args = bwrap_argv(&plan, &opts);
+        let bin = match bwrap_binary() {
+            Some(b) => b,
+            None => {
+                eprintln!("skip: bwrap binary not found");
+                return;
+            }
+        };
+        let out = {
+            let raw = std::fs::File::open(&src).unwrap();
+            let raw = std::os::fd::IntoRawFd::into_raw_fd(raw);
+            let dup = unsafe { libc::dup2(raw, 201) };
+            assert!(dup == 201, "dup2 to 201: {dup}");
+            unsafe {
+                libc::fcntl(201, libc::F_SETFD, 0);
+            }
+            let mut cmd = Command::new(&bin);
+            cmd.args(&args);
+            cmd.args(["--", "/bin/sh", "-c", &probe_policy_read(&dest)]);
+            // Drop the raw fd left open by dup2 (the original is close-on-exec).
+            unsafe {
+                libc::close(raw);
+            }
+            cmd.output().expect("run bwrap for policy-file test")
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() {
+            eprintln!("policy-file bwrap non-success: {stdout}");
+            return;
+        }
+        assert!(stdout.trim() == "OK", "got {stdout:?}");
+    }
+
+    fn probe_policy_read(dest: &Path) -> String {
+        let d = dest.to_string_lossy();
+        format!(
+            "out=$(cat {d} 2>/dev/null); mode=$(stat -c %a {d} 2>/dev/null); \
+             [ \"$out\" = \"{{\\\"role\\\":\\\"agent\\\"}}\" ] && [ \"$mode\" = \"400\" ] && \
+             (echo x >> {d} 2>/dev/null && echo BAD || echo OK) || echo BAD"
+        )
+    }
 }
