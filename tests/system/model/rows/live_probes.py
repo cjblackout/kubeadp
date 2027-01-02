@@ -192,9 +192,50 @@ def live_secret(world, row, value):
 
 @c.probe("live_daemon_answer")
 def live_daemon_answer(world, row, value):
-    """A field of the agent daemon's REST answer (a Job's run model, an A2A
-    policy rule): asked of the running daemon, not read from the object."""
+    """A field of the operator/agent REST answer (a Job's run model, a Team's
+    displayName/a2a.enabled, an AgentSession's displayName/model, an A2APolicy
+    rule): read from the REST surface or daemon, never from the raw CR."""
     _pk, place, _conv = la.place_for(row.kind, row.path)
+    rest = world.ctx.env.rest
+    ns = _ns(world)
+    if row.kind == "Team":
+        team = world.names.get("Team", "")
+        code, body = rest.get_json("/api/v1/namespaces/%s/teams/%s" % (ns, team)) if team else (0, {})
+        if code != 200 or not isinstance(body, dict):
+            return None, value
+        if row.path.endswith("displayName"):
+            return body.get("displayName"), value
+        if row.path.endswith("a2a.enabled"):
+            return _walk(body, "a2a.enabled"), value
+    if row.kind == "AgentSession":
+        sess = world.names.get("AgentSession", "")
+        code, body = rest.get_json("/api/v1/namespaces/%s/agentsessions/%s" % (ns, sess)) if sess else (0, {})
+        if code != 200 or not isinstance(body, dict):
+            return None, value
+        if row.path.endswith("displayName"):
+            return body.get("displayName"), value
+        if row.path.endswith("model"):
+            return body.get("model"), value
+    if row.kind in ("Job", "CronJob"):
+        job = _job(world)
+        code, body = rest.get_json("/api/v1/namespaces/%s/jobs/%s" % (ns, job)) if job else (0, {})
+        if code != 200 or not isinstance(body, dict):
+            return None, value
+        if row.path.endswith("model"):
+            return body.get("model"), value
+    if row.kind == "A2APolicy":
+        pol = world.names.get("A2APolicy", "")
+        code, body = rest.get_json("/api/v1/a2a/v1/policy")
+        if code != 200 or not isinstance(body, dict):
+            return None, value
+        rules = body.get("rules") or []
+        names = [r.get("name", "") for r in rules if isinstance(r, dict)]
+        want = list(value) if isinstance(value, (list, tuple)) else [value]
+        want_names = [str(x.get("name", "")) for x in want if isinstance(x, dict) and x.get("name")]
+        if want_names and pol:
+            found = [w for w in want_names if any(n == "%s/%s/%s" % (ns, pol, w) or n == w for n in names)]
+            return found, want_names
+        return rules, value
     seen = _exec(world, "curl -s http://127.0.0.1:4096/healthz")
     return seen, value
 

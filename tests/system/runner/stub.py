@@ -84,6 +84,14 @@ class StubCluster:
         # with none of them, so a case expecting the server value fails.
         return 0, None
 
+    def check_replace(self, obj: Dict[str, Any]) -> tuple:
+        # The broken product accepts everything.
+        return 0, ""
+
+    def check_replace_object(self, obj: Dict[str, Any]) -> tuple:
+        # The broken product fills in no defaults.
+        return 0, None
+
     def events_for(self, kind: str, name: str, namespace: str) -> List:
         # The broken product records nothing: an outcome check fails here.
         return []

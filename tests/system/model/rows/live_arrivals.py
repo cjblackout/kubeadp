@@ -110,6 +110,21 @@ _T = (  # A2APolicy: the daemon enforces the rules
     ("rules", DAEMON, "a2a policy rules", None),
 )
 
+_S = (  # AgentSession: displayName takes effect now; run settings on next run
+    ("displayName", DAEMON, "session displayName", "now"),
+    ("model",       DAEMON, "session model", None),
+    ("contexts",    MOUNT, "session context mount", None),
+    ("skills",      MOUNT, "/skills/<name>", "git clone"),
+    ("credentials", SECRET, "credential secretRef", None),
+    ("grants",      ENV, "KUBEADP_SANDBOX_RO_PATHS", "roPaths"),
+    ("hindsight",   ENV, "AGENT_RUN_HINDSIGHT_*", None),
+)
+
+_TEAM = (  # Team: metadata and A2A toggle reflected on the team REST surface
+    ("displayName", DAEMON, "team displayName", "now"),
+    ("a2a.enabled", DAEMON, "team a2a.enabled", "now"),
+)
+
 _TABLES = {
     "Agent": _A,
     "AgentTemplate": _A,
@@ -117,7 +132,8 @@ _TABLES = {
     "KubeadpConfig": _K,
     "Project": _P,
     "A2APolicy": _T,
-    "Team": (),
+    "AgentSession": _S,
+    "Team": _TEAM,
     "CronJob": (("jobTemplate.spec", DAEMON, "CronJob jobTemplate", "becomes a Job"),),
 }
 
