@@ -280,6 +280,28 @@ class Cluster:
             return proc.returncode, None
         return 0, json.loads(out)
 
+    def check_replace(self, obj: Dict[str, Any]) -> tuple:
+        """Validate `obj` as a full replacement of an existing object WITHOUT
+        storing it (`kubectl replace --dry-run=server`). Used for singleton
+        CRDs such as KubeadpConfig `cluster` whose name already exists."""
+        proc = subprocess.run(
+            ["kubectl", "replace", "--dry-run=server", "-f", "-"],
+            input=json.dumps(obj).encode(), capture_output=True,
+        )
+        return proc.returncode, (proc.stderr + proc.stdout).decode("utf-8", "replace")
+
+    def check_replace_object(self, obj: Dict[str, Any]) -> tuple:
+        """Validate `obj` via `kubectl replace --dry-run=server -o json` and
+        return `(rc, defaulted_object)` without modifying the stored object."""
+        proc = subprocess.run(
+            ["kubectl", "replace", "--dry-run=server", "-o", "json", "-f", "-"],
+            input=json.dumps(obj).encode(), capture_output=True,
+        )
+        out = proc.stdout.decode("utf-8", "replace")
+        if proc.returncode != 0:
+            return proc.returncode, None
+        return 0, json.loads(out)
+
     def delete_kind(self, kind: str, name: str, namespace: str,
                     wait: bool = True) -> None:
         # wait=False issues the delete (setting the deletionTimestamp) and
