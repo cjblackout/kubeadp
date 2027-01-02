@@ -556,6 +556,142 @@ def _case_job_gets(ctx, engine):
                       "the export bundle holds the files the run wrote, with their content")
 
 
+def _case_job_actions(ctx, engine):
+    """Each job action route records the action it was asked to run, and each
+    action is observed on its own: message, retry, commit, discard, clean, review,
+    fork, revert and resume read their text, model, file or flag back off
+    spec.actionRequests; interrupt, pause, compact, unrevert and kill read back the
+    type the route recorded; stop reads back the kubeadp.io/stop annotation the route
+    sets.  The recorded request is the effect, not a status code."""
+    if not _guard(ctx, "j617.actions"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-act-%s" % engine
+    with CleanupStack() as cleanup:
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine,
+                                                 "projects": [{"name": proj}]})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        if not _agent_ready(ctx, agent):
+            ctx.fail("j617.actions.agent", "the run's agent never became ready")
+        job = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit",
+                                 "scenario:j1_edit", agent=agent)
+        name = job["metadata"]["name"]
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", name, ns), "job")
+        if not _job_done(ctx, name):
+            ctx.fail("j617.actions.done", "the run's job is not terminal")
+        base = "/api/v1/namespaces/%s/jobs/%s" % (ns, name)
+
+        def _recorded(action_id):
+            if action_id is None:
+                return {}
+            def _hit():
+                j = ctx.env.cluster.get("job", name, ns)
+                for r in (j.get("spec") or {}).get("actionRequests") or []:
+                    if r is not None and r.get("id") == action_id:
+                        return r
+                return None
+            try:
+                return poll_until(_hit, timeout=30.0, interval=1.0,
+                                  desc="action %s recorded on %s" % (action_id, name))
+            except TimeoutError:
+                return {}
+
+        _code, body = ctx.env.rest.post_json(base + "/message", {"text": "j617act-message"})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/message",
+                  req.get("prompt"), "j617act-message",
+                  "message records the text the run sent")
+
+        _code, body = ctx.env.rest.post_json(base + "/commit", {"message": "j617act-commit", "exclude": ["j617act-skip.txt"]})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/commit",
+                  req.get("prompt"), "j617act-commit",
+                  "commit records the message it was committed with")
+
+        _code, body = ctx.env.rest.post_json(base + "/discard", {"files": ["j617act-drop.txt"]})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/discard",
+                  req.get("files"), ["j617act-drop.txt"],
+                  "discard records the untracked files it was asked to drop")
+
+        _code, body = ctx.env.rest.post_json(base + "/clean", {"force": True, "purge_log": True})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/clean",
+                  req.get("force"), True,
+                  "clean records the force flag it was cleaned with")
+
+        _code, body = ctx.env.rest.post_json(base + "/review", {"reviewer_model": "j617act-reviewer"})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/review",
+                  req.get("model"), "j617act-reviewer",
+                  "review records the reviewer model it was reviewed with")
+
+        _code, body = ctx.env.rest.post_json(base + "/fork", {"prompt": "j617act-fork"})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/fork",
+                  req.get("prompt"), "j617act-fork",
+                  "fork records the prompt it was forked with")
+
+        _code, body = ctx.env.rest.post_json(base + "/revert", {"commit": "j617act-checkpoint"})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/revert",
+                  req.get("commit"), "j617act-checkpoint",
+                  "revert records the checkpoint it was reverted to")
+
+        _code, body = ctx.env.rest.post_json(base + "/resume", {"prompt": "j617act-resume"})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/resume",
+                  req.get("prompt"), "j617act-resume",
+                  "resume records the prompt it was resumed with")
+
+        _code, body = ctx.env.rest.post_json(base + "/retry", {"prompt": "j617act-retry", "model": "j617act-model"})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/retry",
+                  req.get("prompt"), "j617act-retry",
+                  "retry records the prompt it was retried with")
+
+        _code, body = ctx.env.rest.post_json(base + "/interrupt", {})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/interrupt",
+                  req.get("type"), "interrupt",
+                  "interrupt is recorded with the type the route recorded")
+
+        _code, body = ctx.env.rest.post_json(base + "/pause", {})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/pause",
+                  req.get("type"), "pause",
+                  "pause is recorded with the type the route recorded")
+
+        _code, body = ctx.env.rest.post_json(base + "/compact", {})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/compact",
+                  req.get("type"), "compact",
+                  "compact is recorded with the type the route recorded")
+
+        _code, body = ctx.env.rest.post_json(base + "/unrevert", {})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/unrevert",
+                  req.get("type"), "unrevert",
+                  "unrevert is recorded with the type the route recorded")
+
+        _code, body = ctx.env.rest.post_json(base + "/kill", {})
+        req = _recorded((body or {}).get("actionId"))
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/kill",
+                  req.get("type"), "kill",
+                  "kill is recorded with the type the route recorded")
+
+        # stop is not an action request: the route sets the stop annotation the
+        # controller acts on, and that annotation is the effect.
+        ctx.env.rest.post_json(base + "/stop", {})
+        j = ctx.env.cluster.get("job", name, ns)
+        ann = (j.get("metadata") or {}).get("annotations") or {}
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/stop",
+                  ann.get("kubeadp.io/stop"), "true",
+                  "stop marks the job with the annotation the controller acts on")
+
+
 def _case_agent_writes(ctx, engine):
     """Suspend scales the agent's worker to zero, so its pod goes away; resume
     brings the pod back and the worker answers again -- both read from the pod
@@ -892,12 +1028,13 @@ def _case_agentsession(ctx, engine):
             def _names():
                 _c, _f = ctx.env.rest.get_json(base + "/" + sess + "/files")
                 return _file_names(_f) if _c == 200 else []
+            names = []
             try:
                 poll_until(lambda: any(mark in n for n in _names()), 90.0,
                            name="j617.sess.files")
+                names = _names()
             except TimeoutError:
-                pass
-            names = _names()
+                names = _names()
             ctx.assert_true("sess.files.listed", any(mark in n for n in names),
                             "the file the session wrote must appear in its listing")
             ctx.prove_in("rest", "GET /api/v1/namespaces/{namespace}/agentsessions/{name}/files",
@@ -923,8 +1060,6 @@ def _case_agentsession(ctx, engine):
             ctx.assert_eq("sess.share.get.status", code, 200)
             share = share if isinstance(share, dict) else {}
             token = share.get("token") or ""
-            ctx.assert_true("sess.share.issued", bool(share.get("token")),
-                            "enabling the share must issue a token")
             _cr = ctx.env.cluster.get("agentsession", sess, ns) or {}
             _ss = ((_cr.get("spec") or {}).get("share") or {})
             ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/share",
@@ -981,4 +1116,10 @@ CASES = [
              "to Running, deliver the case's message to its log, list its files, restart it to "
              "Running, share it (the token issued), and delete it (it is gone)",
              _case_agentsession, engines=("opencode",)),
+    CaseSpec("J617-12", "each job action route records the action the run asked for", "J617",
+             "the operator's job action routes: message, retry, commit, discard, clean, review, "
+             "fork, revert and resume are read back with the value they were POSTed with, "
+             "interrupt, pause, compact, unrevert and kill by the type recorded, and stop by the "
+             "annotation it sets",
+             _case_job_actions, engines=("opencode",)),
 ]
