@@ -108,6 +108,7 @@ function writeSurfaceRecord(runner, testInfo) {
   const caseName = 'ui-' + path.basename(testInfo.file, '.spec.js');
   const project = testInfo.project ? testInfo.project.name : 'default';
   const { matched, unmatched } = normalizeDashboardRoutes(runner.visitedPaths());
+  const consoleFields = runner._consoleFields ? Array.from(runner._consoleFields).sort() : [];
   const rec = {
     mode: process.env.SURFACE_MODE || 'fake',
     case: caseName,
@@ -115,6 +116,10 @@ function writeSurfaceRecord(runner, testInfo) {
     covered: { dashboard: matched },
     applied: { dashboard: matched },
   };
+  if (consoleFields.length) {
+    rec.covered.console_field = consoleFields;
+    rec.applied.console_field = consoleFields;
+  }
   if (unmatched.length) rec.notes = { unmatchedRoutes: unmatched };
   const outDir = path.join(dir, 'console');
   fs.mkdirSync(outDir, { recursive: true });
