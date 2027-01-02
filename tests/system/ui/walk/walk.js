@@ -35,6 +35,27 @@ function norm(x) {
   return String(x);
 }
 
+// (A3b) Derive the run prefix from the first run-created object's name: the
+// walk names its objects `<prefix>-<kind>`, so the longest common leading run
+// id is the text before the first `-<kind>` suffix. Used when a run prefix is
+// not passed explicitly (offline proof drives the same entries without setup).
+function derivePrefix(objects) {
+  const names = Object.keys(objects || {}).map((k) => objects[k] && objects[k].name).filter(Boolean);
+  if (!names.length) return '';
+  // name is `<prefix>-<kind>`; the prefix is the beginning shared by all names
+  // up to (and including) the run id. Take the text before the first '-' that
+  // is followed by a known-kind suffix.
+  let prefix = names[0];
+  for (const n of names) {
+    let i = 0;
+    while (i < prefix.length && i < n.length && prefix[i] === n[i]) i += 1;
+    prefix = prefix.slice(0, i);
+  }
+  // Strip a trailing '-' if the shared prefix ends on it, and require it to
+  // actually be a run prefix repeated in every name.
+  return prefix.replace(/-$/, '');
+}
+
 class Walk {
   // opts: { api: rest-like client, map, table, ns }
   constructor(page, opts) {
@@ -47,6 +68,14 @@ class Walk {
     this.points = new Set();
     this.failures = [];
     this.entries = opts.table ? opts.table.entries : [];
+    // (A3b) The walk's OWN run-created objects (kind -> {ns, name}) and the run
+    // prefix. The effect table carries {ns}/{name}/{prefix} PLACEHOLDERS, not
+    // concrete names; _fill substitutes them from `objects` at use time.
+    this.objects = opts.objects || {};
+    this.prefix = opts.prefix; 
+    // Legacy fallback when no run prefix is supplied (offline proof): derive the
+    // prefix from the first object's name if it is prefixed (name = `<prefix>-<kind>`).
+    if (this.prefix === undefined) this.prefix = derivePrefix(this.objects);
     // (round-15 point 0) The (id, route) pairs whose locator an OPERATOR walk
     // actually resolved to a visible element, in this same run. A viewer-refused
     // twin's (b) proof is only sound when the operator found the same button: on
@@ -132,7 +161,32 @@ class Walk {
     return e && (await this._locate(e).then((el) => el.isVisible()).catch(() => false));
   }
 
+  // (A3b) Materialize the {ns}/{name}/{prefix} PLACEHOLDERS that the effect
+  // table carries (the walk's run-created object names are not known at
+  // generate time) into this walk's concrete object names. The entry's own kind
+  // (entry.api.kind) selects the object from `this.objects`; {prefix} is the run
+  // prefix (used e.g. as a filter value so a filter matches only this run's
+  // objects). A deep string replace on the JSON form keeps every field (path,
+  // api.arg, note, ref, steps) consistent.
+  _fill(entry) {
+    let kind = entry.api && entry.api.kind;
+    // Refused/object entries carry the kind on api.kind; other entries have no
+    // object and only need {prefix}.
+    const obj = kind && this.objects[kind];
+    const ns = (obj && obj.ns) || this.ns;
+    const name = (obj && obj.name) || '';
+    const prefix = this.prefix || '';
+    const txt = JSON.stringify(entry);
+    const filled = txt
+      .split('{name}').join(name)
+      .split('{ns}').join(ns)
+      .split('{prefix}').join(prefix);
+    return JSON.parse(filled);
+  }
+
   async operate(entry, { route, state }) {
+    // (A3b) Resolve run-created object names before operating/asserting.
+    entry = this._fill(entry);
     const id = entry.id;
     if (!this.entryFor(id, route)) {
       this._fail({ route, state, control: id, expected: 'an effect-table entry', seen: 'control operated without an entry' });

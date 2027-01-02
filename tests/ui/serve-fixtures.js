@@ -52,7 +52,7 @@ seedStore(); // seed so reads of today's fixtures work before the first /__reset
 // true when handled (wrote a response) and false when the route is not a kind
 // CRUD route (let the fixture handler answer it).
 async function handleCrud(req, res, body, urlPath) {
-  const m = urlPath.match(/^\/api\/v1\/namespaces\/([^/]+)\/([a-z]+)(?:\/([^/]+))?$/);
+  const m = urlPath.match(/^\/api\/v1\/namespaces\/([^/]+)\/([a-z0-9]+)(?:\/([^/]+))?$/);
   if (!m) return false;
   const ns = m[1];
   const plural = m[2];
@@ -160,4 +160,12 @@ server.on('upgrade', (req, socket) => {
   socket.on('error', () => {});
 });
 
-reset().then(() => server.listen(Number(process.env.PORT || 18000), '0.0.0.0'));
+reset().then(() => {
+  if (require.main === module) server.listen(Number(process.env.PORT || 18000), '0.0.0.0');
+});
+
+// Exported so the walk's offline lifecycle self-test can drive the SAME
+// in-memory CRUD handlers the offline server answers through (A3b): it proves
+// create -> list-poll -> delete-reverse -> no-leftover round-trips, and that a
+// refused delete fails the run.
+module.exports = { handleCrud, crudStore, seedStore, reset, CRUD_PLURAL, createFixtures };

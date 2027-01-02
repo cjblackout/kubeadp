@@ -17,14 +17,14 @@
       "api": {
         "kind": "job",
         "arg": {
-          "ns": "default",
-          "name": "fix-auth-bug"
+          "ns": "{ns}",
+          "name": "{name}"
         }
       },
       "method": "DELETE",
-      "path": "/api/v1/namespaces/default/jobs/fix-auth-bug",
+      "path": "/api/v1/namespaces/{ns}/jobs/{name}",
       "body": {},
-      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/default/jobs/fix-auth-bug -> 403, object unchanged."
+      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/{ns}/jobs/{name} -> 403, object unchanged."
     },
     {
       "id": "src/components/ActionIconButtons.tsx button#1",
@@ -41,14 +41,14 @@
       "api": {
         "kind": "project",
         "arg": {
-          "ns": "default",
-          "name": "web"
+          "ns": "{ns}",
+          "name": "{name}"
         }
       },
       "method": "DELETE",
-      "path": "/api/v1/namespaces/default/projects/web",
+      "path": "/api/v1/namespaces/{ns}/projects/{name}",
       "body": {},
-      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/default/projects/web -> 403, object unchanged."
+      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/{ns}/projects/{name} -> 403, object unchanged."
     },
     {
       "id": "src/components/ActionIconButtons.tsx button#1",
@@ -65,14 +65,14 @@
       "api": {
         "kind": "team",
         "arg": {
-          "ns": "default",
-          "name": "platform"
+          "ns": "{ns}",
+          "name": "{name}"
         }
       },
       "method": "DELETE",
-      "path": "/api/v1/namespaces/default/teams/platform",
+      "path": "/api/v1/namespaces/{ns}/teams/{name}",
       "body": {},
-      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/default/teams/platform -> 403, object unchanged."
+      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/{ns}/teams/{name} -> 403, object unchanged."
     },
     {
       "id": "src/components/EditIconButton.tsx button#1",
@@ -89,14 +89,14 @@
       "api": {
         "kind": "job",
         "arg": {
-          "ns": "default",
-          "name": "fix-auth-bug"
+          "ns": "{ns}",
+          "name": "{name}"
         }
       },
       "method": "PUT",
-      "path": "/api/v1/namespaces/default/jobs/fix-auth-bug",
+      "path": "/api/v1/namespaces/{ns}/jobs/{name}",
       "body": null,
-      "note": "viewer refused: object present, control withheld/disabled, PUT /api/v1/namespaces/default/jobs/fix-auth-bug -> 403, object unchanged."
+      "note": "viewer refused: object present, control withheld/disabled, PUT /api/v1/namespaces/{ns}/jobs/{name} -> 403, object unchanged."
     },
     {
       "id": "src/components/ActionIconButtons.tsx button#1",
@@ -194,7 +194,7 @@
       "ref": {
         "via": "listJobsQ",
         "query": {
-          "name": "fix"
+          "name": "{prefix}"
         },
         "listKey": "jobs"
       },
@@ -204,7 +204,7 @@
           "locator": {
             "placeholder": "Filter jobs by name"
           },
-          "value": "fix"
+          "value": "{prefix}"
         },
         {
           "type": "click",
@@ -226,8 +226,8 @@
       "api": {
         "kind": "job",
         "arg": {
-          "ns": "default",
-          "name": "fix-auth-bug"
+          "ns": "{ns}",
+          "name": "{name}"
         }
       },
       "changed": "displayName",

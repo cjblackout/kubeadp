@@ -342,6 +342,7 @@ function build() {
 
 function main() {
   const args = process.argv.slice(2);
+  checkNoFixtureNames();
   const table = build();
   const current = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : null;
   const same = current && JSON.stringify(current.entries) === JSON.stringify(table.entries);
@@ -362,6 +363,39 @@ function countKinds(table) {
   const c = {};
   for (const e of table.entries) c[e.kind] = (c[e.kind] || 0) + 1;
   return c;
+}
+
+// A3b: the walk must not hard-code any fixture-name object anywhere — pages,
+// the generator, the baked table and the driver specs all key by route PATTERN
+// and carry {ns}/{name}/{prefix} placeholders filled from the run's own
+// run-prefixed objects. `--check` fails when a known fixture token is found in
+// any of these sources (old A2/round-1 names must not reappear).
+const FIXTURE_TOKENS = ('fix-auth-bug opencode-agent daily-vuln-scan configmap-reader standard-base').split(' ');
+const NAME_SOURCES = [
+  path.join(__dirname, 'pages.js'),
+  path.join(__dirname, 'effect-table.gen.js'),
+  OUT,
+  path.join(__dirname, 'walk.spec.js'),
+  path.join(__dirname, 'proof.js'),
+  path.join(__dirname, 'objects.js'),
+];
+function checkNoFixtureNames() {
+  const hits = [];
+  for (const f of NAME_SOURCES) {
+    if (!fs.existsSync(f)) continue;
+    let txt = fs.readFileSync(f, 'utf8');
+    // The token-declaration line itself legitimately names the forbidden tokens;
+    // exclude it (and any comment that lists them) from the scan.
+    txt = txt.split('\n').filter((l) => !l.includes('FIXTURE_TOKENS')).join('\n');
+    for (const tok of FIXTURE_TOKENS) {
+      for (let i = txt.indexOf(tok); i !== -1; i = txt.indexOf(tok, i + 1)) {
+        hits.push(`${path.basename(f)}:${tok}`);
+      }
+    }
+  }
+  if (hits.length) {
+    throw new Error('A3b fixture-name check failed (no fixture object name may remain in pages/generator/table/specs): ' + hits.join(', '));
+  }
 }
 
 module.exports = { generate, build, RULES };

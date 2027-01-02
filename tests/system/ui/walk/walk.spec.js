@@ -23,6 +23,7 @@ const { loadTable, crossCheck } = require('./effect-table');
 const { pack, routesForShard, SHARDS } = require('./shards');
 const { Walk } = require('./walk');
 const { fillRoute } = require('./pages');
+const { runPrefix, createRunObjects, removeRunObjects, assertNoPrefixLeftovers, createOrder } = require('./objects');
 const { ensureFixtures, fixtureNames } = require('./fixtures');
 const { rest } = require('../lib/rest');
 const { env } = require('../lib/env');
@@ -68,15 +69,48 @@ function deviceThemeFrom(projectName) {
 const AS_SPEC = require.main !== module;
 
 if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () => {
+  // A3b: ONE set of run-created objects per walk run (this shard process),
+  // prefixed with a run id and created from export_objects.py through the same
+  // REST client the walk uses. `objects` (kind -> {ns, name}) feeds fill() so
+  // the effect-table patterns/placeholders become concrete addresses, and the
+  // controller polling makes sure each name is listed before we act on it.
+  let runId = process.env.WALK_PREFIX || runPrefix();
+  let objects = null; // {kind: {ns, name}}
+  let created = [];
+  let setupError = null;
+
   test.beforeAll(async () => {
     const missing = crossCheck(table, map);
     if (missing.length) throw new Error('effect table cross-check: ' + missing.join('; '));
+    try {
+      const createdRes = await createRunObjects(rest, { ns: env.ns, prefix: runId });
+      objects = createdRes.objects;
+      created = createdRes.created;
+      // Nothing may carry the run prefix before the walk starts (the set is
+      // unique to this run).
+      await assertNoPrefixLeftovers(rest, { created, ns: env.ns, prefix: runId });
+    } catch (e) {
+      setupError = e;
+      throw e;
+    }
     await ensureFixtures();
   });
 
   // Round-15 point 0: persist the operator's located set for the viewer shard
   // of the same run/shard to read (see readLocated above).
   test.afterAll(async () => {
+    // A3b/b + A3c: tear the run objects down in REVERSE creation order, poll
+    // until each is gone, then fail the run if anything with the prefix remains.
+    // Runs even if tests failed (finally-like), though not on setup failure.
+    if (!setupError && objects) {
+      try {
+        await removeRunObjects(rest, { objects, created, ns: env.ns });
+        await assertNoPrefixLeftovers(rest, { created, ns: env.ns, prefix: runId });
+      } catch (e) {
+        console.error('A3c teardown: ' + String((e && e.message) || e));
+        throw e;
+      }
+    }
     if (role === 'operator') {
       if (sharedLocated.size) {
         fs.mkdirSync(LOCATED_DIR, { recursive: true });
@@ -96,14 +130,17 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
         table,
         ns: env.ns,
         located: sharedLocated,
+        objects,
+        prefix: runId,
         report: (r) => {
           console.log(`WALKPOINT ${JSON.stringify(r)}`);
         },
       });
-      // A (possibly PATTERN) route is filled with the concrete object address
+      // A (possibly PATTERN) route is filled with the run-created object address
       // at navigation time (fillRoute): the pattern is static, only the name is
-      // filled in. Non-detail routes (list/create) pass through unchanged.
-      await runner.goto(fillRoute(route), { theme });
+      // filled in from this run's `objects`. Non-detail routes (list/create)
+      // pass through unchanged.
+      await runner.goto(fillRoute(route, objects), { theme });
       const onRoute = controlsForRoute(map, route);
       // A control's effect may be route-specific (delete-job on /jobs, but
       // delete-agent on /agents share the same id). entry.routes scopes an
