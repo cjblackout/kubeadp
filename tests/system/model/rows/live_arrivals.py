@@ -170,7 +170,14 @@ _J = (
     ("stallPolicy",   CONFIG_FILE, "config.json#stallPolicy", None),
     ("timeout",       CONFIG_FILE, "config.json#timeout", None),
     ("maxRuntime",    CONFIG_FILE, "config.json#maxRuntime", None),
-    ("printTimeout",  CONFIG_FILE, "config.json#printTimeout", None),
+    ("access",          BINDING, "RoleBinding", None),
+    ("actionRequests",  DAEMON, "job actions", None),
+    ("actionRequests[]", DAEMON, "job actions", None),
+    ("agentRef",        ENV, "KUBEADP_AGENT_NAME", None),
+    ("description",     MOUNT, "job worktree", "job.md"),
+    ("displayName",     DAEMON, "job displayName", None),
+    ("project",         MOUNT, "workspace/<project>", None),
+    ("printTimeout",    CONFIG_FILE, "config.json#printTimeout", None),
 )
 
 _K = (  # KubeadpConfig: cluster-wide defaults and runtime configuration
