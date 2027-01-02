@@ -91,6 +91,7 @@ def _daemon_session(world) -> dict:
     configuration it actually runs the session with (config_hash) and the
     live session fields beside it."""
     pod, container = _agent_pod(world)
+    name = world.names["AgentSession"]
     out = world.ctx.env.cluster.exec_in_pod(
         pod, world.ctx.env.namespace,
         ["sh", "-c",

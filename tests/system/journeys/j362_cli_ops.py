@@ -90,7 +90,7 @@ def run_a2a(ctx, engine) -> None:
         return
     _as(ctx, ADMIN)
     ns = _ns(ctx)
-    pol = "j362-a2a-pol-%s-%s" % (engine, ctx.case.case_id)
+    pol = "j362-a2a-pol-%s-%s" % (engine, ctx.case.case_id.lower())
     manifest = {
         "apiVersion": "kubeadp.io/v1alpha1",
         "kind": "A2APolicy",
@@ -137,9 +137,9 @@ def run_cronjob(ctx, engine) -> None:
         return
     _as(ctx, ADMIN)
     ns = _ns(ctx)
-    agent = "j362-cron-agent-%s-%s" % (engine, ctx.case.case_id)
-    cron = "j362-cron-%s-%s" % (engine, ctx.case.case_id)
-    proj = "j362-cron-proj-%s-%s" % (engine, ctx.case.case_id)
+    agent = "j362-cron-agent-%s-%s" % (engine, ctx.case.case_id.lower())
+    cron = "j362-cron-%s-%s" % (engine, ctx.case.case_id.lower())
+    proj = "j362-cron-proj-%s-%s" % (engine, ctx.case.case_id.lower())
     manifest = {
         "apiVersion": "kubeadp.io/v1alpha1",
         "kind": "CronJob",

@@ -271,12 +271,13 @@ def _realfit_load():
     import inspect
 
     import fake_product
+    import framework
     import rest
     import truth
 
     def spec_of(cls, name):
-        """(min positional, set of keyword names) for cls.name, or None if it is
-        not a plain function on cls (e.g. a property)."""
+        """(min positional, set of keyword names, has **kwargs) for cls.name,
+        or None if it is not a plain function on cls (e.g. a property)."""
         try:
             sig = inspect.signature(getattr(cls, name))
         except (TypeError, ValueError, AttributeError):
@@ -288,38 +289,44 @@ def _realfit_load():
         named = {p.name for p in ps if p.kind in
                  (inspect.Parameter.POSITIONAL_OR_KEYWORD,
                   inspect.Parameter.KEYWORD_ONLY)}
-        return (required, named)
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in ps)
+        return (required, named, has_var_kw)
 
-    def names(cls):
+    def names(cls, include_private=False):
         return {n for n in dir(cls)
-                if not n.startswith("_") and callable(getattr(cls, n, None))}
+                if (include_private or not n.startswith("_"))
+                and callable(getattr(cls, n, None))}
 
     # A method is usable by a case only if BOTH the real harness and the
     # simulated one define it; the call's arguments must fit BOTH signatures
     # (the positional count must satisfy the stricter of the two, and every
     # keyword must be a parameter of both).
-    def build(real_classes, fake_class):
+    def build(real_classes, fake_class, include_private=False):
         real_names = set()
         for c in real_classes:
-            real_names |= names(c)
-        fake_names = names(fake_class)
+            real_names |= names(c, include_private)
+        fake_names = names(fake_class, include_private)
         table = {}
         for n in real_names & fake_names:
             real_specs = [spec_of(c, n) for c in real_classes]
             fake_spec = spec_of(fake_class, n)
             specs = [s for s in real_specs + [fake_spec] if s is not None]
             if not specs:
-                table[n] = (0, None)      # not a plain function anywhere
+                table[n] = (0, None, False)   # not a plain function anywhere
                 continue
             required = max(s[0] for s in specs)
             named = set.intersection(*[s[1] for s in specs])
-            table[n] = (required, named)
+            has_var_kw = any(s[2] for s in specs)
+            table[n] = (required, named, has_var_kw)
         return real_names & fake_names, table
 
     _REALFIT_CACHE.update({
         "cluster": build([truth.Cluster], fake_product.FakeCluster),
         "rest": build([rest.RESTMixin, rest.RestClient], fake_product.FakeREST),
         "podfs": build([truth.PodFS], fake_product.FakePodFS),
+        # The Context is the harness itself (one class, real and simulated):
+        # a case may call any method it defines, private included (ctx._fail).
+        "ctx": build([framework.Context], framework.Context, include_private=True),
     })
     return _REALFIT_CACHE
 
@@ -344,7 +351,11 @@ def _realfit_kind(v: ast.expr) -> str:
             return v.attr
         return ""
     if isinstance(v, ast.Name):
-        return v.id if v.id in ("cluster", "rest") else ""
+        if v.id in ("cluster", "rest"):
+            return v.id
+        if v.id == "ctx":
+            return "ctx"
+        return ""
     if (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute)
             and v.func.attr == "pod_fs"):
         return "podfs"
@@ -370,19 +381,36 @@ def _check_realfit(node: ast.Call, path: str, podfs_vars: set) -> None:
             "%s.%s is not defined by both the real and the simulated harness"
             % (kind, method))
         return
-    required, named = table.get(method, (0, None))
+    required, named, has_var_kw = table.get(method, (0, None, False))
     npos = sum(1 for a in node.args
                if not isinstance(a, ast.Starred))
     if npos < required:
         add(path, node.lineno, "R1-8",
             "%s.%s: %d positional argument(s), the real signature requires %d"
             % (kind, method, npos, required))
-    if named is not None:
+    # A method that takes **kwargs accepts any keyword, so the check is
+    # limited to its named parameters only for a method without **kwargs.
+    if named is not None and not has_var_kw:
         for kw in node.keywords:
             if kw.arg is not None and kw.arg not in named:
                 add(path, node.lineno, "R1-8",
                     "%s.%s: keyword %r is not a parameter of the real signature"
                     % (kind, method, kw.arg))
+
+
+# kubectl results are dicts: `pod.metadata` / `x.spec` reads an attribute of
+# a dict, which silently returns None instead of raising, so the case fails
+# for the wrong reason. Only `pod["metadata"]` works. `.status` is left out:
+# a real HTTP response object legitimately has a `.status` attribute.
+_DICT_FIELDS = {"metadata", "spec"}
+
+
+def _check_dict_attr(tree: ast.AST, path: str) -> None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _DICT_FIELDS:
+            add(path, node.lineno, "R1-10",
+                "objects from kubectl are dicts: use [\"%s\"], not .%s"
+                % (node.attr, node.attr))
 
 
 def lint_python(path: str) -> None:
@@ -402,6 +430,7 @@ def lint_python(path: str) -> None:
     _check_status_code_only(tree, path)
     _check_simulation(tree, path)
     _check_shared(tree, path)
+    _check_dict_attr(tree, path)
     podfs_vars = _realfit_podfs_vars(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
