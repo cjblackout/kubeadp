@@ -2474,9 +2474,12 @@ def iso_actions(w, engine, runtime):
         # matches the scripted content.
         code, _headers, _raw = ctx.env.rest.request("GET", path + "/export")
         ctx.assert_eq("iso.actions.export.uncommitted.code", code, 400)
-        code, _body = ctx.env.rest.post_json(path + "/commit",
-                                             {"message": "iso actions export"})
-        ctx.assert_eq("iso.actions.export.commit.code", code, 200)
+        code, body = ctx.env.rest.post_json(path + "/commit",
+                                            {"message": "iso actions export"})
+        ctx.assert_in("iso.actions.export.commit.code", code, (200, 202))
+        if code == 202:
+            ctx.env.cluster.wait_recorded_action(
+                name, ns, "commit", (body or {}).get("actionId"), 120.0)
         code, _headers, raw = ctx.env.rest.request("GET", path + "/export")
         ctx.assert_eq("iso.actions.export.code", code, 200)
         import gzip
