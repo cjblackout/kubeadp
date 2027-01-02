@@ -34,6 +34,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec  # noqa: E402
+from observe import parse_prom  # noqa: E402
 from truth import DEFAULT_MODEL, DEFAULT_PROJECT  # noqa: E402
 
 AGENT = "j45-agent"
@@ -70,23 +71,31 @@ def run_observability(ctx, engine) -> None:
     ctx.env.cluster.create_agent(AGENT, ns, {"hosts": ["jobs", "sessions"],
                                              "engine": engine})
 
-    # --- metrics: read the real exposition and prove every served name.
+    # --- metrics: read the real exposition and prove every served metric has a numeric sample.
     s_code, s_text = ctx.env.rest.get_text("/metrics")
     ctx.assert_eq("metrics.server.code", s_code, 200)
     a_text = ctx.env.cluster.agent_metrics_text(AGENT, ns, engine)
     ctx.assert_true("metrics.agent.exposition", a_text is not None and a_text != "",
                     "agent /metrics empty")
+    s_samples = parse_prom(s_text)
+    a_samples = parse_prom(a_text)
     for name in SERVER_METRICS:
-        ctx.prove_in("metric", name, name, s_text or "", "the %s metric is served" % name)
+        val = s_samples.get(name)
+        ctx.assert_true("metrics.server.%s.sample" % name,
+                        val is not None and val >= 0.0,
+                        "server /metrics missing non-negative sample for %s (got %r)" % (name, val))
     for name in AGENT_METRICS:
-        ctx.prove_in("metric", name, name, a_text or "", "the %s metric is served" % name)
+        val = a_samples.get(name)
+        ctx.assert_true("metrics.agent.%s.sample" % name,
+                        val is not None and val >= 0.0,
+                        "agent /metrics missing non-negative sample for %s (got %r)" % (name, val))
 
     # --- kubeadp.io/agent: the agent's server pod carries the label.
     pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", AGENT)
     ctx.assert_true("io.agent.pod", len(pods) > 0, "no %s pod" % AGENT)
-    ctx.prove_in("kubeadp_io", "kubeadp.io/agent", "kubeadp.io/agent",
-                 sorted((pods[0].get("metadata") or {}).get("labels") or {}),
-                 "io.agent.label")
+    ctx.prove("kubeadp_io", "kubeadp.io/agent",
+              ((pods[0].get("metadata") or {}).get("labels") or {}).get("kubeadp.io/agent"),
+              AGENT, "io.agent.label")
 
     # --- kubeadp.io/worker-job: the job finalizer.
     job = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit",
@@ -107,9 +116,8 @@ def run_observability(ctx, engine) -> None:
         "spec": (jcrd.get("spec") or {})})
     jcrd2 = ctx.env.cluster.get("job", jname, ns) or {}
     jann = (jcrd2.get("metadata") or {}).get("annotations") or {}
-    ctx.assert_in("io.stop.ann", "kubeadp.io/stop", jann)
-    ctx.prove_in("kubeadp_io", "kubeadp.io/stop", "kubeadp.io/stop",
-                 sorted(jann), "io.stop.proven")
+    ctx.prove("kubeadp_io", "kubeadp.io/stop",
+              jann.get("kubeadp.io/stop"), "true", "io.stop.proven")
 
     # --- kubeadp.io/cronjob: a triggered CronJob stamps its Job.
     cj = "j45-cron"
@@ -125,9 +133,9 @@ def run_observability(ctx, engine) -> None:
                "kubeadp.io/cronjob") == cj]
     ctx.assert_true("io.cron.generated", len(gen) > 0,
                     "no cron-generated job")
-    tree = sorted((gen[0].get("metadata") or {}).get("labels") or {})
-    ctx.prove_in("kubeadp_io", "kubeadp.io/cronjob", "kubeadp.io/cronjob",
-                 tree, "io.cron.proven")
+    ctx.prove("kubeadp_io", "kubeadp.io/cronjob",
+              ((gen[0].get("metadata") or {}).get("labels") or {}).get("kubeadp.io/cronjob"),
+              cj, "io.cron.proven")
     ctx.env.rest.delete(_base(ctx) + "/cronjobs/%s" % cj)
 
     # --- kubeadp.io/share-token / session-name / session-namespace: the
@@ -140,14 +148,15 @@ def run_observability(ctx, engine) -> None:
     ctx.env.rest.post_json(_base(ctx) + "/agentsessions/%s/share" % sess,
                            {"enabled": True, "readOnly": True})
     sec = ctx.env.cluster.get("secret", "%s-share" % sess, ns) or {}
-    slab = sorted((sec.get("metadata") or {}).get("labels") or {})
-    sann = sorted((sec.get("metadata") or {}).get("annotations") or {})
-    ctx.prove_in("kubeadp_io", "kubeadp.io/share-token", "kubeadp.io/share-token",
-                 slab, "io.share.token")
-    ctx.prove_in("kubeadp_io", "kubeadp.io/session-name", "kubeadp.io/session-name",
-                 sann, "io.share.sessname")
-    ctx.prove_in("kubeadp_io", "kubeadp.io/session-namespace",
-                 "kubeadp.io/session-namespace", sann, "io.share.sessns")
+    slabs = (sec.get("metadata") or {}).get("labels") or {}
+    sanns = (sec.get("metadata") or {}).get("annotations") or {}
+    ctx.prove_pattern("kubeadp_io", "kubeadp.io/share-token",
+                      slabs.get("kubeadp.io/share-token", ""), r"^.{4,}$",
+                      "io.share.token")
+    ctx.prove("kubeadp_io", "kubeadp.io/session-name",
+              sanns.get("kubeadp.io/session-name"), sess, "io.share.sessname")
+    ctx.prove("kubeadp_io", "kubeadp.io/session-namespace",
+              sanns.get("kubeadp.io/session-namespace"), ns, "io.share.sessns")
 
     # --- kubeadp.io/forked-from: a fork carries the parent label. Fork a
     #     freshly running job (which still has a status) so the action applies.
@@ -164,9 +173,10 @@ def run_observability(ctx, engine) -> None:
               if ((o.get("metadata") or {}).get("labels") or {}).get(
                   "kubeadp.io/forked-from") == fjname]
     if forked:
-        flab = sorted((forked[0].get("metadata") or {}).get("labels") or {})
-        ctx.prove_in("kubeadp_io", "kubeadp.io/forked-from",
-                     "kubeadp.io/forked-from", flab, "io.forked.proven")
+        ctx.prove("kubeadp_io", "kubeadp.io/forked-from",
+                  ((forked[0].get("metadata") or {}).get("labels") or {}).get(
+                      "kubeadp.io/forked-from"),
+                  fjname, "io.forked.proven")
 
 
 CASES = [

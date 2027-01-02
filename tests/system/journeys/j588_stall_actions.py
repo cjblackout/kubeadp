@@ -107,12 +107,13 @@ def _case_stall_events(ctx, engine):
         # the one retry is exhausted, and the job is aborted as Failed.
         _wait_phase(ctx, "job", name, "Failed", 300, "j588-01 job aborted")
         _wait_event(ctx, "job", name, "JobStalledAborted", 60, "j588-01 abort recorded")
+        _wait_event(ctx, "job", name, "JobStalled", 60, "j588-01 stall event recorded")
         fresh = ctx.env.cluster.get("job", name, ns)
         conds = (fresh.get("status") or {}).get("conditions") or []
         stalled = [c for c in conds if c.get("type") == "JobStalled"]
-        ctx.prove("job", "J588-01 JobStalled reason",
-                  stalled[0].get("reason") if stalled else None, "JobStalled",
-                  "the abort is recorded on the job's state (conditions: %r)" % conds)
+        ctx.prove_condition("Job", "JobStalled", "True", "JobStalled",
+                            stalled[0] if stalled else {},
+                            label="j588-01.job.stalled")
 
 
 def _case_action_failed(ctx, engine):

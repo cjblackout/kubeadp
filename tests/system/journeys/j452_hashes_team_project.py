@@ -85,9 +85,9 @@ def run_config_hashes(ctx, engine):
         for key in ("worker-config-hash", "kubeadp-secret-hash",
                     "orchestrator-config-hash"):
             hval = anns.get(_BASE + key, "")
-            ctx.assert_true("j452.hash.%s.set" % key,
-                            len(hval) >= 8 and all(ch in "0123456789abcdef" for ch in hval),
-                            "the pod template carries no valid hex %s%s (got %r)" % (_BASE, key, hval))
+            ctx.prove_pattern(
+                "kubeadp_io", _BASE + key, hval, r"^[0-9a-f]{8,}$",
+                label="j452.hash.%s.set" % key)
 
         # A changed worker configuration re-renders the config: the hash moves.
         before = anns.get(_BASE + "worker-config-hash", "")

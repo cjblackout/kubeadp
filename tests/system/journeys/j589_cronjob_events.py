@@ -37,7 +37,7 @@ def _ns(ctx):
 
 
 def _cronjob(ns, name, agent, scenario, max_retained,
-             starting_deadline=None, suspend=False):
+             starting_deadline=None, suspend=False, concurrency=None):
     spec = {
         "schedule": "* * * * *",
         "maxRetainedJobs": max_retained,
@@ -51,6 +51,8 @@ def _cronjob(ns, name, agent, scenario, max_retained,
     }
     if starting_deadline is not None:
         spec["startingDeadlineSeconds"] = starting_deadline
+    if concurrency is not None:
+        spec["concurrencyPolicy"] = concurrency
     return {"apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob",
             "metadata": {"name": name, "namespace": ns}, "spec": spec}
 
@@ -124,9 +126,10 @@ def _case_missed_deadline(ctx, engine):
                 "j589-01 Ready condition", False,
                 "timed out waiting for the Ready condition to carry reason "
                 "MissedDeadline; last conditions: %r" % (last[0],))
-        ctx.prove("cronjob", "J589-01 Ready reason",
-                  _condition(ctx.env.cluster.get("cronjob", cron, ns), "Ready").get("reason"),
-                  "MissedDeadline", "the miss is recorded on the CronJob's state")
+        ctx.prove_condition(
+            "CronJob", "Ready", "True", "MissedDeadline",
+            _condition(ctx.env.cluster.get("cronjob", cron, ns), "Ready"),
+            label="j589-01.ready.missed")
 
 
 def _case_run_skipped(ctx, engine):
@@ -198,9 +201,41 @@ def _case_run_skipped(ctx, engine):
                 "j589-02 Ready condition", False,
                 "timed out waiting for the Ready condition to carry reason "
                 "RunSkipped; last conditions: %r" % (last[0],))
-        ctx.prove("cronjob", "J589-02 Ready reason",
-                  _condition(ctx.env.cluster.get("cronjob", cron, ns), "Ready").get("reason"),
-                  "RunSkipped", "the skip is recorded on the CronJob's state")
+        ctx.prove_condition(
+            "CronJob", "Ready", "False", "RunSkipped",
+            _condition(ctx.env.cluster.get("cronjob", cron, ns), "Ready"),
+            label="j589-02.ready.skipped")
+
+
+def _case_job_still_active(ctx, engine):
+    if ctx.env.mode != "real":
+        ctx.assert_eq("j589.3.offline.skipped", ctx.env.mode, "fake")
+        return
+    """A Forbid CronJob with a running child emits JobStillActive on the next tick."""
+    ns = _ns(ctx)
+    agent = "j589-active-%s" % engine
+    cron = "j589-active-%s" % engine
+    with CleanupStack() as cleanup:
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns), "agent " + agent)
+        ctx.env.cluster.apply(_cronjob(ns, cron, agent, "j4_busy", 5,
+                                       concurrency="Forbid"))
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("cronjob", cron, ns),
+                    "cronjob " + cron)
+        # First scheduled job stays running (j4_busy).
+        poll_until(lambda: any(_phase_of(j) == "Running"
+                               for j in ctx.env.cluster.list_labeled(
+                                   "job", ns, "kubeadp.io/cronjob", cron)),
+                   timeout=180, interval=5.0,
+                   desc="j589-03 first scheduled job running")
+        # Next minute boundary hits concurrencyPolicy=Forbid and emits
+        # JobStillActive (cronjob_controller.go:262-263).
+        _wait_event(ctx, "cronjob", cron, "JobStillActive", 180,
+                    "j589-03 job still active")
+        ctx.prove_condition(
+            "CronJob", "Ready", "True", "ActiveJobExists",
+            _condition(ctx.env.cluster.get("cronjob", cron, ns), "Ready"),
+            label="j589-03.ready.active")
 
 
 def _phase_of(obj):
@@ -222,4 +257,10 @@ CASES = [
                          "at admission; the controller records the RunSkipped event "
                          "and the Ready condition reason on the CronJob.",
              run=_case_run_skipped),
+    CaseSpec(case_id="J589-03", title="A Forbid CronJob with a running child emits JobStillActive",
+             journey="J589",
+             description="A CronJob with concurrencyPolicy Forbid whose first "
+                         "scheduled job stays running emits JobStillActive and "
+                         "sets Ready=True/ActiveJobExists on the next tick.",
+             run=_case_job_still_active),
 ]
