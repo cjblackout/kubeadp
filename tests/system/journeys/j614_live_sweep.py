@@ -258,6 +258,8 @@ def _setup(ctx, kind, engine, names, ns):
                       KubeadpConfig=names["KubeadpConfig"])
     elif kind == "Project":
         wnames["Agent"] = names["Agent"]
+    elif kind == "Job":
+        wnames["Agent"] = names["Agent"]
     elif kind == "AgentSession":
         wnames.update(Agent=names["Agent"],
                       AgentSession=names["AgentSession"])

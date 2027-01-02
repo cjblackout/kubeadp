@@ -60,9 +60,31 @@ def _job(world) -> str:
     return world.names.get("Job", "")
 
 
+def _resolve_agent(world) -> str:
+    ag = _agent(world)
+    if ag:
+        return ag
+    jname = _job(world)
+    if jname:
+        job = _get(world, "Job", jname)
+        ref = ((job.get("spec") or {}).get("agentRef") or {}).get("name") or ""
+        if ref:
+            return ref
+    sname = world.names.get("AgentSession", "")
+    if sname:
+        sess = _get(world, "AgentSession", sname)
+        ref = ((sess.get("spec") or {}).get("agentRef") or {}).get("name") or ""
+        if ref:
+            return ref
+    return ""
+
+
 def _exec(world, sh: str) -> str:
     """Run ``sh`` in the agent's server pod; the empty answer on no pod."""
-    pod, container = _clu(world).agent_server_pod(_agent(world) or _job(world), _ns(world))
+    ag = _resolve_agent(world)
+    if not ag:
+        return ""
+    pod, container = _clu(world).agent_server_pod(ag, _ns(world))
     if not pod:
         return ""
     return (_clu(world).exec_in_pod(pod, _ns(world), ["sh", "-c", sh], container=container) or "").strip()
