@@ -62,9 +62,11 @@ def _wait_phase(ctx, kind, name, ns, phase, timeout=_WAIT):
 
 
 def _template_hash(ctx, name, ns):
+    # agent_controller.go:799,873,971 writes kubeadp.io/pod-template-hash on
+    # deployment.metadata.annotations, not spec.template.metadata.annotations.
     dep = ctx.env.cluster.get("deployment", "%s-server" % name, ns) or {}
-    t = ((dep.get("spec") or {}).get("template") or {}).get("metadata") or {}
-    return (t.get("annotations") or {}).get(_BASE + "pod-template-hash", "")
+    return ((dep.get("metadata") or {}).get("annotations") or {}).get(
+        _BASE + "pod-template-hash", "")
 
 
 def run_update_now(ctx, engine):

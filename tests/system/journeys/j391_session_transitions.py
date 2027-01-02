@@ -167,8 +167,10 @@ def _start_to_running(ctx, sess, from_state):
 
 
 def _restart_to_running(ctx, sess, from_state):
+    # agentsession_handler.go:627-631 returns 202 Accepted when restarting,
+    # 200 OK otherwise.
     code, _b = ctx.env.rest.post_json(_sess_base(ctx, sess) + "/restart")
-    ctx.assert_eq("j391.restart.status", code, 200)
+    ctx.assert_in("j391.restart.status", code, (200, 202))
     obj = _wait_phase(ctx, sess, "Running",
                       "session %s Running after restart" % sess)
     ctx.observe("session", "restart", from_state, "Running", key=sess,

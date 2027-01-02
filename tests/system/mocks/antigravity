@@ -256,6 +256,15 @@ def cmd_session(flags, positional, argv_orig):
                 pass
             scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
             sc = scenarios.get(scen_name)
+            # perform work for real (the turn takes its time, writes its
+            # files and runs its shell command in the worktree)
+            delay_s = float(sc.get("delay_s") or 0)
+            if delay_s > 0:
+                time.sleep(delay_s)
+            for entry in sc.get("files", []):
+                common.write_file(os.getcwd(), entry[0], entry[1])
+            if sc.get("shell"):
+                common.run_shell(sc["shell"], os.getcwd())
             result_text = sc.get("result_text") or "ok"
             common.emit({"event": "text", "text": result_text})
             common.emit(
