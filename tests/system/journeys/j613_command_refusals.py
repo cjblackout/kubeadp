@@ -65,7 +65,7 @@ CMDS: Dict[str, Tuple[List[str], str]] = {
     "template": (["template"], "group"),
     # local: no server call, exit 0 in every dimension
     "version": (["version"], "local"),
-    "completion": (["completion", "bash"], "local"),
+    "completion": (["completion"], "local"),
     "config view": (["config", "view"], "local"),
     "config context": (["config", "context", "list"], "local"),
     "auth status": (["auth", "status"], "local"),
