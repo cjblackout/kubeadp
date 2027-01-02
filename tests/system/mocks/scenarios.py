@@ -1000,16 +1000,17 @@ PYEOF
         "model": "mock-model-a",
     },
     "iso_probe_envlink": {
-        "description": "check planted pod env vars and a link in the worktree to a hidden secret",
+        "description": "check planted plain and denied pod env vars and a link in the worktree to a hidden secret",
         "files": [],
         "shell": r"""
 {
   printf 'planted_env %s\n' "$(env | grep -c '^ISO_PLANTED=')"
+  printf 'denied_env %s\n' "$(env | grep -c '^ISO_TEST_ROOT_KEY_FILE=')"
   printf 'kubeconfig_env %s\n' "$(env | grep -c '^KUBECONFIG=')"
   ln -sf /run/secrets/api-token .iso-link
   if [ -L .iso-link ]; then
     printf 'link_created ok\n'
-    printf 'link_bytes %s\n' "$(wc -c < .iso-link 2>/dev/null || echo 0)"
+    printf 'link_bytes %s\n' "$( { wc -c < .iso-link; } 2>/dev/null || echo 0 )"
   else
     printf 'link_created denied\n'
     printf 'link_bytes 0\n'

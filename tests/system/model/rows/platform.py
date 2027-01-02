@@ -2268,19 +2268,23 @@ def iso_write(w, engine, runtime):
 
 @c.scenario("isolation: a job cannot get more rights by an environment variable or a link in the repository")
 def iso_envlink(w, engine, runtime):
-    """A privileged env var planted on the pod (not on the sandbox
-    allow-list) must not reach the run, a job without cluster access gets no
-    KUBECONFIG, and a symlink in the worktree to a hidden pod secret resolves
-    to nothing (hidden files are bound over with empty files)."""
+    """Plain podSpec.extraEnv vars are allowed into the sandbox on purpose
+    (effectiveEnvAllow in mount_visibility.go); denied operator secret names
+    (envNameDenied / is_env_denied in sandbox/policy.rs) must NOT reach the
+    run. A job without cluster access gets no KUBECONFIG, and a symlink in the
+    worktree to a hidden pod secret resolves to nothing."""
     ctx = w.ctx
     if ctx.env.mode != "real":
         _offline(ctx, "iso.envlink")
         return
     out, _peer, job, _ = _iso_probe(
         ctx, engine, runtime, "iso_probe_envlink",
-        extra_env=(("ISO_PLANTED", "iso-planted-sentinel"),))
-    ctx.assert_eq("iso.envlink.planted", out.get("planted_env"), "0",
-                  "a non-allow-listed pod env var reached the run: out=%r" % out)
+        extra_env=(("ISO_PLANTED", "iso-planted-sentinel"),
+                   ("ISO_TEST_ROOT_KEY_FILE", "/etc/kubeadp/nonexistent")))
+    ctx.assert_eq("iso.envlink.planted", out.get("planted_env"), "1",
+                  "plain extraEnv var should reach the run: out=%r" % out)
+    ctx.assert_eq("iso.envlink.denied", out.get("denied_env"), "0",
+                  "a denied env var reached the run: out=%r" % out)
     ctx.assert_eq("iso.envlink.kubeconfig", out.get("kubeconfig_env"), "0",
                   "a non-entitled job got KUBECONFIG: out=%r" % out)
     ctx.assert_eq("iso.envlink.link_created", out.get("link_created"), "ok",
@@ -2289,8 +2293,8 @@ def iso_envlink(w, engine, runtime):
                   "a link in the repository resolved to the hidden secret: out=%r" % out)
     ctx.prove("scenario", _iso_pid("a job cannot get more rights by an environment variable or a link in the repository",
                                    engine, runtime),
-              "planted_env=0 kubeconfig_env=0 link_bytes=0",
-              "planted_env=0 kubeconfig_env=0 link_bytes=0", "iso.envlink")
+              "planted_env=1 denied_env=0 kubeconfig_env=0 link_bytes=0",
+              "planted_env=1 denied_env=0 kubeconfig_env=0 link_bytes=0", "iso.envlink")
 
 
 @c.scenario("isolation: a read-only grant refuses to write and a writable one allows it")
