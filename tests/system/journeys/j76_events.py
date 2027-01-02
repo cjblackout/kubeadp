@@ -359,7 +359,12 @@ def _case_invalid_retry_compact_event(ctx, engine):
 
     _ensure_project(cluster, proj, ns)
     _ensure_team(cluster, team, ns)
-    cluster.apply(_base_agent(agent, ns, proj, {"teamRef": {"name": team}}))
+    cluster.create_agent(agent, ns, {
+        "engine": engine,
+        "workspaceDir": "/workspace",
+        "projects": [{"name": proj}],
+        "teamRef": {"name": team},
+    })
     cluster.apply({
         "apiVersion": "kubeadp.io/v1alpha1",
         "kind": "Job",
