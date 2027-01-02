@@ -665,12 +665,9 @@ def _values(rows, index):
 def _repo_url(ctx=None):
     """Return a reachable repo-a git URL in real mode, placeholder offline."""
     if ctx is not None and getattr(ctx.env, "mode", "") == "real":
-        try:
-            from gitea import ensure_gitea  # noqa: E402
-            base, _creds = ensure_gitea()
-            return "%s/mock/repo-a.git" % base
-        except (ImportError, RuntimeError, OSError):
-            pass
+        from gitea import ensure_gitea  # noqa: E402
+        base, _creds = ensure_gitea()
+        return "%s/mock/repo-a.git" % base
     return "https://git.example/mock/repo-a.git"
 
 
