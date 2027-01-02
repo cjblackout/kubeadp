@@ -67,6 +67,12 @@ def _agent(ctx, engine: str) -> str:
     return name
 
 
+def _agent_project(ctx, agent: str) -> str:
+    obj = ctx.env.cluster.get("agent", agent, _ns(ctx)) or {}
+    projs = (obj.get("spec") or {}).get("projects") or []
+    return (projs[0].get("name") if projs and isinstance(projs[0], dict) else "") or "default"
+
+
 def _dump(body) -> str:
     """Serialize a parsed REST body for substring/content searching."""
     try:
@@ -92,7 +98,7 @@ def _a_cluster_reads(ctx, engine):
             _base(ctx, "jobs") + "/",
             {"metadata": {"name": job},
              "spec": {"agentRef": {"name": agent}, "model": "mock/mock-model",
-                      "project": "default"}})
+                      "project": _agent_project(ctx, agent)}})
     for res, obj in (("agents", agent), ("agenttemplates", tmpl), ("jobs", job)):
         code, _b = ctx.env.rest.get_json("/api/v1/" + res)
         ctx.prove_in("rest", "GET /api/v1/%s" % res, obj, _dump(_b),
@@ -185,15 +191,16 @@ def _case_terminals(ctx, engine):
 def _a_job_contexts(ctx, engine):
     agent = _agent(ctx, engine)
     job = "j51-job-%s" % engine
+    proj = _agent_project(ctx, agent)
     code, _b = ctx.env.rest.post_json(
         _base(ctx, "jobs") + "/",
         {"metadata": {"name": job},
          "spec": {"agentRef": {"name": agent}, "model": "mock/mock-model",
-                  "project": "default"}})
+                  "project": proj}})
     ctx.prove("rest", "POST %s/" % _base(ctx, "jobs"), _b.get("name"), job,
               "created job answers with its requested name")
     code, _b = ctx.env.rest.get_json(
-        _base(ctx, "projects/%s/contexts/%s" % ("default", "context")))
+        _base(ctx, "projects/%s/contexts/%s" % (proj, "context")))
     ctx.prove_in("rest", "GET %s/{name}/contexts/{context}" % _base(ctx, "projects"),
                  "context", _dump(_b),
                  "project-context answer names the requested context")
@@ -285,8 +292,9 @@ def _a_share_pages(ctx, engine):
                     "delete session %s" % sess)
         code, _b = ctx.env.rest.post_json(
             _base(ctx, "agentsessions") + "/",
-            {"name": sess, "agentName": agent, "project": "default",
-             "model": "test-model", "spec": {"acceptTerms": True}})
+            {"name": sess, "agentName": agent,
+             "project": _agent_project(ctx, agent),
+             "model": "mock-model-a", "spec": {"acceptTerms": True}})
         ctx.prove("rest", "POST %s/" % _base(ctx, "agentsessions"),
                   _b.get("name"), sess, "created session answers with its name")
         code, _b = ctx.env.rest.post_json(_base(ctx, "agentsessions/%s/share" % sess),

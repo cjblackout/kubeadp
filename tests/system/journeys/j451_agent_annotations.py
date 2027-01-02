@@ -62,9 +62,11 @@ def _wait_phase(ctx, kind, name, ns, phase, timeout=_WAIT):
 
 
 def _template_hash(ctx, name, ns):
+    # agent_controller.go:799,873,971 writes kubeadp.io/pod-template-hash on
+    # deployment.metadata.annotations, not spec.template.metadata.annotations.
     dep = ctx.env.cluster.get("deployment", "%s-server" % name, ns) or {}
-    t = ((dep.get("spec") or {}).get("template") or {}).get("metadata") or {}
-    return (t.get("annotations") or {}).get(_BASE + "pod-template-hash", "")
+    return ((dep.get("metadata") or {}).get("annotations") or {}).get(
+        _BASE + "pod-template-hash", "")
 
 
 def run_update_now(ctx, engine):
@@ -299,9 +301,9 @@ def run_worker_unreachable(ctx, engine):
         # Freeze the daemon: the worker stops answering the controller.
         cluster.cut_off(pod, ns)
         try:
-            obj = _wait_cond(ctx, "agent", agent, ns, "Ready", "False",
+            obj = _wait_cond(ctx, "agent", agent, ns, "WorkerReachable", "False",
                              "WorkerUnreachable", timeout=120.0)
-            deg = _cond(obj, "Ready").get("reason")
+            deg = _cond(obj, "WorkerReachable").get("reason")
             ctx.assert_eq("j451.degraded", deg, "WorkerUnreachable",
                           detail="the agent never degraded: %s" % str(deg))
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",

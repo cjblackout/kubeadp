@@ -206,8 +206,9 @@ def _job_extras(world, name):
         except ValueError:
             continue
         if r.get("mode") == "job":
-            extra = r.get("extra") or {}
-            recs.append(extra)
+            # common.invocation_log (mocks/common.py:79-80) flattens extra
+            # into the top-level JSON entry rather than nesting under "extra".
+            recs.append(r)
     return recs
 
 
@@ -288,14 +289,35 @@ def life_stop_while_starting(world, engine=None, run=None, **_):
         return
     ctx = world.ctx
     engine = _engine(world, engine)
-    name = _make(world, engine, "j5_stall", "scenario:j5_stall wait to start",
-                 wait_terminal=False)
+    # Do NOT use _make(..., wait_terminal=False): Cluster.create_job blocks
+    # until the Job is Running (truth.py:570-582), so the stop would always
+    # arrive after startup. POST the Job via REST so it returns while the
+    # Job is still Pending/Queued.
+    ns = ctx.env.namespace
+    if ctx.env.mode == "real":
+        from truth import DEFAULT_MODEL, DEFAULT_PROJECT, real_agent_name
+        agent = real_agent_name("mock-agent", engine)
+        ctx.env.cluster.provision_agent(ns, agent, engine, ctx.env.mocks_dir)
+        model = DEFAULT_MODEL
+        project = DEFAULT_PROJECT
+    else:
+        agent = "mock-agent"
+        model = "mock-model-a"
+        project = world.names.get("Project", "mock-project")
+    code, created = ctx.env.rest.post_json(
+        "/api/v1/namespaces/%s/jobs" % ns,
+        {"agentRef": {"name": agent}, "project": project, "model": model,
+         "description": "scenario:j5_stall wait to start"})
+    ctx.assert_true("lor.stopstart.created", 200 <= code < 300,
+                    "job created (code=%s)" % code)
+    name = ((created or {}).get("name")
+            or ((created or {}).get("metadata") or {}).get("name") or "")
     # The state before the stop is read and is not running (queued / pending,
     # i.e. the worker has not reached running yet).
     def not_yet_running():
         return _worker(world, name).get("status") not in ("running", "done")
     ctx.assert_true("lor.stopstart.before.notrunning",
-                    _wait(world, not_yet_running, 30.0),
+                    bool(name) and _wait(world, not_yet_running, 30.0),
                     "the job was not running when it was stopped")
     code, _ = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
     ctx.assert_true("lor.stopstart.accepted", 200 <= code < 300, "stop accepted")
@@ -325,7 +347,8 @@ def life_stop_twice(world, engine=None, run=None, **_):
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     code1, _ = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
     ctx.assert_true("lor.stop2.first", 200 <= code1 < 300, "the first stop answered 2xx")
-    _wait(world, lambda: (_phase(world, name)) == "Completed", 180.0)
+    _wait(world, lambda: (_phase(world, name)) == "Completed"
+          and (_worker(world, name).get("status") or "") not in ("", "running", "starting"), 180.0)
     def _snap(obj):
         data = dict(obj or {})
         meta = dict(data.get("metadata") or {})
@@ -361,8 +384,7 @@ def life_message_while_model_answers(world, engine=None, run=None, **_):
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     msg = "ping while you answer #5"
     _send_message(world, name, msg)
-    _wait(world, lambda: (_worker(world, name).get("status")) in
-          ("done", "running"), 180.0)
+    _wait(world, lambda: any(msg in p for p in _mock_messages(world, name)), 180.0)
     recorded = _mock_messages(world, name)
     ctx.assert_true("lor.msg.whileanswering",
                     any(msg in p for p in recorded),
@@ -377,17 +399,17 @@ def life_message_while_tool_runs(world, engine=None, run=None, **_):
         return
     ctx = world.ctx
     engine = _engine(world, engine)
-    name = _make(world, engine, "j1_edit", "scenario:j1_edit write a plan then run a tool",
+    name = _make(world, engine, "j4_busy", "scenario:j4_busy write a plan then run a tool",
                  wait_terminal=False)
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     worktree = _worktree(world, name)
     # The tool is SEEN running first: a process whose cwd is the worktree.
+    _wait(world, lambda: bool(_procs_by_worktree(world, name, worktree) or []), 60.0)
     ctx.assert_true("lor.msg.tool.running", bool(_procs_by_worktree(world, name, worktree) or []),
                     "the run's tool process is in /proc while it runs")
     msg = "ping while the tool runs #6"
     _send_message(world, name, msg)
-    _wait(world, lambda: (_worker(world, name).get("status")) in
-          ("done", "running"), 180.0)
+    _wait(world, lambda: any(msg in p for p in _mock_messages(world, name)), 180.0)
     recorded = _mock_messages(world, name)
     ctx.assert_true("lor.msg.whiletool",
                     any(msg in p for p in recorded),
@@ -408,8 +430,8 @@ def life_three_messages_in_row(world, engine=None, run=None, **_):
     msgs = ["first of three #7", "second of three #7", "third of three #7"]
     for m in msgs:
         _send_message(world, name, m)
-    _wait(world, lambda: (_worker(world, name).get("status")) in
-          ("done", "running"), 240.0)
+    _wait(world, lambda: all(
+        any(m in p for p in _mock_messages(world, name)) for m in msgs), 240.0)
     recorded = _mock_messages(world, name)
     seen = 0
     for m in msgs:
@@ -439,8 +461,9 @@ def life_message_large_and_unicode(world, engine=None, run=None, **_):
     unicode_msg = "grüße \"quotes\" äöü und\nline\nbreaks #8"
     _send_message(world, name, big)
     _send_message(world, name, unicode_msg)
-    _wait(world, lambda: (_worker(world, name).get("status")) in
-          ("done", "running"), 300.0)
+    _wait(world, lambda: (
+        any(big in p for p in _mock_messages(world, name))
+        and any(unicode_msg in p for p in _mock_messages(world, name))), 300.0)
     recorded = _mock_messages(world, name)
     # content in full, not its length
     ctx.assert_true("lor.msg.big.full", any(big in p for p in recorded),
@@ -513,14 +536,14 @@ def life_uses_model(world, engine=None, run=None, **_):
     b = _make(world, engine, "j1_edit", "scenario:j1_edit two",
               spec={"model": "mock-model-b"})
     _wait(world, lambda: _worker(world, b).get("status") == "done", 240.0)
-    extras = _job_extras(world, b)
-    models = [e.get("model") or "" for e in extras]
-    ctx.assert_true("lor.model.a", "mock-model-a" in models,
+    models_a = [e.get("model") or "" for e in _job_extras(world, a)]
+    models_b = [e.get("model") or "" for e in _job_extras(world, b)]
+    ctx.assert_true("lor.model.a", "mock-model-a" in models_a,
                     "the engine received the spec's first model")
-    ctx.assert_true("lor.model.b", "mock-model-b" in models,
+    ctx.assert_true("lor.model.b", "mock-model-b" in models_b,
                     "the engine received the spec's second model")
     # the two distinct values followed one another
-    ctx.assert_true("lor.model.distinct", len(set(models)) >= 2,
+    ctx.assert_true("lor.model.distinct", len(set(models_a + models_b)) >= 2,
                     "the engine received two different models")
 
 

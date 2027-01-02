@@ -43,6 +43,22 @@ def _api(ctx, agent, ns, method, path):
                   "-H", "Authorization: Bearer %s" % token, url], container)
 
 
+def _api_status(ctx, agent, ns, method, path):
+    """Call the daemon's HTTP API and return (http_code, body)."""
+    pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+    secret = ctx.env.cluster.get("Secret", "%s-kubeadp" % agent, ns)
+    token = base64.b64decode(secret["data"]["api-token"]).decode()
+    url = "http://127.0.0.1:8002/api/v1/" + path.lstrip("/")
+    out = ctx.env.cluster.exec_in_pod(
+        pod, ns, ["curl", "-s", "-m", "10", "-X", method,
+                  "-w", "\n%{http_code}",
+                  "-H", "Authorization: Bearer %s" % token, url], container)
+    if "\n" in out:
+        body, code = out.rsplit("\n", 1)
+        return code.strip(), body
+    return "", out
+
+
 def _command_output(out):
     try:
         parsed = json.loads(out)
@@ -92,13 +108,45 @@ def run_daemon_jobs(ctx, engine) -> None:
         c.prove("daemon", "GET /jobs/{id}/files lists the job's written file",
                 ".j509out" in files, True,
                 "the file the Job wrote into its worktree is listed")
-        for route in ("", "/archive", "/cat", "/diff", "/events", "/export",
-                      "/log", "/permissions", "/result", "/todo"):
+        # JSON CommandOutput routes (src/kubeadp-agent/src/server/mod.rs, runs.rs).
+        for route in ("", "/log?format=json", "/permissions", "/result", "/todo"):
             _prove_output(c, "GET /jobs/{id}%s" % route,
                           _api(c, ag, ns, "GET", "jobs/%s%s" % (job_id, route)))
-        for route in ("/access-token", "/credentials", "/clean"):
-            _prove_output(c, "DELETE /jobs/{id}%s" % route,
-                          _api(c, ag, ns, "DELETE", "jobs/%s%s" % (job_id, route)))
+        # /cat requires ?path= and returns the file's content.
+        cat_out = _api(c, ag, ns, "GET", "jobs/%s/cat?path=.j509out" % job_id)
+        c.prove("daemon", "GET /jobs/{id}/cat returns the written marker",
+                "j509-marker" in cat_out, True,
+                "GET /jobs/{id}/cat?path=.j509out returns the file content")
+        # /diff returns raw diff text, not CommandOutput (mod.rs:2176).
+        diff_code, _diff_body = _api_status(c, ag, ns, "GET", "jobs/%s/diff" % job_id)
+        c.prove("daemon", "GET /jobs/{id}/diff answers 200 raw diff text",
+                diff_code == "200", True,
+                "GET /jobs/{id}/diff returns raw diff text (200)")
+        # /events is an SSE stream, not CommandOutput (events.rs:1).
+        ev_code, ev_body = _api_status(c, ag, ns, "GET", "jobs/%s/events" % job_id)
+        c.prove("daemon", "GET /jobs/{id}/events streams SSE events",
+                ev_code == "200" or "data:" in ev_body or "event:" in ev_body, True,
+                "GET /jobs/{id}/events returns an SSE stream")
+        # /archive and /export return raw tar/patch bytes, not CommandOutput
+        # (mod.rs:1784, 2330).
+        arch_code, arch_body = _api_status(c, ag, ns, "GET", "jobs/%s/archive" % job_id)
+        c.prove("daemon", "GET /jobs/{id}/archive streams the worktree tar",
+                arch_code == "200" and ".j509out" in arch_body, True,
+                "GET /jobs/{id}/archive returns a tar containing .j509out")
+        exp_code, _exp_body = _api_status(c, ag, ns, "GET", "jobs/%s/export" % job_id)
+        c.prove("daemon", "GET /jobs/{id}/export returns raw patch/tar bytes",
+                exp_code == "200", True,
+                "GET /jobs/{id}/export returns raw patch/tar bytes (200)")
+        # DELETE /access-token and /credentials return 204 No Content
+        # (mod.rs:1605, 1709); DELETE /clean returns CommandOutput.
+        for route in ("/access-token", "/credentials"):
+            del_code, _del_body = _api_status(
+                c, ag, ns, "DELETE", "jobs/%s%s" % (job_id, route))
+            c.prove("daemon", "DELETE /jobs/{id}%s returns 204" % route,
+                    del_code == "204", True,
+                    "DELETE /jobs/{id}%s answers 204 No Content" % route)
+        _prove_output(c, "DELETE /jobs/{id}/clean",
+                      _api(c, ag, ns, "DELETE", "jobs/%s/clean" % job_id))
     finally:
         pass
 

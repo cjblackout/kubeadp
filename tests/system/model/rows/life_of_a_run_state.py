@@ -41,7 +41,7 @@ from rows.support import (
     _use_gitea,
     _wait_running,
 )
-from truth import agent_sa_name, job_spec_agent
+from truth import DEFAULT_MODEL, agent_sa_name, job_spec_agent
 
 
 _PERSIST = {
@@ -100,7 +100,7 @@ def _make_job(world, agent: str, engine: str, scenario: str, prompt: str,
     """Create a Job on the named agent and return its name."""
     jname = name or _slug(world, "j", engine)
     jspec = {"agentRef": {"name": agent}, "project": world.names.get("Project", "mock-project"),
-             "description": prompt}
+             "model": DEFAULT_MODEL, "description": prompt}
     if spec:
         jspec.update(spec)
     _clu(world).create_job(jname, _ns(world), jspec, scenario, engine, prompt,
@@ -264,12 +264,29 @@ def life_keeps_files_over_pod_restart(world, engine=None, run=None, **_):
             wdir = _daemon_named(world, agent, name).get("workdir") or ""
             ctx.assert_true("lors.filerst.sess.wdir", bool(wdir),
                             "session workdir is known before restart")
-            _exec_in(world, agent, ["sh", "-c",
-                                    "printf '%s' > '%s/keep.txt'" % (marker, wdir)])
+            def _write_keep():
+                try:
+                    _exec_in(world, agent, ["sh", "-c",
+                                            "printf '%s' > '%s/keep.txt'" % (marker, wdir)])
+                    return True
+                except Exception as exc:
+                    if "failed to start exec" in str(exc):
+                        return False
+                    raise
+            _wait(world, _write_keep, 60.0)
             _restart_agent_pod(world, agent)
             _wait_running(world, name)
-            got = _exec_in(world, agent, ["sh", "-c", "cat '%s/keep.txt' 2>&-" % wdir])
-            ctx.assert_eq("lors.filerst.sess.content", (got or "").strip(), marker)
+            got_box = [""]
+            def _read_keep():
+                try:
+                    got_box[0] = _exec_in(world, agent, ["sh", "-c", "cat '%s/keep.txt' 2>&-" % wdir])
+                    return True
+                except Exception as exc:
+                    if "failed to start exec" in str(exc):
+                        return False
+                    raise
+            _wait(world, _read_keep, 60.0)
+            ctx.assert_eq("lors.filerst.sess.content", (got_box[0] or "").strip(), marker)
         finally:
             _scen_sweep(world, agent, name)
         return
@@ -306,11 +323,17 @@ def life_keeps_conversation_over_image_update(world, engine=None, run=None, **_)
 
     def _roll_image():
         uids_before = _pod_uids(world, agent)
-        patch = {"spec": {"image": next_img,
-                          "podSpec": {"annotations": {"kubeadp.io/rollout-test": roll_tag}}}}
+        existing = _clu(world).get("agent", agent, _ns(world)) or {}
+        spec = dict(existing.get("spec") or {})
+        spec["image"] = next_img
+        pod_spec = dict(spec.get("podSpec") or {})
+        anns = dict(pod_spec.get("annotations") or {})
+        anns["kubeadp.io/rollout-test"] = roll_tag
+        pod_spec["annotations"] = anns
+        spec["podSpec"] = pod_spec
         _clu(world).apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent",
                            "metadata": {"name": agent, "namespace": _ns(world)},
-                           "spec": patch["spec"]})
+                           "spec": spec})
         rolled = _wait(world, lambda: bool(_pod_uids(world, agent))
                        and _pod_uids(world, agent) != uids_before, 240.0)
         ctx.assert_true("lors.imgupd.pod.rolled", rolled,
@@ -531,12 +554,12 @@ def life_instructions_order(world, engine=None, run=None, **_):
     _ensure_cm(world, agent_cm, {"global.md": m_agent + "\n"})
     _ensure_cm(world, proj_cm, {"project.md": m_proj + "\n"})
     _ensure_cm(world, run_cm, {"run.md": m_run + "\n"})
+    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
     agent = _scen_agent(world, engine, "instord", {
         "projects": [{"name": proj}],
         "instructions": {"global": {"name": agent_cm, "key": "global.md"}},
         "sessions": {"instructions": {"global": {"name": agent_cm, "key": "global.md"}}},
     })
-    _make_project(world, proj, {"instructions": {"name": proj_cm, "key": "project.md"}})
     name = "%s-s" % agent if run == "session" else _slug(world, "instord", engine)
     try:
         if run == "session":

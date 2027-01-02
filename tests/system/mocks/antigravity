@@ -256,11 +256,13 @@ def cmd_session(flags, positional, argv_orig):
                 pass
             scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
             sc = scenarios.get(scen_name)
-            if sc.get("status") == "error":
+            if sc.get("status") in ("error", "quota"):
                 # An engine that ends on the error its scenario carries (the
                 # job path mirrors this): the line lands on the terminal and
                 # the exit is non-zero, so the supervisor counts the crash
-                # and classifies the reason from the terminal line.
+                # and classifies the reason from the terminal line. A quota
+                # status is the same shape here - a provider rate limit ends
+                # the turn with its text on the terminal.
                 common.emit_raw(sc.get("error") or "engine error")
                 sys.exit(1)
             # perform work for real (the turn takes its time, writes its

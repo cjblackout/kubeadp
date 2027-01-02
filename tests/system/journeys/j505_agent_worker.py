@@ -61,7 +61,7 @@ def run_worker_maintenance(ctx, engine) -> None:
     try:
         c.env.cluster.create_project(proj, ns, {
             "displayName": "j505 worker maintenance",
-            "repositories": [{"name": "repo-e",
+            "repos": [{"name": "repo-e",
                               "git": {"repository": "%s/mock/repo-e.git" % base}}],
         })
         c.env.cluster.create_agent(ag, ns, {"hosts": ["jobs"],

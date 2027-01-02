@@ -371,11 +371,13 @@ def cmd_session(flags):
             sc = scenarios.get(scen_name)
             if sc is None:
                 sc = {}
-            if sc.get("status") == "error":
+            if sc.get("status") in ("error", "quota"):
                 # An engine that ends on the error its scenario carries (the
                 # job path mirrors this): the line lands on the terminal and
                 # the exit is non-zero, so the supervisor counts the crash
-                # and classifies the reason from the terminal line.
+                # and classifies the reason from the terminal line. A quota
+                # status is the same shape here - a provider rate limit ends
+                # the turn with its text on the terminal.
                 err = sc.get("error") or "engine error"
                 sys.stdout.write("%s\n" % err)
                 sys.stdout.flush()

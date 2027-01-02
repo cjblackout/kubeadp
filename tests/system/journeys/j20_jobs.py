@@ -593,7 +593,7 @@ def run_creds_terms_ports(ctx, engine):
             "imagePullSecrets": [{"name": "regcred"}],
             "instructions": {"global": {"name": inst_cm, "key": "global.md"}},
             "kubeadpImage": kimage,
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         executor = _executor_spec(deploy)
         tpl_spec = ((deploy.get("spec") or {}).get("template") or {}).get("spec") or {}
@@ -783,7 +783,7 @@ def run_persistence_plugins(ctx, engine):
             },
             "plugins": [{"name": plugin_name, "options": {"model": "probe"},
                          "target": "server"}],
-        })
+        }, wait_ready=False)
 
         sess = _wait_pvc(ctx, sess_pvc)
         work = _wait_pvc(ctx, work_pvc)
@@ -903,7 +903,7 @@ def run_podspec(ctx, engine):
                 "resources": {"limits": {"cpu": "100m", "memory": "128Mi"}},
                 "runtimeClassName": "j20-runtime",
             },
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         template = ((deploy.get("spec") or {}).get("template") or {})
         meta = template.get("metadata") or {}
@@ -1041,6 +1041,26 @@ def run_port_profile_proxy(ctx, engine):
                   and (envs.get("AGENT_RUN_HTTPS_PROXY") or {}).get("value") == px["httpsProxy"]
                   and (envs.get("AGENT_RUN_NO_PROXY") or {}).get("value") == px["noProxy"],
                   True, "field.agent.proxy.env")
+        if ctx.env.mode == "real":
+            ag_obj = ctx.env.cluster.get("agent", agent, ns) or {}
+            ag_st = ag_obj.get("status") or {}
+            ctx.prove("crd", "Agent.status.deploymentName",
+                      ag_st.get("deploymentName"), "%s-server" % agent,
+                      "field.agent.status.deploymentName")
+            ctx.prove("crd", "Agent.status.serviceName",
+                      ag_st.get("serviceName"), agent,
+                      "field.agent.status.serviceName")
+            ctx.assert_in("field.agent.status.url", agent, ag_st.get("url") or "")
+            for env_key in ("HOME", "SHELL", "WORKSPACE_DIR"):
+                ctx.assert_true("field.agent.env." + env_key.lower(),
+                                env_key in envs, "env=%r" % sorted(envs))
+            ctx.prove("crd", "Agent.env.WORKSPACE_DIR",
+                      (envs.get("WORKSPACE_DIR") or {}).get("value"), "/ws",
+                      "field.agent.env.workspace_dir.value")
+            if engine == "opencode":
+                ctx.prove("crd", "Agent.env.OPENCODE_PERMISSION",
+                          (envs.get("OPENCODE_PERMISSION") or {}).get("value"),
+                          '{"*":"allow"}', "field.agent.env.opencode_permission")
     finally:
         ctx.env.cluster.delete_agent(agent, ns)
 
@@ -1106,7 +1126,7 @@ def run_pod_system_containers(ctx, engine):
                         "extraVolumeMounts": [{"name": "j20-cfg", "mountPath": "/sys/repo"}]},
                 },
             },
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         template = ((deploy.get("spec") or {}).get("template") or {})
         inits = ("spec" in template and ((template.get("spec") or {}).get("initContainers") or [])) or []

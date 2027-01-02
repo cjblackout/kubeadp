@@ -71,7 +71,7 @@ def run_repository_mcp(ctx, engine) -> None:
         # the Job picks repo-e and pins the release ref.
         c.env.cluster.create_project(proj, ns, {
             "displayName": "j175 repository selection",
-            "repositories": [
+            "repos": [
                 {"name": "repo-a",
                  "git": {"repository": "%s/mock/repo-a.git" % base}},
                 {"name": "repo-e",

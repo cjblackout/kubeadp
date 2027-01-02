@@ -56,7 +56,7 @@ from rest import RestClient
 from rows.support import (_ensure_configmap, _ensure_secret, _in_cluster,
                           _log_events, _make_session, _open_ws, _phase_of,
                           _session_log, _session_url, _start_session,
-                          _term_ws, _wait_running, _ws_read)
+                          _term_ws, _wait_running, _ws_read, pod_sqlite_row)
 
 _PREFIX = "cov-org"
 _MESH_TEAM = _PREFIX + "-mesh"
@@ -3462,17 +3462,15 @@ _CLEAN_STATE = "/data/sessions/home/.agent-run"
 
 
 def _run_state(p, jobid):
-    """(log file, sqlite row) of the run's worker state in the agent's
-    server pod: the log always, the row when the pod's python3 has the
-    sqlite3 module (else None — the aspect is unobservable, not absent)."""
+    """(log file, jobs count) of the run's worker state in the agent's server
+    pod: the log always, the count read on the runner (state.sqlite is copied
+    out with node and queried with the runner's sqlite3 -- the pod has no
+    python3/sqlite3, the runner does)."""
     log = "yes" in p.exec('test -f %s/logs/%s.log && echo yes'
                           % (_CLEAN_STATE, jobid))
-    py = ("import sqlite3;print(sqlite3.connect('%s/state.sqlite')."
-          "execute('select count(1) from jobs where job_id=?',("
-          "'%s',)).fetchone()[0])") % (_CLEAN_STATE, jobid)
-    out = p.exec('python3 -c "%s" 2>/dev/null' % py)
-    out = (out or "").strip()
-    return log, (int(out) if out.isdigit() else None)
+    r = pod_sqlite_row(p, "%s/state.sqlite" % _CLEAN_STATE,
+                       "select count(1) from jobs where job_id=?", (jobid,))
+    return log, (int(r[0]) if r else None)
 
 
 def _run_worktree(p, jobid, root):

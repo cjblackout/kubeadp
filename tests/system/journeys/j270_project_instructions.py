@@ -4,9 +4,10 @@ Project.spec.instructions is a ConfigMap key. Its text is combined with the
 agent's and run's instructions and materialised into the run's engine
 instructions file under the per-run settings dir (run_settings.rs):
 opencode -> ``INSTRUCTIONS.md``, claude-code -> ``CLAUDE_APPEND.md``,
-antigravity -> ``agy-home/.gemini/GEMINI.md`` -- all under
-``/etc/kubeadp-run``. A Job whose ``RUN`` probe greps the project's marker
-text under ``/etc/kubeadp-run`` and reports the matching instructions file
+antigravity -> ``agy-home/.gemini/GEMINI.md`` -- located via
+``runner/probes.py`` (``OPENCODE_CONFIG_CONTENT`` with ``node``, never
+``/etc/kubeadp-run`` or ``python3``). A Job whose ``RUN`` probe checks the
+project's marker text and reports the matching instructions file
 proves the effect -- the project's instructions are in the run's engine
 instructions -- never by reading back the Project.
 
@@ -23,6 +24,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec  # noqa: E402
+from probes import find_instructions_file_sh  # noqa: E402
 
 _MARKER = "j270-project-instr-marker"
 # The per-engine instructions file the project's text lands in
@@ -68,10 +70,13 @@ def run_project_instructions(ctx, engine) -> None:
         spec = {
             "agentRef": {"name": ag}, "project": proj,
             "model": "mock-model-a",
-            "description":
-                "RUN: grep -rl '%s' /etc/kubeadp-run 2>/dev/null "
-                "| grep -E '%s' | head -1 > .instpath; echo ok > .done"
-                % (_MARKER, _INSTR_FILE),
+            # The worker materialises engine instructions into creds_dir/settings/
+            # (run_settings.rs:362, 407, 571); locate via runner/probes.py (node).
+            "description": (
+                "RUN: %s; "
+                "echo \"$P\" > .instpath; echo ok > .done"
+                % find_instructions_file_sh(_MARKER, engine)
+            ),
         }
         j = c.create_job(job, ns, spec, "noop", engine,
                          "read the project instructions",

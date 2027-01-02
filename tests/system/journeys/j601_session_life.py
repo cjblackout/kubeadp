@@ -283,7 +283,7 @@ def _engine_model_seen(ctx, agent, ns, engine, want) -> bool:
         if rec.get("mode") not in ("session", "serve"):
             continue
         if engine == "opencode":
-            return (rec.get("extra") or {}).get("model") == want
+            return rec.get("model") == want
         return want in (rec.get("argv") or [])
     return False
 
@@ -1112,31 +1112,21 @@ def _start_hindsight_mock(ctx, agent, ns) -> None:
     from spec.worker.hindsight.url)."""
     pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
     src = (
-        "import json\n"
-        "from http.server import BaseHTTPRequestHandler, HTTPServer\n"
-        "class H(BaseHTTPRequestHandler):\n"
-        "    def log_message(self, *a):\n"
-        "        pass\n"
-        "    def _ans(self, obj):\n"
-        "        b = json.dumps(obj).encode()\n"
-        "        self.send_response(200)\n"
-        "        self.send_header('content-type', 'application/json')\n"
-        "        self.send_header('content-length', str(len(b)))\n"
-        "        self.end_headers()\n"
-        "        self.wfile.write(b)\n"
-        "    def do_POST(self):\n"
-        "        self._ans({'results': []} if self.path.endswith('/recall')"
-        " else {'operation_id': 'op-1'})\n"
-        "    def do_GET(self):\n"
-        "        self._ans({})\n"
-        "    def do_DELETE(self):\n"
-        "        self._ans({})\n"
-        "HTTPServer(('127.0.0.1', 8888), H).serve_forever()\n")
+        "const http = require('http');\n"
+        "http.createServer((req, res) => {\n"
+        "  let body = {};\n"
+        "  if (req.method === 'POST') {\n"
+        "    body = req.url.endsWith('/recall') ? {results: []} : {operation_id: 'op-1'};\n"
+        "  }\n"
+        "  const buf = Buffer.from(JSON.stringify(body));\n"
+        "  res.writeHead(200, {'content-type': 'application/json', 'content-length': buf.length});\n"
+        "  res.end(buf);\n"
+        "}).listen(8888, '127.0.0.1');\n")
     ctx.env.cluster.exec_in_pod(
         pod, ns,
         ["sh", "-c",
-         "cat > /tmp/j601-hindsight-mock.py <<'EOF'\n" + src +
-         "EOF\nnohup python3 /tmp/j601-hindsight-mock.py"
+         "cat > /tmp/j601-hindsight-mock.js <<'EOF'\n" + src +
+         "EOF\nnohup node /tmp/j601-hindsight-mock.js"
          " >/tmp/j601-hindsight.log 2>&1 &"],
         container)
 

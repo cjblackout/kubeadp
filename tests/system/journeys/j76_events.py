@@ -102,14 +102,14 @@ def _case_team_not_found(ctx, engine):
     cluster.apply(_base_agent(name, ns, proj, {"teamRef": {"name": missing_team}}))
     fresh = _wait_agent(
         cluster, name, ns,
-        lambda o: (o.get("status") or {}).get("ready") is False
+        lambda o: not (o.get("status") or {}).get("ready")
         and _has_cond(o, "TeamValid", "False", "TeamNotFound")
         and "TeamNotFound" in cluster.events_for("Agent", name, ns),
         "Agent %s TeamNotFound" % name,
     )
     st = fresh.get("status") or {}
 
-    ctx.prove("crd", "Agent.status.ready", st.get("ready"), False,
+    ctx.prove("crd", "Agent.status.ready", bool(st.get("ready")), False,
               "j76.team_not_found.ready")
     prove_outcome(
         ctx, "Agent", name,
@@ -139,7 +139,7 @@ def _case_user_suspended(ctx, engine):
     fresh = _wait_agent(
         cluster, name, ns,
         lambda o: (o.get("status") or {}).get("suspended") is True
-        and (o.get("status") or {}).get("ready") is False
+        and not (o.get("status") or {}).get("ready")
         and _has_cond(o, "Suspended", "True", "UserRequested")
         and "UserSuspended" in cluster.events_for("Agent", name, ns),
         "Agent %s UserSuspended" % name,
@@ -147,7 +147,7 @@ def _case_user_suspended(ctx, engine):
     st = fresh.get("status") or {}
     ctx.prove("crd", "Agent.status.suspended", st.get("suspended"), True,
               "j76.user_suspended.flag")
-    ctx.prove("crd", "Agent.status.ready", st.get("ready"), False,
+    ctx.prove("crd", "Agent.status.ready", bool(st.get("ready")), False,
               "j76.user_suspended.ready")
     # The Suspended CONDITION reason is UserRequested (agent_controller.go
     # setAgentCondition Suspended/True/UserRequested); the emitted EVENT name
@@ -201,19 +201,19 @@ def _case_volumes_retained(ctx, engine):
     pvc_last = [{}]
 
     def _bound():
-        pvc = cluster.get("pvc", "%s-sessions" % name, ns) or {}
+        pvc = cluster.get("pvc", "%s-server-sessions" % name, ns) or {}
         pvc_last[0] = pvc
         return pvc if ((pvc.get("status") or {}).get("phase") == "Bound") else None
 
     try:
         sess_pvc = poll_until(_bound, timeout=WAIT_TIMEOUT, interval=2.0,
-                              desc="PVC %s-sessions Bound" % name)
+                              desc="PVC %s-server-sessions Bound" % name)
     except TimeoutError:
         sess_pvc = pvc_last[0]
     ctx.assert_eq("j76.volumes_retained.pvc.phase",
                   (sess_pvc.get("status") or {}).get("phase"), "Bound")
-    cluster.delete_kind("pvc", "%s-sessions" % name, ns)
-    cluster.delete_kind("pvc", "%s-workspace" % name, ns)
+    cluster.delete_kind("pvc", "%s-server-sessions" % name, ns)
+    cluster.delete_kind("pvc", "%s-server-workspace" % name, ns)
     cluster.delete_kind("team", team, ns)
     cluster.delete_kind("project", proj, ns)
 
@@ -247,16 +247,24 @@ def _case_agent_validation_events(ctx, engine):
     ctx.prove_in("event", "InvalidWorkerConfig", "InvalidWorkerConfig", reasons,
                  "j76.val.invalid_worker_config")
 
-    # 3. Valid maxConcurrentJobs + ConfigMap context referencing a missing ConfigMap.
+    # 3. Valid maxConcurrentJobs + Project ConfigMap context referencing a missing ConfigMap.
+    cluster.apply({
+        "apiVersion": "kubeadp.io/v1alpha1",
+        "kind": "Project",
+        "metadata": {"name": proj, "namespace": ns},
+        "spec": {
+            "displayName": proj,
+            "contexts": [{
+                "name": "missing-cm",
+                "type": "ConfigMap",
+                "configMap": {"name": "j76-no-such-configmap"},
+                "mountPath": "notes/missing.txt",
+            }],
+        },
+    })
     cluster.apply(_base_agent(name, ns, proj, {
         "teamRef": {"name": team},
         "maxConcurrentJobs": 1,
-        "contexts": [{
-            "name": "missing-cm",
-            "type": "ConfigMap",
-            "configMap": {"name": "j76-no-such-configmap"},
-            "mountPath": "notes/missing.txt",
-        }],
     }))
     reasons = _wait_event(cluster, "Agent", name, ns, "InvalidContexts")
     ctx.prove_in("event", "InvalidContexts", "InvalidContexts", reasons,
@@ -351,7 +359,12 @@ def _case_invalid_retry_compact_event(ctx, engine):
 
     _ensure_project(cluster, proj, ns)
     _ensure_team(cluster, team, ns)
-    cluster.apply(_base_agent(agent, ns, proj, {"teamRef": {"name": team}}))
+    cluster.create_agent(agent, ns, {
+        "engine": engine,
+        "workspaceDir": "/workspace",
+        "projects": [{"name": proj}],
+        "teamRef": {"name": team},
+    })
     cluster.apply({
         "apiVersion": "kubeadp.io/v1alpha1",
         "kind": "Job",
@@ -421,6 +434,21 @@ def _case_standby_and_template_label(ctx, engine):
     ctx.prove_in("event", "StandbySuspended", "StandbySuspended", reasons,
                  "j76.stb.standby_suspended")
 
+    # Removing spec.templateRef clears the kubeadp.io/agent-template label.
+    if ctx.env.mode == "real":
+        ag_obj = cluster.get("agent", name, ns) or {}
+        (ag_obj.get("spec") or {}).pop("templateRef", None)
+        cluster.apply(ag_obj)
+        cleared = _wait_agent(
+            cluster, name, ns,
+            lambda o: "kubeadp.io/agent-template" not in ((o.get("metadata") or {}).get("labels") or {}),
+            "Agent %s template label removed" % name,
+        )
+        ctx.assert_true(
+            "j76.stb.template_label.removed",
+            "kubeadp.io/agent-template" not in ((cleared.get("metadata") or {}).get("labels") or {}),
+            "labels=%r" % ((cleared.get("metadata") or {}).get("labels") or {}))
+
     cluster.delete_agent(name, ns)
     cluster.delete_kind("agenttemplate", tpl, ns)
     cluster.delete_kind("team", team, ns)
@@ -457,7 +485,7 @@ def _case_session_finalizers(ctx, engine):
             "model": "mock-model",
             "acceptTerms": True,
             "access": {
-                "roles": [{"kind": "Role", "name": "viewer", "namespace": ns}],
+                "roles": [{"kind": "ClusterRole", "name": "view"}],
             },
         },
     })

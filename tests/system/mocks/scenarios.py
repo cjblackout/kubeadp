@@ -699,12 +699,8 @@ export KUBEADP_CLI_CONFIG="$cfg"
     "f_429": {
         "description": "provider 429 without Retry-After",
         "files": [],
-        # The line opens with 'Too Many Requests' so the daemon's terminal
-        # classifier labels a session crash with it as
-        # 'usage limit reached (from terminal)' (a fixed label, never free
-        # terminal text).
-        "error": "Too Many Requests from provider: rate limit exceeded",
-        "status": "error",
+        "error": "429 Too Many Requests from provider: rate limit exceeded",
+        "status": "quota",
         "usage": {"input_tokens": 60, "output_tokens": 0},
         "model": "mock-model-a",
     },
@@ -712,7 +708,7 @@ export KUBEADP_CLI_CONFIG="$cfg"
         "description": "provider 429 with Retry-After",
         "files": [],
         "error": "429 Too Many Requests from provider: please slow down; Retry-After: 30",
-        "status": "error",
+        "status": "quota",
         "usage": {"input_tokens": 60, "output_tokens": 0},
         "model": "mock-model-a",
     },

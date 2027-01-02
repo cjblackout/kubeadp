@@ -75,7 +75,6 @@ def tests() -> dict[str, list[str]]:
         "bash cases (tests/stress)": grep("tests/stress/cases/*.sh", r"^(case_\w+)\(\)"),
         "console, real cluster (tests/system/ui)": grep("tests/system/ui/tests/*.js", r"^\s*test\(\s*[\"'`]([^\"'`]+)"),
         "console, visual (tests/ui)": [f.stem for f in sorted((ROOT / "tests/ui/src/sections").glob("*.js"))],
-        "e2e": grep("e2e/*.go", r"\bIt\(\"([^\"]+)"),
     }
 
 
@@ -326,10 +325,6 @@ def state(folders: list[str], exceptions: str,
              all_tests["console, visual (tests/ui)"],
              {tid: pwstate.get(tid, ("never run", ""))
               for tid in all_tests["console, visual (tests/ui)"]})
-    e2e = all_tests["e2e"]
-    test_row("e2e", e2e,
-             {tid: jstate2.get(tid.split(": ", 1)[1], ("never run", ""))
-              for tid in e2e})
 
     trows = rows[len(c.KINDS):]
     total = n_pts + sum(r[1] for r in trows)

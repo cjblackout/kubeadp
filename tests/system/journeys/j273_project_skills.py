@@ -38,6 +38,7 @@ import sys
 sys.path.insert(0, "/tests/system/runner")
 
 from framework import CaseSpec  # noqa: E402
+from probes import find_skill_dir_sh  # noqa: E402
 from gitea import ensure_gitea  # noqa: E402
 
 
@@ -142,15 +143,17 @@ def run_skill_ref(ctx, engine) -> None:
                 "agentRef": {"name": ag},
                 "project": proj,
                 "model": "mock-model-a",
-                # Two named skills fetched per-run: prove each by name.
-                "description": ("RUN: "
-                                "P=$(find /etc/kubeadp-run -type d -name rel "
-                                "-path '*/skills/*' 2>/dev/null | head -1); "
-                                "[ -n \"$P\" ] && cat \"$P/README.md\" > .rel; "
-                                "Q=$(find /etc/kubeadp-run -type d -name plain "
-                                "-path '*/skills/*' 2>/dev/null | head -1); "
-                                "[ -n \"$Q\" ] && cat \"$Q/README.md\" > .plain; "
-                                "echo ok > .done"),
+                # Two named skills fetched per-run into creds_dir/settings/
+                # (run_settings.rs:312-316); locate via runner/probes.py (node).
+                "description": (
+                    "RUN: %s; "
+                    "[ -n \"$P\" ] && cat \"$P/README.md\" > .rel; "
+                    "%s; "
+                    "[ -n \"$Q\" ] && cat \"$Q/README.md\" > .plain; "
+                    "echo ok > .done"
+                    % (find_skill_dir_sh("rel", engine, var="P"),
+                       find_skill_dir_sh("plain", engine, var="Q"))
+                ),
             },
             "noop", engine, "probe the skill ref and the skill list",
             max_runtime=30, wait_terminal=True)

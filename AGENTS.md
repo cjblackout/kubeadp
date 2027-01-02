@@ -7,9 +7,7 @@ Concise rules and pointers for AI assistants working on **kubeadp** (Go 1.25, Ku
 ## Critical Rules (Read First)
 
 - **Always deploy to `kubeadp-system` namespace.**
-- **NEVER run `make e2e-test` alone.** Always run `make e2e-teardown && make e2e-setup && make e2e-test`.
-- **E2E commands are for local Kind clusters only.** For remote clusters use `docker-buildx` + `kubectl rollout restart`.
-- **`e2e-reload` is ONLY for e2e testing** (hardcoded Kind cluster `kubeadp-e2e`). For local dev use `make local-dev-reload` (never manual `docker-build` + `kind load`).
+- **For local dev use `make local-dev-reload`** (never manual `docker-build` + `kind load`). End-to-end tests are the system tests in `tests/system/`.
 - **Kind images MUST use `:dev` with `imagePullPolicy: Never`** (never `:latest`, which triggers `ErrImagePull`).
 - **If CRD schemas changed**, run `make update` and `kubectl apply -f deploy/crds/`.
 - **Always use signed conventional commits**: `git commit -s -m "feat: ..."` (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
@@ -64,7 +62,7 @@ make verify         # Verify generated code is up to date
 make run            # Run controller locally
 make fmt            # Format code
 ```
-Three-tier tests: unit (`make test`), integration (`make integration-test`, `//go:build integration`), E2E (`make e2e-test`, Kind).
+Three-tier tests: unit (`make test`), integration (`make integration-test`, `//go:build integration`), and end-to-end system tests (`tests/system/`).
 
 ### Local Kind Development
 See `CONTRIBUTING.md` (Local Development Environment). Detect OS first (`uname -s`; on Linux Debian/Ubuntu install `docker-buildx-plugin` separately).
@@ -119,7 +117,7 @@ Mark each item needed/not needed with reason before coding:
 4. **CLI Layer**: `src/kubeadp-agent/src/cli/` (`kubeadp_cli.rs`, `cli_def.rs`, `client.rs`)
 5. **UI Layer**: control for every new/changed spec field (`SPEC.md` §1.1; no new `ui/src/forms/registry/knownGaps.ts`), `pages/`, `App.tsx`, `components/Layout.tsx`, `api/client.ts`
 6. **UI Mock Data**: `ui/src/mocks/data.ts`, `ui/src/mocks/handlers.ts`
-7. **Tests**: unit (`make test`), integration (`//go:build integration`), E2E (`e2e/`), UI (`ui/src/**/__tests__/`)
+7. **Tests**: unit (`make test`), integration (`//go:build integration`), system (`tests/system/`), UI (`ui/src/**/__tests__/`)
 8. **Helm Chart (RBAC)**: `charts/kubeadp/templates/rbac/controller-clusterrole.yaml`, `web-user-clusterrole.yaml`, **`server/clusterrole.yaml` (most commonly missed!)**, `values.yaml`
 9. **Documentation**: `SPEC.md`, `src/kubeadp-agent/SPEC.md`, `website/docs/`, `python3 hack/gen-docs.py`, `README.md`, `AGENTS.md`, `deploy/local-dev/`
 10. **Website checks**: `python3 tests/docs/check-links.py`, `check-examples.py`, `check-facts.py`; add new pages to `website/sidebars.ts`
