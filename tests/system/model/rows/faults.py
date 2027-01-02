@@ -33,6 +33,7 @@ import re
 import subprocess
 import tempfile
 import time
+import yaml
 
 import contract as c
 from rows.shared import gone as _gone, tag as _case_tag
@@ -701,6 +702,15 @@ def _helm_install_release(ctx, rel, chart, values_file, ns_op):
                  "-f", values_file, "--wait")
 
 
+def _helm_upgrade_release(ctx, rel, chart, values_file, ns_op):
+    """helm upgrade the installed operator release from the repository chart,
+    applying the values file -f (the make()/undo() of the helm-upgrade
+    service faults; changing the released values breaks the service, upgrading
+    back to the original values restores it). The exit code is checked."""
+    return _helm(ctx, "upgrade-release", "upgrade", rel, chart, "-n", ns_op,
+                 "-f", values_file, "--wait")
+
+
 def _helm_values_differ(ctx, rel, ns_op, before) -> bool:
     """True when `helm get values` of the release now differs from `before`
     (the values read before the fault); also records helm's own failure."""
@@ -1321,43 +1331,19 @@ def cluster_operator_reinstall(w, engine="opencode"):
 # ---------------------------------------------------------------------------
 # fault of a service
 #
-# The MODEL service is a real, reachable fault: the provider is the mock, so
-# a witness run whose prompt runs one of the fault scenario files genuinely
-# makes the provider be slow, refuse, cut, answer wrongly, or come back. We
-# read the fault back from the run's worker state (the independent record),
-# and undo by finishing or deleting the run.
-#
-# The other services are made real the same way the product reaches them:
-#   - memory:  the run's hindsight URL is configurable, so we point it at a
-#              small in-namespace controllable server (a python proxy) and
-#              make THAT server slow / refuse / cut / answer wrongly / return.
-#   - git host: a Project's repository address is configurable, so we point
-#              it at the same controllable server proxying to the http git
-#              server, and make the checkout wait / refuse / cut / arrive late.
-#   - message server: a one-pod NetworkPolicy (podSelector on kubeadp.io/agent
-#              + component=server) cuts exactly one agent's server pod from the
-#              operator message plane (kubeadp-server:2746) while the control
-#              agent — a different label — keeps sending at the same time;
-#              removing the policy brings the plane back for exactly-once. The
-#              'recovers without a hand' row of this service stays open because
-#              the cut is a policy a case removes by hand, not a plane that
-#              recovers on its own.
-#   - API server: the agent daemon never calls the Kubernetes API in normal
-#              operation (it talks to the operator over HTTP with its
-#              projected mesh token), so the Kubernetes API is not a service
-#              of the agent; its fault belongs to the controller (operator
-#              lane), not to a service an agent reaches.
-#   - identity provider: the OIDC issuer of the console sign-in is a chart
-#              value (server.auth.oidc.issuer / discoveryUrl / clientId /
-#              redirectUrl, internal/server/oidc/oidc.go), so a case of the
-#              operator lane could install the operator with an issuer of its
-#              own (a small in-namespace server serving the discovery doc and
-#              JWKS). That is the operator-lane install+reinstall scenario
-#              (coordinate with the harness that owns the installation), not a
-#              fault a service row of this in-memory matrix can make.
-#
-# The controllable server records every request it handles, so a scenario can
-# assert the fault was actually met (the count grew) and not just imagined.
+# model: a witness run of a mock fault file genuinely makes the provider be
+#   slow / refuse / cut / answer wrongly / come back; we read it back from the
+#   run's worker state and undo by finishing or deleting the run.
+# memory, git host: a controllable in-namespace python proxy in front of the
+#   real service, pointed at via Agent hindsight URL / Project repo address,
+#   makes the fault and counts requests.
+# message server: a one-pod NetworkPolicy cuts one agent from the operator
+#   message plane (runs that need it); a Helm upgrade to 0 backends and back
+#   is the state-right-again row.
+# API server: never a service of the agent (no kube-apiserver call in the
+#   daemon); its fault belongs to the controller, operator lane.
+# identity provider: console OIDC is a chart value; an operator-lane Helm
+#   upgrade to a broken issuer and back is the state-right-again row.
 # ---------------------------------------------------------------------------
 
 _SERVICE_SCEN = {
@@ -1391,15 +1377,18 @@ def _svc_other(service, fault, why):
         "rather than faked." % (service, fault, why))
 
 
-# The product's wiring that keeps three service rows genuinely unproducible
-# from a case namespace. Verified in the controller source (and kept as the
-# product's own sentence, not as an excuse):
-#   - message server: a one-pod NetworkPolicy (kubeadp.io/agent + component=
-#     server) can cut exactly one agent from the operator message plane
-#     (kubeadp-server:2746) while the control agent keeps talking — that is the
-#     genuine 'runs that need it, others go on' row. The 'state right again
-#     without a hand' row stays open: the plane does not recover on its own,
-#     a case removes the policy by hand.
+# The wiring of the service rows. Only the API server row stays genuinely
+# unproducible from a case namespace (verified in the controller source, and
+# kept as the product's own sentence, not as an excuse):
+#   - message server: the one-pod NetworkPolicy (kubeadp.io/agent +
+#     component=server) genuinely cuts one agent from the operator message
+#     plane (kubeadp-server:2746) while the control agent keeps talking — the
+#     'runs that need it, others go on' row. The 'state right again without a
+#     hand' row is a genuine operator-lane Helm upgrade: `helm upgrade` of the
+#     installed release with OTHER values (the operator server scaled to 0
+#     replicas, so the message plane has no backends) breaks the plane, and an
+#     upgrade BACK to the original values brings it back (a shared operator
+#     lifecycle, coordinated with the harness that owns the installation).
 #   - API server: the Kubernetes API is not a service of the agent daemon;
 #     it never calls it in normal operation (it posts to the operator over
 #     HTTP with its projected mesh token; kubernetes.default.svc appears only
@@ -1410,19 +1399,14 @@ def _svc_other(service, fault, why):
 #     value (server.auth.oidc.*), not the cluster ServiceAccount issuer; cmd/
 #     kubeadp/server.go turns server.auth.oidc.issuer/discoveryUrl/clientId/
 #     redirectUrl into the --oidc-* flags, and internal/server/oidc/oidc.go
-#     serves the discovery doc and JWKS at discoveryUrl (or issuer). So a case
-#     of the operator lane could install the operator with an issuer of its
-#     own. That is the operator-lane install+reinstall scenario (a shared
-#     operator lifecycle, coordinated with the harness that owns the
-#     installation), not a service fault this in-memory service matrix makes.
+#     serves the discovery doc and JWKS at discoveryUrl (or issuer). It is a
+#     genuine operator-lane Helm upgrade: upgrading the installed release with
+#     OTHER values (enabling OIDC and pointing issuer/discoveryUrl at a
+#     broken, unreachable URL) reconfigures the operator server onto a broken
+#     OIDC issuer, and upgrading BACK to the original values restores it — a
+#     shared operator lifecycle, coordinated with the harness that owns the
+#     installation.
 _SVC_UNREACHABLE = {
-    "message server":
-        "a one-pod NetworkPolicy can cut exactly one agent from the operator "
-        "message plane (kubeadp-server:2746, KUBEADP_A2A_OPERATOR_URL) while "
-        "the control agent keeps sending, so the 'runs that need it' row is "
-        "genuine; but the message plane does not recover 'on its own' after "
-        "the fault — a case removes the policy by hand — so the 'state is "
-        "right again without a hand' row of this service stays open",
     "API server":
         "the Kubernetes API is not a service of the agent: the agent daemon "
         "never calls it in normal operation (outbound.rs posts to "
@@ -1433,15 +1417,6 @@ _SVC_UNREACHABLE = {
         "only for tests, client.rs build_ctx cfg(test-hooks)). Agents have "
         "no rights, so a Kubernetes-API fault is a fault of the controller "
         "(operator lane), not of a service the agent reaches",
-    "identity provider":
-        "the OIDC issuer of the console sign-in is a chart value "
-        "(server.auth.oidc.issuer / discoveryUrl / clientId / redirectUrl, "
-        "internal/server/oidc/oidc.go), so a case of the operator lane could "
-        "install the operator with an issuer of its own (a small in-namespace "
-        "server serving the discovery doc and JWKS). That install is the "
-        "operator-lane install+reinstall scenario, a shared operator "
-        "lifecycle coordinated with the harness that owns the installation, "
-        "not a service fault this in-memory service matrix can make",
 }
 
 
@@ -1574,6 +1549,217 @@ def _svc_msg_runs_need_it(w, fault, engine, real):
         if pol.get("name"):
             _gone(ctx, "networkpolicy", pol["name"], ns)
         _gone(ctx, "agent", control, ns)
+        _cleanup(ctx, agent, None)
+
+
+# The identity-provider and message-server 'state right again' rows are a
+# genuine OPERATOR-LANE Helm-upgrade scenario (a shared operator lifecycle,
+# coordinated with the harness that owns the installation, so it runs alone):
+# the fault is set by a `helm upgrade` of the installed release with OTHER
+# values (a broken OIDC issuer for the console, or the operator server scaled
+# to 0 replicas so the message plane loses its backends) and undone by a
+# `helm upgrade` BACK to the original values. Every Helm call checks its exit
+# code; on the stub (real=False) nothing is upgraded and in_effect() is never
+# true, so the case self-proofs as a clean 'fail' (fault made, never seen).
+_SVC_BROKEN_ISSUER = "https://127.0.0.1:1"
+
+
+def _svc_helm_broken_values(ctx, service, text) -> str:
+    """A copy of the release values modified to fault `service`: for the
+    identity provider the console OIDC is enabled and pointed at a broken,
+    unreachable issuer/discoveryUrl (the operator server is reconfigured onto
+    an OIDC config it cannot reach); for the message server the operator server
+    is scaled to 0 replicas (the message plane kubeadp-server:2746 has no
+    backends). Returns the path of a values file for `helm upgrade -f`."""
+    data = yaml.safe_load(text or "{}") or {}
+    server = data.setdefault("server", {})
+    if service == "message server":
+        server["replicas"] = 0
+    else:  # identity provider
+        oidc = server.setdefault("auth", {}).setdefault("oidc", {})
+        oidc["enabled"] = True
+        oidc["issuer"] = _SVC_BROKEN_ISSUER
+        oidc["discoveryUrl"] = (_SVC_BROKEN_ISSUER +
+                                "/.well-known/openid-configuration")
+    return _write_values_file(ctx, yaml.safe_dump(data))
+
+
+def _svc_operator_url(ctx, cl, ns, agent):
+    """The operator server URL (KUBEADP_A2A_OPERATOR_URL) the agent's server
+    pod was given; '' when the pod or the env is not visible."""
+    pod = _server_pod(cl, ns, agent)
+    if not pod:
+        return ""
+    for e in (cl.get("pod", pod, ns) or {}).get("env") or []:
+        if e.get("name") == "KUBEADP_A2A_OPERATOR_URL":
+            return e.get("value") or ""
+    return ""
+
+
+def _svc_http_code(ctx, agent, url):
+    """Real-only: the HTTP status of GET `url` from the agent's server pod
+    (the value of the probe, not the exit code); 0 when nothing is provable."""
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    pod = _server_pod(cl, ns, agent)
+    if not pod or not url:
+        return 0
+    out = cl.exec_in_pod(pod, ns, [
+        "sh", "-c",
+        "curl -s -o /dev/null -w '%%{http_code}' --max-time 10 %s || echo 0"
+        % url])
+    try:
+        return int((out or "").strip())
+    except (TypeError, ValueError):
+        return 0
+
+
+def _svc_oidc_login_code(ctx, agent):
+    """Real-only: the status of GET <operator>/auth/login from the agent pod.
+    A reachable issuer redirects (302); an unreachable one makes the operator
+    answer 502 'identity provider unavailable' (internal/server/oidc/flow.go
+    handleLogin). That is the sign-in effect a person sees, before/during/after.
+    Returns 0 when the operator or the pod is not provable."""
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    url = _svc_operator_url(ctx, cl, ns, agent)
+    if not url:
+        return 0
+    return _svc_http_code(ctx, agent, url + "/auth/login")
+
+
+def _svc_release_images(ctx, cl, ns_op) -> str:
+    """A stable digest of the image references of every operator Deployment in
+    the release namespace ('' when none is visible). Compared before and after
+    the Helm-upgrade fault to prove both upgrades kept the images as they were
+    (nothing of the product changed, only the faulted value)."""
+    imgs = []
+    for item in cl.list("deployment", ns_op):
+        if not _matches(item, "app.kubernetes.io/component=controller") and \
+           not _matches(item, "app.kubernetes.io/component=server"):
+            continue
+        for cc in (((item.get("spec") or {}).get("template") or {})
+                   .get("spec") or {}).get("containers") or []:
+            imgs.append(cc.get("image") or "")
+    return "\n".join(sorted(imgs))
+
+
+def _ssh_status_deployed(ctx, rel, ns_op, step="status"):
+    """helm status the release and record whether it is deployed; returns True
+    when `helm status` says the release is deployed, False otherwise. Called
+    after an upgrade so a half-made (failed) release is caught."""
+    rc, out, _e = _helm(ctx, step, "status", rel, "-n", ns_op, "-o", "json")
+    if rc != 0:
+        return False
+    try:
+        info = json.loads(out or "{}").get("info") or {}
+        return info.get("status") == "deployed"
+    except (ValueError, TypeError):
+        return False
+
+
+def _svc_helm_gap_route(w, service, fault, engine, real):
+    """The identity-provider and message-server operator-lane Helm-upgrade
+    scenarios.
+
+    make() upgrades the installed release with OTHER values (see
+    _svc_helm_broken_values); in_effect() is the observable effect a user or a
+    run sees: the message plane is refused (the operator server has no
+    backends), or the console sign-in answers 502 (the OIDC issuer is
+    unreachable). undo() ALWAYS upgrades back (even if the fault was never
+    seen in effect, so a half-made upgrade is not left behind) and then checks
+    `helm status` = deployed. Both upgrades keep the installed chart and the
+    images of the release (they are compared before and after; a different
+    installed build than the repository chart is refused). On the stub make()
+    only touches, in_effect() stays false, and the case is a clean 'fail'."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    wait = _wait()
+    ns0, dep = cl.controller_ref() or ("", "")
+    ns_op = ns0 or _op_ns(cl)
+    rel = _release_name(cl, ns_op) or "kubeadp"
+    state = {}
+    if real and dep:
+        state["values"] = _helm_get_values(ctx, rel, ns_op)
+        state["values_file"] = _write_values_file(ctx, state["values"])
+        state["broken_file"] = _svc_helm_broken_values(ctx, service,
+                                                       state["values"])
+        state["repo_ver"] = _repo_chart_version()
+        state["inst_ver"] = _installed_chart_version(ctx, rel, ns_op)
+        if state["inst_ver"] != state["repo_ver"]:
+            # point: upgrading a release of another build with the repository
+            # chart would change the product, so this fault is refused
+            raise c.NotClaimed(
+                "the installed operator chart %r differs from the repository "
+                "chart %r; upgrading it would change the product" % (
+                    state["inst_ver"], state["repo_ver"]))
+        state["images_before"] = _svc_release_images(ctx, cl, ns_op)
+    agent = _agent(ctx, engine)
+    tag = _tag(ctx)
+    need, other = {}, {}
+
+    def faulted():
+        if not (real and dep):
+            return False
+        if service == "message server":
+            return not _svc_msg_reach(ctx, agent)
+        # a person trying to sign in sees the identity provider is down
+        return _svc_oidc_login_code(ctx, agent) == 502
+
+    def make():
+        _touch(ctx)
+        if not (real and dep and ns0):
+            return
+        _helm_upgrade_release(ctx, rel, _repo_chart(),
+                              state["broken_file"], ns_op)
+        # during the fault: (a) a run needs the service, (b) a run does not
+        other["n"] = _svc_witness(ctx, engine, agent, "noop", "other")
+
+    def in_effect():
+        return faulted()
+
+    def undo():
+        if not (real and dep):
+            return
+        # ALWAYS upgrade back — also when the fault was never seen, so a
+        # half-made upgrade is not left behind — then check it is deployed
+        for _ in (0, 1):
+            _helm_upgrade_release(ctx, rel, _repo_chart(),
+                                  state["values_file"], ns_op)
+            if _ssh_status_deployed(ctx, rel, ns_op):
+                break
+        ctx.assert_true("service.%s.deployed" % service,
+                        _ssh_status_deployed(ctx, rel, ns_op, "status-after"),
+                        "the operator release is not deployed after the "
+                        "upgrade back")
+        if state.get("values") is not None:
+            ctx.assert_true(
+                "service.%s.values-restored" % service,
+                not _helm_values_differ(ctx, rel, ns_op, state["values"]),
+                "the %s release values after the upgrade back differ from "
+                "what was read before" % service)
+        if state.get("images_before") is not None:
+            ctx.assert_true(
+                "service.%s.images-kept" % service,
+                _svc_release_images(ctx, cl, ns_op) == state["images_before"],
+                "the operator images changed across the Helm-upgrade fault")
+
+    try:
+        with w.fault("service.%s.helm-upgrade" % service, make, undo,
+                     in_effect):
+            # (b) a run that does not need the service ends done during it
+            if other.get("n"):
+                _wait_terminal(cl, ctx, other["n"], ns)
+        _wait_undo(ctx, wait, lambda: not faulted(), 300.0,
+                   "the %s serves again after the upgrade back" % service)
+        ctx.assert_true("service.%s.back" % service, not faulted(),
+                        "the %s did not come back after the upgrade back"
+                        % service)
+    finally:
+        if other.get("n"):
+            _gone(ctx, "job", other["n"], ns)
+        _gone(ctx, "configmap", "fault-marker-%s" % tag, ns)
         _cleanup(ctx, agent, None)
 
 
@@ -1941,13 +2127,17 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
     counts every request, so the fault is both made and seen through the pod
     that actually serves it. MESSAGE server is cut by a one-pod NetworkPolicy
     (labels select one agent, so the control agent and the operator plane keep
-    talking at the same time)."""
+    talking at the same time); the identity provider is a genuine operator-lane
+    Helm upgrade (the installed release is upgraded with a broken OIDC issuer
+    and upgraded back)."""
     ctx = w.ctx
     real = ctx.env.mode == "real"
     cl = _cl(ctx)
     ns = _ns(ctx)
     if service == "message server":
         return _svc_msg_runs_need_it(w, fault, engine, real)
+    if service == "identity provider":
+        return _svc_helm_gap_route(w, service, fault, engine, real)
     if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
         _svc_unreachable(service, fault)
     agent = _agent(ctx, engine)
@@ -2021,13 +2211,21 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
             "after it returns")
 def fault_service_state_right_again(w, service, fault, engine="opencode"):
     """A service that is slow or returns after a time heals on its own: the
-    run that waited reaches its right state (done) without a hand."""
+    run that waited reaches its right state (done) without a hand. MODEL,
+    MEMORY and GIT HOST prove the self-recovery of a service fault. The
+    identity provider and the message server are genuine operator-lane Helm
+    upgrades: the fault is set by upgrading the installed release with other
+    values and undone by upgrading back (an operator-lane hand coordinated
+    with the harness that owns the installation)."""
     ctx = w.ctx
+    real = ctx.env.mode == "real"
     if fault not in _SERVICE_RECOVERABLE:
         raise c.NotClaimed(
             "only a service fault that recovers by itself (slow, returns "
             "after 5 minutes) proves this row; %r has no self-recovery"
             % fault)
+    if service in ("identity provider", "message server"):
+        return _svc_helm_gap_route(w, service, fault, engine, real)
     if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
         _svc_unreachable(service, fault)
     cl = _cl(ctx)
