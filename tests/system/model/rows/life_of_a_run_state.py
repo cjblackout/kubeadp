@@ -325,7 +325,7 @@ def life_keeps_conversation_over_image_update(world, engine=None, run=None, **_)
         uids_before = _pod_uids(world, agent)
         existing = _clu(world).get("agent", agent, _ns(world)) or {}
         spec = dict(existing.get("spec") or {})
-        spec["image"] = next_img
+        spec["kubeadpImage"] = next_img
         pod_spec = dict(spec.get("podSpec") or {})
         anns = dict(pod_spec.get("annotations") or {})
         anns["kubeadp.io/rollout-test"] = roll_tag

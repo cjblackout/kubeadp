@@ -599,7 +599,7 @@ def _procs_named(world, agent, name) -> list:
                     'for p in /proc/[0-9]*/cwd; do readlink "$p" 2>/dev/null;'
                     " done; true"])
     return [l for l in out.splitlines()
-            if ("/workspace/sessions/%s" % name) in l]
+            if ("/sessions/%s" % name) in l]
 
 def _scen_agent(world, engine, tag, spec=None) -> str:
     stem = re.sub(r"[^a-z0-9-]", "-", world.names["Agent"].lower()).strip("-")

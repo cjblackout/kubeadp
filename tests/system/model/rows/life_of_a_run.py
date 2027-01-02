@@ -319,8 +319,9 @@ def life_stop_while_starting(world, engine=None, run=None, **_):
     ctx.assert_true("lor.stopstart.before.notrunning",
                     bool(name) and _wait(world, not_yet_running, 30.0),
                     "the job was not running when it was stopped")
-    code, _ = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
-    ctx.assert_true("lor.stopstart.accepted", 200 <= code < 300, "stop accepted")
+    code, sbody = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
+    ctx.assert_true("lor.stopstart.accepted", 200 <= code < 300,
+                    "stop accepted (code=%s body=%r)" % (code, sbody))
     _wait(world, lambda: (_phase(world, name)) == "Completed", 180.0)
     # Afterwards: condition Stopped, no result, no process.
     ctx.assert_true("lor.stopstart.stopped",
@@ -388,7 +389,7 @@ def life_message_while_model_answers(world, engine=None, run=None, **_):
     recorded = _mock_messages(world, name)
     ctx.assert_true("lor.msg.whileanswering",
                     any(msg in p for p in recorded),
-                    "the model received the message while it answered")
+                    "the model received the message while it answered (recorded=%r)" % (recorded[-5:],))
 
 
 # --- 6. takes a message while a tool runs ------------------------------------
@@ -413,7 +414,7 @@ def life_message_while_tool_runs(world, engine=None, run=None, **_):
     recorded = _mock_messages(world, name)
     ctx.assert_true("lor.msg.whiletool",
                     any(msg in p for p in recorded),
-                    "the model received the message while a tool ran")
+                    "the model received the message while a tool ran (recorded=%r)" % (recorded[-5:],))
 
 
 # --- 7. takes three messages in a row, in order, each once -------------------
