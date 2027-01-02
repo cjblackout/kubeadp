@@ -4,9 +4,10 @@ Project.spec.instructions is a ConfigMap key. Its text is combined with the
 agent's and run's instructions and materialised into the run's engine
 instructions file under the per-run settings dir (run_settings.rs):
 opencode -> ``INSTRUCTIONS.md``, claude-code -> ``CLAUDE_APPEND.md``,
-antigravity -> ``agy-home/.gemini/GEMINI.md`` -- all under
-``/etc/kubeadp-run``. A Job whose ``RUN`` probe greps the project's marker
-text under ``/etc/kubeadp-run`` and reports the matching instructions file
+antigravity -> ``agy-home/.gemini/GEMINI.md`` -- located via
+``runner/probes.py`` (``OPENCODE_CONFIG_CONTENT`` with ``node``, never
+``/etc/kubeadp-run`` or ``python3``). A Job whose ``RUN`` probe checks the
+project's marker text and reports the matching instructions file
 proves the effect -- the project's instructions are in the run's engine
 instructions -- never by reading back the Project.
 

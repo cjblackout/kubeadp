@@ -124,7 +124,7 @@ def _engine_model_seen(world, want) -> bool:
         if rec.get("mode") not in ("session", "serve"):
             continue
         if (world.settings or {}).get("engine") == "opencode":
-            return (rec.get("extra") or {}).get("model") == want
+            return rec.get("model") == want
         return want in (rec.get("argv") or [])
     return False
 

@@ -229,12 +229,16 @@ def run_a2a_canmessage(ctx, engine) -> None:
         ctx.assert_eq("can.default.status", code, 200)
         ctx.assert_eq("can.default.decision",
                       (body or {}).get("decision"), "denied_by_default")
-        # The send path refuses for the same reason (a2a_messages_handler).
+        # The send path refuses for the same reason (a2a_messages_handler.go).
+        # The mesh route is /api/v1/a2a/v1/messages (never /namespaces/{ns}/...)
+        # and validates A2APostMessageRequest (messageId, from/to job|session).
         code, body = ctx.env.rest.post_json(
-            "/api/v1/namespaces/%s/a2a/v1/messages" % ns,
-            {"to": {"name": to_b, "kind": "agent"},
-             "data": {"text": "hello"}})
-        ctx.assert_in("can.send.refused", code, (403, 404, 501))
+            "/api/v1/a2a/v1/messages",
+            {"messageId": "j13-can-1", "text": "hello", "hop": 0,
+             "from": {"kind": "job", "name": "j13-sender"},
+             "to": {"namespace": ns, "agent": to_b,
+                    "kind": "job", "name": "j13-receiver"}})
+        ctx.assert_in("can.send.refused", code, (401, 403, 501))
 
 
 CASES = [
