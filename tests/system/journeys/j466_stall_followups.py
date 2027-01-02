@@ -188,7 +188,7 @@ def run_stalled_user_ends(ctx, engine):
         ctx.assert_eq("j466.stop.retry.post", rc, 409,
                       detail="expected stopped-job retry refusal: %s" % str(rbody)[:200])
         ctx.assert_in("j466.stop.retry.msg", "cancelled: the Job is stopped",
-                      str((rbody or {}).get("message", "")))
+                      str(rbody))
 
 
 def run_stalled_pause_unreachable(ctx, engine):

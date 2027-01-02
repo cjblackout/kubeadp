@@ -10,7 +10,7 @@ run through the same gate as the schedule
 
 The worker is cut off from the network (the pod stays up,
 the HTTP server stops answering, the submit times out and retries), then
-then reconnected.
+reconnected.
 """
 
 from __future__ import annotations
