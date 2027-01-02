@@ -18,7 +18,9 @@ import scenario_lines  # noqa: E402
 GATES = """Before every commit, all three must pass:
   python3 -m unittest discover -s tests/system/runner -p 'test_*.py'
   python3 tests/system/runner/lint.py
-  python3 tests/system/runner/run.py --self-proof --workdir <a folder of yours>
+  python3 tests/system/runner/run.py --self-proof --only <ids you changed> --workdir <a folder of yours>
+Never run the self-proof of all cases in the pod, and one of these commands at a
+time: the agents share one node. The supervisor runs all cases at the merge.
 Commit every step in your worktree (signed off, conventional). You have no access
 to the test cluster: the supervisor runs the cases there and returns the results.
 What only the cluster can prove may be written, and is marked as such.
