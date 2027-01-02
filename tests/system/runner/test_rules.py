@@ -134,6 +134,13 @@ def _presence_proofs(fn) -> int:
     return found
 
 
+def _literal_proofs(fn) -> int:
+    """Proofs whose observed value is a fixed text or the expected value itself."""
+    return sum(isinstance(c.args[2], ast.Constant) or ast.dump(c.args[2]) == ast.dump(c.args[3])
+               for c in ast.walk(fn)
+               if isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "prove" and len(c.args) >= 4)
+
+
 def _proof_functions():
     """Every function in the proof files (model/rows and journeys): the ones a
     scenario, probe, or case is or can reach."""
@@ -272,6 +279,17 @@ class Rules(unittest.TestCase):
         self.assertEqual({k: n for k, n in now.items() if n > hides_baseline.PRESENCE.get(k, 0)}, {},
                          "compare the content with what the case itself put there")
         self.assertEqual({k: n for k, n in hides_baseline.PRESENCE.items() if now.get(k, 0) < n}, {},
+                         "repaired - lower or remove the number in hides_baseline")
+
+    def test_the_observed_value_is_observed(self):
+        """Rule 18: prove(kind, point, actual, expected): actual comes from the product."""
+        found = {"%s:%s" % (f.name, n.name): _literal_proofs(n)
+                 for f in [*(SYSTEM / "model/rows").glob("*.py"), *(SYSTEM / "journeys").glob("*.py")]
+                 for n in ast.parse(f.read_text()).body if isinstance(n, ast.FunctionDef)}
+        now = {name: n for name, n in found.items() if n}
+        self.assertEqual({k: n for k, n in now.items() if n > hides_baseline.LITERAL.get(k, 0)}, {},
+                         "hand prove() the value that was read, not the text it should have")
+        self.assertEqual({k: n for k, n in hides_baseline.LITERAL.items() if now.get(k, 0) < n}, {},
                          "repaired - lower or remove the number in hides_baseline")
 
     def test_a_scenario_stays_short(self):

@@ -260,14 +260,10 @@ REUSED = {
     "j75_agenttemplate_effects.py:_case_template_sessions": 4,
     "j75_agenttemplate_effects.py:_case_template_worker_config": 15,
     "j75_agenttemplate_effects.py:_case_template_worker_more": 16,
-    "j80_cronjob_template.py:_case_cronjob_stall_timeout_skip": 3,
     "j80_cronjob_template.py:_case_jobtemplate_action_more_options": 5,
     "j80_cronjob_template.py:_case_jobtemplate_contexts_git_secret_refused": 5,
-    "j80_cronjob_template.py:_case_jobtemplate_contexts_refusals": 4,
-    "j80_cronjob_template.py:_case_jobtemplate_contexts_validation_refusals": 4,
-    "j80_cronjob_template.py:_case_jobtemplate_grants_hindsight_instr_mcp": 3,
+    "j80_cronjob_template.py:_case_jobtemplate_contexts_validation_refusals": 3,
     "j80_cronjob_template.py:_case_jobtemplate_mcp_plan_proxy_skills": 3,
-    "j80_cronjob_template.py:_case_jobtemplate_submit_and_git_options": 3,
 }
 
 # Proofs that only say that an answer came back (rule 17); the list only shrinks.
@@ -305,4 +301,36 @@ PRESENCE = {
     "j75_agenttemplate_effects.py:_case_config_cleanup": 3,
     "j76_events.py:_case_team_not_found": 1,
     "j76_events.py:_case_user_suspended": 1,
+}
+
+# Proofs whose observed value is a fixed text (rule 18); the list only shrinks.
+LITERAL = {
+    "longrun.py:_make": 1,
+    "platform.py:_cmd_docs": 1,
+    "platform.py:_inst_prove": 1,
+    "platform.py:_up_prove": 1,
+    "platform.py:doc_commands": 2,
+    "platform.py:doc_examples": 1,
+    "platform.py:doc_names": 1,
+    "platform.py:doc_recipes": 1,
+    "platform.py:iso_actions": 1,
+    "platform.py:iso_creds": 1,
+    "platform.py:iso_envlink": 1,
+    "platform.py:iso_grants": 1,
+    "platform.py:iso_net": 1,
+    "platform.py:iso_procs": 1,
+    "platform.py:iso_refusal": 1,
+    "platform.py:iso_sibling": 1,
+    "platform.py:iso_token": 1,
+    "platform.py:iso_write": 1,
+    "platform.py:obs_audit": 1,
+    "platform.py:obs_events": 1,
+    "platform.py:obs_health_false": 2,
+    "platform.py:obs_metrics": 1,
+    "platform.py:obs_no_secret_in_logs": 1,
+    "platform.py:obs_one_failure_one_line": 1,
+    "platform.py:obs_queries_alerts": 1,
+    "platform.py:sweep": 3,
+    "platform.py:up_schemas_once": 1,
+    "platform.py:up_stops_midway": 1,
 }
