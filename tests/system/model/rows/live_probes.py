@@ -208,13 +208,23 @@ def live_deployment(world, row, value):
 
 @c.probe("live_configmap")
 def live_configmap(world, row, value):
-    """A field of a ConfigMap the controller made (the configRef of an Agent)."""
+    """A field of a ConfigMap the controller reads/creates (configRef of an
+    Agent or instructions of a Project/Agent/Job/Session)."""
     _pk, place, _conv = la.place_for(row.kind, row.path)
-    obj = world.get("Agent") if row.kind == "Agent" else {}
-    ref = (obj.get("spec") or {}).get("configRef") or {}
+    obj = _get(world, row.kind, world.names.get(row.kind, "")) if world.names.get(row.kind) else {}
+    spec = obj.get("spec") or {}
+    if "instructions" in row.path:
+        ref = spec.get("instructions") or {}
+        if isinstance(ref, dict) and isinstance(ref.get("global"), dict):
+            ref = ref.get("global") or {}
+    else:
+        ref = spec.get("configRef") or {}
+        if isinstance(ref, dict) and isinstance(ref.get("configMapRef"), dict):
+            ref = ref.get("configMapRef") or {}
     name = ref.get("name") if isinstance(ref, dict) else ref
     cm = _get(world, "ConfigMap", name) if name else {}
-    seen = _walk(cm.get("data") or {}, str(value)) if cm else None
+    key = ref.get("key") if isinstance(ref, dict) else ""
+    seen = (cm.get("data") or {}).get(key) if (cm and key) else (_walk(cm.get("data") or {}, str(value)) if cm else None)
     return seen, value
 
 
