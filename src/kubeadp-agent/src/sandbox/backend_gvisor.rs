@@ -153,6 +153,10 @@ pub fn execute_gvisor(
         let _ = std::fs::create_dir_all(root);
     }
 
+    for bind in &policy.ro_binds {
+        create_mountpoint(&bind.source, &bind.dest)?;
+    }
+
     let mut plan = bwrap::bwrap_plan(policy, &spec.state_root, &spec.jobs_root, &spec.repos_root);
     plan.drop_absent_hides();
     let pt = plan.private_tmp.clone();
@@ -365,6 +369,27 @@ fn read_bwrap_child_pid(fd: i32) -> Result<i32, String> {
             }
         }
     }
+}
+
+/// Creates the place where a credential is mounted, for example below the home
+/// folder: bubblewrap cannot, its tree is read-only by then. The folder for
+/// the credentials of a run and /tmp are fresh in the sandbox and need nothing.
+fn create_mountpoint(source: &Path, dest: &Path) -> Result<(), String> {
+    let fresh = [
+        Path::new(super::policy::RUN_CREDENTIALS_DIR),
+        Path::new("/tmp"),
+    ];
+    if dest.exists() || fresh.iter().any(|f| dest.starts_with(f)) {
+        return Ok(());
+    }
+    let created = if source.is_dir() {
+        std::fs::create_dir_all(dest)
+    } else {
+        dest.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::File::create(dest).map(drop))
+    };
+    created.map_err(|e| format!("create the mountpoint {}: {e}", dest.display()))
 }
 
 /// Writes the transformed policy to a temp file, returning the (alive) handle
@@ -601,6 +626,23 @@ mod tests {
     use std::fs;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_credential_gets_its_mountpoint() {
+        // Not below /tmp, which is fresh in the sandbox.
+        let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let (file, folder) = (dir.path().join("token"), dir.path().join("keys"));
+        fs::write(&file, "x").unwrap();
+        fs::create_dir(&folder).unwrap();
+        let home = dir.path().join("home/.config");
+        super::create_mountpoint(&file, &home.join("token")).unwrap();
+        super::create_mountpoint(&folder, &home.join("keys")).unwrap();
+        assert!(home.join("token").is_file() && home.join("keys").is_dir());
+        // Under the folders that are fresh in the sandbox nothing is made outside.
+        let run = Path::new(crate::sandbox::policy::RUN_CREDENTIALS_DIR).join("no-such-name");
+        super::create_mountpoint(&file, &run).unwrap();
+        assert!(!run.exists());
+    }
 
     #[test]
     fn the_policy_descriptor_stands_at_the_start() {
