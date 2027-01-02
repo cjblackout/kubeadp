@@ -384,10 +384,13 @@ def _check(node, schema, path, errors):
         if not isinstance(node, dict):
             errors.append("%s in body must be of type object" % path)
             return
+        props = schema.get("properties", {}) or {}
         for req in schema.get("required", []) or []:
             if req not in node:
+                req_schema = props.get(req)
+                if isinstance(req_schema, dict) and "default" in req_schema:
+                    continue
                 errors.append("%s.%s: Required value" % (path, req))
-        props = schema.get("properties", {}) or {}
         # The kubeadp CRDs do not set additionalProperties (the API server
         # strips unknown fields); the fake rejects them, as the task requires.
         addl = schema.get("additionalProperties", False)
@@ -560,7 +563,7 @@ def _violates_quota_pair(v, _ex):
 def _violates_quota_provider(v, _ex):
     if not isinstance(v, dict):
         return True
-    if "maxJobStarts" in v and "windowSeconds" in v:
+    if "maxJobStarts" in v or "windowSeconds" in v:
         return False
     return "provider" not in v
 
@@ -625,6 +628,8 @@ def _violates_job_required(field):
     def _fn(v, _ex):
         if not isinstance(v, dict):
             return True
+        if field == "model":
+            return not v.get("model")
         return field not in v
     return _fn
 
@@ -761,6 +766,23 @@ def _resolve_targets(node, path):
     return out
 
 
+def _access_roles_errors(access, path, errors):
+    """Mirror charts/kubeadp/templates/rbac/access-policy-vap.yaml: entries
+    with kind Role must specify a non-empty namespace."""
+    if not isinstance(access, dict):
+        return
+    roles = access.get("roles")
+    if not isinstance(roles, list):
+        return
+    for r in roles:
+        if isinstance(r, dict) and r.get("kind") == "Role" and not r.get("namespace"):
+            errors.append(
+                "%s.roles: access.roles entries with kind Role must specify a namespace"
+                % path
+            )
+            return
+
+
 def _cel_mirror_errors(kind, spec, existing, repo_root, errors):
     for path, _rule, immutable, message in _kind_cel_rules(kind, repo_root):
         if immutable and path == "" and message.endswith("is immutable"):
@@ -786,7 +808,8 @@ def _cel_mirror_errors(kind, spec, existing, repo_root, errors):
             if immutable and existing is None:
                 continue
             if fn(val, old):
-                errors.append("%s: %s" % (cpath, message))
+                label = cpath if cpath else "spec"
+                errors.append("%s: %s" % (label, message))
 
 
 def validate_cr(cr, repo_root, existing=None):
@@ -812,11 +835,21 @@ def validate_cr(cr, repo_root, existing=None):
     for req in top_required:
         if req not in cr:
             errors.append("%s: Required value" % req)
+    if kind == "KubeadpConfig" and name != "cluster":
+        errors.append("metadata.name: KubeadpConfig must be named 'cluster'")
     spec = cr.get("spec")
     if isinstance(spec, dict):
         _check(spec, spec_schema, "spec", errors)
         if kind in _EXTRA:
             _EXTRA[kind](spec, errors)
+        if kind in ("Job", "AgentSession"):
+            _access_roles_errors(spec.get("access"), "spec.access", errors)
+        elif kind == "CronJob":
+            jt = spec.get("jobTemplate")
+            if isinstance(jt, dict) and isinstance(jt.get("spec"), dict):
+                _access_roles_errors(
+                    jt["spec"].get("access"),
+                    "spec.jobTemplate.spec.access", errors)
         _cel_mirror_errors(kind, spec, existing, repo_root, errors)
     elif "spec" in cr and spec_schema is not None:
         errors.append("spec in body must be of type object")

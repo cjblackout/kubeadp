@@ -571,6 +571,11 @@ def _complete_spec(spec, spec_schema):
             if isinstance(pv, dict) and "portStart" in pv and "portEnd" in pv:
                 if pv["portEnd"] < pv["portStart"]:
                     pv["portEnd"] = pv["portStart"]
+    acc = spec.get("access")
+    if isinstance(acc, dict) and isinstance(acc.get("roles"), list):
+        for r in acc["roles"]:
+            if isinstance(r, dict) and r.get("kind") == "Role" and not r.get("namespace"):
+                r["namespace"] = "default"
 
 
 def _apply_pairs(kind, cr):
@@ -592,7 +597,8 @@ def _golden(kind, schema):
         if k in schema.get("properties", {}):
             spec[k] = _fill(schema["properties"][k])
     cr = {"apiVersion": "kubeadp.io/v1alpha1", "kind": kind,
-          "metadata": {"name": "cov-x"}, "spec": spec}
+          "metadata": {"name": "cluster" if kind == "KubeadpConfig" else "cov-x"},
+          "spec": spec}
     _apply_job_defaults(kind, cr)
     if kind == "CronJob" and isinstance(cr["spec"].get("schedule"), str):
         cr["spec"]["schedule"] = "*/5 * * * *"  # a valid cron (the fill default is not)
