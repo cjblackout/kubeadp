@@ -663,7 +663,7 @@ def _repo_chart_version() -> str:
 def _helm_get_values(ctx, rel, ns_op) -> str:
     """The complete release values (`helm get values -o yaml`). Unreadable is
     NotClaimed: the case refuses to uninstall a release it cannot put back."""
-    rc, out, err = _helm(ctx, "get", "get", "values", rel, "-n", ns_op,
+    rc, out, err = _helm(ctx, "get-values", "get", "values", rel, "-n", ns_op,
                          "-o", "yaml")
     if rc != 0:
         raise c.NotClaimed("could not read the operator release values "
@@ -675,7 +675,7 @@ def _installed_chart_version(ctx, rel, ns_op) -> str:
     """The chart version of the installed release (helm list -o json field
     `chart`, which is '<name>-<version>'); NotClaimed when unreadable or the
     release is not there."""
-    rc, out, err = _helm(ctx, "list", "list", "-n", ns_op, "-o", "json")
+    rc, out, err = _helm(ctx, "chart-list", "list", "-n", ns_op, "-o", "json")
     if rc != 0:
         raise c.NotClaimed("could not list the operator releases "
                            "(helm list rc=%s): %s" % (rc, err.strip()))
@@ -686,6 +686,27 @@ def _installed_chart_version(ctx, rel, ns_op) -> str:
                 raise c.NotClaimed("release %s reports no chart version" % rel)
             return chart.rpartition("-")[2]
     raise c.NotClaimed("release %s was not found to uninstall" % rel)
+
+
+def _helm_uninstall_release(ctx, rel, ns_op):
+    """helm uninstall the operator release (the make() of the reinstall)."""
+    return _helm(ctx, "uninstall-release", "uninstall", rel, "-n", ns_op)
+
+
+def _helm_install_release(ctx, rel, chart, values_file, ns_op):
+    """helm install the operator release from the repository chart, applying
+    the exact values read before via -f (the undo() of the reinstall, retried
+    by the caller)."""
+    return _helm(ctx, "install-release", "install", rel, chart, "-n", ns_op,
+                 "-f", values_file, "--wait")
+
+
+def _helm_values_differ(ctx, rel, ns_op, before) -> bool:
+    """True when `helm get values` of the release now differs from `before`
+    (the values read before the fault); also records helm's own failure."""
+    rc, out, _e = _helm(ctx, "get-values-after", "get", "values", rel,
+                        "-n", ns_op, "-o", "yaml")
+    return rc != 0 or out.split() != (before or "").split()
 
 
 def _write_values_file(ctx, text) -> str:
@@ -748,10 +769,15 @@ def cluster_volume_workspace_full(w, engine="opencode"):
         total = _df_size(cl, ns, pod, "/workspace")
         if total >= (2 << 30):
             raise c.NotClaimed(
-                "the workspace volume has no fillable limit (df shows %d "
-                "bytes: a local-path node folder), and the product mounts the "
-                "workspace on a controller-managed PVC that a case cannot "
-                "replace with a size-limited volume" % total)
+                "the workspace volume is a controller-managed PVC mounted at "
+                "/workspace (server_builder WorkspaceVolumeName); on this "
+                "cluster a PVC is a local-path node folder with no fillable "
+                "limit (df shows %d bytes), and podSpec.extraVolumeMounts are "
+                "appended alongside the controller mounts (server_builder.go "
+                "append) so a size-limited emptyDir cannot be mounted over "
+                "/workspace (two mounts at one path is rejected) — the product "
+                "gives no knob to make the workspace a bounded volume"
+                % total)
         def pct():
             return _df_pct(cl, ns, pod, "/workspace")
         def make():
@@ -786,10 +812,14 @@ def cluster_volume_db_full(w, engine="opencode"):
         total = _df_size(cl, ns, pod, "/data/sessions")
         if total >= (2 << 30):
             raise c.NotClaimed(
-                "the database volume has no fillable limit (df shows %d bytes: "
-                "a local-path node folder), and the product mounts the sessions "
-                "on a controller-managed PVC that a case cannot replace with a "
-                "size-limited volume" % total)
+                "the database volume is a controller-managed PVC mounted at "
+                "/data/sessions (ServerSessionMountPath); on this cluster a "
+                "PVC is a local-path node folder with no fillable limit (df "
+                "shows %d bytes), and podSpec.extraVolumeMounts are appended "
+                "alongside the controller mounts so a size-limited emptyDir "
+                "cannot be mounted over /data/sessions (two mounts at one "
+                "path is rejected) — the product gives no knob to make the "
+                "database a bounded volume" % total)
         def pct():
             return _df_pct(cl, ns, pod, "/data/sessions")
         def make():
@@ -1252,7 +1282,7 @@ def cluster_operator_reinstall(w, engine="opencode"):
         def make():
             _touch(ctx)
             if real and dep and ns0:
-                _helm(ctx, "uninstall", "uninstall", rel, "-n", ns_op)
+                _helm_uninstall_release(ctx, rel, ns_op)
         def in_effect():
             return operator_gone()
         def undo():
@@ -1262,14 +1292,12 @@ def cluster_operator_reinstall(w, engine="opencode"):
             for _ in (0, 1):
                 if not operator_gone():
                     break
-                _helm(ctx, "install", "install", rel, _repo_chart(), "-n",
-                      ns_op, "-f", state["values_file"], "--wait")
+                _helm_install_release(ctx, rel, _repo_chart(),
+                                      state["values_file"], ns_op)
             if state.get("values") is not None:
-                _rc, out, _e = _helm(ctx, "get", "get", "values", rel,
-                                     "-n", ns_op, "-o", "yaml")
                 ctx.assert_true(
                     "cluster.operator.values-restored",
-                    out.split() == state["values"].split(),
+                    not _helm_values_differ(ctx, rel, ns_op, state["values"]),
                     "the operator release values after reinstall differ from "
                     "what was read before")
         with w.fault("cluster.operator.reinstall", make, undo, in_effect):
@@ -1306,12 +1334,19 @@ def cluster_operator_reinstall(w, engine="opencode"):
 #   - git host: a Project's repository address is configurable, so we point
 #              it at the same controllable server proxying to the http git
 #              server, and make the checkout wait / refuse / cut / arrive late.
-#   - message server: the product lets no case set the message address (it is
-#              the product-internal A2A mesh), and the API server and the
-#              identity provider are cluster-wide operator services. A fault
-#              of them needs operator-lane reach, and a cut that would also
-#              hold the independent control run (breaking "others go on"), so
-#              those rows stay open with NotClaimed rather than faked.
+#   - message server: every run reaches the product's message plane through
+#              the one operator server Service (KUBEADP_A2A_OPERATOR_URL, bound
+#              to the controller --a2a-operator-url); no case can set that
+#              address, and cutting it also holds the independent control run
+#              (breaking "others go on"), so the row stays open with
+#              NotClaimed rather than faked.
+#   - API server: the agent reaches the operator API through its cluster
+#              ServiceAccount and the operator server Service; no
+#              case-configurable address and a cut also holds every run.
+#   - identity provider: the OIDC issuer is the cluster's (A2AOIDCMirror
+#              mirrors it from the kube-apiserver into ConfigMap
+#              a2a.ClusterOIDCConfigMapName), so there is no per-service OIDC
+#              address a case could point at its own in-namespace server.
 #
 # The controllable server records every request it handles, so a scenario can
 # assert the fault was actually met (the count grew) and not just imagined.
@@ -1344,6 +1379,52 @@ def _svc_other(service, fault, why):
     raise c.NotClaimed(
         "fault of the %r service (%r) is not runnable here: %s. Left open "
         "rather than faked." % (service, fault, why))
+
+
+# The product's wiring that keeps three service rows genuinely unproducible
+# from a case namespace. Verified in the controller source (and kept as the
+# product's own sentence, not as an excuse):
+#   - message server: every run reports and discovers through one shared
+#     message plane, KUBEADP_A2A_OPERATOR_URL (the operator server Service,
+#     bound to the controller --a2a-operator-url), which the Helm chart puts
+#     into every resolved run; no case can set that address, and cutting it
+#     would also hold the independent noop control run, so "others go on"
+#     cannot be proven.
+#   - API server: the agent reaches the operator API through its cluster
+#     ServiceAccount and the operator server Service; no case-configurable
+#     address, and a cut also holds every run.
+#   - identity provider: the OIDC issuer is the cluster's; the A2AOIDCMirror
+#     mirrors the cluster ServiceAccount OIDC issuer and JWKS from the
+#     kube-apiserver into ConfigMap a2a.ClusterOIDCConfigMapName, so there is
+#     no per-service operator OIDC address a case could point at its own
+#     in-namespace identity server.
+_SVC_UNREACHABLE = {
+    "message server":
+        "every run reaches the message plane through the one operator server "
+        "Service (KUBEADP_A2A_OPERATOR_URL, bound to --a2a-operator-url); a "
+        "case cannot set that address, and cutting it also holds the "
+        "independent noop control run, so 'others go on' cannot be proven",
+    "API server":
+        "the agent reaches the operator API through its cluster ServiceAccount "
+        "and the operator server Service; a case cannot set that address and "
+        "cutting it also holds every run, so 'others go on' cannot be proven",
+    "identity provider":
+        "the OIDC issuer is the cluster's: A2AOIDCMirror mirrors the cluster "
+        "ServiceAccount OIDC issuer and JWKS from the kube-apiserver into "
+        "ConfigMap a2a.ClusterOIDCConfigMapName; there is no per-service "
+        "operator OIDC address a case could point at its own in-namespace "
+        "identity server",
+}
+
+
+def _svc_unreachable(service, fault):
+    """The reason a (service, fault) row of a cluster-wide shared service is
+    left open: the confirmed wiring that makes it unproducible in a case
+    namespace and that forbids cutting it without breaking the scenarios' own
+    'others go on' assertion."""
+    _svc_other(service, fault, _SVC_UNREACHABLE.get(
+        service, "it is a cluster-wide operator service a case namespace "
+                 "cannot reach or cut without also holding the control run"))
 
 
 # A single portable controllable server: a python proxy that puts the named
@@ -1673,10 +1754,7 @@ def fault_service_runs_that_need_it(w, service, fault, engine="opencode"):
     cl = _cl(ctx)
     ns = _ns(ctx)
     if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
-        _svc_other(service, fault,
-                   "no settable address and not a run-local broken service; "
-                   "a %r is operator-wide and its fault would also hold the "
-                   "independent control run" % service)
+        _svc_unreachable(service, fault)
     agent = _agent(ctx, engine)
     need, other = {}, {}
     proxy_ref = {}
@@ -1756,9 +1834,7 @@ def fault_service_state_right_again(w, service, fault, engine="opencode"):
             "after 5 minutes) proves this row; %r has no self-recovery"
             % fault)
     if service not in (_SERVICE_OWNED + _SERVICE_PROXIED):
-        _svc_other(service, fault,
-                   "a %r has no settable address / nothing that returns on "
-                   "its own in a case namespace" % service)
+        _svc_unreachable(service, fault)
     cl = _cl(ctx)
     ns = _ns(ctx)
     agent = _agent(ctx, engine)
