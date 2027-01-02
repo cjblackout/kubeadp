@@ -187,7 +187,6 @@ HIDES = frozenset((
     "platform.py:_ctr",
     "platform.py:_iso_probe",
     "platform.py:_obs_controller_text",
-    "platform.py:_policy",
     "platform.py:cmd_completion",
     "platform.py:cmd_concurrent",
     "platform.py:cmd_json",
