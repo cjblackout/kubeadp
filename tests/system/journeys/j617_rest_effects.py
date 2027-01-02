@@ -622,6 +622,55 @@ def _case_cron_lifecycle(ctx, engine):
                       "the CronJob is gone from the cluster")
 
 
+def _case_project_lifecycle(ctx, engine):
+    """POST, PUT, PATCH and DELETE the Project, proving each by the CR it leaves
+    behind (the independent source): the stored displayName, the replaced one,
+    the field a PATCH adds, and its disappearance."""
+    if not _guard(ctx, "j617.proj"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    name = "j617-proj-%s" % engine
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("project", name, ns), "project")
+        base = "/api/v1/namespaces/%s/projects" % ns
+
+        def _spec():
+            return ((ctx.env.cluster.get("project", name, ns) or {}).get("spec") or {})
+
+        with ctx.part("POST .../projects/ stores the spec"):
+            code, _body = ctx.env.rest.post_json(
+                base + "/", {"name": name, "spec": {"displayName": "display one"}})
+            ctx.assert_eq("proj.create.status", code, 201)
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/projects/",
+                      _spec().get("displayName"), "display one",
+                      "the Project is stored with the displayName the case sent")
+
+        with ctx.part("PUT .../projects/{name} changes the stored spec"):
+            code, _h, _d = ctx.env.rest.put(base + "/" + name, {"displayName": "display two"})
+            ctx.assert_eq("proj.update.status", code, 200)
+            ctx.prove("rest", "PUT /api/v1/namespaces/{namespace}/projects/{name}",
+                      _spec().get("displayName"), "display two",
+                      "the PUT changes the Project's stored displayName")
+
+        with ctx.part("PATCH .../projects/{name} adds a field, keeps the rest"):
+            code, _h, _d = ctx.env.rest.request(
+                "PATCH", base + "/" + name, body={"description": "patched"})
+            ctx.assert_eq("proj.patch.status", code, 200)
+            ctx.prove("rest", "PATCH /api/v1/namespaces/{namespace}/projects/{name}",
+                      _spec().get("description"), "patched",
+                      "the PATCH writes the field it names")
+            ctx.assert_true("proj.patch.kept", _spec().get("displayName") == "display two",
+                            "the PATCH must keep the displayName it did not name")
+
+        with ctx.part("DELETE .../projects/{name} removes the Project"):
+            code, _h, _d = ctx.env.rest.delete(base + "/" + name)
+            ctx.assert_eq("proj.delete.status", code, 200)
+            ctx.prove("rest", "DELETE /api/v1/namespaces/{namespace}/projects/{name}",
+                      ctx.env.cluster.get("project", name, ns) is None, True,
+                      "the Project is gone from the cluster")
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -651,4 +700,7 @@ CASES = [
               CaseSpec("J617-08", "the CronJob lifecycle is read back and observed", "J617",
                        "create, trigger, update and delete a CronJob: the stored schedule, the child Job the trigger spawns, the updated schedule, and its disappearance",
                        _case_cron_lifecycle, engines=("opencode",)),
+    CaseSpec("J617-09", "the Project lifecycle is read back and observed", "J617",
+             "create, update, patch and delete a Project: the stored displayName, the changed one, the field a patch adds, and its disappearance",
+             _case_project_lifecycle, engines=("opencode",)),
 ]
