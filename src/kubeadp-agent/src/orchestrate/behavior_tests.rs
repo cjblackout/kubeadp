@@ -16,7 +16,9 @@ use crate::orchestrate::session::run_session_loop;
 use crate::orchestrate::session_control::{SessionControl, SessionControlRegistry, SessionSource};
 use crate::orchestrate::session_events::SessionEvents;
 use crate::orchestrate::session_log::SessionLogs;
-use crate::orchestrate::state::{load_supervisor_state, SessionStatus, SupervisorState};
+use crate::orchestrate::state::{
+    load_supervisor_state, SessionState, SessionStatus, SupervisorState,
+};
 use crate::server::sessions::{
     deliver_message, deliver_synthetic_message, sanitize_message_text, DeliverOutcome,
     SessionsApiState,
@@ -104,7 +106,12 @@ impl TestHarness {
         let control = Arc::new(SessionControl::with_source(cfg, SessionSource::Api));
         let state_root = root.join(format!("state-root-{}", control.config.name));
         std::fs::create_dir_all(&state_root).expect("create state_root");
-        let shared_state = Arc::new(Mutex::new(SupervisorState::new(std::process::id())));
+        let mut initial_state = SupervisorState::new(std::process::id());
+        initial_state.sessions.insert(
+            control.config.name.clone(),
+            SessionState::new(control.config.name.clone()),
+        );
+        let shared_state = Arc::new(Mutex::new(initial_state));
         let shutdown = Arc::new(AtomicBool::new(false));
         let logs = Arc::new(SessionLogs::new(64 * 1024));
 
