@@ -51,7 +51,8 @@ from load import (CronTrigger, Disturber, Ledger, Reader, Sampler,
                   SessionUser, Submitter, Watcher, is_terminal)
 from rows.shared import (gone as _gone, mesh_token, probe_job as _run_job,
                          probe_timeout as _timeout, tag as _tag,
-                         within as _within)
+                         within as _within,
+                         _cr, _cleanup, _mesh_pair, _msg, _reply)
 from rest import RestClient
 from rows.support import (_ensure_configmap, _ensure_secret, _in_cluster,
                           _log_events, _make_session, _open_ws, _phase_of,
@@ -606,9 +607,6 @@ def org_project_secret(world, row, value):
     if _within(world, ok2):
         return ((entry() or {}).get("secretName"), "%s-%s" % (proj, name))
     return ((entry() or {}).get("secretName"), "%s-%s" % (proj, name))
-
-
-
 
 
 @c.probe("org_run_credentials")
@@ -1417,16 +1415,6 @@ _BASE = {"Project": "projects", "Team": "teams", "A2APolicy": "a2apolicies",
          "Role": "roles"}
 
 
-def _cr(kind, name, ns, spec):
-    if kind == "Role":
-        # Role is Kubernetes RBAC, not a kubeadp CRD.
-        return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-                "metadata": {"name": name, "namespace": ns},
-                "rules": spec["rules"]}
-    return {"apiVersion": "kubeadp.io/v1alpha1", "kind": kind,
-            "metadata": {"name": name, "namespace": ns}, "spec": spec}
-
-
 def _least_spec(kind):
     if kind == "A2APolicy":
         return {"rules": [{"name": "org-rule", "effect": "Allow"}]}
@@ -1586,11 +1574,6 @@ def _change(kind):
 def _agent_spec(ctx, proj, team):
     return {"engine": ctx.engine, "workspaceDir": "/workspace",
             "projects": [{"name": proj}], "teamRef": {"name": team}}
-
-
-def _cleanup(ctx, extra):
-    for k, n in extra:
-        _gone(ctx, k, n, ctx.env.namespace)
 
 
 def _loop_world(world, engine, src_kind, dst_kind):
@@ -2574,66 +2557,6 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
 # like a job's. The interrupt framing of the last line is daemon-side (no
 # /api/v1 field); the line claims the boundary truth: while a turn runs,
 # further messages are accepted and wait (the durable inbox).
-
-
-def _mesh_pair(world, engine):
-    """Two agents that can talk: a team, a project, one live job each, and a
-    per-agent mesh token; the caller cleans p.extra up."""
-    ctx = world.ctx
-    ns, cluster = ctx.env.namespace, ctx.env.cluster
-    tag = _tag()
-    team, proj = "org-msg-team-%s" % tag, "org-msg-proj-%s" % tag
-    a, b = "org-msg-a-%s" % tag, "org-msg-b-%s" % tag
-    ja, jb = "org-msg-ja-%s" % tag, "org-msg-jb-%s" % tag
-
-    class P:
-        pass
-    p = P()
-    p.ns, p.team, p.proj, p.a, p.b, p.ja, p.jb = ns, team, proj, a, b, ja, jb
-    p.extra = [("team", team), ("project", proj), ("agent", a), ("agent", b),
-               ("job", ja), ("job", jb)]
-    cluster.apply(_cr("Team", team, ns, {}))
-    cluster.create_project(proj, ns, {})
-    for agent in (a, b):
-        cluster.create_agent(agent, ns, {"engine": engine, "workspaceDir": "/workspace",
-                                         "projects": [{"name": proj}],
-                                         "teamRef": {"name": team}})
-    for job, agent in ((ja, a), (jb, b)):
-        cluster.create_job(job, ns, {"agentRef": {"name": agent}, "project": proj,
-                                     "model": "mock-model-a"},
-                           "j5_stall", engine, "org msg", wait_terminal=False)
-
-    try:
-        def _pair_ready():
-            if not (mesh_token(world, a) and mesh_token(world, b)):
-                return False
-            for jn in (ja, jb):
-                ph = ((cluster.get("job", jn, ns) or {}).get("status") or {}).get("phase")
-                if ph != "Running":
-                    return False
-            return True
-        if not _within(world, _pair_ready, timeout=300.0):
-            ctx.fail("org.messages.mesh-token",
-                     "mesh tokens or Running jobs not ready")
-    except BaseException:
-        _cleanup(ctx, p.extra)
-        raise
-    p.token = lambda agent: mesh_token(world, agent)
-    p.cleanup = lambda: _cleanup(ctx, p.extra)
-    return p
-
-
-def _msg(p, mid, src_agent, src, dst_agent, dst):
-    """One a2a message: from the sender's live job run to the receiver's run
-    (the sender is verified from the token, never trusted from the body)."""
-    return {"messageId": mid, "text": "org", "hop": 0,
-            "from": {"kind": "job", "name": src},
-            "to": {"namespace": p.ns, "agent": dst_agent, "kind": "job", "name": dst}}
-
-
-def _reply(body):
-    """The delivery answer as a dict (an error reply carries the cause)."""
-    return body if isinstance(body, dict) else {}
 
 
 def _run_msg(p, mid, src_agent, src_kind, src, dst_agent, dst_kind, dst):

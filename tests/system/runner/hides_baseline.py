@@ -187,7 +187,6 @@ HIDES = frozenset((
     "platform.py:_ctr",
     "platform.py:_iso_probe",
     "platform.py:_obs_controller_text",
-    "platform.py:_policy",
     "platform.py:cmd_completion",
     "platform.py:cmd_concurrent",
     "platform.py:cmd_json",
@@ -316,4 +315,17 @@ LITERAL = {
     "platform.py:sweep": 3,
     "platform.py:up_schemas_once": 1,
     "platform.py:up_stops_midway": 1,
+}
+
+# Rule 19: proofs that read back what the case wrote (the spec of an object the
+# case fetched, spec.actionRequests, or the answer of a write route).  Only this
+# list, and it shrinks.
+READBACK = {
+    "j27_repositories.py:run_credentials_correction": 3,
+    "j368_rest_write2.py:_roles_policies": 2,
+    "j370_rest_org.py:_roles": 1,
+    "j504_a2a_rest.py:run_a2a_rest": 1,
+    "j506_agent_config.py:run_agent_config": 1,
+    "j576_session_conditions.py:run_session_conditions": 1,
+    "j601_session_life.py:run_least_fields": 2,
 }

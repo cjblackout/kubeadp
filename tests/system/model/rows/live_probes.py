@@ -151,7 +151,30 @@ def live_env(world, row, value):
 @c.probe("live_config_file")
 def live_config_file(world, row, value):
     """A key in a config file mounted into the pod (the orchestrator's
-    config.json); the file is read from inside the pod and parsed."""
+    config.json), or for Job.spec.compaction the worker daemon's job record
+    (job_direct_submit.go:248-249 -> jobs.go:140 compact_before_retry)."""
+    if row.kind == "Job" and "compaction" in row.path:
+        job = _get(world, "Job", _job(world))
+        jid = ((job.get("status") or {}).get("jobId")) or ""
+        if jid:
+            raw = _exec(
+                world,
+                'TOK=""; [ -r "$KUBEADP_API_TOKEN_FILE" ] && TOK="$(cat "$KUBEADP_API_TOKEN_FILE")"; '
+                'curl -sf -H "Authorization: Bearer $TOK" '
+                '"http://127.0.0.1:${AGENT_RUN_API_LISTEN##*:}/api/v1/jobs/%s"' % jid,
+            )
+            if raw:
+                try:
+                    data = json.loads(raw)
+                except (ValueError, TypeError):
+                    data = {}
+                jobj = (data.get("data") or {}).get("job") or data.get("job") or data
+                got = jobj.get("compact_before_retry")
+                if got is not None:
+                    if row.path.endswith("beforeRetry"):
+                        return bool(got), bool(value)
+                    return {"beforeRetry": bool(got)}, value
+        return None, value
     _pk, place, _conv = la.place_for(row.kind, row.path)
     key = place.split("#", 1)[1] if "#" in place else place
     raw = _exec(world, "test -r %s && cat %s || echo not-present" % (_ORCH_CONFIG, _ORCH_CONFIG))
@@ -368,27 +391,48 @@ def live_add_dir(world, row, value):
 @c.probe("live_binding")
 def live_binding(world, row, value):
     """A RoleBinding the controller created for spec.access.roles; read from
-    the RoleBinding object itself, never from the Agent/Job/Session CR."""
+    the RoleBinding object itself, never from the Agent/Job/Session CR.
+    Compares matching (kind, name) shapes when value is a list of role refs."""
     name = _agent(world) or _job(world) or world.names.get("AgentSession", "")
     rb = _get(world, "RoleBinding", name) or _get(world, "RoleBinding", "kubeadp-agent-%s" % name)
     if not rb:
         return None, value
-    return rb.get("roleRef"), value
+    ref = rb.get("roleRef") or {}
+    if isinstance(value, list) and value and isinstance(value[0], dict):
+        want = [(r.get("kind"), r.get("name")) for r in value if isinstance(r, dict)]
+        got = [(ref.get("kind"), ref.get("name"))] if ref else []
+        return got, want
+    return ref, value
 
 
 @c.probe("live_externalsecret")
 def live_externalsecret(world, row, value):
     """An ExternalSecret the controller created for spec.externalSecrets
-    (project_external.go:34); read from the ExternalSecret object itself."""
+    (project_external.go:34); read from the ExternalSecret object itself.
+    Compares matching rendered spec fields when value is a list of entries."""
     proj = world.names.get("Project", "")
-    es = _get(world, "ExternalSecret", proj) if proj else {}
-    if not es and isinstance(value, list) and value and isinstance(value[0], dict):
-        ename = value[0].get("name", "")
-        if proj and ename:
-            es = _get(world, "ExternalSecret", "%s-%s" % (proj, ename))
+    entry = value[0] if isinstance(value, list) and value and isinstance(value[0], dict) else {}
+    ename = entry.get("name", "")
+    es = _get(world, "ExternalSecret", "%s-%s" % (proj, ename)) if (proj and ename) else {}
+    if not es and proj:
+        es = _get(world, "ExternalSecret", proj)
     if not es:
         return None, value
-    return es.get("spec"), value
+    spec = es.get("spec") or {}
+    if entry:
+        leaf = row.path.split(".")[-1]
+        if leaf in ("key", "property", "version") and ".data[]." in row.path:
+            d0 = ((spec.get("data") or [{}])[0]).get("remoteRef") or {}
+            w0 = ((entry.get("data") or [{}])[0])
+            return d0.get(leaf), w0.get(leaf)
+        if ".dataFrom" in row.path:
+            got_keys = [((d.get("extract") or {}).get("key")) for d in (spec.get("dataFrom") or []) if isinstance(d, dict)]
+            want_keys = [d.get("key") for d in (entry.get("dataFrom") or []) if isinstance(d, dict)]
+            return got_keys, want_keys
+        sref = spec.get("secretStoreRef") or {}
+        wref = entry.get("storeRef") or {}
+        return sref.get("name"), wref.get("name")
+    return spec, value
 
 
 @c.probe("live_mcp")

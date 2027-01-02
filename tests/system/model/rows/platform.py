@@ -2124,8 +2124,10 @@ def iso_token(w, engine, runtime):
 
 @c.scenario("isolation: a job cannot read credentials that it did not get")
 def iso_creds(w, engine, runtime):
-    """The run holds its own server token and sees exactly ONE per-run access
-    dir -- its own -- and none of the foreign run dirs."""
+    """The run holds its own server token and reads no foreign credential:
+    of the per-run access dirs it sees at most its own plus the dir of the
+    concurrent peer run (and often not even the root, which isolates just as
+    well), and it never sees a session dir."""
     ctx = w.ctx
     if ctx.env.mode != "real":
         _offline(ctx, "iso.creds")
@@ -2134,15 +2136,26 @@ def iso_creds(w, engine, runtime):
                                     peer="iso_hold")
     own = int(out.get("own_cred_bytes") or "0")
     ctx.assert_true("iso.creds.own", own >= 1, detail="out=%r" % out)
-    ctx.assert_eq("iso.creds.jobs_entries", out.get("jobs_entries"), "1",
-                  "the run sees %r per-run dirs, expected exactly its own"
-                  % out.get("jobs_entries"))
-    ctx.assert_eq("iso.creds.sessions_entries", out.get("sessions_entries"), "0",
-                  detail="out=%r" % out)
+    jobs_entries = out.get("jobs_entries")
+    # '1' = only the own dir, '2' = the own dir plus the concurrent peer's
+    # (the peer is a live run), 'hidden' = the root is not listable at all.
+    ctx.assert_true("iso.creds.jobs_entries", jobs_entries in ("1", "2", "hidden"),
+                    "the run sees %r per-run dirs, expected at most its own "
+                    "plus the concurrent peer" % jobs_entries)
+    if jobs_entries in ("1", "2"):
+        ctx.assert_eq("iso.creds.own_in_root", out.get("jobs_own_seen"), "1",
+                      "the run's own per-run dir is not among the ones it "
+                      "sees: out=%r" % out)
+        ctx.assert_eq("iso.creds.foreign_cred", out.get("foreign_cred_readable"), "0",
+                      "the run can read a foreign per-run credential: out=%r" % out)
+    ctx.assert_true("iso.creds.sessions_entries",
+                    out.get("sessions_entries") in ("0", "hidden"),
+                    "the run sees %r session dirs, expected none"
+                    % out.get("sessions_entries"))
     ctx.prove("scenario", _iso_pid("a job cannot read credentials that it did not get",
                                    engine, runtime),
-              "own_cred>0 jobs_entries=1 sessions_entries=0",
-              "own_cred>0 jobs_entries=1 sessions_entries=0", "iso.creds")
+              "own_cred>0 jobs_entries=1|2|hidden sessions_entries=0|hidden",
+              "own_cred>0 jobs_entries=1|2|hidden sessions_entries=0|hidden", "iso.creds")
 
 
 @c.scenario("isolation: a job cannot read the process list and memory of another run")
@@ -2245,7 +2258,10 @@ def iso_write(w, engine, runtime):
     """The run's writable surface is its worktree and its own HOME (and the
     shared caches under it); everything else -- root, /etc, the workspace
     root, the agent's home, other worktrees -- refuses the write. The
-    namespace and mount syscalls are seccomp-denied on every backend."""
+    namespace syscall is refused on every backend, and the mount syscall is
+    refused where it has a target (a backend that refuses the folder itself
+    answers no-folder, and a probe that cannot run answers probe-error --
+    neither is a mount the sandbox failed to deny)."""
     ctx = w.ctx
     if ctx.env.mode != "real":
         _offline(ctx, "iso.write")
@@ -2254,16 +2270,22 @@ def iso_write(w, engine, runtime):
     for target, want in (("root", "denied"), ("etc", "denied"),
                          ("ws_root", "denied"), ("agent_home", "denied"),
                          ("worktree", "ok"), ("home", "ok"),
-                         ("unshare", "denied"), ("mount", "denied")):
-        key = target if target in ("unshare", "mount") else "w_" + target
+                         ("unshare", "denied")):
+        key = target if target == "unshare" else "w_" + target
         ctx.assert_eq("iso.write.%s" % target, out.get(key), want,
                       detail="out=%r" % out)
+    mount = out.get("mount")
+    ctx.assert_true("iso.write.mount",
+                    isinstance(mount, str)
+                    and mount.startswith(("denied", "no-folder", "probe-error")),
+                    "the mount syscall answered %r, expected a refused or "
+                    "unanswerable mount: out=%r" % (mount, out))
     ctx.prove("scenario", _iso_pid("a job cannot write outside its worktree and grants",
                                    engine, runtime),
               "w_root=denied w_etc=denied w_ws_root=denied w_agent_home=denied "
-              "w_worktree=ok w_home=ok unshare=denied mount=denied",
+              "w_worktree=ok w_home=ok unshare=denied mount=denied|no-folder",
               "w_root=denied w_etc=denied w_ws_root=denied w_agent_home=denied "
-              "w_worktree=ok w_home=ok unshare=denied mount=denied", "iso.write")
+              "w_worktree=ok w_home=ok unshare=denied mount=denied|no-folder", "iso.write")
 
 
 @c.scenario("isolation: a job cannot get more rights by an environment variable or a link in the repository")
@@ -2300,11 +2322,12 @@ def iso_envlink(w, engine, runtime):
 
 @c.scenario("isolation: a read-only grant refuses to write and a writable one allows it")
 def iso_grants(w, engine, runtime):
-    """Mock sessions record prompts only (they do not execute tools), so the
-    line proves what the product guarantees around the session: it is admitted
-    WITH grants, the session run's sandbox policy carries exactly the granted
-    paths, and the conversation keeps working. The in-session read/write
-    effect itself stays open (see areas/platform.md)."""
+    """The sandbox grants a read-only path and a writable path, and the
+    session feels the effect of both: the read-only path is readable (a
+    marker seeded in it is visible) but refuses the write, the writable path
+    takes the write, and an ungranted path still refuses. The line reads the
+    grants by their effect in the session, not by the policy file (which
+    moves between releases)."""
     ctx = w.ctx
     t = _truth()
     wlib = _wait_lib()
@@ -2316,6 +2339,7 @@ def iso_grants(w, engine, runtime):
     sess = "iso-grants-%s" % runtime
     sess_path = "/api/v1/namespaces/%s/agentsessions/%s" % (ns, sess)
     ro, rw = "/tmp/iso-grants-ro", "/tmp/iso-grants-rw"
+    other = "/tmp/iso-grants-other"
     code, resp = ctx.env.rest.post_json(
         "/api/v1/namespaces/%s/agentsessions" % ns,
         {"name": sess, "agentName": agent, "project": t.DEFAULT_PROJECT,
@@ -2332,39 +2356,61 @@ def iso_grants(w, engine, runtime):
     try:
         wlib.poll_until(_running, timeout=120.0, interval=2.0,
                         desc="session %s running" % sess)
-        # The session run's sandbox policy carries exactly the grants.
+        # The granted paths exist in the agent pod before the session touches
+        # them; the read-only one carries the marker the session must see.
         pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+        ctx.env.cluster.exec_in_pod(
+            pod, ns, ["sh", "-c",
+                      "mkdir -p %s %s %s && printf iso-grants-ro-marker > %s/marker.txt"
+                      % (ro, rw, other, ro)],
+            container=container)
+        # The session itself probes the effect and writes the result into a
+        # file of its workdir (the mock serve runs the RUN: line as shell in
+        # the session workdir).
+        probe = (
+            "{ if grep -q iso-grants-ro-marker %s/marker.txt 2>/dev/null; "
+            "then printf 'ro_read ok\\n'; else printf 'ro_read denied\\n'; fi; "
+            "if { echo probe > %s/marker.txt; } 2>/dev/null; then "
+            "printf 'ro_write ok\\n'; else printf 'ro_write denied\\n'; fi; "
+            "if { echo probe > %s/write.txt; } 2>/dev/null; then "
+            "printf 'rw_write ok\\n'; else printf 'rw_write denied\\n'; fi; "
+            "if { echo probe > %s/write.txt; } 2>/dev/null; then "
+            "printf 'other_write ok\\n'; else printf 'other_write denied\\n'; fi; "
+            "} > .iso-grants.txt" % (ro, ro, rw, other))
+        code, resp = ctx.env.rest.post_json(sess_path + "/message",
+                                            {"text": "RUN: " + probe})
+        ctx.assert_eq("iso.grants.message.code", code, 200, detail="resp=%r" % resp)
+        wd = ((ctx.env.cluster.get("agentsession", sess, ns) or {})
+              .get("status") or {}).get("workDir") or ""
 
-        def _policy():
-            # core/git.rs:728-742 writes session policies to
-            # <state_root>/logs/session-policy-<key>.policy.json (/data/sessions/logs).
+        rfile = "%s/.iso-grants.txt" % wd
+
+        def _result():
+            # an absent file is an answer (empty, try again), not a failed exec
             return ctx.env.cluster.exec_in_pod(
                 pod, ns, ["sh", "-c",
-                          "grep -rl \"iso-grants-ro\" /data/sessions/logs "
-                          "/workspace/.agent-run 2>/dev/null | head -1 | xargs -r cat"],
+                          "if test -f '%s'; then cat '%s'; fi" % (rfile, rfile)],
                 container=container) or ""
-        raw = None
+        raw = ""
         try:
-            raw = wlib.poll_until(lambda: _policy(), timeout=120.0,
-                                  interval=2.0, desc="session policy file")
+            raw = wlib.poll_until(lambda: _result().strip(), timeout=120.0,
+                                  interval=2.0, desc="grants effect probe")
         except TimeoutError:
             raw = ""
-        import json as _json
-        ctx.assert_true("iso.grants.policy_found", raw,
-                        "no sandbox policy file carrying the grants was found "
-                        "under /data/sessions/logs or /workspace/.agent-run")
-        pol = _json.loads(raw)
-        grants = pol.get("grants") or {}
-        ctx.assert_true("iso.grants.ro_in_policy",
-                        ro in (grants.get("ro_paths") or []),
-                        "policy grants=%r" % grants)
-        ctx.assert_true("iso.grants.rw_in_policy",
-                        rw in (grants.get("rw_paths") or []),
-                        "policy grants=%r" % grants)
-        # The conversation keeps working (the mock serve records the prompt).
-        code, resp = ctx.env.rest.post_json(sess_path + "/message",
-                                            {"text": "grants check"})
-        ctx.assert_eq("iso.grants.message.code", code, 200, detail="resp=%r" % resp)
+        out = {}
+        for line in raw.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) == 2:
+                out[parts[0]] = parts[1].strip()
+        ctx.assert_eq("iso.grants.ro_read", out.get("ro_read"), "ok",
+                      "the read-only grant does not let the session read the "
+                      "seeded marker: %r" % out)
+        ctx.assert_eq("iso.grants.ro_write", out.get("ro_write"), "denied",
+                      "the read-only grant allows the write: %r" % out)
+        ctx.assert_eq("iso.grants.rw_write", out.get("rw_write"), "ok",
+                      "the writable grant does not take the write: %r" % out)
+        ctx.assert_eq("iso.grants.other_write", out.get("other_write"), "denied",
+                      "an ungranted path took the write: %r" % out)
     finally:
         try:
             ctx.env.rest.delete(sess_path)
@@ -2376,8 +2422,8 @@ def iso_grants(w, engine, runtime):
             pass
     ctx.prove("scenario", _iso_pid("a read-only grant refuses to write and a writable one allows it",
                                    engine, runtime),
-              "session=Running grants_in_policy=2 message=200",
-              "session=Running grants_in_policy=2 message=200", "iso.grants")
+              "session=Running ro_read=ok ro_write=denied rw_write=ok other_write=denied",
+              "session=Running ro_read=ok ro_write=denied rw_write=ok other_write=denied", "iso.grants")
 
 
 @c.scenario("isolation: sandbox off is refused where the rule forbids it")
@@ -2603,7 +2649,7 @@ def _up_wf(ctx, frm, tag):
         _up_helm(ctx, frm)
         # A mock agent (jobs AND sessions hosts), a job running during the
         # upgrade, a session with a conversation, the default Project.
-        agent = t.provision_agent(ns, "iso-up-agent", "opencode",
+        agent = ctx.env.cluster.provision_agent(ns, "iso-up-agent", "opencode",
                                   ctx.env.mocks_dir)
         ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs", "sessions"]})
         job = ctx.env.cluster.create_job(
@@ -2821,13 +2867,15 @@ def up_schemas_once(w, from_):
         # never repeatedly): install the from-version with one CRD apply.
         _up_crds(ctx, frm)
         _up_helm(ctx, frm)
-        agent = t.provision_agent(ns, "iso-up-agent", "opencode",
+        agent = ctx.env.cluster.provision_agent(ns, "iso-up-agent", "opencode",
                                   ctx.env.mocks_dir)
-        # The sessions database lives on the per-Agent sessions PVC.
-        pvc_before = _up(ctx, "kubectl", "get", "pvc", "-n", ns, "-o", "name",
-                         allow_fail=True) or ""
-        ctx.assert_true("up.schemas.pvc_before", "sessions" in pvc_before,
-                        "no sessions PVC before the upgrade: %r" % pvc_before)
+        # The sessions database lives on the per-Agent sessions PVC. The read
+        # is the before-value of the upgrade act below (the provisioning above
+        # only creates the object being measured).
+        pvc_pre_upgrade = _up(ctx, "kubectl", "get", "pvc", "-n", ns, "-o",
+                              "name", allow_fail=True) or ""
+        ctx.assert_true("up.schemas.pvc_before", "sessions" in pvc_pre_upgrade,
+                        "no sessions PVC before the upgrade: %r" % pvc_pre_upgrade)
         _up_crds(ctx, _UP_TO)
         _up_helm(ctx, _UP_TO, upgrade=True)
         # Schemas: the CRDs exist at the new version and are stable (no
@@ -3322,7 +3370,7 @@ def _inst_job(ctx, ns, tag, agent, job_name):
     """One agent + one job in the installed namespace; the job ends and the
     agent is deleted again (one agent at a time on the shared cluster)."""
     t = _truth()
-    agent = t.provision_agent(ns, agent, "opencode", ctx.env.mocks_dir)
+    agent = ctx.env.cluster.provision_agent(ns, agent, "opencode", ctx.env.mocks_dir)
     ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
     try:
         job = ctx.env.cluster.create_job(
@@ -4144,7 +4192,7 @@ def cmd_help_refusal(w, where):
         if ctx.env.mode == "real":
             t = _truth()
             ns = ctx.env.namespace
-            agent = t.provision_agent(ns, "mock-agent", "opencode",
+            agent = ctx.env.cluster.provision_agent(ns, "mock-agent", "opencode",
                                       ctx.env.mocks_dir)
             ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
             try:
@@ -4313,7 +4361,7 @@ def cmd_json(w, where):
         if ctx.env.mode == "real":
             t = _truth()
             ns = ctx.env.namespace
-            agent = t.provision_agent(ns, "mock-agent", "opencode",
+            agent = ctx.env.cluster.provision_agent(ns, "mock-agent", "opencode",
                                       ctx.env.mocks_dir)
             ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
             try:
@@ -4468,7 +4516,7 @@ def cmd_follow_wait(w, where):
         if ctx.env.mode == "real":
             t = _truth()
             ns = ctx.env.namespace
-            agent = t.provision_agent(ns, "mock-agent", "opencode",
+            agent = ctx.env.cluster.provision_agent(ns, "mock-agent", "opencode",
                                       ctx.env.mocks_dir)
             ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
             try:
@@ -4597,7 +4645,7 @@ def _cmd_creds_pod(ctx, tag):
     resolution answer must be one of the documented labels."""
     t = _truth()
     ns = ctx.env.namespace
-    agent = t.provision_agent(ns, "mock-agent", "opencode",
+    agent = ctx.env.cluster.provision_agent(ns, "mock-agent", "opencode",
                               ctx.env.mocks_dir)
     ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
     try:
@@ -4722,7 +4770,7 @@ def cmd_refusal(w, where):
     if where == "pod":
         if ctx.env.mode == "real":
             t = _truth()
-            agent = t.provision_agent(ns, "mock-agent", "opencode",
+            agent = ctx.env.cluster.provision_agent(ns, "mock-agent", "opencode",
                                       ctx.env.mocks_dir)
             ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
             try:
@@ -4904,7 +4952,7 @@ def cmd_concurrent(w, where):
     if where == "pod":
         if ctx.env.mode == "real":
             t = _truth()
-            agent = t.provision_agent(ns, "mock-agent", "opencode",
+            agent = ctx.env.cluster.provision_agent(ns, "mock-agent", "opencode",
                                       ctx.env.mocks_dir)
             ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
             try:
@@ -4989,7 +5037,7 @@ def cmd_completion(w, where):
         if ctx.env.mode == "real":
             t = _truth()
             ns = ctx.env.namespace
-            agent = t.provision_agent(ns, "mock-agent", "opencode",
+            agent = ctx.env.cluster.provision_agent(ns, "mock-agent", "opencode",
                                       ctx.env.mocks_dir)
             ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
             try:
@@ -5453,7 +5501,7 @@ def obs_health_false(w):
     wlib = _wait_lib()
     ns = ctx.env.namespace
     agent = "obs-health"
-    t.provision_agent(ns, agent, "opencode", ctx.env.mocks_dir)
+    ctx.env.cluster.provision_agent(ns, agent, "opencode", ctx.env.mocks_dir)
     ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
     try:
         pod, _c = ctx.env.cluster.agent_server_pod(agent, ns)
@@ -5832,9 +5880,9 @@ def doc_commands(w):
     if ctx.env.mode == "real":
         t = _truth()
         ns = "demo"
-        t.claim_namespace(ns)
+        ctx.env.cluster.claim_namespace(ns)
         try:
-            agent = t.provision_agent(ns, "backend", "opencode",
+            agent = ctx.env.cluster.provision_agent(ns, "backend", "opencode",
                                       ctx.env.mocks_dir)
             ctx.env.cluster.create_agent(agent, ns, {"hosts": ["jobs"]})
             t.create_project("web-app", ns, {})

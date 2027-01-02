@@ -76,6 +76,9 @@ def _case_team_fields(ctx, engine):
         ctx.prove("crd_field", "Team.spec.displayName",
                   (got or {}).get("displayName"), "Platform Alpha",
                   "GET returns Team displayName")
+        ctx.prove("crd_field", "Team.spec.description",
+                  (got or {}).get("description"), "Core platform engineering team",
+                  "GET returns Team description")
 
         code_l, listed = ctx.env.rest.get_json(_teams_base(ctx))
         ctx.assert_eq("GET teams list returns 200", code_l, 200)

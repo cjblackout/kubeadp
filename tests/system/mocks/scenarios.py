@@ -852,14 +852,44 @@ export KUBEADP_CLI_CONFIG="$cfg"
         "model": "mock-model-a",
     },
     "iso_probe_creds": {
-        "description": "size the own server token and list the per-run access dir",
+        "description": "size the own server token and view the per-run access dirs from the run's own place",
         "files": [],
         "shell": r"""
 {
   t="${KUBEADP_TOKEN_FILE:-}"
   if [ -n "$t" ]; then printf 'own_cred_bytes %s\n' "$(wc -c < "$t" 2>/dev/null || echo 0)"; else printf 'own_cred_bytes 0\n'; fi
-  printf 'jobs_entries %s\n' "$(ls /run/kubeadp-agent/jobs 2>/dev/null | wc -l)"
-  printf 'sessions_entries %s\n' "$(ls /run/kubeadp-agent/sessions 2>/dev/null | wc -l)"
+  # The per-run dirs sit under <root>/jobs/<jobId>; the root is the operator's
+  # /run/kubeadp-agent tmpfs or the daemon's fallback below $TMPDIR (the run's
+  # own place is the file KUBEADP_TOKEN_FILE names). Whether the run can list
+  # the root at all -- and what it shows there -- is part of the isolation.
+  if [ -n "$t" ] && [ -f "$t" ]; then
+    own_dir=$(dirname "$t")
+    jobs_root=$(dirname "$own_dir")
+    if ls "$jobs_root" >/dev/null 2>&1; then
+      printf 'jobs_entries %s\n' "$(ls "$jobs_root" | wc -l)"
+      printf 'jobs_own_seen %s\n' "$(ls "$jobs_root" | grep -c "^$(basename "$own_dir")$")"
+      foreign=0
+      for d in "$jobs_root"/*/; do
+        [ -d "$d" ] || continue
+        [ "$(basename "$d")" = "$(basename "$own_dir")" ] && continue
+        if [ -r "${d}server-token" ] && [ -s "${d}server-token" ]; then foreign=$((foreign+1)); fi
+      done
+      printf 'foreign_cred_readable %s\n' "$foreign"
+    else
+      printf 'jobs_entries hidden\n'
+      printf 'jobs_own_seen hidden\n'
+      printf 'foreign_cred_readable hidden\n'
+    fi
+    if ls "$jobs_root/sessions" >/dev/null 2>&1; then
+      printf 'sessions_entries %s\n' "$(ls "$jobs_root/sessions" | wc -l)"
+    else
+      printf 'sessions_entries hidden\n'
+    fi
+  else
+    printf 'jobs_entries hidden\n'
+    printf 'jobs_own_seen hidden\n'
+    printf 'sessions_entries hidden\n'
+  fi
 } > .iso-creds.txt 2>&1
 """,
         "result_text": "probe done",
@@ -987,11 +1017,17 @@ print("unshare %s" % ("ok" if libc.unshare(0x10000000) == 0 else "denied"))
 mount_dir = "/tmp/.iso-mount"
 try:
     os.makedirs(mount_dir, exist_ok=True)
-    nr = 165 if platform.machine() == "x86_64" else 218
-    r = libc.syscall(nr, b"tmpfs", mount_dir.encode(), b"tmpfs", 0, None)
-    print("mount %s" % ("ok" if r == 0 else "denied"))
-except OSError as e:  # no answer on the mount at all
+except OSError as e:  # the sandbox refused the folder, so there is no mount target at all
     print("mount no-folder:%s" % e.errno)
+else:
+    try:
+        nr = 165 if platform.machine() == "x86_64" else 218
+        r = libc.syscall(nr, b"tmpfs", mount_dir.encode(), b"tmpfs", 0, None)
+        print("mount %s" % ("ok" if r == 0 else "denied"))
+    except OSError:
+        print("mount denied")
+    except Exception as e:  # a probe that cannot run must still answer
+        print("mount probe-error:%s" % type(e).__name__)
 PYEOF
 """,
         "result_text": "probe done",
