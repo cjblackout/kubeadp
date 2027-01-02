@@ -2528,8 +2528,12 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
             cluster.apply(binding)
             ctx.assert_eq("rights the own token reads", code_of(mine), 200)
         ctx.assert_eq("rights the other audience is refused", code_of(theirs), 403)
-        out = subprocess.run(["kubectl", "create", "token", me, "-n", ns, "--duration=15s"], capture_output=True, text=True, timeout=120).stdout.strip()
-        ctx.assert_eq("rights the short token mints", out != "", True)
+        tok_proc = subprocess.run(
+            ["kubectl", "create", "token", me, "-n", ns, "--duration=15s"],
+            capture_output=True, text=True, timeout=120)
+        out = tok_proc.stdout.strip()
+        ctx.assert_eq("rights the short token mints", out != "", True,
+                      detail="rc=%s stderr=%r" % (tok_proc.returncode, tok_proc.stderr.strip()))
         ctx.assert_eq("rights the token expires at its time", _within(world, lambda: code_of(out) == 401, timeout=120.0), True)
         if role != "nobody":
             cluster.delete_kind("rolebinding", me + "-binding", ns)
