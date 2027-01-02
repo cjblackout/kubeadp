@@ -1340,9 +1340,11 @@ def cluster_operator_reinstall(w, engine="opencode"):
 #              address, and cutting it also holds the independent control run
 #              (breaking "others go on"), so the row stays open with
 #              NotClaimed rather than faked.
-#   - API server: the agent reaches the operator API through its cluster
-#              ServiceAccount and the operator server Service; no
-#              case-configurable address and a cut also holds every run.
+#   - API server: the agent daemon never calls the Kubernetes API in normal
+#              operation (it talks to the operator over HTTP with its
+#              projected mesh token), so the Kubernetes API is not a service
+#              of the agent; its fault belongs to the controller (operator
+#              lane), not to a service an agent reaches.
 #   - identity provider: the OIDC issuer is the cluster's (A2AOIDCMirror
 #              mirrors it from the kube-apiserver into ConfigMap
 #              a2a.ClusterOIDCConfigMapName), so there is no per-service OIDC
@@ -1390,9 +1392,12 @@ def _svc_other(service, fault, why):
 #     into every resolved run; no case can set that address, and cutting it
 #     would also hold the independent noop control run, so "others go on"
 #     cannot be proven.
-#   - API server: the agent reaches the operator API through its cluster
-#     ServiceAccount and the operator server Service; no case-configurable
-#     address, and a cut also holds every run.
+#   - API server: the Kubernetes API is not a service of the agent daemon;
+#     it never calls it in normal operation (it posts to the operator over
+#     HTTP with its projected mesh token; kubernetes.default.svc appears only
+#     in a run WITH a spec.access grant, access_token.rs, and a test-only
+#     legacy discovery path, client.rs build_ctx). Agents have no rights; a
+#     Kubernetes-API fault belongs to the controller (operator lane).
 #   - identity provider: the OIDC issuer is the cluster's; the A2AOIDCMirror
 #     mirrors the cluster ServiceAccount OIDC issuer and JWKS from the
 #     kube-apiserver into ConfigMap a2a.ClusterOIDCConfigMapName, so there is
@@ -1405,9 +1410,15 @@ _SVC_UNREACHABLE = {
         "case cannot set that address, and cutting it also holds the "
         "independent noop control run, so 'others go on' cannot be proven",
     "API server":
-        "the agent reaches the operator API through its cluster ServiceAccount "
-        "and the operator server Service; a case cannot set that address and "
-        "cutting it also holds every run, so 'others go on' cannot be proven",
+        "the Kubernetes API is not a service of the agent: the agent daemon "
+        "never calls it in normal operation (outbound.rs posts to "
+        "KUBEADP_A2A_OPERATOR_URL with its projected mesh ServiceAccount "
+        "token; the only kubernetes.default.svc references are the "
+        "per-run kubeconfig given to a run WITH a spec.access grant, "
+        "access_token.rs, and a legacy Service-label discovery path kept "
+        "only for tests, client.rs build_ctx cfg(test-hooks)). Agents have "
+        "no rights, so a Kubernetes-API fault is a fault of the controller "
+        "(operator lane), not of a service the agent reaches",
     "identity provider":
         "the OIDC issuer is the cluster's: A2AOIDCMirror mirrors the cluster "
         "ServiceAccount OIDC issuer and JWKS from the kube-apiserver into "
