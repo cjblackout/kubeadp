@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 
 import contract as c
 from rows.shared import gone as _gone, tag as _tag, within as _wait
-from rows.support import _exec_in, _scen_sweep, _use_gitea
+from rows.support import _exec_in, _pod_uids, _scen_sweep, _use_gitea
 
 _PERSIST = {
     "sessions": {"size": "1Gi", "deletionPolicy": "Delete"},
@@ -221,6 +222,122 @@ def _review_record(cluster, name, ns):
         if rec.get("type") == "review" and not rec.get("error"):
             return rec
     return None
+
+
+# ---------------------------------------------------------------------------
+# a new version of the engine continues the conversations of the old one
+# ---------------------------------------------------------------------------
+
+LINE_THREE = "user story: a new version of the engine continues the conversations of the old one"
+
+
+def _worker_status(world, agent):
+    obj = world.ctx.env.cluster.get("agent", agent, _ns(world)) or {}
+    return (obj.get("status") or {}).get("worker") or {}
+
+
+def _server_image(world, agent):
+    """The image of the agent's server container, read from its pod."""
+    cluster = world.ctx.env.cluster
+    ns = _ns(world)
+    for pod in cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent):
+        if (pod.get("metadata") or {}).get("deletionTimestamp"):
+            continue
+        for cont in ((pod.get("spec") or {}).get("containers") or []):
+            if cont.get("name") == "kubeadp-agent":
+                return cont.get("image") or ""
+    return ""
+
+
+def _update(ctx, world, agent, new_image):
+    """The agent runs the new image: its pod is replaced and the pod that
+    replaces it runs the image the case wrote."""
+    cluster = world.ctx.env.cluster
+    ns = _ns(world)
+    uids = _pod_uids(world, agent)
+    obj = cluster.get("agent", agent, ns) or {}
+    spec = dict(obj.get("spec") or {})
+    spec["kubeadpImage"] = new_image
+    cluster.put({**obj, "spec": spec})
+
+    def _rolled():
+        return _pod_uids(world, agent) != uids and _server_image(world, agent) == new_image
+    ctx.assert_true("update.rolled", _wait(world, _rolled, timeout=600.0),
+                    "the agent never ran the new image")
+
+
+def _last_launch(world, agent):
+    """The last job launch of the mock engine: the stand-in's own record."""
+    raw = _exec_in(world, agent, ["sh", "-c",
+                                  "tail -n 40 \"$HOME/.kubeadp-mock/invocations.jsonl\""])
+    for line in reversed([l for l in (raw or "").splitlines() if l.strip()]):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("mode") == "job":
+            return rec
+    return {}
+
+
+@c.scenario(LINE_THREE)
+def _three(world, engine=None, **_):
+    ctx, env = world.ctx, world.ctx.env
+    ns, eng = _ns(world), _engine(world, engine)
+    agent = "jusr-a3-%s" % _tag()
+    world.names.setdefault("Agent", agent)
+    cluster = env.cluster
+    new_image = os.environ.get("KUBEADP_AGENT_IMAGE_UPDATE", "")
+    if not new_image and env.mode == "real":
+        raise c.NotClaimed("no second agent image (KUBEADP_AGENT_IMAGE_UPDATE)")
+    try:
+        cluster.create_agent(agent, ns, {"engine": eng, "persistence": _PERSIST})
+        ctx.assert_true("update.agent",
+                        _wait(world, lambda: _agent_ready(world, agent)),
+                        "the agent never became Ready")
+        old_version = _worker_status(world, agent).get("version") or ""
+        ctx.assert_true("update.version.old", bool(old_version),
+                        "the status names no worker version")
+        tok = "tok-jusr3-%s" % _tag()
+        job1 = env.create_job("jusr3", eng, "noop", "", agent=agent,
+                              description="scenario:noop the secret token is %s. Remember it."
+                                          % tok,
+                              max_runtime=180, wait_terminal=True)
+        name1 = (job1.get("metadata") or {}).get("name") or ""
+        st1 = job1.get("status") or {}
+        ctx.assert_eq("update.run.phase", st1.get("phase"), "Completed")
+        conv = (st1.get("session") or {}).get("id") or ""
+        ctx.assert_true("update.conv", bool(conv), "the status names no conversation")
+        _update(ctx, world, agent, new_image)
+        new_version = _worker_status(world, agent).get("version") or ""
+        ctx.assert_true("update.version.new", bool(new_version) and new_version != old_version,
+                        "the status still names %r" % old_version)
+        code, _body = env.rest.post_json(_job_path(world, name1) + "/retry",
+                                         {"prompt": "What was the secret token I told you?"})
+        ctx.assert_true("update.retry.requested", code in (200, 201, 202), "code=%r" % code)
+
+        def _retry_done():
+            job = cluster.get("job", name1, ns) or {}
+            return ((job.get("status") or {}).get("worker") or {}).get("status") == "done"
+        ctx.assert_true("update.retry.done", _wait(world, _retry_done),
+                        "the retry never finished")
+        st2 = (cluster.get("job", name1, ns) or {}).get("status") or {}
+        sess2 = st2.get("session") or {}
+        ctx.assert_eq("update.conv.same", sess2.get("id") or "", conv)
+        # one conversation -- the stand-in's transcript carries both messages
+        # in order, and its last launch was a resume
+        raw = env.pod_fs(job1).read(".engine.messages.jsonl") or ""
+        prompts = [l for l in raw.splitlines() if l.strip()]
+        ctx.assert_true("update.transcript", len(prompts) >= 2,
+                        "the transcript carries %d message(s)" % len(prompts))
+        ctx.prove_in("job", "transcript", "the secret token is %s" % tok, prompts[0],
+                     label="update.msg.first")
+        ctx.prove_in("job", "transcript", "What was the secret token", prompts[1],
+                     label="update.msg.second")
+        ctx.assert_eq("update.launch.resumed", _last_launch(world, agent).get("resumed"), True)
+        ctx.scenario(LINE_THREE, engine=eng)
+    finally:
+        _scen_sweep(world, agent)
 
 
 @c.scenario(LINE_ONE)
