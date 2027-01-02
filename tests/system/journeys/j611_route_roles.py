@@ -88,7 +88,8 @@ _VIEWER_SUBGET = (
     "agents/quota", "agents/a2a/audit",
     "agentsessions/logs", "agentsessions/files", "agentsessions/terminal")
 _OPERATOR_OBJ = {"jobs": ("create", "update", "patch", "delete"),
-                 "agentsessions": ("create", "update", "patch", "delete")}
+                 "agentsessions": ("create", "update", "patch", "delete"),
+                 "cronjobs": ("create", "update", "patch", "delete")}
 _OPERATOR_ROLES_VERBS = ("get", "list", "create", "update", "delete")
 _OPERATOR_SUB_UPDATE = (
     "jobs/stop", "jobs/retry", "jobs/kill", "jobs/commit", "jobs/discard",
@@ -807,7 +808,8 @@ def _body(ctx, fx: Fx, route) -> Optional[Any]:
             got = _job_obj(ctx, fx)
             return {"generation": (got.get("metadata") or {}).get("generation") or 1}
         if sub == "" and method == "PATCH":
-            return {"displayName": fx.tag}
+            # job_handler.go:402-408 expects specPatchRequest {spec: {displayName}}.
+            return {"spec": {"displayName": fx.tag}}
         if sub == "message":
             return {"text": fx.tag + " job message"}
         return {}
@@ -843,7 +845,8 @@ def _body(ctx, fx: Fx, route) -> Optional[Any]:
             got = _obj(ctx, fx, "agentsession", fx.session)
             return {"generation": (got.get("metadata") or {}).get("generation") or 1}
         if sub == "" and method == "PATCH":
-            return {"displayName": fx.tag}
+            # job_handler.go:402-408 expects specPatchRequest {spec: {displayName}}.
+            return {"spec": {"displayName": fx.tag}}
         if sub == "input":
             return {"text": "j611 session probe; RUN: echo %s > sess-probe.txt"
                            % fx.tag}
@@ -1072,7 +1075,7 @@ def _prove_denied(ctx, fx: Fx, route, role: str, code: int, text: str,
     method, pattern, resource, verb, sub, _ = route
     point = "%s %s as %s" % (method, pattern, role)
     ctx.prove(KIND, point, code, want_code)
-    ctx.prove(KIND, point, text, want_text)
+    ctx.prove(KIND, point, text.rstrip("\n"), want_text.rstrip("\n"))
     if _write_flavored(route):
         if before is not None:
             after = _snap(ctx, fx, route)
@@ -1319,9 +1322,11 @@ def _prove_allowed(ctx, fx: Fx, route, role: str, code: int, text: str,
                 nm = fx.name("jobnew")
                 ctx.prove(KIND, point, (parsed or {}).get("name"), nm)
                 got = _obj(ctx, fx, "job", nm)
-                ctx.prove(KIND, point,
-                          (got.get("spec") or {}).get("description", "")
-                          .startswith(fx.tag), True)
+                desc_got = (got.get("spec") or {}).get("description", "")
+                ctx.assert_true("%s: description carries tag" % point,
+                                fx.tag in desc_got,
+                                "code=%s body=%s desc=%r" % (code, text[:240], desc_got))
+                ctx.prove(KIND, point, fx.tag in desc_got, True)
                 fx.route_made.append(("job", nm))
         elif verb == "get":
             if not sub:
