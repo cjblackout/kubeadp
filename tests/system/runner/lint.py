@@ -41,6 +41,10 @@ Rule 2 -- a case proves the product, not the simulation:
   R2-4 no proof that cannot fail: a value compared with itself or two constants
   R2-6 no proof of a comparison with a status code (`code == 200, True`)
   R2-5 no recording of a surface without an assertion (`ctx.surfaces.prove`)
+  R2-7 a proof observes the product's effect, not what the case wrote (a
+       crd_field value read from the spec of an object the case fetched, a value
+       from spec.actionRequests, or a write route proven from its own answer; a
+       refusal's error is the effect).  Enforced by test_rules.py with a baseline.
 
 Rule 3 -- a case that changes the whole cluster declares it:
   R3-1 a case whose run function applies a KubeadpConfig,
