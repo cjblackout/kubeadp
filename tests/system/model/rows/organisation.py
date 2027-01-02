@@ -1710,7 +1710,8 @@ def loop_limits(world, engine=None, **settings):
             code, b = rest.post_json(
                 url, m(mid, hop, src, dst),
                 headers={"Authorization": "Bearer " + p.token(sender)})
-            ctx.assert_eq("org.loop-limit.hop-%d.delivered" % hop, code, 200)
+            ctx.assert_eq("org.loop-limit.hop-%d.delivered" % hop, code, 200,
+                          detail="body=%r" % (b,))
             ctx.assert_eq("org.loop-limit.hop-%d.delivery" % hop,
                           (b or {}).get("delivered"), True)
         code, b = rest.post_json(url, m("loop-5-%s" % tag, 4, p.runa, p.runb),
@@ -2586,9 +2587,17 @@ def _mesh_pair(world, engine):
                            "j5_stall", engine, "org msg", wait_terminal=False)
 
     try:
-        if not _within(world, lambda: mesh_token(world, a) and mesh_token(world, b),
-                       timeout=300.0):
-            ctx.fail("org.messages.mesh-token")
+        def _pair_ready():
+            if not (mesh_token(world, a) and mesh_token(world, b)):
+                return False
+            for jn in (ja, jb):
+                ph = ((cluster.get("job", jn, ns) or {}).get("status") or {}).get("phase")
+                if ph != "Running":
+                    return False
+            return True
+        if not _within(world, _pair_ready, timeout=300.0):
+            ctx.fail("org.messages.mesh-token",
+                     "mesh tokens or Running jobs not ready")
     except BaseException:
         _cleanup(ctx, p.extra)
         raise
@@ -2684,7 +2693,8 @@ def _msg_session_arrives_once(world, engine, from_kind, to_kind):
         msg = _run_msg(p, mid, p.a, from_kind, p.src, p.b, to_kind, p.dst)
         code, b = rest.post_json(url, msg, headers=head)
         ctx = world.ctx
-        ctx.assert_eq("messages the session send is delivered", code, 200)
+        ctx.assert_eq("messages the session send is delivered", code, 200,
+                      detail="body=%r" % (b,))
         ctx.assert_eq("messages the session delivery is documented",
                       _reply(b).get("delivered"), True)
         ctx.assert_eq("messages the session delivery state is documented",
@@ -2714,7 +2724,8 @@ def _msg_session_answer(world, engine, from_kind, to_kind):
             url, _run_msg(p, "org-q-s-%s" % _tag(), p.a, from_kind, p.src,
                           p.b, to_kind, p.dst),
             headers={"Authorization": "Bearer " + p.token(p.a)})
-        ctx.assert_eq("messages the session question is delivered", code, 200)
+        ctx.assert_eq("messages the session question is delivered", code, 200,
+                      detail="body=%r" % (b,))
         # the answer goes back from the receiver's run with its token
         code, b = ctx.env.rest.post_json(
             url, _run_msg(p, "org-a-s-%s" % _tag(), p.b, to_kind, p.dst,
@@ -2747,13 +2758,16 @@ def _msg_session_gone(world, engine, from_kind, to_kind):
         kind = "agentsession" if to_kind == "session" else "job"
         ctx.env.cluster.delete_kind(kind, p.dst, p.ns, wait=False)
 
+        last_gone = [None]
         def gone_send():
-            code = ctx.env.rest.post_json(
+            code, body = ctx.env.rest.post_json(
                 url, _run_msg(p, "org-gone-%s" % _tag(), p.a, from_kind, p.src,
-                              p.b, to_kind, p.dst), headers=head)[0]
+                              p.b, to_kind, p.dst), headers=head)
+            last_gone[0] = (code, body)
             return code == 404
         if not _within(world, gone_send, timeout=120.0):
-            ctx.fail("messages the session send to a gone run is refused")
+            ctx.fail("messages the session send to a gone run is refused",
+                     "last=%r" % (last_gone[0],))
     finally:
         p.cleanup()
 
@@ -2772,7 +2786,8 @@ def _msg_session_policy(world, engine, from_kind, to_kind):
         code, b = ctx.env.rest.post_json(
             url, _run_msg(p, "org-deny-s-%s" % _tag(), p.a, from_kind, p.src,
                           p.b, to_kind, p.dst), headers=head)
-        ctx.assert_eq("messages the policy refuses the session send", code, 403)
+        ctx.assert_eq("messages the policy refuses the session send", code, 403,
+                      detail="body=%r" % (b,))
         ctx.assert_eq("messages the session refusal code",
                       _reply(b).get("error"), "policy_denied")
         ctx.prove_in("rest", "the policy refusal", "org-forbid-s", _text(b),
@@ -2806,9 +2821,11 @@ def _msg_session_waits(world, engine, from_kind, to_kind):
         def b_pod():
             pods = ctx.env.cluster.list_labeled("pod", p.ns, "kubeadp.io/agent", p.b) or []
             return pods[0]["metadata"]["name"] if pods else None
-        ctx.env.cluster.delete_pod(b_pod(), p.ns)
-        if not _within(world, lambda: b_pod() is None, timeout=120.0):
-            ctx.fail("org.messages.session-receiver-down")
+        old_pod = b_pod()
+        ctx.env.cluster.delete_pod(old_pod, p.ns)
+        if not _within(world, lambda: b_pod() != old_pod, timeout=120.0):
+            ctx.fail("org.messages.session-receiver-down",
+                     "pod %r still present" % (old_pod,))
         head = {"Authorization": "Bearer " + p.token(p.a)}
         mid = "org-wait-s-%s" % _tag()
         # the pod is gone: the endpoint is dark, so the documented answer is
@@ -2883,7 +2900,8 @@ def msg_arrives_once(world, engine=None, from_=None, to_=None, **_):
         mid = "org-once-%s" % _tag()
         code, b = rest.post_json(url, _msg(p, mid, p.a, p.ja, p.b, p.jb), headers=head)
         ctx = world.ctx
-        ctx.assert_eq("messages the send is delivered", code, 200)
+        ctx.assert_eq("messages the send is delivered", code, 200,
+                      detail="body=%r" % (b,))
         ctx.assert_eq("messages the delivery is documented",
                       (b or {}).get("delivered"), True)
         ctx.assert_eq("messages the delivery state is documented",
@@ -2915,7 +2933,8 @@ def msg_answer(world, engine=None, from_=None, to_=None, **_):
         code, b = ctx.env.rest.post_json(
             url, _msg(p, "org-q-%s" % _tag(), p.a, p.ja, p.b, p.jb),
             headers={"Authorization": "Bearer " + p.token(p.a)})
-        ctx.assert_eq("messages the question is delivered", code, 200)
+        ctx.assert_eq("messages the question is delivered", code, 200,
+                      detail="body=%r" % (b,))
         # the answer goes back with the receiver's token, to the sender's run
         code, b = ctx.env.rest.post_json(
             url, _msg(p, "org-a-%s" % _tag(), p.b, p.jb, p.a, p.ja),
@@ -2991,7 +3010,8 @@ def msg_policy_refused(world, engine=None, from_=None, to_=None, **_):
         ctx.env.cluster.apply(_cr("A2APolicy", pol, p.ns, {"rules": [rule]}))
         code, b = ctx.env.rest.post_json(url, _msg(p, "org-deny-%s" % _tag(), p.a, p.ja, p.b, p.jb),
                                          headers=head)
-        ctx.assert_eq("messages the policy refuses", code, 403)
+        ctx.assert_eq("messages the policy refuses", code, 403,
+                      detail="body=%r" % (b,))
         ctx.assert_eq("messages the refusal code", (b or {}).get("error"), "policy_denied")
         ctx.prove_in("rest", "the policy refusal", "org-forbid", _text(b),
                      "messages names-the-rule")
@@ -3018,9 +3038,13 @@ def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
         def b_pod():
             pods = ctx.env.cluster.list_labeled("pod", p.ns, "kubeadp.io/agent", p.b) or []
             return pods[0]["metadata"]["name"] if pods else None
-        ctx.env.cluster.delete_pod(b_pod(), p.ns)
-        if not _within(world, lambda: b_pod() is None, timeout=120.0):
-            ctx.fail("org.messages.receiver-down")
+        old_pod = b_pod()
+        ctx.env.cluster.delete_pod(old_pod, p.ns)
+        # A Deployment may replace the deleted pod before the next poll;
+        # wait until the old pod name is gone or replaced.
+        if not _within(world, lambda: b_pod() != old_pod, timeout=120.0):
+            ctx.fail("org.messages.receiver-down",
+                     "pod %r still present" % (old_pod,))
         head = {"Authorization": "Bearer " + p.token(p.a)}
         mid = "org-wait-%s" % _tag()
         # the pod is gone: the endpoint is dark, the connection error is not
