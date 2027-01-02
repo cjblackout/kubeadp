@@ -184,7 +184,7 @@ export function specFields<T extends object>({
         />
       )),
 
-    duration: (o: FieldOptions & { default?: string | number; base?: DurationBase }) =>
+    duration: (o: FieldOptions & { default?: string | number; base?: DurationBase; defaultUnit?: 's' | 'm' | 'h' }) =>
       field(o, (id, above) => {
         const base = o.base ?? 'duration';
         return (
@@ -195,6 +195,7 @@ export function specFields<T extends object>({
             value={str(get(o.path))}
             onChange={(v) => set(o.path, v === '' ? undefined : base === 'duration' ? v : Number(v))}
             defaultValue={str(above ?? o.default)}
+            defaultUnit={o.defaultUnit}
             invalid={!!o.error}
           />
         );

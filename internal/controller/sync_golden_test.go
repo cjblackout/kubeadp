@@ -28,18 +28,6 @@ import (
 	fakeWorker "github.com/cjblackout/kubeadp/internal/kubeadp/fake"
 )
 
-func drainEvents(rec *events.FakeRecorder) []string {
-	var out []string
-	for {
-		select {
-		case e := <-rec.Events:
-			out = append(out, e)
-		default:
-			return out
-		}
-	}
-}
-
 func assertCond(t *testing.T, conds []metav1.Condition, condType string, wantStatus metav1.ConditionStatus, wantReason, wantMsgSubstr string) {
 	t.Helper()
 	c := meta.FindStatusCondition(conds, condType)
@@ -234,7 +222,7 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			},
 		},
 		{
-			name: "restarted pod boot_id change within grace is unverified",
+			name: "restarted pod boot_id change within grace keeps running",
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "running"})
 				obs := metav1.NewTime(now.Add(-5 * time.Second))
@@ -259,7 +247,7 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			wantWorkerStatus: "running",
 			wantWrites:       1,
 			wantConds: []condExpect{
-				{kubeadpv1alpha1.ConditionTypeWorkerSyncStale, metav1.ConditionTrue, kubeadpv1alpha1.ReasonLivenessUnverified, "after an agent restart"},
+				{kubeadpv1alpha1.ConditionTypeWorkerSyncStale, metav1.ConditionFalse, kubeadpv1alpha1.ReasonWorkerSyncFresh, "The agent state is fresh"},
 			},
 		},
 		{
@@ -541,7 +529,7 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			},
 		},
 		{
-			name:         "status update conflict retries with fallback",
+			name:         "status update conflict surfaces for reconcile retry",
 			conflictOnce: true,
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "done"})
@@ -554,9 +542,9 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
 				}
 			},
-			wantPhase:        kubeadpv1alpha1.JobPhaseCompleted,
-			wantWorkerStatus: "done",
-			wantWrites:       2,
+			wantErr:    true,
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantWrites: 1,
 		},
 	}
 
@@ -590,6 +578,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 							return apierrors.NewConflict(schema.GroupResource{Group: "kubeadp.io", Resource: "jobs"}, obj.GetName(), nil)
 						}
 						return c.SubResource(sub).Update(ctx, obj, opts...)
+					},
+					SubResourcePatch: func(ctx context.Context, c client.Client, sub string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+						writes.Add(1)
+						if tc.conflictOnce && conflicted.CompareAndSwap(false, true) {
+							return apierrors.NewConflict(schema.GroupResource{Group: "kubeadp.io", Resource: "jobs"}, obj.GetName(), nil)
+						}
+						return c.SubResource(sub).Patch(ctx, obj, patch, opts...)
 					},
 				}).
 				Build()

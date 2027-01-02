@@ -186,7 +186,7 @@ async function runSection(page, h, ctx) {
       if (req.method() === 'POST' && /\/jobs$/.test(req.url())) posts.push(req.url());
     });
     await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/create`);
-    await page.locator('#description').fill('No project chosen');
+    await page.locator('#job-description').fill('No project chosen');
     await page.getByRole('button', { name: 'Create', exact: true }).last().click();
     await page.getByText('Project is required.', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.getByText('Model is required.', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });

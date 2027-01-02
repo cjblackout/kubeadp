@@ -6,7 +6,7 @@ Generates, from the source of truth in this repository:
 
   website/docs/reference/resources/<kind>.md  from deploy/crds/*.yaml
   website/docs/reference/helm-values.md       from charts/kubeadp/values.yaml
-  website/docs/reference/rest-api.md          from internal/server/authz.go
+  website/docs/reference/rest-api.md          from internal/server/routes.go
   website/docs/reference/command-line.md      from the clap definitions in src/kubeadp-agent
   website/static/docs/<old-path>/index.html   redirects from the old documentation layout
 
@@ -748,34 +748,25 @@ def gen_helm_values(report):
 # ---------------------------------------------------------------------------
 
 def parse_authz(path):
+    """The routes that need a right: the rbac(...) rows of the route table."""
     with open(path) as fh:
         text = fh.read()
-    rules = []
-    for m in re.finditer(
-        r"\{Method:\s*http\.Method(\w+),\s*Pattern:\s*\"([^\"]*)\",\s*Resource:\s*\"([^\"]*)\",\s*Verb:\s*\"([^\"]*)\"(?:,\s*Subresource:\s*\"([^\"]*)\")?\}",
-        text,
-    ):
-        method, pattern, resource, verb, sub = m.groups()
-        rules.append(
-            {
-                "method": method,
-                "pattern": pattern,
-                "resource": resource,
-                "verb": verb,
-                "subresource": sub or "",
-            }
-        )
-    return rules
+    keys = ("method", "pattern", "resource", "verb", "subresource")
+    return [
+        dict(zip(keys, m.groups()))
+        for m in re.finditer(
+            r'\{http\.Method(\w+),\s*"([^"]*)",\s*rbac\("([^"]*)",\s*"([^"]*)",\s*"([^"]*)"\)', text)
+    ]
 
 
 METHOD_ORDER = {"Get": 0, "Post": 1, "Put": 2, "Patch": 3, "Delete": 4}
 
 
 def gen_rest_api(report):
-    path = os.path.join(ROOT, "internal", "server", "authz.go")
+    path = os.path.join(ROOT, "internal", "server", "routes.go")
     rules = parse_authz(path)
     if not rules:
-        raise RuntimeError("no AuthzRule entries parsed from {}".format(path))
+        raise RuntimeError("no routes parsed from {}".format(path))
 
     groups = {}
     order = []
@@ -787,7 +778,7 @@ def gen_rest_api(report):
 
     out = []
     out.append("# REST API\n")
-    out.append("Reference for every route of the kubeadp server REST API, generated from the route authorization table in `internal/server/authz.go`. Every route requires the listed permission on `kubeadp.io` resources (checked with a SubjectAccessReview; the server acts as the caller).\n")
+    out.append("Reference for every route of the kubeadp server REST API, generated from the route table in `internal/server/routes.go`. Every route requires the listed permission on `kubeadp.io` resources (checked with a SubjectAccessReview; the server acts as the caller).\n")
 
     for res in order:
         out.append("## {}\n".format(res))

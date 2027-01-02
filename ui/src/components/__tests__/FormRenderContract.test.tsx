@@ -167,7 +167,7 @@ const AGENT_PINS: Array<[string, string, string]> = [
 
 // Session section fields of the Session form, in DOM label order (edit mode).
 const SESSION_PINS: Array<[string, string, string]> = [
-  ['session-display-name', 'Display Name', 'text'],
+  ['session-displayName', 'Display Name', 'text'],
   ['session-agent', 'Agent', 'text'],
   ['project', 'Project', 'text'],
   ['session-model', 'Model', 'select'],

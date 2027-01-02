@@ -21,7 +21,7 @@ const type = (id: string, value: string) =>
   fireEvent.change(document.getElementById(id)!, { target: { value } });
 
 async function fill(prompt: string) {
-  type('description', prompt);
+  type('job-description', prompt);
   await pick('agent', 'opencode-agent');
   // The only project of the agent is chosen for the user.
   await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('Web App'));
