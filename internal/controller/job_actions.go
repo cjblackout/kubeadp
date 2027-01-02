@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -201,6 +202,16 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		}
 		waiting, blocked = nil, nil
 	}
+	// A retry that waited when the user stopped the Job is cancelled. A retry that comes after the
+	// stop was carried out continues the Job: the annotation has done its work and goes away,
+	// otherwise it would stop the new run at once.
+	stopMarked := isJobStoppedByUser(job)
+	cancelRetries := stopMarked && !stopCarriedOut(job)
+	if stopMarked && !cancelRetries && slices.ContainsFunc(pending, func(req kubeadpv1alpha1.JobActionRequest) bool { return consumesSlot(job, req) }) {
+		if err := r.dropStopAnnotation(ctx, job); err != nil {
+			return false, err
+		}
+	}
 	for _, req := range pending {
 		slot := consumesSlot(job, req)
 		// A message to an interrupted job resumes it: the message becomes the
@@ -210,7 +221,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		asRetry := req.Type == "retry" ||
 			(req.Type == "message" && job.Status.Worker != nil && job.Status.Worker.Status == workerStatusInterrupted)
 		if slot {
-			if isJobStoppedByUser(job) {
+			if cancelRetries {
 				record(req, "", errors.New("cancelled: the Job is stopped"))
 				continue
 			}
@@ -424,7 +435,27 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			return false, err
 		}
 	}
+	if cancelRetries && changed && isJobFinished(job.Status.Phase) {
+		return true, r.dropStopAnnotation(ctx, job)
+	}
 	return changed, nil
+}
+
+// stopCarriedOut reports whether the stop of the Job is done and no retry waited for a slot when it came.
+func stopCarriedOut(job *kubeadpv1alpha1.Job) bool {
+	stopped := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeStopped)
+	return isJobFinished(job.Status.Phase) &&
+		stopped != nil && stopped.Status == metav1.ConditionTrue && stopped.Reason == kubeadpv1alpha1.ReasonUserStopped &&
+		!meta.IsStatusConditionTrue(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeActionQueued)
+}
+
+// dropStopAnnotation removes the stop mark of a Job and keeps the status the caller holds.
+func (r *JobReconciler) dropStopAnnotation(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	status, before := job.Status, job.DeepCopy()
+	delete(job.Annotations, AnnotationStop)
+	err := r.Patch(ctx, job, client.MergeFrom(before))
+	job.Status = status
+	return err
 }
 
 // refreshFinishedWorkerStatus re-reads the worker job after an action ran on a finished job and
