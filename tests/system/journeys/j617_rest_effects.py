@@ -6,6 +6,7 @@ PROVEN only when its content or its effect is shown.  A status code says the
 route answered, not what it did, so every prove here carries a computed
 content or effect, never a status, and uses the exact authz route pattern.
 """
+import base64
 import json
 import sys
 import uuid
@@ -118,6 +119,18 @@ def _text_of(body):
     if isinstance(body, list):
         return " ".join(_text_of(v) for v in body)
     return "" if body is None else str(body)
+
+
+def _api(ctx, agent, ns, method, path):
+    """Call the agent's daemon HTTP API from inside its pod (curl) with the
+    Agent's bearer token; return the response body (the route's content)."""
+    pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+    secret = ctx.env.cluster.get("Secret", "%s-kubeadp" % agent, ns)
+    token = base64.b64decode(secret["data"]["api-token"]).decode()
+    url = "http://127.0.0.1:8002/api/v1/" + path.lstrip("/")
+    return ctx.env.cluster.exec_in_pod(
+        pod, ns, ["curl", "-s", "-m", "10", "-X", method,
+                  "-H", "Authorization: Bearer %s" % token, url], container)
 
 
 def _case_lists(ctx, engine):
@@ -1076,6 +1089,53 @@ def _case_agentsession(ctx, engine):
                       gone, 404, "the session is gone after the delete")
 
 
+def _case_daemon_jobs(ctx, engine):
+    """Reach the agent's daemon HTTP API from inside its pod (curl) and prove
+    it answers the case's own data: the project the case attached to the agent
+    and the job the case ran on it both appear in the daemon's list routes, and
+    the job's status route answers for the job the case put there.
+    """
+    if not _guard(ctx, "j617.daemon"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-daeagent-%s" % engine
+    job = "j617-daejob-%s" % engine
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", job, ns), "job")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns,
+                                     {"engine": engine, "projects": [{"name": proj}]})
+        _agent_ready(ctx, agent)
+        ctx.env.create_job(job, engine, "j1_edit", "scenario:j1_edit", agent=agent)
+        _job_done(ctx, job)
+
+        with ctx.part("GET /api/v1/projects lists the attached project"):
+            out = _api(ctx, agent, ns, "GET", "projects")
+            ctx.prove("daemon", "GET /api/v1/projects",
+                      proj in out, True,
+                      "the project the case attached is in the daemon's list")
+
+        def _joblisted():
+            return job in _api(ctx, agent, ns, "GET", "jobs")
+        listed = False
+        try:
+            poll_until(_joblisted, 120.0, name="j617.dae.jobs")
+            listed = _joblisted()
+        except TimeoutError:
+            listed = _joblisted()
+        ctx.prove("daemon", "GET /api/v1/jobs",
+                  listed, True,
+                  "the job the case ran is in the daemon's job list")
+
+        with ctx.part("GET /api/v1/jobs/{job_id} answers the case's job"):
+            out = _api(ctx, agent, ns, "GET", "jobs/" + job)
+            ctx.prove("daemon", "GET /api/v1/jobs/{job_id}",
+                      job in out, True,
+                      "the job's status route answers for the job the case put there")
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -1122,4 +1182,9 @@ CASES = [
              "interrupt, pause, compact, unrevert and kill by the type recorded, and stop by the "
              "annotation it sets",
              _case_job_actions, engines=("opencode",)),
+    CaseSpec("J617-13", "the agent's daemon answers the case's own data", "J617",
+              "the daemon's routes are reached from inside the Agent pod (curl): the project the "
+              "case attached and the job the case ran both appear in the daemon's list routes, "
+              "and the job's status route answers for the job the case put there",
+              _case_daemon_jobs, engines=("opencode",)),
 ]
