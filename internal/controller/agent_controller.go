@@ -1192,11 +1192,15 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 			// repo-sync clone) overrides it with reason InitFailed and its
 			// termination message, so the administrator sees the cause
 			// without reading the pod.
-			initFail := r.observeServerInitFailure(ctx, agent)
+			serverPod := r.currentServerPod(ctx, agent)
+			var initFail initFailureObservation
+			if serverPod != nil {
+				initFail = observeInitContainerFailure(serverPod)
+			}
 			if initFail.ContainerName != "" {
 				reportInitFailure(ctx, agent, initFail)
 			} else {
-				status, reason, message := readyConditionFor(agent.Status.Ready, deploymentReady, workerReady)
+				status, reason, message := readyConditionFor(agent.Status.Ready, deploymentReady, workerReady, podStartProblem(serverPod))
 				setAgentCondition(agent, AgentConditionReady, status, reason, message)
 			}
 

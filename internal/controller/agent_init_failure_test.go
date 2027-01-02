@@ -194,7 +194,11 @@ func TestObserveServerInitFailureIgnoresStalePods(t *testing.T) {
 		t.Helper()
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 		r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-		return r.observeServerInitFailure(context.Background(), agent)
+		pod := r.currentServerPod(context.Background(), agent)
+		if pod == nil {
+			return initFailureObservation{}
+		}
+		return observeInitContainerFailure(pod)
 	}
 
 	t.Run("failure of a replaced pod does not count", func(t *testing.T) {
@@ -245,23 +249,66 @@ func TestObserveServerInitFailureIgnoresStalePods(t *testing.T) {
 	})
 }
 
+func TestPodStartProblem(t *testing.T) {
+	waiting := func(reason, message string) []corev1.ContainerStatus {
+		return []corev1.ContainerStatus{{Name: "kubeadp-agent", Image: "registry.example/agent:wrong",
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: message}}}}
+	}
+	cases := []struct {
+		name string
+		pod  *corev1.Pod
+		want []string
+	}{
+		{"no pod", nil, nil},
+		{"starting", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: waiting("ContainerCreating", "")}}, nil},
+		{"waits for its init containers", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: waiting("PodInitializing", "")}}, nil},
+		{"running", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "kubeadp-agent", Ready: true}}}}, nil},
+		{"wrong image", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: waiting("ImagePullBackOff", "Back-off pulling image")}},
+			[]string{"kubeadp-agent", "registry.example/agent:wrong", "ImagePullBackOff", "Back-off pulling image"}},
+		{"wrong image of an init container", &corev1.Pod{Status: corev1.PodStatus{
+			InitContainerStatuses: waiting("ErrImagePull", "not found"), ContainerStatuses: waiting("PodInitializing", "")}},
+			[]string{"ErrImagePull", "not found"}},
+		{"missing Secret", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: waiting("CreateContainerConfigError", `secret "login" not found`)}},
+			[]string{`secret "login" not found`}},
+		{"no node", &corev1.Pod{Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled,
+			Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/3 nodes are available: 3 Insufficient memory."}}}},
+			[]string{"not scheduled", "Insufficient memory"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := podStartProblem(tc.pod)
+			if len(tc.want) == 0 && got != "" {
+				t.Errorf("problem = %q, want none", got)
+			}
+			for _, part := range tc.want {
+				if !strings.Contains(got, part) {
+					t.Errorf("problem = %q, want it to contain %q", got, part)
+				}
+			}
+		})
+	}
+}
+
 func TestReadyConditionFor(t *testing.T) {
 	cases := []struct {
 		name          string
 		ready, deploy bool
 		worker        bool
+		problem       string
 		wantStatus    metav1.ConditionStatus
 		wantReason    string
 		wantInMessage string
 	}{
-		{"ready", true, true, true, metav1.ConditionTrue, "Ready", "ready"},
-		{"deployment rolling out", false, false, true, metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
-		{"worker not ready", false, true, false, metav1.ConditionFalse, "WorkerNotReady", "worker"},
-		{"neither ready", false, false, false, metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
+		{"ready", true, true, true, "", metav1.ConditionTrue, "Ready", "ready"},
+		{"deployment rolling out", false, false, true, "", metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
+		{"worker not ready", false, true, false, "", metav1.ConditionFalse, "WorkerNotReady", "worker"},
+		{"neither ready", false, false, false, "", metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
+		{"pod cannot start", false, false, false, "container x: ImagePullBackOff", metav1.ConditionFalse, "DeploymentNotReady", "imagepullbackoff"},
+		{"old pod serves while the new one cannot start", true, true, true, "container x: ImagePullBackOff", metav1.ConditionTrue, "Ready", "ready"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			status, reason, message := readyConditionFor(tc.ready, tc.deploy, tc.worker)
+			status, reason, message := readyConditionFor(tc.ready, tc.deploy, tc.worker, tc.problem)
 			if status != tc.wantStatus || reason != tc.wantReason {
 				t.Errorf("got (%v, %q), want (%v, %q)", status, reason, tc.wantStatus, tc.wantReason)
 			}
