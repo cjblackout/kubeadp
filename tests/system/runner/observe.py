@@ -12,14 +12,12 @@ import re
 
 _PROM_LINE = re.compile(
     r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+(-?[0-9.eE+]+|NaN|[+-]?inf)\s*$")
+_LABEL_PAIR = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"')
 
 
-def parse_prom(text):
-    """Parse a Prometheus text exposition into {metric: value}.
-
-    Exact names only (a histogram's _bucket/_sum/_count lines keep their
-    suffixes and do not shadow the base name); the last sample wins."""
-    out = {}
+def parse_prom_labeled(text):
+    """Parse a Prometheus text exposition into [(name, labels_dict, value)]."""
+    out = []
     for line in (text or "").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
@@ -31,10 +29,38 @@ def parse_prom(text):
             val = float(m.group(3))
         except ValueError:
             continue
+        labels = {}
+        if m.group(2):
+            for lm in _LABEL_PAIR.finditer(m.group(2)):
+                labels[lm.group(1)] = lm.group(2)
+        out.append((m.group(1), labels, val))
+    return out
+
+
+def series_sum(samples, name, **labels):
+    """Sum numeric values for all samples matching `name` and label subset."""
+    total = 0.0
+    found = False
+    for sname, slabels, val in samples:
+        if sname != name:
+            continue
+        if all(slabels.get(k) == v for k, v in labels.items()):
+            total += val
+            found = True
+    return total if found else None
+
+
+def parse_prom(text):
+    """Parse a Prometheus text exposition into {metric: value}.
+
+    Exact names only (a histogram's _bucket/_sum/_count lines keep their
+    suffixes and do not shadow the base name); the last sample wins."""
+    out = {}
+    for name, _labels, val in parse_prom_labeled(text):
         # Lines that share a name (a counter vec's per-label lines) sum, so a
         # delta over the base name counts every occurrence regardless of
         # which label combination it carried.
-        out[m.group(1)] = out.get(m.group(1), 0.0) + val
+        out[name] = out.get(name, 0.0) + val
     return out
 
 
