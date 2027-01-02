@@ -124,13 +124,29 @@ def _make(kind):
 def _check_default(cl, ns, kind, d):
     """The default dry run for one field: the object without the field is
     accepted, and the object the API server would create carries the default."""
+    import json
+    import subprocess
     schema = lr._spec_schema(kind)
     base = lr.default_base(kind, ns, schema, d["path"])
-    rc, obj = cl.check_create_object(base)
-    if rc != 0:
-        _, err = cl.check_create(base)
-        return (False, "the object without the field is not accepted (rc %s): %s"
-                % (rc, err.strip()))
+    if kind == "KubeadpConfig":
+        # KubeadpConfig is a singleton named 'cluster' (CRD CEL rule); use
+        # server-side apply dry-run so the existing singleton does not fail
+        # with AlreadyExists while still filling schema defaults.
+        proc = subprocess.run(
+            ["kubectl", "apply", "--dry-run=server", "-o", "json", "-f", "-"],
+            input=json.dumps(base).encode(), capture_output=True,
+        )
+        rc = proc.returncode
+        if rc != 0:
+            return (False, "the object without the field is not accepted (rc %s): %s"
+                    % (rc, proc.stderr.decode("utf-8", "replace").strip()))
+        obj = json.loads(proc.stdout.decode("utf-8", "replace"))
+    else:
+        rc, obj = cl.check_create_object(base)
+        if rc != 0:
+            _, err = cl.check_create(base)
+            return (False, "the object without the field is not accepted (rc %s): %s"
+                    % (rc, err.strip()))
     if obj is None:
         return (False, "the dry run returned no object")
     got = lr._value_at(obj.get("spec", {}), lr.lv._parts(d["path"]))
