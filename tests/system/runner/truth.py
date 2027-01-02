@@ -651,12 +651,18 @@ class Cluster:
                 desc=f"job {name} {'terminal' if wait_terminal else 'Running/Queued'}",
             )
         except TimeoutError as exc:
-            last = ((last_job[0] or {}).get("status") or {}).get("phase")
+            st = (last_job[0] or {}).get("status") or {}
+            last = st.get("phase")
+            conds = "; ".join(
+                "%s=%s/%s(%s)" % (c.get("type"), c.get("status"), c.get("reason"), c.get("message", ""))
+                for c in (st.get("conditions") or [])
+            )
+            detail = "last: %r" % (last,) + (" conditions=[%s]" % conds if conds else "")
             if wait_terminal:
-                raise ClusterError("job %s did not reach a terminal phase in %ds (last: %r)"
-                                   % (name, int(timeout_s), last)) from exc
-            raise ClusterError("job %s did not reach Running/Queued in %ds (last: %r)"
-                               % (name, int(timeout_s), last)) from exc
+                raise ClusterError("job %s did not reach a terminal phase in %ds (%s)"
+                                   % (name, int(timeout_s), detail)) from exc
+            raise ClusterError("job %s did not reach Running/Queued in %ds (%s)"
+                               % (name, int(timeout_s), detail)) from exc
 
     # -- case-facing surface (J3-J11): the same operations the simulated
     #    cluster offers, driven only by product features (kubectl against the

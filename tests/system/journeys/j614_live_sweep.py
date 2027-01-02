@@ -269,6 +269,10 @@ _VALID_PAIRS = {
     "model": ("mock-model-a", "mock-model-b"),
     "effort": ("low", "high"),
     "addDirs": (["/tmp"], ["/var/tmp"]),
+    "actionRequests": (
+        [{"id": "j614-msg-1", "type": "message", "by": "j614", "prompt": "j614 note 1"}],
+        [{"id": "j614-msg-2", "type": "message", "by": "j614", "prompt": "j614 note 2"}],
+    ),
 }
 
 # Mutually exclusive path fragments: never place both sides in one group.
@@ -451,8 +455,10 @@ def _group_spec(rows, index):
                 ms["args"] = [x for x in ms["args"] if isinstance(x, str)]
         for ar in (container.get("actionRequests") or []):
             if isinstance(ar, dict):
-                ar.setdefault("id", "act-1")
-                ar.setdefault("type", "commit")
+                ar.setdefault("id", "j614-act-1")
+                if ar.get("type") in (None, "", "retry"):
+                    ar["type"] = "message"
+                    ar.setdefault("prompt", "j614 live message")
                 for lk in ("exclude", "files", "only"):
                     if isinstance(ar.get(lk), list):
                         ar[lk] = [x for x in ar[lk] if isinstance(x, str)]

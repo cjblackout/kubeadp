@@ -303,6 +303,15 @@ def live_daemon_answer(world, row, value):
     if row.kind == "Job" and "actionRequests" in row.path:
         job = _get(world, "Job", _job(world))
         actions = (job.get("status") or {}).get("actions") or []
+        req = value[0] if isinstance(value, list) and value and isinstance(value[0], dict) else {}
+        req_id = req.get("id")
+        if req_id and actions:
+            hit = next((a for a in actions if isinstance(a, dict) and a.get("id") == req_id), None)
+            if hit is not None:
+                leaf = row.path.split(".")[-1]
+                if leaf in ("id", "type", "by"):
+                    return hit.get(leaf), req.get(leaf)
+                return {k: hit.get(k) for k in ("id", "type", "by") if k in req}, {k: req.get(k) for k in ("id", "type", "by") if k in req}
         return actions, value
     seen = _exec(world, 'TOK=""; [ -r "$KUBEADP_API_TOKEN_FILE" ] && TOK="$(cat "$KUBEADP_API_TOKEN_FILE")"; '
                         'curl -sf -H "Authorization: Bearer $TOK" '
