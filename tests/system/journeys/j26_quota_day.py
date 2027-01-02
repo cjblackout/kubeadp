@@ -192,6 +192,21 @@ def run_provider_strict_warn(ctx, engine):
     ctx.env.cluster.delete_agent(warn, ctx.env.namespace)
 
 
+def _wait_quota_snapshot(ctx, agent, timeout_s=60.0):
+    """Wait until the fresh agent has a quota snapshot so Warn mode does not
+    hold the first job in Pending/quota-unreadable before any reading exists."""
+    if ctx.env.mode != "real":
+        return
+    def _ready():
+        c, b = ctx.env.rest.get_json(_agent_path(ctx, agent) + "/quota")
+        return b if c == 200 and (b or {}).get("snapshots") else None
+    try:
+        poll_until(_ready, timeout=timeout_s, interval=2.0,
+                   desc="agent %s quota snapshot" % agent)
+    except TimeoutError:
+        ctx.env.rest.post_json(_agent_path(ctx, agent) + "/quota/refresh", {})
+
+
 # ---------------------------------------------------------------------------
 # J26-C who may override (case_quota_05 + authz.go:68): operator/admin may, a
 # viewer may not; on Strict the override has no effect.
@@ -201,6 +216,7 @@ def run_override_rights(ctx, engine):
     warn = "j26-warn-rights"
     ctx.env.cluster.create_agent(strict, ctx.env.namespace, _provider_spec(engine, "Strict", 2000))
     ctx.env.cluster.create_agent(warn, ctx.env.namespace, _provider_spec(engine, "Warn", 2000))
+    _wait_quota_snapshot(ctx, warn)
 
     # Warn: hold then override.
     ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=warn)
