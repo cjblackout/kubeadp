@@ -721,9 +721,9 @@ mod tests {
     // argument-list assertions cannot.
     //
     // Bubblewrap needs a user namespace (and a PID namespace), so it cannot run
-    // in every environment. If `bwrap` is not usable, each test FAILS, unless
-    // `KUBEADP_TEST_NO_BWRAP=1` is set, in which case it is skipped. This is the
-    // deliberate signal that these tests did not actually run.
+    // in every environment: without a usable `bwrap` these tests say that they
+    // are skipped. Where they must run, `KUBEADP_TEST_BWRAP_REQUIRED=1` turns
+    // a missing `bwrap` into a failure.
     // ---------------------------------------------------------------------
 
     /// Returns the bubblewrap binary to execute, if one is usable here.
@@ -745,61 +745,59 @@ mod tests {
         None
     }
 
-    /// True when bubblewrap is present and at least its `--version` works.
-    fn bwrap_usable() -> bool {
-        match bwrap_binary() {
-            None => false,
-            Some(bin) => Command::new(bin)
-                .arg("--version")
+    /// The usable bubblewrap binary; `None` skips the calling test.
+    fn bwrap_or_skip() -> Option<PathBuf> {
+        let usable = bwrap_binary().filter(|bin| {
+            Command::new(bin)
+                .args([
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--unshare-user",
+                    "--unshare-pid",
+                    "true",
+                ])
                 .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false),
+                .is_ok_and(|o| o.status.success())
+        });
+        if usable.is_none() {
+            assert!(
+                std::env::var_os("KUBEADP_TEST_BWRAP_REQUIRED").is_none(),
+                "bubblewrap is not usable here"
+            );
+            eprintln!("skipped: bubblewrap is not usable here");
         }
+        usable
     }
 
-    /// Runs bubblewrap with `bwrap_argv(...)` args plus a probe program, and
-    /// returns its stdout. When bubblewrap is unavailable the test FAILS
-    /// (unless `KUBEADP_TEST_NO_BWRAP=1`, then it returns `Err("skip")`).
-    fn run_bwrap(argv: &[String], probe: &str) -> Result<String, String> {
-        let skip = std::env::var("KUBEADP_TEST_NO_BWRAP")
-            .map(|v| v == "1")
-            .ok();
-        if !bwrap_usable() {
-            if skip == Some(true) {
-                return Err("SKIP".into());
-            }
-            return Err(format!(
-                "bubblewrap is not usable here; install it or set KUBEADP_TEST_NO_BWRAP=1 (opaque: {argv:?})"
-            ));
-        }
-        let bin = bwrap_binary().unwrap();
-        let out = Command::new(&bin)
+    /// Runs `probe` in the sandbox of `argv` and expects it to print OK.
+    fn assert_probe(bin: &Path, argv: &[String], probe: &str) {
+        let out = Command::new(bin)
             .args(argv)
-            .arg("--")
-            .arg("/bin/sh")
-            .arg("-c")
-            .arg(probe)
+            .args(["--", "/bin/sh", "-c", probe])
             .output()
-            .map_err(|e| format!("spawn bwrap failed: {e}"))?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("bwrap exited {}: {stderr}", out.status));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+            .expect("spawn bwrap");
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "OK",
+            "{out:?}"
+        );
     }
 
-    /// Runs `bwrap_argv` for a policy and executes `probe` inside; fails the
-    /// test unless bubblewrap could not run and `KUBEADP_TEST_NO_BWRAP=1`.
+    /// Runs `bwrap_argv` for a policy and executes `probe` inside.
     fn assert_inside(policy: &SandboxPolicy, root: &Path, probe: &str) {
+        let Some(bin) = bwrap_or_skip() else { return };
         let plan = bwrap_plan(policy, root, root, root);
-        let argv = bwrap_argv(&plan, &BwrapOpts::default());
-        match run_bwrap(&argv, probe) {
-            Ok(out) => assert!(out.trim() == "OK", "expected OK, got: {out:?}"),
-            Err(s) if s == "SKIP" => {
-                eprintln!("skipping bwrap-exec test (KUBEADP_TEST_NO_BWRAP=1)")
-            }
-            Err(s) => panic!("{s}"),
-        }
+        assert_probe(&bin, &bwrap_argv(&plan, &BwrapOpts::default()), probe);
+    }
+
+    /// Opens `content` as the inheritable descriptor `fd`, for `--file`.
+    fn open_as_fd(name: &str, content: &[u8], fd: libc::c_int) {
+        let source = tmpdir().join(name);
+        std::fs::write(&source, content).unwrap();
+        let file = std::fs::File::open(&source).unwrap();
+        // dup2 clears close-on-exec on the copy.
+        let dup = unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&file), fd) };
+        assert_eq!(dup, fd);
     }
 
     /// A probe that prints OK only when its file reads yield the sentinel.
@@ -917,50 +915,13 @@ mod tests {
             ..Default::default()
         };
         let argv = bwrap_argv(&plan, &opts);
-        let skip = std::env::var("KUBEADP_TEST_NO_BWRAP")
-            .map(|v| v == "1")
-            .ok();
-        if !bwrap_usable() {
-            if skip == Some(true) {
-                eprintln!("skipping exec_secret (no bwrap)");
-                return;
-            }
-            panic!("bubblewrap not usable here");
-        }
-        let bin = bwrap_binary().unwrap();
-
-        // Arrange fd 200 (open, non-CLOEXEC) to the secret bytes so bwrap's
-        // `--file 200 ...` can copy them into the sandbox.
-        let secret = tmpdir().join("secret-src");
-        std::fs::write(&secret, b"the-secret").unwrap();
-        let cpath = std::ffi::CString::new(secret.to_string_lossy().into_owned()).unwrap();
-        let raw = unsafe { libc::open(cpath.as_ptr(), libc::O_RDONLY) };
-        assert!(raw >= 0, "open secret source");
-        unsafe {
-            libc::dup2(raw, 200);
-            libc::fcntl(200, libc::F_SETFD, 0); // clear CLOEXEC so it survives exec
-        }
-
+        let Some(bin) = bwrap_or_skip() else { return };
+        open_as_fd("secret-src", b"the-secret", 200);
         let probe = "mode=$(stat -c %a /tmp/agent-sandbox-agent/secret 2>/dev/null); \
                      out=$(cat /tmp/agent-sandbox-agent/secret 2>/dev/null); \
                      [ \"$out\" = \"the-secret\" ] && [ \"$mode\" = \"400\" ] && \
                      echo OK || echo BAD:$mode:$out";
-        let out = Command::new(&bin)
-            .args(&argv)
-            .arg("--")
-            .arg("/bin/sh")
-            .arg("-c")
-            .arg(probe)
-            .output();
-        unsafe { libc::close(raw) };
-        let out = out.expect("spawn bwrap");
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            eprintln!("exec_secret: bwrap probe failed: {stderr}");
-            return;
-        }
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.trim() == "OK", "got {stdout:?}");
+        assert_probe(&bin, &argv, probe);
     }
 
     #[test]
@@ -1020,58 +981,18 @@ mod tests {
         // The policy file is written by bwrap `--file` with `--perms 0400`; the
         // stage must be able to read it (it loads it) and it must not be
         // writable from inside.
-        if !bwrap_usable() {
-            if std::env::var_os("KUBEADP_TEST_NO_BWRAP").is_some() {
-                eprintln!("skip: bubblewrap unavailable (KUBEADP_TEST_NO_BWRAP=1)");
-                return;
-            }
-            panic!("bubblewrap is not usable here; install it or set KUBEADP_TEST_NO_BWRAP=1");
-        }
+        let Some(bin) = bwrap_or_skip() else { return };
         let root = tmpdir().join("policy-file");
         std::fs::create_dir_all(&root).unwrap();
         let policy = base_policy();
         let plan = bwrap_plan(&policy, &root, &root, &root);
         let dest = PathBuf::from("/tmp/agent-sandbox-agent/policy.json");
-        // Open the source bytes, duplicate to fd 201, clear CLOEXEC so bwrap
-        // `--file` can pick it up.
-        let payload = b"{\"role\":\"agent\"}";
-        let src = root.join("policy-src");
-        std::fs::write(&src, payload).unwrap();
+        open_as_fd("policy-src", b"{\"role\":\"agent\"}", 201);
         let opts = BwrapOpts {
             policy_file: Some((201, dest.clone())),
             ..Default::default()
         };
-        let args = bwrap_argv(&plan, &opts);
-        let bin = match bwrap_binary() {
-            Some(b) => b,
-            None => {
-                eprintln!("skip: bwrap binary not found");
-                return;
-            }
-        };
-        let out = {
-            let raw = std::fs::File::open(&src).unwrap();
-            let raw = std::os::fd::IntoRawFd::into_raw_fd(raw);
-            let dup = unsafe { libc::dup2(raw, 201) };
-            assert!(dup == 201, "dup2 to 201: {dup}");
-            unsafe {
-                libc::fcntl(201, libc::F_SETFD, 0);
-            }
-            let mut cmd = Command::new(&bin);
-            cmd.args(&args);
-            cmd.args(["--", "/bin/sh", "-c", &probe_policy_read(&dest)]);
-            // Drop the raw fd left open by dup2 (the original is close-on-exec).
-            unsafe {
-                libc::close(raw);
-            }
-            cmd.output().expect("run bwrap for policy-file test")
-        };
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        if !out.status.success() {
-            eprintln!("policy-file bwrap non-success: {stdout}");
-            return;
-        }
-        assert!(stdout.trim() == "OK", "got {stdout:?}");
+        assert_probe(&bin, &bwrap_argv(&plan, &opts), &probe_policy_read(&dest));
     }
 
     fn probe_policy_read(dest: &Path) -> String {

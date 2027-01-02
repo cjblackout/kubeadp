@@ -82,6 +82,10 @@ jobs:
       # The image has this folder for the credentials of a run.
       - name: Folder for the credentials of a run
         run: sudo install -d -m 1777 /etc/kubeadp-run
+      - name: Mount plan of the sandbox in a real bubblewrap
+        env:
+          KUBEADP_TEST_BWRAP_REQUIRED: "1"
+        run: cargo test --release --manifest-path src/kubeadp-agent/Cargo.toml --lib sandbox::bwrap::tests::exec_
       - name: Run CLI black-box suite
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release

@@ -160,23 +160,27 @@ pub fn wait_for_bwrap_with_signal_forwarding(
         let mut status: libc::c_int = 0;
         let reaped = unsafe { libc::waitpid(monitor_pid, &mut status, libc::WNOHANG) };
         if reaped > 0 {
-            // bwrap reported an exit-code: the command really ran, use it.
+            // The status may have been written between the read above and the
+            // exit of the monitor.
+            if exit_code.is_none() {
+                if let Some(fd) = status_fd {
+                    let n = unsafe {
+                        libc::read(fd, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len())
+                    };
+                    if n > 0 {
+                        stdout_buf.extend_from_slice(&chunk[..n as usize]);
+                        exit_code = super::backend_gvisor::parse_status_exit_code(
+                            &String::from_utf8_lossy(&stdout_buf),
+                        );
+                    }
+                }
+            }
             if let Some(code) = exit_code {
                 return code;
             }
-            // No exit-code ever appeared: bwrap failed during setup. A final
-            // non-blocking drain may still hold the exit-code.
-            if let Some(fd) = status_fd {
-                let n =
-                    unsafe { libc::read(fd, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len()) };
-                if n > 0 {
-                    stdout_buf.extend_from_slice(&chunk[..n as usize]);
-                    if let Some(code) = super::backend_gvisor::parse_status_exit_code(
-                        &String::from_utf8_lossy(&stdout_buf),
-                    ) {
-                        return code;
-                    }
-                }
+            // The monitor was killed (out of memory): that is no setup failure.
+            if libc::WIFSIGNALED(status) {
+                return status_to_exit_code(status);
             }
             return 125;
         }
