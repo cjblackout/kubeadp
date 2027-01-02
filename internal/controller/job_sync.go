@@ -1,3 +1,5 @@
+// Copyright Contributors to the kubeadp project
+
 package controller
 
 import (
@@ -5,9 +7,10 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
-	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
-	"github.com/cjblackout/kubeadp/internal/kubeadp"
-	"github.com/cjblackout/kubeadp/internal/logging"
+	"strconv"
+	"strings"
+	"time"
+
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -17,16 +20,22 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log"
-	"strconv"
-	"strings"
-	"time"
+
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
+	// workerSyncRetryDelay is how long a Job waits before the worker sync is
+	// retried after a transient problem.
 	workerSyncRetryDelay = 10 * time.Second
 	workerCallTimeout    = 10 * time.Second
 )
 
+// logJobTransitionFields names the actor and identity of a job on its
+// life-cycle line: the agent that runs it, its project, its controller and
+// worker ids and the model, plus the duration an ended run took.
 func logJobTransitionFields(job *kubeadpv1alpha1.Job) []logging.Field {
 	fields := []logging.Field{
 		logging.Object("Job", job.Namespace, job.Name),
@@ -48,12 +57,22 @@ func logJobTransitionFields(job *kubeadpv1alpha1.Job) []logging.Field {
 	}
 	return fields
 }
+
+// setCond writes a sanitized condition on a Job, always carrying the current
+// generation so the lastTransitionTime stays stable across equal writes.
 func setCond(job *kubeadpv1alpha1.Job, typ string, status metav1.ConditionStatus, reason, msg string) {
-	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{Type: typ, Status: status, Reason: reason, Message: msg, ObservedGeneration: job.Generation})
+	setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+		Type: typ, Status: status, Reason: reason, Message: msg, ObservedGeneration: job.Generation,
+	})
 }
+
+// setAmend writes a condition without the observed generation, used for the
+// terminal outcome conditions that must not touch the ready/stalled transitions.
 func setAmend(job *kubeadpv1alpha1.Job, typ string, status metav1.ConditionStatus, reason, msg string) {
 	meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{Type: typ, Status: status, Reason: reason, Message: msg})
 }
+
+// writeJobStatus persists a Job status update, treating a deleted Job as done.
 func (r *JobReconciler) writeJobStatus(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	res, err := r.writeStatus(ctx, job, "update job status")
 	if errors.IsNotFound(err) {
@@ -61,6 +80,9 @@ func (r *JobReconciler) writeJobStatus(ctx context.Context, job *kubeadpv1alpha1
 	}
 	return res, err
 }
+
+// workerClient builds a kubeadp client for the Agent's worker URL using the
+// Agent's API token Secret, fetched with a bounded deadline.
 func (r *JobReconciler) workerClient(ctx context.Context, agent *kubeadpv1alpha1.Agent, ns string) (*kubeadp.Client, error) {
 	secret := &corev1.Secret{}
 	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: ns}
@@ -73,6 +95,11 @@ func (r *JobReconciler) workerClient(ctx context.Context, agent *kubeadpv1alpha1
 	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
 	return kubeadp.New(agent.Status.URL, token)
 }
+
+// syncWorkerJob polls the worker for job status while status.jobId is known and
+// updates job.Status.Worker, the phase and the conditions accordingly. The
+// decision itself is computed by the pure decideJobState; this function only
+// polls, applies the decision, mirrors the worker record, and persists.
 func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.Job) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	if job.Status.JobID == "" {
@@ -89,13 +116,22 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if !errors.IsNotFound(err) {
 			return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 		}
+		// The referenced Agent no longer exists. Surface a clear condition and
+		// refuse to keep the Job running forever: once the missing window
+		// exceeds the grace period, fail the Job with reason AgentNotFound.
+		// The window starts at the first observation, kept in the transition
+		// time of AgentAvailable (Ready may have been False earlier for
+		// another reason).
 		availCond := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeAgentAvailable)
 		var missingSince time.Time
 		if availCond != nil && availCond.Status == metav1.ConditionFalse {
 			missingSince = availCond.LastTransitionTime.Time
 		} else {
+			// First observation this reconcile, or the condition is still True
+			// from a previous run when the Agent existed: start the window at now.
 			missingSince = r.now()
-			setCond(job, kubeadpv1alpha1.ConditionTypeAgentAvailable, metav1.ConditionFalse, kubeadpv1alpha1.ReasonAgentNotFound, "Referenced Agent not found")
+			setCond(job, kubeadpv1alpha1.ConditionTypeAgentAvailable, metav1.ConditionFalse,
+				kubeadpv1alpha1.ReasonAgentNotFound, "Referenced Agent not found")
 		}
 		missing := r.now().Sub(missingSince)
 		if missing < 0 {
@@ -108,7 +144,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 				job.Status.CompletionTime = &nowMeta
 			}
 			ensureWorkerStatus(job).Status = "lost"
-			setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse, kubeadpv1alpha1.ReasonAgentNotFound, "Referenced Agent was not found; refusing to retry")
+			setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse,
+				kubeadpv1alpha1.ReasonAgentNotFound, "Referenced Agent was not found; refusing to retry")
 			normalizeWorkerStatus(job)
 			if _, err := r.writeStatus(ctx, job, "fail the Job for a missing Agent"); err != nil {
 				return ctrl.Result{}, err
@@ -116,12 +153,19 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			r.clearRunningMetaFetch(job.UID)
 			return ctrl.Result{}, nil
 		}
-		setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse, kubeadpv1alpha1.ReasonAgentNotFound, "Referenced Agent not found; the Job will fail if it stays missing")
+		// Within the grace window: keep the Job Running but surface the missing
+		// Agent so the user sees why it is stuck. Persist the AgentAvailable
+		// condition (and its LastTransitionTime) so the missing window survives
+		// reconciles.
+		setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse,
+			kubeadpv1alpha1.ReasonAgentNotFound, "Referenced Agent not found; the Job will fail if it stays missing")
 		r.writeStatus(ctx, job, "persist the missing-agent condition")
 		logging.Log(logger, logging.LevelInfo, "sync the job", nil, logging.Object("Job", job.Namespace, job.Name),
 			logging.Str("reason", "agent not found"), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 		return ctrl.Result{RequeueAfter: workerSyncRetryDelay}, nil
 	}
+	// The Agent resolves: clear the AgentAvailable condition so a later absence
+	// is anchored at a fresh first-observation time.
 	if c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeAgentAvailable); c == nil || c.Status != metav1.ConditionTrue {
 		setCond(job, kubeadpv1alpha1.ConditionTypeAgentAvailable, metav1.ConditionTrue, "AgentAvailable", "Referenced Agent is present")
 	}
@@ -168,6 +212,12 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	}
 	var wjob *kubeadp.Job
 	agentWorkerReachable := true
+	// The Agent's WorkerReachable condition (owned by worker_sync) is the
+	// single reachability source for the Job controller. When the Agent
+	// reports the worker unreachable, skip the per-job probe entirely and let
+	// the state decision drive the state with the Agent's transition time as
+	// the unreachable anchor; an absent condition is treated as unknown and we
+	// probe as before so agent startup never regresses.
 	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil {
 		agentWorkerReachable = cond.Status == metav1.ConditionTrue
 		if !agentWorkerReachable {
@@ -176,6 +226,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 	}
 	if agentWorkerReachable {
+		// Fetch job with a bounded context deadline. The probe only runs while
+		// the Agent's WorkerReachable condition reports the worker reachable.
 		callCtx, cancelCall := context.WithTimeout(ctx, workerCallTimeout)
 		wjob, err = wclient.Get(callCtx, jobID)
 		cancelCall()
@@ -221,7 +273,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	job.Status.ObservedGeneration = job.Generation
 	if dec.WorkerReachable != nil {
 		if *dec.WorkerReachable {
-			setCond(job, kubeadpv1alpha1.ConditionTypeWorkerReachable, metav1.ConditionTrue, "WorkerReachable", "The agent API responded successfully")
+			setCond(job, kubeadpv1alpha1.ConditionTypeWorkerReachable, metav1.ConditionTrue,
+				"WorkerReachable", "The agent API responded successfully")
 		} else {
 			errMsg := "worker unreachable"
 			if err != nil {
@@ -241,7 +294,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 		setCond(job, kubeadpv1alpha1.ConditionTypeWorkerSyncStale, metav1.ConditionTrue, reason, dec.Message)
 	} else {
-		setCond(job, kubeadpv1alpha1.ConditionTypeWorkerSyncStale, metav1.ConditionFalse, kubeadpv1alpha1.ReasonWorkerSyncFresh, "The agent state is fresh")
+		setCond(job, kubeadpv1alpha1.ConditionTypeWorkerSyncStale, metav1.ConditionFalse,
+			kubeadpv1alpha1.ReasonWorkerSyncFresh, "The agent state is fresh")
 	}
 	r.syncStallStatus(ctx, job, in, dec, wclient, logger)
 	if in.WorkerReachable && !in.WorkerNotFound && wjob != nil {
@@ -249,9 +303,13 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if w.ObservedAt == nil || now.Sub(w.ObservedAt.Time) >= 30*time.Second {
 			w.ObservedAt = &nowMeta
 		}
-		if agentBootID != "" && (w.BootID == "" || dec.Kind == JobDecisionRunningVerified || dec.Kind == JobDecisionPaused || dec.Kind == JobDecisionInterrupted || dec.Kind == JobDecisionWaitingCreds || dec.IsTerminal()) {
+		if agentBootID != "" && (w.BootID == "" || dec.Kind == JobDecisionRunningVerified || dec.Kind == JobDecisionPaused ||
+			dec.Kind == JobDecisionInterrupted || dec.Kind == JobDecisionWaitingCreds || dec.IsTerminal()) {
 			w.BootID = agentBootID
 		}
+		// The worker's live view is the single source of truth: mirror it always
+		// so a terminal job (which reports live: null) clears a stale pidAlive
+		// from a previous run instead of keeping "true" on an ended job.
 		w.Live = mirrorJobLiveness(wjob.Live)
 		if wjob.Status != "" {
 			w.Status = wjob.Status
@@ -272,16 +330,25 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if wjob.ConversationID != "" {
 			w.ConversationID = wjob.ConversationID
 		}
+		// Mirror the worker's reported termination reason (empty clears it), so
+		// a terminal job carries a concrete reason instead of only the status.
 		w.Reason = wjob.Reason
+		// Mirror the message-queue bookkeeping (empty clears): which messages
+		// wait for the next turn, and which recent ones were injected.
 		w.QueuedMessages = mirrorWorkerQueuedMessages(wjob.QueuedMessages)
 		w.DeliveredMessages = mirrorWorkerDeliveredMessages(wjob.DeliveredMessages)
 		job.Status.HindsightMemory = hindsightMemoryStatus(wjob.HindsightMemory)
+		// A retry uses the current bank of the Project: report the one used.
 		if bank := stringValue(wjob.HindsightMemory["bank"]); bank != "" {
 			job.Status.HindsightBank = bank
 		}
 		workerStarted := parseWorkerTimestamp(wjob.StartedAt)
 		newRun := workerStarted != nil && (w.StartedAt == nil || !workerStarted.Time.Equal(w.StartedAt.Time))
 		if isTerminalJobStatus(wjob.Status) || newRun {
+			// A new run (a retry or restart) resets the worker's started_at:
+			// the previous run's FinishedAt/ElapsedSeconds are stale and must
+			// be cleared rather than kept. A terminal job likewise reflects the
+			// worker's final truth.
 			w.FinishedAt = parseWorkerTimestamp(wjob.FinishedAt)
 			if wjob.ElapsedSeconds > 0 {
 				w.ElapsedSeconds = wjob.ElapsedSeconds
@@ -289,6 +356,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 				w.ElapsedSeconds = 0
 			}
 		} else if wjob.FinishedAt != "" {
+			// Same run still in progress: keep the last known finished
+			// time/elapsed when the worker reports none (e.g. a cleaned
+			// worktree), only overwriting on a value.
 			w.FinishedAt = parseWorkerTimestamp(wjob.FinishedAt)
 			if wjob.ElapsedSeconds > 0 {
 				w.ElapsedSeconds = wjob.ElapsedSeconds
@@ -301,20 +371,29 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			w.Commits = append([]string(nil), wjob.Commits...)
 		}
 		w.StartedAt = workerStarted
+		// CompletedAt historically also fed FinishedAt; keep it as a fallback
+		// when the worker has no finished_at yet.
 		if completed := parseWorkerTimestamp(wjob.CompletedAt); completed != nil {
 			w.FinishedAt = completed
 		}
+		// Surface the worker's turn-level state on the Ready condition: a
+		// paused or interrupted job waits for user input and is not ready to
+		// continue on its own; a running job is. The flip back to True happens
+		// exactly when the worker reports the job running again.
 		switch {
 		case wjob.Status == workerStatusInterrupted:
-			setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse, kubeadpv1alpha1.ReasonJobInterrupted, "The job's running turn was interrupted; it waits for a message or a retry")
+			setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse,
+				kubeadpv1alpha1.ReasonJobInterrupted, "The job's running turn was interrupted; it waits for a message or a retry")
 		case wjob.Status == workerStatusPaused:
-			setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse, kubeadpv1alpha1.ReasonJobPaused, "The job is paused; resume it to continue (held messages are kept)")
+			setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse,
+				kubeadpv1alpha1.ReasonJobPaused, "The job is paused; resume it to continue (held messages are kept)")
 		case wjob.Status == "running":
 			setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionTrue, reasonWorkerJobStarted, "The job runs on the worker")
 		}
 	}
 	if dec.Kind == JobDecisionLost {
-		wasLost := orig.Status.Phase == kubeadpv1alpha1.JobPhaseFailed && meta.IsStatusConditionTrue(orig.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost)
+		wasLost := orig.Status.Phase == kubeadpv1alpha1.JobPhaseFailed &&
+			meta.IsStatusConditionTrue(orig.Status.Conditions, kubeadpv1alpha1.ConditionTypeJobLost)
 		job.Status.ObservedGeneration = job.Generation
 		ensureWorkerStatus(job).Status = "lost"
 		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
@@ -334,6 +413,8 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		return res, nil
 	}
 	if in.WorkerReachable && wjob != nil && wjob.Status == "running" && !dec.IsTerminal() && r.shouldFetchRunningMeta(job.UID, now) {
+		// Query todo, permissions, and diff stat while running (throttled to
+		// once per interval per job).
 		metaCtx, cancelMeta := context.WithTimeout(ctx, workerCallTimeout)
 		if todoList, err := wclient.Todo(metaCtx, jobID); err == nil {
 			var items []kubeadpv1alpha1.TodoItemStatus
@@ -362,6 +443,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	if dec.IsTerminal() && wjob != nil {
 		r.clearRunningMetaFetch(job.UID)
 		termCtx, cancelTerm := context.WithTimeout(ctx, workerCallTimeout)
+		// Read the final result, usage, and diff before mapping the outcome.
 		if res, err := wclient.Result(termCtx, jobID); err == nil {
 			if res.Response != "" {
 				const maxResultLen = 4096
@@ -405,6 +487,9 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			return res, nil
 		}
 	}
+	// Warning-only stall report for jobs whose stall recovery is disabled
+	// (status.stall never created by syncStallStatus). When the stall machine
+	// is active it emits its own events per phase; guard against double warns.
 	if dec.Kind == JobDecisionStalled && dec.StallPhase == "" && r.Recorder != nil {
 		prev := meta.FindStatusCondition(orig.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerSyncStale)
 		if prev == nil || prev.Reason != "JobStalled" {
@@ -412,6 +497,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		}
 	}
 	normalizeWorkerStatus(job)
+	// Idempotent no-op check: skip the status write when nothing changed.
 	if !equality.Semantic.DeepEqual(&orig.Status, &job.Status) {
 		if _, err := r.writeStatus(ctx, job, "update job status"); err != nil {
 			return ctrl.Result{}, fmt.Errorf("updating job status: %w", err)
@@ -427,13 +513,20 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 	}
 	return ctrl.Result{RequeueAfter: capNonTerminalRequeue(requeue)}, nil
 }
+
+// ensureWorkerStatus returns the worker status of a Job, creating it on demand.
 func ensureWorkerStatus(job *kubeadpv1alpha1.Job) *kubeadpv1alpha1.WorkerJobStatus {
 	if job.Status.Worker == nil {
 		job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{}
 	}
 	return job.Status.Worker
 }
-func (r *JobReconciler) resolveJobStallPolicy(ctx context.Context, job *kubeadpv1alpha1.Job, agent *kubeadpv1alpha1.Agent) *ResolvedStallPolicy {
+
+// resolveJobStallPolicy resolves the effective stall policy for a Job,
+// combining (first non-nil wins per field): the Job spec, the Agent's merged
+// worker config, the cluster workerDefaults, and built-in defaults.
+func (r *JobReconciler) resolveJobStallPolicy(ctx context.Context, job *kubeadpv1alpha1.Job,
+	agent *kubeadpv1alpha1.Agent) *ResolvedStallPolicy {
 	jobLevel := job.Spec.StallPolicy
 	var workerLevel *kubeadpv1alpha1.StallPolicy
 	if agent != nil {
@@ -450,6 +543,13 @@ func (r *JobReconciler) resolveJobStallPolicy(ctx context.Context, job *kubeadpv
 	resolved := resolveStallPolicy(jobLevel, workerLevel, clusterLevel)
 	return &resolved
 }
+
+// syncStallStatus persists the stall-recovery state machine chosen by
+// decideJobState and executes stall actions (kill + retry, or abort). It is a
+// no-op unless the decision carries stall state (StallPhase set, StallAct, or
+// StallRecovered). The persisted status.stall is what makes the machine
+// survive controller restarts: attempt/phase/timers are re-read every poll, so
+// a restart neither re-retries nor double-retries.
 func (r *JobReconciler) syncStallStatus(
 	ctx context.Context,
 	job *kubeadpv1alpha1.Job,
@@ -459,6 +559,7 @@ func (r *JobReconciler) syncStallStatus(
 	logger logr.Logger,
 ) {
 	if dec.StallRecovered {
+		// Recovery: worker activity cancelled the pending backoff wait.
 		stall := ensureJobStall(job)
 		now := metav1.NewTime(r.now())
 		stall.Phase = StallPhaseRecovered
@@ -471,6 +572,9 @@ func (r *JobReconciler) syncStallStatus(
 		}
 		return
 	}
+	// Only the stalled decision drives the machine; policy-disabled stalls
+	// (dec.StallPhase == "") keep today's warning-only behaviour and never
+	// create status.stall.
 	if dec.Kind != JobDecisionStalled || dec.StallPhase == "" {
 		return
 	}
@@ -478,6 +582,8 @@ func (r *JobReconciler) syncStallStatus(
 	nowMeta := metav1.NewTime(now)
 	stall := ensureJobStall(job)
 	prevPhase := stall.Phase
+	// First entry into the wait (or a fresh stall after recovery): anchor
+	// LastStalledAt so the backoff is stable across polls.
 	if dec.StallPhase == StallPhaseWaiting && (prevPhase == "" || prevPhase == StallPhaseRecovered || stall.LastStalledAt == nil) {
 		stall.LastStalledAt = &nowMeta
 	}
@@ -490,20 +596,28 @@ func (r *JobReconciler) syncStallStatus(
 	} else {
 		stall.NextActionAt = nil
 	}
+	// Surface the stall in a dedicated condition.
 	if dec.StallPhase == StallPhaseWaiting || dec.StallPhase == StallPhaseRestarting {
 		setCond(job, kubeadpv1alpha1.ConditionTypeJobStalled, metav1.ConditionTrue, kubeadpv1alpha1.ReasonJobStalled, dec.StallMessage)
 	}
 	if !dec.StallAct {
+		// Warn once per new stall episode (the existing WorkerSyncStale event
+		// is also emitted below for the stalled decision; keep both cheap by
+		// only warning when the phase changed).
 		if dec.StallPhase == StallPhaseWaiting && r.Recorder != nil && prevPhase != StallPhaseWaiting {
 			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "JobStalled", "JobStalled", "%s", dec.StallMessage)
 		}
 		return
 	}
 	if dec.StallPhase == StallPhaseAborted {
+		// Abort: maxRetries exhausted. Stop the worker run (best-effort) and
+		// end the Job Failed with reason JobStalled.
 		actionCtx, cancel := context.WithTimeout(ctx, workerCallTimeout)
 		if killErr := wclient.Kill(actionCtx, in.JobID); killErr != nil {
-			logging.Fail(logger, logging.LevelWarn, "job-stall-abort-kill:"+job.Namespace+"/"+job.Name, "stop the worker job while aborting the stalled job", killErr,
-				logging.Object("Job", job.Namespace, job.Name), logging.Action("ignored"), logging.Hint("the worker may still run the stalled process; clean it up on the agent"))
+			logging.Fail(logger, logging.LevelWarn, "job-stall-abort-kill:"+job.Namespace+"/"+job.Name,
+				"stop the worker job while aborting the stalled job", killErr,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("ignored"),
+				logging.Hint("the worker may still run the stalled process; clean it up on the agent"))
 		}
 		cancel()
 		r.abortStalledJob(job, stall, nowMeta, dec.StallMessage)
@@ -511,11 +625,14 @@ func (r *JobReconciler) syncStallStatus(
 		return
 	}
 	if dec.StallPhase == StallPhaseRestarting {
+		// Stop-the-run-and-retry: kill the worker job, then retry the same job
+		// with a short follow-up prompt (keeping the worktree and conversation).
 		actionCtx, cancel := context.WithTimeout(ctx, workerCallTimeout)
 		killErr := wclient.Kill(actionCtx, in.JobID)
 		cancel()
 		if killErr != nil {
-			logging.Fail(logger, logging.LevelWarn, "job-stall-restart-kill:"+job.Namespace+"/"+job.Name, "stop the stalled job to retry it", killErr,
+			logging.Fail(logger, logging.LevelWarn, "job-stall-restart-kill:"+job.Namespace+"/"+job.Name,
+				"stop the stalled job to retry it", killErr,
 				logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 			stall.Phase = StallPhaseWaiting
 			stall.Attempt = dec.StallAttempt - 1
@@ -523,7 +640,8 @@ func (r *JobReconciler) syncStallStatus(
 			next := metav1.NewTime(now.Add(workerSyncRetryDelay))
 			stall.NextActionAt = &next
 			if r.Recorder != nil {
-				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "ActionFailed", "JobStallRetry", "failed to stop stalled job %s: %v", in.JobID, killErr)
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "ActionFailed", "JobStallRetry",
+					"failed to stop stalled job %s: %v", in.JobID, killErr)
 			}
 			return
 		}
@@ -532,15 +650,21 @@ func (r *JobReconciler) syncStallStatus(
 		cancelRetry()
 		if retryErr != nil {
 			if isPermanentStallRetryError(retryErr) {
+				// The worker rejected the retry as a permanent client error:
+				// there is no point retrying it, so abort the Job.
 				msg := fmt.Sprintf("Job %s stalled; retry failed permanently: %v", in.JobID, retryErr)
 				stall.Phase = StallPhaseAborted
 				stall.Message = msg
 				stall.NextActionAt = nil
 				r.abortStalledJob(job, stall, nowMeta, msg)
 				logging.Fail(logger, logging.LevelError, "job-stall-retry-permanent:"+job.Namespace+"/"+job.Name, "retry the stalled job", retryErr,
-					logging.Object("Job", job.Namespace, job.Name), logging.Int("attempt", int(dec.StallAttempt)), logging.Action("gave-up"), logging.Hint("the worker rejected the retry permanently; inspect the agent job log"))
+					logging.Object("Job", job.Namespace, job.Name), logging.Int("attempt", int(dec.StallAttempt)),
+					logging.Action("gave-up"), logging.Hint("the worker rejected the retry permanently; inspect the agent job log"))
 				return
 			}
+			// Transient failure: do not advance the attempt; fall back to
+			// Waiting with a short re-queue so the action is retried without
+			// burning a retry.
 			logging.Fail(logger, logging.LevelWarn, "job-stall-retry:"+job.Namespace+"/"+job.Name, "retry the stalled job", retryErr,
 				logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(workerSyncRetryDelay))
 			stall.Phase = StallPhaseWaiting
@@ -549,7 +673,8 @@ func (r *JobReconciler) syncStallStatus(
 			next := metav1.NewTime(now.Add(workerSyncRetryDelay))
 			stall.NextActionAt = &next
 			if r.Recorder != nil {
-				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "ActionFailed", "JobStallRetry", "failed to retry stalled job %s: %v", in.JobID, retryErr)
+				r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "ActionFailed", "JobStallRetry",
+					"failed to retry stalled job %s: %v", in.JobID, retryErr)
 			}
 			return
 		}
@@ -560,6 +685,8 @@ func (r *JobReconciler) syncStallStatus(
 		return
 	}
 }
+
+// abortStalledJob marks a stalled Job as Failed with reason JobStalled.
 func (r *JobReconciler) abortStalledJob(job *kubeadpv1alpha1.Job, stall *kubeadpv1alpha1.JobStallStatus, nowMeta metav1.Time, msg string) {
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 	job.Status.ObservedGeneration = job.Generation
@@ -573,10 +700,15 @@ func (r *JobReconciler) abortStalledJob(job *kubeadpv1alpha1.Job, stall *kubeadp
 		r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "JobStalledAborted", "JobStalledAborted", "%s", msg)
 	}
 }
+
+// isPermanentStallRetryError reports whether a worker retry error is a 4xx
+// client error (such as retry_no_conversation) that will not succeed on retry.
 func isPermanentStallRetryError(err error) bool {
 	var apiErr *kubeadp.APIError
 	return stderrors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500
 }
+
+// ensureJobStall returns (creating if needed) the stalled-job status stub.
 func ensureJobStall(job *kubeadpv1alpha1.Job) *kubeadpv1alpha1.JobStallStatus {
 	if job.Status.Stall == nil {
 		job.Status.Stall = &kubeadpv1alpha1.JobStallStatus{}
@@ -584,14 +716,22 @@ func ensureJobStall(job *kubeadpv1alpha1.Job) *kubeadpv1alpha1.JobStallStatus {
 	return job.Status.Stall
 }
 
+// finishedJobMemoryPollMaxAge bounds how long the operator keeps polling a
+// finished Job whose Hindsight memory save has not yet settled.
 const finishedJobMemoryPollMaxAge = 2 * time.Hour
 
+// isMemorySettled reports whether a Job's Hindsight memory status has reached a
+// terminal outcome (saved successfully with nothing waiting, or failed
+// permanently with nothing waiting).
 func isMemorySettled(st *kubeadpv1alpha1.HindsightMemoryStatus) bool {
 	if st == nil || st.WaitingItems > 0 {
 		return false
 	}
 	return st.LastSuccessfulSave != "" || st.LastError != ""
 }
+
+// finishedJobMemoryBackoff returns a growing retry interval based on how long
+// the Job has been finished: 5s (<30s), 30s (<5m), then 5m.
 func finishedJobMemoryBackoff(age time.Duration) time.Duration {
 	if age < 30*time.Second {
 		return 5 * time.Second
@@ -601,6 +741,9 @@ func finishedJobMemoryBackoff(age time.Duration) time.Duration {
 	}
 	return 5 * time.Minute
 }
+
+// earlierRequeue combines two controller results by keeping the earlier
+// (smaller positive) RequeueAfter so memory polling never hides TTL cleanup.
 func earlierRequeue(a, b ctrl.Result) ctrl.Result {
 	switch {
 	case a.RequeueAfter > 0 && b.RequeueAfter > 0:
@@ -614,11 +757,19 @@ func earlierRequeue(a, b ctrl.Result) ctrl.Result {
 		return a
 	}
 }
+
+// syncFinishedJobMemory polls the worker for an already-finished Job whose
+// Hindsight memory save has not yet settled. Only status.hindsightMemory is
+// updated, no write occurs unless it changes, memory-off/killed jobs make no
+// worker call, and polling stops once settled or past the poll max age.
 func (r *JobReconciler) syncFinishedJobMemory(ctx context.Context, job *kubeadpv1alpha1.Job) ctrl.Result {
 	if job == nil || job.Status.JobID == "" || (job.Status.Worker != nil && job.Status.Worker.Status == "killed") {
 		return ctrl.Result{}
 	}
-	if (job.Spec.Hindsight != nil && job.Spec.Hindsight.Enabled != nil && !*job.Spec.Hindsight.Enabled) || job.Status.HindsightMemory == nil || isMemorySettled(job.Status.HindsightMemory) {
+	// If the worker never reported hindsight_memory (memory off / skipped /
+	// old worker), do not poll.
+	if (job.Spec.Hindsight != nil && job.Spec.Hindsight.Enabled != nil && !*job.Spec.Hindsight.Enabled) ||
+		job.Status.HindsightMemory == nil || isMemorySettled(job.Status.HindsightMemory) {
 		return ctrl.Result{}
 	}
 	now := r.now()
@@ -657,6 +808,7 @@ func (r *JobReconciler) syncFinishedJobMemory(ctx context.Context, job *kubeadpv
 	if err != nil || wjob == nil {
 		return requeue
 	}
+	// Worker says nothing to save (memory off / killed).
 	if wjob.HindsightMemory != nil && stringValue(wjob.HindsightMemory["state"]) == "skipped" {
 		if job.Status.HindsightMemory != nil {
 			job.Status.HindsightMemory = nil
@@ -677,6 +829,9 @@ func (r *JobReconciler) syncFinishedJobMemory(ctx context.Context, job *kubeadpv
 	}
 	return requeue
 }
+
+// mirrorWorkerQueuedMessages converts the worker's queue bookkeeping into the
+// mirrored form; nil when empty, so the field drops out of the Job status.
 func mirrorWorkerQueuedMessages(in []kubeadp.QueuedMessage) []kubeadpv1alpha1.WorkerQueuedMessage {
 	if len(in) == 0 {
 		return nil
@@ -687,16 +842,20 @@ func mirrorWorkerQueuedMessages(in []kubeadp.QueuedMessage) []kubeadpv1alpha1.Wo
 	}
 	return out
 }
+
+// mirrorWorkerDeliveredMessages converts the worker's delivery bookkeeping into
+// the mirrored form; nil when empty. The two types share JSON tags (channel, at),
+// so convertJSON mirrors the list without a per-field copy.
 func mirrorWorkerDeliveredMessages(in []kubeadp.DeliveredMessage) []kubeadpv1alpha1.WorkerDeliveredMessage {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]kubeadpv1alpha1.WorkerDeliveredMessage, 0, len(in))
-	for _, m := range in {
-		out = append(out, kubeadpv1alpha1.WorkerDeliveredMessage{Channel: m.Channel, At: m.At})
-	}
+	out, _ := convertJSON[[]kubeadpv1alpha1.WorkerDeliveredMessage](in)
 	return out
 }
+
+// mirrorJobLiveness mirrors the worker's liveness evidence into the Job status,
+// parsing the RFC3339 last-activity timestamp when present.
 func mirrorJobLiveness(live *kubeadp.JobLiveness) *kubeadpv1alpha1.WorkerJobLiveness {
 	if live == nil {
 		return nil
@@ -714,6 +873,9 @@ func mirrorJobLiveness(live *kubeadp.JobLiveness) *kubeadpv1alpha1.WorkerJobLive
 	}
 	return out
 }
+
+// parseWorkerTimestamp parses an RFC3339 timestamp, returning nil on error so
+// an absent or malformed field reads as "unknown".
 func parseWorkerTimestamp(s string) *metav1.Time {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
@@ -722,6 +884,9 @@ func parseWorkerTimestamp(s string) *metav1.Time {
 	mt := metav1.NewTime(t)
 	return &mt
 }
+
+// parseWorkerLiveness decodes the worker's liveness evidence for the state
+// decision; the last-activity timestamp is parsed when present.
 func parseWorkerLiveness(live *kubeadp.JobLiveness) *WorkerLiveness {
 	if live == nil {
 		return nil
@@ -737,6 +902,9 @@ func parseWorkerLiveness(live *kubeadp.JobLiveness) *WorkerLiveness {
 	}
 	return out
 }
+
+// normalizeWorkerStatus drops the worker status stub when it carries no fields,
+// so an empty worker block never lingers in the Job status.
 func normalizeWorkerStatus(job *kubeadpv1alpha1.Job) {
 	if job.Status.Worker == nil {
 		return
@@ -745,6 +913,9 @@ func normalizeWorkerStatus(job *kubeadpv1alpha1.Job) {
 		job.Status.Worker = nil
 	}
 }
+
+// capNonTerminalRequeue bounds the requeue of a still-active Job to the poll
+// interval: never zero (always re-poll) and never above the max interval.
 func capNonTerminalRequeue(d time.Duration) time.Duration {
 	if d <= 0 {
 		return JobDefaultPollInterval
@@ -754,6 +925,10 @@ func capNonTerminalRequeue(d time.Duration) time.Duration {
 	}
 	return d
 }
+
+// mapWorkerStatusToJobOutcome maps terminal worker job status to Job Phase and
+// Conditions: done -> Completed; failed|incomplete|quota-exhausted -> Completed
+// with Succeeded=False; self-terminated|killed -> Stopped; lost -> Failed.
 func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 	job.Status.ObservedGeneration = job.Generation
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseCompleted
@@ -783,6 +958,11 @@ func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 		setCond(job, kubeadpv1alpha1.ConditionTypeReady, metav1.ConditionFalse, reason, msg)
 	}
 }
+
+// workerStatusReason maps a terminal worker status to a condition reason the
+// API server accepts (see the Reason constants). An unknown status becomes a
+// sanitized CamelCase token rather than being written verbatim, because a
+// rejected status write leaves the Job Running and holding its slot.
 func workerStatusReason(status string) string {
 	if r, ok := map[string]string{
 		"failed":          kubeadpv1alpha1.ReasonJobFailed,
@@ -816,12 +996,20 @@ func workerStatusReason(status string) string {
 	}
 	return b.String()
 }
+
+// workerReason returns the worker-reported termination reason for a terminal
+// job. It stays empty when the worker gave no concrete reason, so the generic
+// message is used.
 func workerReason(job *kubeadpv1alpha1.Job) string {
 	if job.Status.Worker == nil {
 		return ""
 	}
 	return strings.TrimSpace(job.Status.Worker.Reason)
 }
+
+// workerOutcomeMessage builds a terminal-condition message. When a concrete
+// worker reason is available it is appended (shortened) so the Job no longer
+// only says "Job finished with status failed" without saying why.
 func workerOutcomeMessage(base, reason string) string {
 	if reason == "" {
 		return base
@@ -831,6 +1019,8 @@ func workerOutcomeMessage(base, reason string) string {
 	}
 	return base + ": " + reason
 }
+
+// isTerminalJobStatus reports whether the job status is terminal.
 func isTerminalJobStatus(s string) bool {
 	switch s {
 	case "done", "failed", "self-terminated", "incomplete", "quota-exhausted", "killed", "lost":
@@ -838,11 +1028,16 @@ func isTerminalJobStatus(s string) bool {
 	}
 	return false
 }
+
+// parseDiffStat parses diff stat output. It supports: a JSON payload
+// ({"files":[...]}), a git summary line ("3 files changed, ..."), and the
+// worker's "STATUS SIZE PATH" columns. All three parse into a DiffStat.
 func parseDiffStat(diff string) *kubeadpv1alpha1.DiffStat {
 	trimmed := strings.TrimSpace(diff)
 	if trimmed == "" {
 		return nil
 	}
+	// Try the JSON format first.
 	var wrapper struct {
 		Files []struct {
 			Status string `json:"status"`
@@ -854,6 +1049,7 @@ func parseDiffStat(diff string) *kubeadpv1alpha1.DiffStat {
 		return &kubeadpv1alpha1.DiffStat{Files: int32(len(wrapper.Files))}
 	}
 	lines := strings.Split(trimmed, "\n")
+	// Try the git summary line ("3 files changed, 25 insertions(+), 5 deletions(-)").
 	lastLine := strings.TrimSpace(lines[len(lines)-1])
 	if strings.Contains(lastLine, "changed") {
 		var files, adds, dels int32
@@ -877,6 +1073,7 @@ func parseDiffStat(diff string) *kubeadpv1alpha1.DiffStat {
 			return &kubeadpv1alpha1.DiffStat{Files: files, Additions: adds, Deletions: dels}
 		}
 	}
+	// Try the "STATUS SIZE PATH" format line by line.
 	var fileCount int32
 	for _, l := range lines {
 		l = strings.TrimSpace(l)
