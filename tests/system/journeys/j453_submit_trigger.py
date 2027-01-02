@@ -200,11 +200,10 @@ def run_cron_trigger_annotation(ctx, engine):
                       "0 5 31 2 *",
                       detail="the cron did not store its schedule")
 
-        code, _h, raw = ctx.env.rest.request(
-            "PATCH", "/api/v1/namespaces/%s/cronjobs/%s" % (ns, cron),
-            {"metadata": {"annotations": {_BASE + "trigger": "true"}}})
+        code, raw = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/cronjobs/%s/trigger" % (ns, cron), {})
         ctx.assert_eq("j453.trigger.patch", code, 200,
-                      detail="the trigger patch failed: %s" % str(raw)[-200:])
+                      detail="the trigger request failed: %s" % str(raw)[-200:])
 
         children = []
         try:
