@@ -39,7 +39,7 @@ import shared  # noqa: E402
 _POOL = 20
 
 
-def _check_rule(cl, ns, kind, rule):
+def _check_rule(cl, ns, kind, rule, resource_version=""):
     """The two dry runs for one rule: an open reason, a defaulted-required
     check (the server fills the default instead of refusing), or
     (valid accepted, violation refused, names the field, fits the keyword,
@@ -63,7 +63,13 @@ def _check_rule(cl, ns, kind, rule):
         got = lr._value_at(obj.get("spec", {}), lr.parts_of(rule))
         return ("defaulted", got == def_val,
                 "the server returned %r, the default is %r" % (got, def_val))
-    vrc, vout = cl.check(lr.valid_object(kind, rule, ns, schema))
+    valid = lr.valid_object(kind, rule, ns, schema)
+    if resource_version:
+        # Singleton KubeadpConfig "cluster" already exists on the cluster:
+        # kubectl apply --dry-run=server needs its resourceVersion.
+        valid.setdefault("metadata", {})["resourceVersion"] = resource_version
+        violated.setdefault("metadata", {})["resourceVersion"] = resource_version
+    vrc, vout = cl.check(valid)
     orc, oout = cl.check(violated)
     return (vrc == 0, orc != 0,
             lr.field_name(rule) in oout, lr.expected_message(rule) in oout,
@@ -74,10 +80,14 @@ def _make(kind):
     def _run(ctx, engine):
         ns = ctx.env.namespace
         cl = ctx.env.cluster
+        rv = ""
+        if kind == "KubeadpConfig":
+            existing = cl.get("kubeadpconfig", "cluster", "") or {}
+            rv = (existing.get("metadata") or {}).get("resourceVersion") or ""
         rules = lr.rules_of(kind)
         results = {}
         with ThreadPoolExecutor(max_workers=_POOL) as ex:
-            futs = {ex.submit(_check_rule, cl, ns, kind, r): r["id"]
+            futs = {ex.submit(_check_rule, cl, ns, kind, r, rv): r["id"]
                     for r in rules}
             for fut in as_completed(futs):
                 results[futs[fut]] = fut.result()

@@ -37,6 +37,7 @@ sys.path.insert(0, "/tests/system/runner")
 
 from framework import CaseSpec  # noqa: E402
 from gitea import ensure_gitea  # noqa: E402
+from probes import find_skill_dir_sh  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -80,21 +81,11 @@ def run_git_skills(ctx, engine) -> None:
                     },
                 }],
                 # The worker fetches git skills into creds_dir/settings/
-                # (run_settings.rs:312-316) and exposes them to opencode via
-                # OPENCODE_CONFIG_CONTENT skills.paths[]. Locate the skill dir
-                # from OPENCODE_CONFIG_CONTENT first, then fall back to finding
-                # it under */settings/*/skills/* or */.gemini/skills/*.
+                # (run_settings.rs:312-316); locate via runner/probes.py (node).
                 "description": (
-                    "RUN: P=$(python3 -c 'import json,os; "
-                    "c=json.loads(os.environ.get(\"OPENCODE_CONFIG_CONTENT\",\"{}\")); "
-                    "ps=(c.get(\"skills\") or {}).get(\"paths\") or []; "
-                    "print(next((p for p in ps if p.endswith(\"/%s\")), \"\"))' "
-                    "2>/dev/null); "
-                    "if [ -z \"$P\" ]; then "
-                    "P=$(find / \"$HOME\" /tmp /var -type d -name %s "
-                    "-path '*/skills/*' 2>/dev/null | head -1); fi; "
+                    "RUN: %s; "
                     "cat \"$P/README.md\" > .sk 2>/dev/null; "
-                    "echo ok > .done" % (skill, skill)
+                    "echo ok > .done" % find_skill_dir_sh(skill, engine)
                 ),
             },
             "noop", engine, "git skills repository fetch",
