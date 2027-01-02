@@ -187,6 +187,30 @@ class J614Manifests(unittest.TestCase):
                     bad.append("%s/%s [%s]: %s" % (kind, gname, label, msg[:220]))
         self.assertEqual(bad, [], "%d invalid J614 manifests:\n%s" % (len(bad), "\n".join(bad[:30])))
 
+    def test_every_row_has_a_place_and_no_placeholder_refs(self):
+        import live_arrivals as la
+        import surfaces
+        missing = []
+        for crd in surfaces.load_crds():
+            k = crd["kind"]
+            for p in crd["spec_field_paths"]:
+                if p != "spec" and not la.with_place(k, p):
+                    missing.append("%s.%s" % (k, p))
+        self.assertEqual(missing, [], "rows without a delivered place: %s" % missing[:20])
+        jdir = str(ROOT / "tests/system/journeys")
+        if jdir not in sys.path:
+            sys.path.insert(0, jdir)
+        import j614_live_sweep as j614
+        bad_refs = []
+        for (kind, _eff, gname), rows in sorted(j614._groups(c).items()):
+            if kind in ("Job", "AgentSession") and all((kind, r.path) in j614._IMMUTABLE_REFUSAL for r in rows):
+                continue
+            for r in rows:
+                if r.path in ("spec.agentRef", "spec.agentRef.name", "spec.project"):
+                    if j614._pair_for(r, 0) in ("one", {"name": "one"}):
+                        bad_refs.append("%s/%s: %s" % (kind, gname, r.path))
+        self.assertEqual(bad_refs, [], "placeholder refs in non-immutable groups: %s" % bad_refs)
+
 
 if __name__ == "__main__":
     unittest.main()
