@@ -960,7 +960,7 @@ PYEOF
         "shell": r"""
 {
   w() {
-    if echo probe > "$1/.iso-write-test" 2>/dev/null; then
+    if { echo probe > "$1/.iso-write-test"; } 2>/dev/null; then
       printf 'w_%s ok\n' "$2"
       rm -f "$1/.iso-write-test" 2>/dev/null
     else
@@ -984,10 +984,14 @@ import platform
 libc = ctypes.CDLL(None, use_errno=True)
 libc.syscall.restype = ctypes.c_long
 print("unshare %s" % ("ok" if libc.unshare(0x10000000) == 0 else "denied"))
-os.makedirs("/tmp/.iso-mount", exist_ok=True)
-nr = 165 if platform.machine() == "x86_64" else 218
-r = libc.syscall(nr, b"tmpfs", b"/tmp/.iso-mount", b"tmpfs", 0, None)
-print("mount %s" % ("ok" if r == 0 else "denied"))
+mount_dir = "/tmp/.iso-mount"
+try:
+    os.makedirs(mount_dir, exist_ok=True)
+    nr = 165 if platform.machine() == "x86_64" else 218
+    r = libc.syscall(nr, b"tmpfs", mount_dir.encode(), b"tmpfs", 0, None)
+    print("mount %s" % ("ok" if r == 0 else "denied"))
+except OSError:
+    print("mount denied")
 PYEOF
 """,
         "result_text": "probe done",
