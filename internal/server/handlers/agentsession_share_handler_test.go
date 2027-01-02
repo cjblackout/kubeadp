@@ -70,3 +70,29 @@ func TestUpdateShareKeepsUnsetFields(t *testing.T) {
 		t.Fatalf("status %d, expiry %v, want none", code, got)
 	}
 }
+
+func TestUpdateShareRejectsUnknownFields(t *testing.T) {
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "s", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch-1"},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(session).Build()
+	h := NewAgentSessionHandler(c, k8sfake.NewSimpleClientset(), "cluster.local")
+	r := chi.NewRouter()
+	r.Post("/namespaces/{namespace}/agentsessions/{name}/share", h.UpdateShare)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(
+		http.MethodPost,
+		"/namespaces/default/agentsessions/s/share",
+		strings.NewReader(`{"enabled":true,"expiresAt":"2027-01-02T00:00:00Z"}`),
+	))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "expiresAt") {
+		t.Fatalf("expected error body to name unknown field expiresAt, got %q", rec.Body.String())
+	}
+}

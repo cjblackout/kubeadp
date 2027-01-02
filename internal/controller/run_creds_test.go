@@ -425,7 +425,7 @@ func TestRetrySendsCredentialsInlineAndDoesNotHit409Put(t *testing.T) {
 	if creds == nil || len(creds.Items) != 1 || creds.Items[0].ValueB64 == nil {
 		t.Fatalf("expected inline credentials for retry, got: %+v", creds)
 	}
-	if _, err := executeWorkerAction(context.Background(), wc, "wjob-ret", kubeadpv1alpha1.JobActionRequest{Type: "retry", Prompt: "go"}, creds); err != nil {
+	if _, err := executeWorkerAction(context.Background(), wc, "wjob-ret", kubeadpv1alpha1.JobActionRequest{Type: "retry", Prompt: "go"}, creds, true); err != nil {
 		t.Fatalf("retry with inline credentials failed: %v", err)
 	}
 	got, ok := fw.JobRunCreds("wjob-ret")

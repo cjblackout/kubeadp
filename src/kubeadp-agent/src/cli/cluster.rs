@@ -429,8 +429,8 @@ pub fn run_get(
     loop {
         let val = client.get_json(&path)?;
         let rendered = match name {
-            Some(_) => render_item_value(&val, output)?,
-            None => render_list_value(&val, kind.list_key(), output)?,
+            Some(_) => render_item_value(&val, output, Some(kind))?,
+            None => render_list_value(&val, kind.list_key(), output, Some(kind))?,
         };
         if !watch || rendered != last_rendered {
             println!("{}", rendered);
@@ -479,21 +479,33 @@ pub fn extract_list_items<'a>(val: &'a Value, expected_key: &str) -> Result<Vec<
 }
 
 /// Render a list response using the server's envelope key `expected_key`.
-pub fn render_list_value(val: &Value, expected_key: &str, output: OutputFormat) -> Result<String> {
+/// `kind` selects the status-cell derivation for table output (jobs and
+/// agents have kind-specific labels); `None` keeps the generic lookup.
+pub fn render_list_value(
+    val: &Value,
+    expected_key: &str,
+    output: OutputFormat,
+    kind: Option<ResourceKind>,
+) -> Result<String> {
     let items = extract_list_items(val, expected_key)?;
     match output {
         OutputFormat::Json => {
             Ok(serde_json::to_string_pretty(val).unwrap_or_else(|_| "{}".to_string()))
         }
         OutputFormat::Yaml => Ok(to_yaml(val, 0)),
-        OutputFormat::Table => Ok(render_items_table(&items, false)),
-        OutputFormat::Wide => Ok(render_items_table(&items, true)),
+        OutputFormat::Table => Ok(render_items_table(&items, false, kind)),
+        OutputFormat::Wide => Ok(render_items_table(&items, true, kind)),
         OutputFormat::Name => Ok(render_items_names(&items)),
     }
 }
 
-/// Render a single resource response.
-pub fn render_item_value(val: &Value, output: OutputFormat) -> Result<String> {
+/// Render a single resource response. `kind` selects the status-cell
+/// derivation for table output; `None` keeps the generic lookup.
+pub fn render_item_value(
+    val: &Value,
+    output: OutputFormat,
+    kind: Option<ResourceKind>,
+) -> Result<String> {
     if !val.is_object() {
         return Err(anyhow!(
             "unexpected response shape: expected JSON object for single resource"
@@ -504,8 +516,8 @@ pub fn render_item_value(val: &Value, output: OutputFormat) -> Result<String> {
             Ok(serde_json::to_string_pretty(val).unwrap_or_else(|_| "{}".to_string()))
         }
         OutputFormat::Yaml => Ok(to_yaml(val, 0)),
-        OutputFormat::Table => Ok(render_items_table(&[val], false)),
-        OutputFormat::Wide => Ok(render_items_table(&[val], true)),
+        OutputFormat::Table => Ok(render_items_table(&[val], false, kind)),
+        OutputFormat::Wide => Ok(render_items_table(&[val], true, kind)),
         OutputFormat::Name => Ok(render_items_names(&[val])),
     }
 }
@@ -522,7 +534,7 @@ fn render_items_names(items: &[&Value]) -> String {
         .join("\n")
 }
 
-fn render_items_table(items: &[&Value], wide: bool) -> String {
+fn render_items_table(items: &[&Value], wide: bool, kind: Option<ResourceKind>) -> String {
     if items.is_empty() {
         return "No resources found.".to_string();
     }
@@ -553,11 +565,7 @@ fn render_items_table(items: &[&Value], wide: bool) -> String {
         let ns = str_field(item, &["namespace"])
             .or_else(|| str_field(item, &["metadata", "namespace"]))
             .unwrap_or("-");
-        let status = str_field(item, &["phase"])
-            .or_else(|| str_field(item, &["status", "phase"]))
-            .or_else(|| str_field(item, &["state"]))
-            .or_else(|| str_field(item, &["outcome"]))
-            .unwrap_or("-");
+        let status = resource_status_label(kind, item);
 
         if wide {
             let created = str_field(item, &["createdAt"])
@@ -596,6 +604,108 @@ fn render_items_table(items: &[&Value], wide: bool) -> String {
         }
     }
     out
+}
+
+/// The STATUS cell for a resource of the given kind: jobs mirror the
+/// console's job-state label (a `Completed` phase is refined by the worker
+/// status, so a failed or stopped job is shown as such), agents report their
+/// server readiness; other kinds keep the generic phase/state/outcome lookup.
+fn resource_status_label(kind: Option<ResourceKind>, item: &Value) -> String {
+    match kind {
+        Some(ResourceKind::Jobs) => job_state_label(item),
+        Some(ResourceKind::Agents) => {
+            agent_state_label(item).unwrap_or_else(|| generic_status_label(item))
+        }
+        _ => generic_status_label(item),
+    }
+}
+
+fn generic_status_label(item: &Value) -> String {
+    str_field(item, &["phase"])
+        .or_else(|| str_field(item, &["status", "phase"]))
+        .or_else(|| str_field(item, &["state"]))
+        .or_else(|| str_field(item, &["outcome"]))
+        .unwrap_or("-")
+        .to_string()
+}
+
+/// The job-state label for a Job, mirroring the console
+/// (ui/src/utils/jobStatus.ts): the worker status refines the CR phase, so a
+/// job that ended failed/stopped is not shown as a bare `Completed`.
+fn job_state_label(item: &Value) -> String {
+    let worker_status = str_field(item, &["worker", "status"])
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match worker_status.as_str() {
+        "killed" => return "Killed".to_string(),
+        "lost" => return "Lost".to_string(),
+        "paused" => return "Paused".to_string(),
+        _ => {}
+    }
+    if worker_status == "running"
+        && item
+            .pointer("/worker/live/compacting")
+            .and_then(Value::as_bool)
+            == Some(true)
+    {
+        return "Compacting".to_string();
+    }
+    let phase = str_field(item, &["phase"]).unwrap_or("");
+    if phase == "Completed" && !worker_status.is_empty() {
+        return match worker_status.as_str() {
+            "done" => "Completed",
+            "failed" => "Failed",
+            "incomplete" => "Incomplete",
+            "self-terminated" => "Self-Terminated",
+            "quota-exhausted" => "Quota Exhausted",
+            _ => "Completed",
+        }
+        .to_string();
+    }
+    if phase.is_empty() {
+        "Pending".to_string()
+    } else {
+        phase.to_string()
+    }
+}
+
+/// The agent's server readiness from the `serverStatus` fields the server
+/// reports per agent (None when the item carries no serverStatus).
+fn agent_state_label(item: &Value) -> Option<String> {
+    let server = item.get("serverStatus")?;
+    let flag = |key: &str| server.get(key).and_then(Value::as_bool) == Some(true);
+    let label = if flag("suspended") {
+        "Suspended"
+    } else if flag("deleting") {
+        "Deleting"
+    } else if flag("ready") {
+        "Ready"
+    } else {
+        "Not ready"
+    };
+    Some(label.to_string())
+}
+
+/// The message of the terminal condition that says why a job did not
+/// complete (`Succeeded` is `False` or `Stopped` is `True`), if any.
+pub fn job_terminal_cause(val: &Value) -> Option<String> {
+    let conditions = val.get("conditions")?.as_array()?;
+    for condition in conditions {
+        let unhealthy = matches!(
+            (
+                condition.get("type").and_then(Value::as_str),
+                condition.get("status").and_then(Value::as_str),
+            ),
+            (Some("Succeeded"), Some("False")) | (Some("Stopped"), Some("True"))
+        );
+        if unhealthy {
+            return condition
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+    }
+    None
 }
 
 fn str_field<'a>(val: &'a Value, path: &[&str]) -> Option<&'a str> {
@@ -799,17 +909,32 @@ mod tests {
         let path = ClusterClient::list_path(ResourceKind::Agents, "default", false).unwrap();
         let val = client.get_json(&path).unwrap();
 
-        let table =
-            render_list_value(&val, ResourceKind::Agents.list_key(), OutputFormat::Table).unwrap();
+        let table = render_list_value(
+            &val,
+            ResourceKind::Agents.list_key(),
+            OutputFormat::Table,
+            None,
+        )
+        .unwrap();
         assert!(table.contains("NAME"));
         assert!(table.contains("dev-agent"));
 
-        let yaml =
-            render_list_value(&val, ResourceKind::Agents.list_key(), OutputFormat::Yaml).unwrap();
+        let yaml = render_list_value(
+            &val,
+            ResourceKind::Agents.list_key(),
+            OutputFormat::Yaml,
+            None,
+        )
+        .unwrap();
         assert!(yaml.contains("name: dev-agent"));
 
-        let json =
-            render_list_value(&val, ResourceKind::Agents.list_key(), OutputFormat::Json).unwrap();
+        let json = render_list_value(
+            &val,
+            ResourceKind::Agents.list_key(),
+            OutputFormat::Json,
+            None,
+        )
+        .unwrap();
         assert!(json.contains("\"dev-agent\""));
     }
 
@@ -860,7 +985,7 @@ mod tests {
 
         for (key, body, expected_name) in cases {
             let val: Value = serde_json::from_str(body).unwrap();
-            let table = render_list_value(&val, key, OutputFormat::Table).unwrap();
+            let table = render_list_value(&val, key, OutputFormat::Table, None).unwrap();
             assert!(
                 table.contains(expected_name),
                 "expected '{}' in table for key '{}', got:\n{}",
@@ -868,23 +993,23 @@ mod tests {
                 key,
                 table
             );
-            let names = render_list_value(&val, key, OutputFormat::Name).unwrap();
+            let names = render_list_value(&val, key, OutputFormat::Name, None).unwrap();
             assert_eq!(names, expected_name, "key={key}");
         }
 
         // Empty list prints No resources found.
         let empty: Value = serde_json::from_str(r#"{"agents":[],"total":0}"#).unwrap();
         assert_eq!(
-            render_list_value(&empty, "agents", OutputFormat::Table).unwrap(),
+            render_list_value(&empty, "agents", OutputFormat::Table, None).unwrap(),
             "No resources found."
         );
         // Unknown envelope key fails loudly even for --json.
         let wrong: Value = serde_json::from_str(r#"{"items":[]}"#).unwrap();
-        assert!(render_list_value(&wrong, "agents", OutputFormat::Table).is_err());
-        assert!(render_list_value(&wrong, "agents", OutputFormat::Json).is_err());
+        assert!(render_list_value(&wrong, "agents", OutputFormat::Table, None).is_err());
+        assert!(render_list_value(&wrong, "agents", OutputFormat::Json, None).is_err());
         // Single-resource renderer rejects non-object.
         let not_obj: Value = serde_json::from_str(r#"[]"#).unwrap();
-        assert!(render_item_value(&not_obj, OutputFormat::Table).is_err());
+        assert!(render_item_value(&not_obj, OutputFormat::Table, None).is_err());
     }
 
     // Build a client with caller-chosen timeouts so the tests never have to
@@ -999,5 +1124,159 @@ mod tests {
             ClusterClient::get_path(ResourceKind::Cronjobs, "default", "cj-1"),
             "/api/v1/namespaces/default/cronjobs/cj-1"
         );
+    }
+
+    #[test]
+    fn job_state_label_refines_the_completed_phase_by_worker_status() {
+        // A Completed phase is refined by the worker status: the states the
+        // console shows are the states the CLI shows.
+        let cases = [
+            (
+                r#"{"phase":"Completed","worker":{"status":"done"}}"#,
+                "Completed",
+            ),
+            (
+                r#"{"phase":"Completed","worker":{"status":"failed"}}"#,
+                "Failed",
+            ),
+            (
+                r#"{"phase":"Completed","worker":{"status":"incomplete"}}"#,
+                "Incomplete",
+            ),
+            (
+                r#"{"phase":"Completed","worker":{"status":"self-terminated"}}"#,
+                "Self-Terminated",
+            ),
+            (
+                r#"{"phase":"Completed","worker":{"status":"quota-exhausted"}}"#,
+                "Quota Exhausted",
+            ),
+            (
+                r#"{"phase":"Completed","worker":{"status":"killed"}}"#,
+                "Killed",
+            ),
+            (
+                r#"{"phase":"Completed","worker":{"status":"lost"}}"#,
+                "Lost",
+            ),
+            (
+                r#"{"phase":"Completed","worker":{"status":"paused"}}"#,
+                "Paused",
+            ),
+            (
+                r#"{"phase":"Running","worker":{"status":"running","live":{"compacting":true}}}"#,
+                "Compacting",
+            ),
+            (
+                r#"{"phase":"Running","worker":{"status":"running"}}"#,
+                "Running",
+            ),
+            (r#"{"phase":"Pending"}"#, "Pending"),
+            (r#"{}"#, "Pending"),
+        ];
+        for (body, want) in cases {
+            let item: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(job_state_label(&item), want, "for body {body}");
+        }
+    }
+
+    #[test]
+    fn get_jobs_table_shows_the_state_the_console_shows() {
+        let val: Value = serde_json::from_str(
+            r#"{"jobs":[
+                {"name":"ok-job","namespace":"default","phase":"Completed","worker":{"status":"done"}},
+                {"name":"bad-job","namespace":"default","phase":"Completed","worker":{"status":"failed"}},
+                {"name":"stopped-job","namespace":"default","phase":"Completed","worker":{"status":"killed"}},
+                {"name":"live-job","namespace":"default","phase":"Running","worker":{"status":"running"}}
+            ],"total":4}"#,
+        )
+        .unwrap();
+        let table =
+            render_list_value(&val, "jobs", OutputFormat::Table, Some(ResourceKind::Jobs)).unwrap();
+        let row = |name: &str| {
+            table
+                .lines()
+                .find(|l| l.starts_with(name))
+                .unwrap_or_else(|| panic!("row for {name} missing in:\n{table}"))
+        };
+        assert!(row("ok-job").contains("Completed"), "table:\n{table}");
+        assert!(
+            row("bad-job").contains("Failed"),
+            "a failed job must not read as Completed:\n{table}"
+        );
+        assert!(
+            row("stopped-job").contains("Killed"),
+            "a stopped job must not read as Completed:\n{table}"
+        );
+        assert!(row("live-job").contains("Running"), "table:\n{table}");
+    }
+
+    #[test]
+    fn get_agents_table_shows_server_readiness() {
+        let val: Value = serde_json::from_str(
+            r#"{"agents":[
+                {"name":"ready-agent","namespace":"default","serverStatus":{"ready":true}},
+                {"name":"cold-agent","namespace":"default","serverStatus":{"ready":false}},
+                {"name":"suspended-agent","namespace":"default","serverStatus":{"ready":true,"suspended":true}},
+                {"name":"gone-agent","namespace":"default","serverStatus":{"ready":false,"deleting":true}}
+            ],"total":4}"#,
+        )
+        .unwrap();
+        let table = render_list_value(
+            &val,
+            "agents",
+            OutputFormat::Table,
+            Some(ResourceKind::Agents),
+        )
+        .unwrap();
+        let row = |name: &str| {
+            table
+                .lines()
+                .find(|l| l.starts_with(name))
+                .unwrap_or_else(|| panic!("row for {name} missing in:\n{table}"))
+        };
+        assert!(row("ready-agent").contains("Ready"), "table:\n{table}");
+        assert!(row("cold-agent").contains("Not ready"), "table:\n{table}");
+        assert!(
+            row("suspended-agent").contains("Suspended"),
+            "table:\n{table}"
+        );
+        assert!(row("gone-agent").contains("Deleting"), "table:\n{table}");
+    }
+
+    #[test]
+    fn job_terminal_cause_reads_the_unhealthy_condition_message() {
+        let failed: Value = serde_json::from_str(
+            r#"{"name":"j","phase":"Completed","conditions":[
+                {"type":"Ready","status":"True","message":"ok"},
+                {"type":"Succeeded","status":"False","reason":"Failed","message":"Job finished with status failed: Model unavailable: x/y"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            job_terminal_cause(&failed).as_deref(),
+            Some("Job finished with status failed: Model unavailable: x/y")
+        );
+
+        let stopped: Value = serde_json::from_str(
+            r#"{"name":"j","phase":"Completed","conditions":[
+                {"type":"Succeeded","status":"True","message":"ok"},
+                {"type":"Stopped","status":"True","reason":"Killed","message":"Job stopped with status killed: stopped by user"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            job_terminal_cause(&stopped).as_deref(),
+            Some("Job stopped with status killed: stopped by user")
+        );
+
+        let done: Value = serde_json::from_str(
+            r#"{"name":"j","conditions":[{"type":"Succeeded","status":"True","message":"ok"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(job_terminal_cause(&done), None);
+
+        let no_conditions: Value = serde_json::from_str(r#"{"name":"j"}"#).unwrap();
+        assert_eq!(job_terminal_cause(&no_conditions), None);
     }
 }

@@ -2035,3 +2035,61 @@ case_security_26_tmp_survives_git_claude_code() {
 case_security_27_tmp_survives_git_antigravity() {
   _rh_tmp_survives_git antigravity
 }
+
+# A review reads the worktree of the job it reviews and cannot change it, even
+# when its program tries to: the mock runs the command of the reviewed job again.
+_rh_review_changes_nothing() {
+  local eng="$1"
+  local name="stress-rh-${eng}" job="stress-rh-reviewed-${eng}" review=""
+  cleanup_init
+  trap cleanup_run RETURN
+  _rh_ensure_agent "$eng" || return 1
+  require_agent_ready "$name" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${name}
+  project: ${name}
+  model: mock/mock-model
+  description: 'RUN: { echo written >> touched.txt; echo "LINES:\$(wc -l < touched.txt)"; }'
+EOF
+  wait_job_phase "$job" "Completed" 240 || return 1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/review" '{}' || return 1
+  [[ "$REST_STATUS" == 2* ]] || { fail_case "review" "http $REST_STATUS" "the review is accepted"; return 1; }
+  _rh_review_ended() {
+    review="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io -l "kubeadp.io/reviewed-from=${job}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+    [[ -n "$review" && "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$review" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Completed" ]]
+  }
+  poll_until 240 3 "${eng}: the review of ${job} ends" _rh_review_ended || return 1
+  cleanup_k8s jobs.kubeadp.io "$review" "$STRESS_NS"
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${review}/job-log"
+  assert_http_status "200" "GET ${review} job-log" || return 1
+  assert_contains "$REST_BODY" "LINES:1" "the review ran its command and read the file (${eng})" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/cat?path=touched.txt"
+  assert_http_status "200" "GET ${job} touched.txt" || return 1
+  assert_not_contains "$REST_BODY" $'written\nwritten' "the review changed a file of the reviewed job (${eng})" || return 1
+  assert_not_contains "$REST_BODY" 'written\nwritten' "the review changed a file of the reviewed job (${eng})" || return 1
+  cover_surface worker_home "a review cannot change the worktree it reads (${eng})"
+}
+
+# A review cannot change the worktree it reads (opencode).
+case_security_29_review_changes_nothing_opencode() {
+  _rh_review_changes_nothing opencode
+}
+
+# As case 29, for claude-code.
+case_security_30_review_changes_nothing_claude_code() {
+  _rh_review_changes_nothing claude-code
+}
+
+# As case 29, for antigravity.
+case_security_31_review_changes_nothing_antigravity() {
+  _rh_review_changes_nothing antigravity
+}

@@ -125,6 +125,7 @@ Key rules for per-run credentials:
 
 - `Job` and `AgentSession` entries override `Project` entries with the same `name`.
 - Engine sign-in and provider keys stay on `Agent.spec.credentials` (or `AgentTemplate.spec.credentials`).
+- `mountPath` must be below one of `/etc/kubeadp-run`, `/run/secrets`, `/etc/ssl/certs`, or `/home/agent/` with `.ssh`, `.config`, `.docker`, `.kube`, `.aws` or `.gnupg`. Any other path is refused: the Job gets the condition `Credentials=False` with the reason `InvalidCredential`.
 - Paths under `/home/agent/` or `~/` are rewritten to the run's own `HOME` directory so tools find files such as `~/.ssh/id_rsa`.
 - `AWS_*` environment variables are permitted for Terraform and AWS CLI runs.
 - Non-UTF-8 or NUL-containing values are rejected for `env` and must use `mountPath`.

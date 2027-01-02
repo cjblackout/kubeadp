@@ -53,11 +53,17 @@ spec:
           interval: 300s
 ```
 
-When the Agent starts, the `repo-sync` init container clones the repository before the worker becomes ready. If the Secret is missing or lacks `password`, the init container fails and the Agent reports `WorkerReachable=False`.
+When the Agent starts, the `repo-sync` init container tries every repository before the worker becomes ready. A repository that cannot be cloned (for example a missing credential) does not stop the Agent: the Agent starts with the repositories it has, that Project is refused until its repository can be cloned, and the Agent reports it with the `RepositoriesReady` condition (reason `RepositoryUnavailable`). The sidecar keeps retrying with its backoff, so fixing the Secret (or rolling the pod for a change `repo-sync` has not reloaded yet) lets the repository be cloned and the Project becomes usable without a restart of the Agent.
 
 ## How per-host credentials work
 
 The operator groups Git credentials by host and supplies one token per repository to `repo-sync` and the worker. The worker ignores local `.gitconfig` files by design and never adds Git tokens to the run sandbox environment allow-list.
+
+## Submodules
+
+Set `git.recurseSubmodules: true` on a `Project.spec.repos` entry to have `repo-sync` initialize and update submodules recursively in each checkout, using the repository's clone depth and credentials. Submodule URLs are validated against the allowed network protocols (`https://`, `http://`, `ssh://`, `git://`, SSH SCP syntax, or relative `./`/`../` URLs; `file://`, `ext::`, and paths outside the checkout are rejected), and repository credentials are sent only to the repository's own host. If a submodule cannot be fetched or fails validation, the sync fails with the submodule name and reason while the previous checkout stays active.
+
+Job worktrees and session folders populate submodules offline from the checkout prepared by `repo-sync`, without receiving repository credentials or needing network access. When `recurseSubmodules` is `false` (default), `repo-sync` makes no extra Git calls for submodules.
 
 ## Limits
 

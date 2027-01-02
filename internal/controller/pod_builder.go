@@ -281,8 +281,9 @@ func defaultString(val, defaultVal string) string {
 }
 
 var (
-	defaultImagesMu     sync.RWMutex
-	defaultKubeadpImage string
+	defaultImagesMu               sync.RWMutex
+	defaultKubeadpImage           string
+	defaultKubeadpImagePullPolicy corev1.PullPolicy
 )
 
 // SetDefaultKubeadpImage configures the cluster-wide default kubeadp-agent
@@ -304,6 +305,38 @@ func DefaultKubeadpImage() string {
 		return img
 	}
 	return FallbackKubeadpImage
+}
+
+// SetDefaultKubeadpImagePullPolicy configures the image pull policy applied to
+// agent and repo-sync containers. An empty value resets to IfNotPresent. Safe
+// for concurrent use.
+func SetDefaultKubeadpImagePullPolicy(policy corev1.PullPolicy) {
+	defaultImagesMu.Lock()
+	defaultKubeadpImagePullPolicy = corev1.PullPolicy(strings.TrimSpace(string(policy)))
+	defaultImagesMu.Unlock()
+}
+
+// DefaultKubeadpImagePullPolicy returns the configured image pull policy for
+// agent and repo-sync containers, or corev1.PullIfNotPresent when unset. Safe
+// for concurrent use.
+func DefaultKubeadpImagePullPolicy() corev1.PullPolicy {
+	defaultImagesMu.RLock()
+	p := defaultKubeadpImagePullPolicy
+	defaultImagesMu.RUnlock()
+	if p != "" {
+		return p
+	}
+	return corev1.PullIfNotPresent
+}
+
+// kubeadpImagePullPolicy returns the pull policy of an agent or repo-sync
+// container: the configured one for the default image; an image that the Agent
+// names itself follows its tag (":latest" is always pulled).
+func kubeadpImagePullPolicy(image string) corev1.PullPolicy {
+	if image == DefaultKubeadpImage() {
+		return DefaultKubeadpImagePullPolicy()
+	}
+	return inferImagePullPolicy(image)
 }
 
 const (

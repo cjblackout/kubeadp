@@ -259,6 +259,96 @@ pub(crate) fn find_key_holder(config: &Config, key: &str) -> Result<Option<(Stri
     }
 }
 
+/// What the row holding the idempotency key means for a new start with that
+/// key, classified from the stored job record and `compute_status`. One set
+/// of rules for both call sites: the early check in `run` (before any slow
+/// work) and `claim_start` (under the slot lock, where the stale-claim
+/// cleanup happens).
+pub(crate) enum KeyHolderState {
+    /// The held job has a recorded pid, or it ran to a real final state: a
+    /// request with this key is answered idempotent with this output.
+    Idempotent(CommandOutput),
+    /// No pid, no exit code, and no terminal state yet: the first start is
+    /// still preparing, so a `409 start_in_progress` conflict is returned.
+    InProgress { job_id: String },
+    /// The row holding the key could not be read: refuse with a `409
+    /// start_in_progress` conflict and let the caller retry, rather than risk
+    /// starting a duplicate.
+    Unreadable { job_id: String },
+    /// A stale claim -- no pid, no exit code, stored status still `running`,
+    /// and `compute_status` has ended it (a crashed or failed start that never
+    /// ran to completion). The orphaned worktree, branch and row are removed
+    /// by `claim_start` (under the slot lock) and the key is re-claimed with
+    /// the new start's job id.
+    Stale {
+        job_id: String,
+        worktree_path: String,
+        project: String,
+        branch: String,
+    },
+}
+
+/// Classifies the row holding `key`, if any. A clean "no rows" means the key
+/// is free; a key lookup that fails for any other reason (database locked,
+/// state store unreadable) is propagated as an error, because starting a
+/// second job over an unreadable state would reproduce the duplicate the
+/// claim exists to prevent.
+pub(crate) fn inspect_key_holder(config: &Config, key: &str) -> Result<Option<KeyHolderState>> {
+    let Some((existing_id, existing_wt)) = find_key_holder(config, key)? else {
+        return Ok(None);
+    };
+    let existing_meta = match JobMetadata::load(&config.state_root, &existing_id) {
+        Ok(meta) => meta,
+        // The row holding the key could not be read; rather than risk
+        // starting a duplicate, refuse and let the caller retry (at which
+        // point the row is either gone or readable).
+        Err(_) => {
+            return Ok(Some(KeyHolderState::Unreadable {
+                job_id: existing_id,
+            }))
+        }
+    };
+    let computed = compute_status(&existing_meta, &config.state_root);
+    let has_pid = existing_meta.pid.is_some();
+    let is_terminal = computed.is_terminal();
+    if !has_pid && !is_terminal {
+        // No pid was ever recorded and no final state was reached: the first
+        // request is still preparing (or a crashed start left a fresh row
+        // behind). The operator treats a 409 as "still working" and retries;
+        // it must not be told the start "already happened", because if the
+        // first start now fails its row is rolled back and the retried Job
+        // would be bound to a job that does not exist.
+        return Ok(Some(KeyHolderState::InProgress {
+            job_id: existing_id,
+        }));
+    }
+    if has_pid || (is_terminal && !is_phantom(&existing_meta, &computed)) {
+        // A live job (a pid was recorded) or one that ran to a real final
+        // state: report the existing job id so the retried request is
+        // idempotent.
+        let mut output = CommandOutput::new(Value::Null);
+        output.push_out(format!(
+            "Job '{}' already started (idempotent).",
+            existing_id
+        ));
+        output.data = json!({
+            "job_id": existing_id,
+            "pid": existing_meta.pid,
+            "worktree_path": existing_wt,
+            "log_path": JobMetadata::log_path(&config.state_root, &existing_id)
+                .to_string_lossy()
+                .to_string(),
+        });
+        return Ok(Some(KeyHolderState::Idempotent(output)));
+    }
+    Ok(Some(KeyHolderState::Stale {
+        job_id: existing_id,
+        worktree_path: existing_wt,
+        project: existing_meta.project,
+        branch: existing_meta.branch,
+    }))
+}
+
 /// Atomically claims a start slot and writes the job row (with its
 /// idempotency key when one was supplied) BEFORE any slow work (worktree
 /// creation / clone) begins.
@@ -273,27 +363,23 @@ pub(crate) fn find_key_holder(config: &Config, key: &str) -> Result<Option<(Stri
 /// and its key are written in one INSERT, so a keyed start can never leave a
 /// key without a row or a row without its key.
 ///
-/// For a keyed start that already has a row:
-/// * the row has a recorded pid, or it reached a final state (a stored or
-///   computed terminal status) -- it is reported as idempotent with its
-///   existing job id, so a retried request never starts a second job;
-/// * the row is a stale claim -- no pid, no exit code, stored status still
-///   `running`, and `compute_status` has ended it (a crashed or failed start
-///   that never ran to completion) -- the orphaned worktree and branch are
-///   removed, the row is deleted and the key is re-claimed with this start's
-///   job id, so a later retry can start instead of failing forever on the
-///   unique-key violation;
-/// * the row is in progress -- no pid, no exit code and still fresh (or a
-///   start is in flight in this process) -- a `409` `start_in_progress`
-///   conflict is returned at once, so a second request with the same key while
-///   the first is still preparing creates no worktree and no row; the operator
-///   retries 409 until the first start either launched (idempotent from then
-///   on) or failed and released the key (claimable from then on).
-///
-/// A key lookup that fails for a reason other than "no rows" (database locked,
-/// state store unreadable) is propagated as an error: only a clean "no rows"
-/// means the key is free, and starting a second job over an unreadable state
-/// would reproduce the duplicate the claim exists to prevent.
+/// For a keyed start that already has a row, the row is classified with
+/// [`inspect_key_holder`] (the same classification `run` applies early,
+/// before any slow work):
+/// * an `Idempotent` row (a recorded pid, or a real final state) is reported
+///   as idempotent with its existing job id, so a retried request never
+///   starts a second job;
+/// * an `InProgress` or `Unreadable` row is answered with a `409
+///   start_in_progress` conflict at once, so a second request with the same
+///   key while the first is still preparing creates no worktree and no row;
+///   the operator retries 409 until the first start either launched
+///   (idempotent from then on) or failed and released the key (claimable from
+///   then on);
+/// * a `Stale` row (no pid, no exit code, stored status still `running`, and
+///   `compute_status` has ended it -- a crashed or failed start that never
+///   ran to completion) has its orphaned worktree and branch removed, its row
+///   deleted, and the key is re-claimed with this start's job id, so a later
+///   retry can start instead of failing forever on the unique-key violation.
 pub(crate) fn claim_start(
     config: &Config,
     job_id: &str,
@@ -303,72 +389,45 @@ pub(crate) fn claim_start(
 ) -> Result<ClaimOutcome> {
     let _slot_guard = parallel_slot_lock();
     if let Some(key) = key {
-        let existing = find_key_holder(config, key)?;
-        if let Some((existing_id, existing_wt)) = existing {
-            let existing_meta = JobMetadata::load(&config.state_root, &existing_id)
-                .map_err(|_| {
-                    // The row holding the key could not be read; rather than
-                    // risk starting a duplicate, refuse and let the caller
-                    // retry (at which point the row is either gone or
-                    // readable).
-                    crate::core::error::AgentRunError::conflict(
-                        "start_in_progress",
-                        format!(
-                            "A start with this idempotency key is already in progress. Job: {existing_id}"
-                        ),
-                    )
-                })?;
-            let computed = compute_status(&existing_meta, &config.state_root);
-            let has_pid = existing_meta.pid.is_some();
-            let is_terminal = computed.is_terminal();
-            if !has_pid && !is_terminal {
-                // No pid was ever recorded and no final state was reached: the
-                // first request is still preparing (or a crashed start left a
-                // fresh row behind). The operator treats a 409 as "still
-                // working" and retries; it must not be told the start
-                // "already happened", because if the first start now fails its
-                // row is rolled back and the retried Job would be bound to a
-                // job that does not exist.
+        match inspect_key_holder(config, key)? {
+            Some(KeyHolderState::Idempotent(output)) => {
+                return Ok(ClaimOutcome::Idempotent(output));
+            }
+            Some(KeyHolderState::InProgress { job_id })
+            | Some(KeyHolderState::Unreadable { job_id }) => {
+                // The row holding the key is still fresh (or unreadable):
+                // refuse and let the caller retry, rather than risk starting
+                // a duplicate.
                 return Err(crate::core::error::AgentRunError::conflict(
                     "start_in_progress",
                     format!(
-                        "A start with this idempotency key is already in progress. Job: {existing_id}"
+                        "A start with this idempotency key is already in progress. Job: {job_id}"
                     ),
                 )
                 .into());
             }
-            if has_pid || (is_terminal && !is_phantom(&existing_meta, &computed)) {
-                // A live job (a pid was recorded) or one that ran to a real
-                // final state: report the existing job id so the retried
-                // request is idempotent.
-                let mut output = CommandOutput::new(Value::Null);
-                output.push_out(format!(
-                    "Job '{}' already started (idempotent).",
-                    existing_id
-                ));
-                output.data = json!({
-                    "job_id": existing_id,
-                    "pid": existing_meta.pid,
-                    "worktree_path": existing_wt,
-                    "log_path": JobMetadata::log_path(&config.state_root, &existing_id)
-                        .to_string_lossy()
-                        .to_string(),
-                });
-                return Ok(ClaimOutcome::Idempotent(output));
+            Some(KeyHolderState::Stale {
+                job_id: existing_id,
+                worktree_path: existing_wt,
+                project,
+                branch,
+            }) => {
+                // A phantom: no process was ever recorded and
+                // `compute_status` has ended the row (it was claimed but the
+                // start never completed, and the process that claimed it is
+                // gone). Free the key and take the claim over so a retry can
+                // start.
+                let git_repo = crate::core::repos::project_git_repo(config, &project);
+                cleanup_failed_start_worktree(
+                    &git_repo,
+                    std::path::Path::new(&existing_wt),
+                    &branch,
+                );
+                JobMetadata::delete(&config.state_root, &existing_id).context(format!(
+                    "Failed to remove the stale claim of idempotency key '{key}' (job {existing_id})"
+                ))?;
             }
-            // A phantom: no process was ever recorded and `compute_status` has
-            // ended the row (it was claimed but the start never completed, and
-            // the process that claimed it is gone). Free the key and take the
-            // claim over so a retry can start.
-            let git_repo = crate::core::repos::project_git_repo(config, &existing_meta.project);
-            cleanup_failed_start_worktree(
-                &git_repo,
-                std::path::Path::new(&existing_wt),
-                &existing_meta.branch,
-            );
-            JobMetadata::delete(&config.state_root, &existing_id).context(format!(
-                "Failed to remove the stale claim of idempotency key '{key}' (job {existing_id})"
-            ))?;
+            None => {}
         }
     }
     check_parallel_limit(config)?;
@@ -477,6 +536,15 @@ fn prepare_worktree(
         &worktree.branch_name,
         &base,
     )?;
+    if !matches!(
+        from_worktree_source,
+        Some(FromWorktreeSource::BranchFromJob { .. })
+    ) {
+        crate::core::contexts::populate_submodules_from_checkout(
+            &worktree.worktree_path,
+            project_dir,
+        )?;
+    }
     // A fork carries over the source job's uncommitted and untracked changes
     // to the fresh worktree.
     if let Some(FromWorktreeSource::BranchFromJob {
@@ -552,10 +620,16 @@ fn prepare_worktree(
 }
 
 pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
-    // An idempotency key is claimed atomically in step 9a (before the slow
-    // worktree creation / clone) by `claim_start`: the row and its key are
-    // written in one INSERT, and a second request with the same key never
-    // creates a second worktree or row. See that function.
+    // An idempotency key is checked early (step 2a, before any slow work): a
+    // repeated request is answered at once as idempotent (the job was
+    // launched, or reached a real final state) or as a `409
+    // start_in_progress` conflict (the first start is still preparing), so
+    // it never pays for a second full preparation. The key itself is claimed
+    // atomically in step 9a (before the slow worktree creation / clone) by
+    // `claim_start`, which classifies the key again under the slot lock: the
+    // row and its key are written in one INSERT, and a second request with
+    // the same key never creates a second worktree or row. See those
+    // functions.
 
     // 1. Resolve bank upfront:
     // Internal bank passed by the operator HTTP API, or lookup in the
@@ -597,15 +671,38 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // 2. Validate <project> directory and git repo
     let project_dir = validate_project_repo(&config.workspace_root, &args.project)?;
 
-    // 2a. Refuse early at the max-parallel limit, before any slow work. A key
-    // that already has a row is left to `claim_start`: the running job may be
-    // the caller's own, started by a request whose answer was lost.
+    // 2a. Check the idempotency key BEFORE any slow work (worktree, memory
+    // recall): the key may be the caller's own, held by a request whose
+    // answer was lost. A job that was already launched, or that reached a
+    // real final state, is answered at once as idempotent with its existing
+    // job id; a start that is still preparing is answered at once with a
+    // `409 start_in_progress` conflict. Either way the repeated request does
+    // not pay for a second full preparation. `claim_start` classifies the key
+    // again under the slot lock (races) and takes over a stale claim there.
+    // The parallel limit is enforced only when the key has no row: a retry of
+    // an already-running job must not be refused by the limit its own job
+    // occupies.
     let key = args.idempotency_key.as_deref().filter(|k| !k.is_empty());
-    let key_has_row = match key {
-        Some(key) => find_key_holder(config, key)?.is_some(),
-        None => false,
+    let key_holder = match key {
+        Some(key) => inspect_key_holder(config, key)?,
+        None => None,
     };
-    if !key_has_row {
+    if let Some(holder) = &key_holder {
+        match holder {
+            KeyHolderState::Idempotent(output) => return Ok(output.clone()),
+            KeyHolderState::InProgress { job_id } | KeyHolderState::Unreadable { job_id } => {
+                return Err(crate::core::error::AgentRunError::conflict(
+                    "start_in_progress",
+                    format!(
+                        "A start with this idempotency key is already in progress. Job: {job_id}"
+                    ),
+                )
+                .into());
+            }
+            KeyHolderState::Stale { .. } => {}
+        }
+    }
+    if key_holder.is_none() {
         check_parallel_limit(config)?;
     }
 
@@ -1013,6 +1110,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
 
         forked_from: None,
         continuation_count: 0,
+        reason: None,
     };
 
     // 9a. Claim the `max_parallel` slot and write the `Running` row atomically
@@ -1133,7 +1231,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         JobMetadata::log_path(&config.state_root, &job_id).display()
     ));
     output.push_out(format!(
-        "Run 'kubeadp-cli job status {}' or 'kubeadp-cli job tail {}' to monitor.",
+        "Run 'kubeadp-cli job get {}' or 'kubeadp-cli job logs {}' to monitor.",
         job_id, job_id
     ));
 
@@ -1311,6 +1409,7 @@ mod tests {
 
                 forked_from: None,
                 continuation_count: 0,
+                reason: None,
             };
             meta.save(&state_dir).unwrap();
         }
@@ -1394,6 +1493,7 @@ mod tests {
 
                         forked_from: None,
                         continuation_count: 0,
+                        reason: None,
                     };
                     meta.insert_new(&cfg.state_root, None)?;
                     Ok::<(), anyhow::Error>(())
@@ -1915,6 +2015,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
 
         // The claim INSERT must fail with an id-collision error rather than
@@ -2663,6 +2764,7 @@ mod tests {
             finished_at: Some(Utc::now()),
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         src_meta.insert_new(&state_root, None).unwrap();
         // The fork read path refuses when the source job's sandbox policy
@@ -2768,6 +2870,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         if let Some(key) = key {
             meta.insert_new(state_root, Some(key)).unwrap();
@@ -2915,6 +3018,187 @@ mod tests {
                 .contains("already started (idempotent)"),
             "expected an idempotent message, got {:?}",
             out.stdout_lines
+        );
+        assert_eq!(list_jobs(&state_root, None).unwrap().len(), 1);
+    }
+
+    /// A keyed start whose job already ran (the row holds a pid) is answered
+    /// idempotent BEFORE any slow work: with Hindsight recall enabled for the
+    /// job, the repeated request must not call the memory server at all.
+    #[test]
+    fn test_start_keyed_idempotent_repeat_answers_before_recall() {
+        use std::os::unix::fs::PermissionsExt;
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let workspace_root = temp_dir.path().join("workspace");
+        let project_dir = workspace_root.join("test-repo");
+        init_fixture_repo(&project_dir);
+
+        let fake_bin = temp_dir.path().join("fake-agent.sh");
+        std::fs::write(&fake_bin, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let state_root = temp_dir.path().join("state");
+        let (mock, url) = crate::core::hindsight_mock::HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/keyed-bank/memories/recall",
+            crate::core::hindsight_mock::MockResponse::with(
+                200,
+                r#"{"results":[{"text":"recalled fact"}]}"#,
+            ),
+        );
+        let config = Config {
+            repos_root: workspace_root.clone().join(".agent-repos"),
+            workspace_root: workspace_root.clone(),
+            state_root: state_root.clone(),
+            antigravity_path: fake_bin,
+            hindsight_url: Some(url),
+            hindsight_enabled: true,
+            hindsight_auto_recall: true,
+            ..Default::default()
+        };
+        crate::core::job::ensure_state_store(&state_root).unwrap();
+
+        // A started row: claimed and launched (a pid was recorded).
+        let wt = workspace_root
+            .join(".agent-jobs")
+            .join("test-repo")
+            .join("first1234");
+        seed_claimed_row(
+            &state_root,
+            "first1234",
+            "test-repo",
+            Some("key-abc"),
+            &wt,
+            "job/first1234",
+            0,
+        );
+        let mut first = JobMetadata::load(&state_root, "first1234").unwrap();
+        first.pid = Some(std::process::id());
+        first.save(&state_root).unwrap();
+
+        let args = StartArgs {
+            idempotency_key: Some("key-abc".to_string()),
+            project: "test-repo".to_string(),
+            prompt: "do something".to_string(),
+            engine: Some("antigravity".to_string()),
+            hindsight: Some(HindsightFlag::On),
+            hindsight_bank: Some("keyed-bank".to_string()),
+            ..Default::default()
+        };
+
+        // The repeated request is answered at once with the existing job id.
+        let out = run(&config, &args).expect("an idempotent repeat must not fail");
+        assert_eq!(
+            out.data["job_id"].as_str().unwrap(),
+            "first1234",
+            "the idempotent answer must carry the existing job id"
+        );
+
+        // No memory recall happened: the answer was returned before the
+        // recall step.
+        let recalls = mock
+            .recorded()
+            .iter()
+            .filter(|r| r.path.ends_with("/memories/recall"))
+            .count();
+        assert_eq!(
+            recalls, 0,
+            "an idempotent repeat must not call the memory server"
+        );
+        assert_eq!(list_jobs(&state_root, None).unwrap().len(), 1);
+    }
+
+    /// A keyed start whose first request is still in its recall (a fresh row,
+    /// no pid) is answered `409 start_in_progress` BEFORE any slow work: the
+    /// repeated request must not call the memory server at all.
+    #[test]
+    fn test_start_keyed_in_progress_repeat_conflicts_before_recall() {
+        use std::os::unix::fs::PermissionsExt;
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let workspace_root = temp_dir.path().join("workspace");
+        let project_dir = workspace_root.join("test-repo");
+        init_fixture_repo(&project_dir);
+
+        let fake_bin = temp_dir.path().join("fake-agent.sh");
+        std::fs::write(&fake_bin, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let state_root = temp_dir.path().join("state");
+        let (mock, url) = crate::core::hindsight_mock::HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/keyed-bank/memories/recall",
+            crate::core::hindsight_mock::MockResponse::with(
+                200,
+                r#"{"results":[{"text":"recalled fact"}]}"#,
+            ),
+        );
+        let config = Config {
+            repos_root: workspace_root.clone().join(".agent-repos"),
+            workspace_root: workspace_root.clone(),
+            state_root: state_root.clone(),
+            antigravity_path: fake_bin,
+            hindsight_url: Some(url),
+            hindsight_enabled: true,
+            hindsight_auto_recall: true,
+            ..Default::default()
+        };
+        crate::core::job::ensure_state_store(&state_root).unwrap();
+
+        // A freshly claimed row: the first start is still preparing.
+        let wt = workspace_root
+            .join(".agent-jobs")
+            .join("test-repo")
+            .join("first1234");
+        seed_claimed_row(
+            &state_root,
+            "first1234",
+            "test-repo",
+            Some("key-abc"),
+            &wt,
+            "job/first1234",
+            0,
+        );
+
+        let args = StartArgs {
+            idempotency_key: Some("key-abc".to_string()),
+            project: "test-repo".to_string(),
+            prompt: "do something".to_string(),
+            engine: Some("antigravity".to_string()),
+            hindsight: Some(HindsightFlag::On),
+            hindsight_bank: Some("keyed-bank".to_string()),
+            ..Default::default()
+        };
+
+        // The repeated request is answered at once with the conflict.
+        let err = run(&config, &args)
+            .expect_err("a retry of an in-progress keyed start must be a conflict");
+        let code = err
+            .chain()
+            .find_map(|e| e.downcast_ref::<crate::core::error::AgentRunError>())
+            .map(|e| (e.kind, e.code))
+            .expect("the error must be a typed AgentRunError");
+        assert_eq!(
+            code,
+            (crate::core::error::ErrorKind::Conflict, "start_in_progress"),
+            "the conflict must carry the start_in_progress code: {err:?}"
+        );
+
+        // No memory recall happened: the conflict was returned before the
+        // recall step.
+        let recalls = mock
+            .recorded()
+            .iter()
+            .filter(|r| r.path.ends_with("/memories/recall"))
+            .count();
+        assert_eq!(
+            recalls, 0,
+            "a conflict repeat must not call the memory server"
         );
         assert_eq!(list_jobs(&state_root, None).unwrap().len(), 1);
     }
@@ -3265,6 +3549,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         seeded.insert_new(&state_root, Some("key-cap")).unwrap();
 

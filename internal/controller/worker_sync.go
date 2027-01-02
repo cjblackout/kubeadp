@@ -328,6 +328,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	// 5. Projects
 	if projs, err := wclient.Projects(syncCtx); err == nil && projs != nil {
 		var list []kubeadpv1alpha1.WorkerProjectStatus
+		var repoNotes []string
 		for _, p := range projs {
 			list = append(list, kubeadpv1alpha1.WorkerProjectStatus{
 				Name:   p.Name,
@@ -335,8 +336,12 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 				Head:   p.Head,
 				Jobs:   int32(p.JobsCount),
 			})
+			if p.Note != "" {
+				repoNotes = append(repoNotes, fmt.Sprintf("%s: %s", p.Name, p.Note))
+			}
 		}
 		agent.Status.Worker.Projects = list
+		r.syncRepositoriesCondition(agent, repoNotes)
 	}
 
 	// 6. Auth status
@@ -363,6 +368,24 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 
 	return 30 * time.Second, nil
+}
+
+// syncRepositoriesCondition mirrors the checked-out state of the Agent's
+// repositories onto an Agent condition. A repository whose checkout could not
+// be made yet is reported as False (reason RepositoryUnavailable) with a
+// "<project>/<repository>: <reason>" message; once every repository is
+// checked out the condition is removed. It never changes Ready.
+func (r *AgentReconciler) syncRepositoriesCondition(agent *kubeadpv1alpha1.Agent, notes []string) {
+	if len(notes) == 0 {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionRepositoriesReady)
+		return
+	}
+	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+		Type:    AgentConditionRepositoriesReady,
+		Status:  metav1.ConditionFalse,
+		Reason:  ReasonRepositoryUnavailable,
+		Message: strings.Join(notes, "; "),
+	})
 }
 
 // agentPodTemplate returns the server Deployment's Pod template spec for the
@@ -760,10 +783,15 @@ func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent,
 	default: // "missing" or "unreadable"
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = kubeadpv1alpha1.ReasonInstructionsMissing
+		source := ""
+		if agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
+			g := agent.Spec.Instructions.Global
+			source = fmt.Sprintf(" (ConfigMap %q key %q)", g.Name, g.Key)
+		}
 		if reason != "" {
-			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s (%s)", state, path, reason)
+			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s%s (%s)", state, path, source, reason)
 		} else {
-			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s", state, path)
+			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s%s", state, path, source)
 		}
 	}
 

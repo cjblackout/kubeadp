@@ -30,6 +30,7 @@ type Session struct {
 	ConfigHash       string                      `json:"config_hash,omitempty"`
 	Source           string                      `json:"source,omitempty"`
 	HindsightMemory  map[string]any              `json:"hindsight_memory,omitempty"`
+	RepoNote         *string                     `json:"repo_note,omitempty"` // one note line the session-clone init container left about the session's repository
 }
 
 // SessionRemoteControlStatus is the remote-control state the program

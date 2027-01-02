@@ -135,13 +135,13 @@ J2J4 = {
     ("controller", "Get /api/v1/namespaces/{namespace}/jobs/{name}/session/messages"): ["J2-12"],
     # J3: worker project listing (all project cases exercise the wire)
     ("controller", "Get /api/v1/namespaces/{namespace}/agents/{name}/worker/projects"):
-        ["J3-01", "J3-02", "J3-04", "J3-05"],
+        ["J3-01", "J3-02", "J3-04", "J3-05", "J16-01"],
     ("cli", "projects"): ["J3-01", "J3-02", "J3-04", "J3-05"],
     # J3: Agent -> Project attachment + repo checkout
-    ("crd", "Agent.spec.projects"): ["J3-01", "J3-02", "J3-04"],
-    ("crd", "Project.spec.repos"): ["J3-02", "J3-04", "J3-05"],
+    ("crd", "Agent.spec.projects"): ["J3-01", "J3-02", "J3-04", "J16-01"],
+    ("crd", "Project.spec.repos"): ["J3-02", "J3-04", "J3-05", "J16-01"],
     # J3: a job runs in the named repo
-    ("crd", "Job.spec.project"): ["J3-03"],
+    ("crd", "Job.spec.project"): ["J3-03", "J16-01"],
     # J4: capacity + queueing
     ("crd", "Agent.spec.maxConcurrentJobs"): ["J4-01"],
     # J4: cancel a queued retry

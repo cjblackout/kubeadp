@@ -63,7 +63,7 @@ use crate::core::job::JobStatus;
 use crate::engine::capability::{CapEndpointKey, Capability, CapabilityTable};
 use crate::engine::errors::EngineError;
 use crate::engine::run::{Compaction, EngineEvent, Run, RunId, RunKind, RunStatus, TodoItem};
-use crate::engine::{Engine, EngineCtx, JobSpec, SessionSpec};
+use crate::engine::{Engine, EngineCtx, JobSpec, MessageDelivery, SessionSpec};
 
 /// The endpoint keys the emulation layer can front (the shared control
 /// surface for the E4 run-control routes; `permissions` is *not* in the
@@ -384,8 +384,8 @@ impl EmulatingEngine {
                 else {
                     return Err(EngineError::NotFound { run: job_id });
                 };
-                let is_running = crate::core::job::compute_status(&meta, &config.state_root)
-                    == crate::core::job::JobStatus::Running;
+                let status = crate::core::job::compute_status(&meta, &config.state_root);
+                let is_running = status == crate::core::job::JobStatus::Running;
                 use std::io::Write;
                 let log_path =
                     crate::core::job::JobMetadata::log_path(&config.state_root, &meta.job_id);
@@ -418,11 +418,13 @@ impl EmulatingEngine {
                         meta.job_id, pid
                     ));
                 } else {
-                    append(format!(
-                        "job '{}' interrupt requested but the job is not running (status: {}).",
+                    let msg = format!(
+                        "job '{}' cannot be interrupted: job is not running (status: {}).",
                         meta.job_id,
-                        crate::core::job::compute_status(&meta, &config.state_root).as_str()
-                    ));
+                        status.as_str()
+                    );
+                    append(msg.clone());
+                    return Err(EngineError::Conflict(msg));
                 }
                 Ok(())
             }
@@ -717,6 +719,7 @@ impl EmulatingEngine {
                     finished_at: Some(chrono::Utc::now()),
                     forked_from: Some(from.id.to_string()),
                     continuation_count: 0,
+                    reason: None,
                 };
                 if let Err(e) = fork.insert_new(state_root, None) {
                     tracing::error!(
@@ -926,7 +929,7 @@ impl Engine for EmulatingEngine {
         self.inner.start_session(spec, ctx).await
     }
 
-    async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+    async fn send_message(&self, run: &Run, text: &str) -> Result<MessageDelivery, EngineError> {
         // Hold messages sent while a job is paused in the per-run queue so
         // they are delivered in order, once, on resume.
         if run.kind == RunKind::Job {
@@ -943,16 +946,18 @@ impl Engine for EmulatingEngine {
                         run.id
                     ))
                 })?;
-                return Ok(());
+                return Ok(MessageDelivery::Queued);
             }
         }
-        // Mid-run messages for a batch engine are queued to the run's per-run
-        // queue file and delivered at the next turn boundary (resume). The
-        // native path (a live PTY) is preferred when the engine has one.
+        // The engine's own delivery is preferred when it has one (a live
+        // session PTY, or the opencode job's private serve that stores the
+        // message in the conversation). For an engine without a live channel
+        // the message goes to the run's per-run queue file and is delivered
+        // at the next turn boundary (resume or retry).
         match self.inner.send_message(run, text).await {
-            Ok(()) => {
+            Ok(delivery) => {
                 self.checkpoint_turn(run)?;
-                Ok(())
+                Ok(delivery)
             }
             Err(EngineError::Unsupported { .. }) => {
                 let _ = queue::enqueue(run, text).map_err(|e| {
@@ -961,7 +966,7 @@ impl Engine for EmulatingEngine {
                         run.id
                     ))
                 })?;
-                Ok(())
+                Ok(MessageDelivery::Queued)
             }
             Err(other) => Err(other),
         }
@@ -1430,7 +1435,11 @@ mod tests {
         ) -> Result<RunId, EngineError> {
             Ok(format!("{}-session", self.id))
         }
-        async fn send_message(&self, run: &Run, text: &str) -> Result<(), EngineError> {
+        async fn send_message(
+            &self,
+            run: &Run,
+            text: &str,
+        ) -> Result<MessageDelivery, EngineError> {
             self.calls
                 .lock()
                 .unwrap()
@@ -1568,6 +1577,83 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn emulated_interrupt_refuses_finished_job_with_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let worktree = tmp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+
+        let config = crate::core::config::Config {
+            state_root: state_root.clone(),
+            ..Default::default()
+        };
+        crate::state::StateDb::open(&state_root).unwrap();
+        let meta = crate::core::job::JobMetadata {
+            job_id: "j-done".to_string(),
+            project: "proj".to_string(),
+            prompt: "prompt".to_string(),
+            resolved_prompt: "prompt".to_string(),
+            model: None,
+            effort: None,
+            sandbox: true,
+            mode: "code".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: worktree.clone(),
+            branch: "main".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: None,
+            exit_code: Some(0),
+            status: Some(crate::core::job::JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: None,
+            hindsight_query: None,
+            hindsight_turn_sync: None,
+            compact_before_retry: None,
+            sandbox_info: None,
+            engine: Some("mock".to_string()),
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+            reason: None,
+        };
+        meta.insert_new(&state_root, None).unwrap();
+        let inner = Arc::new(MockInner::new(
+            "mock",
+            &[],
+            &[],
+            Arc::new(Mutex::new(Vec::new())),
+        ));
+        let engine = EmulatingEngine::new_over(inner);
+        engine.set_config(Arc::new(config));
+
+        let run = Run::new("j-done", RunKind::Job, &worktree);
+        let err = engine.interrupt(&run).await.unwrap_err();
+        assert!(
+            matches!(err, EngineError::Conflict(_)),
+            "expected Conflict when interrupting a finished job, got {err:?}"
+        );
+        let msg = err.to_string();
+        assert!(
+            msg.contains("not running") && msg.contains("done"),
+            "expected error message to explain why interrupt was refused, got {msg:?}"
+        );
     }
 
     #[tokio::test]
@@ -1832,6 +1918,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         source.insert_new(&state_root, None).unwrap();
         // The fork reads the source's uncommitted state in the source's
@@ -2226,6 +2313,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         source.insert_new(&state_root, None).unwrap();
         // The fork must pass the source's policy-gone check to reach the
@@ -2366,6 +2454,7 @@ mod tests {
             finished_at: Some(chrono::Utc::now()),
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         job.insert_new(&state_root, None).unwrap();
 
@@ -2476,6 +2565,7 @@ mod tests {
                 finished_at: None,
                 forked_from: None,
                 continuation_count: 0,
+                reason: None,
             };
             job.insert_new(&state_root, None).unwrap();
 
@@ -2667,6 +2757,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         job.insert_new(&state_root, None).unwrap();
         crate::core::job::set_job_paused(&state_root, "kill-paused-job", true).unwrap();

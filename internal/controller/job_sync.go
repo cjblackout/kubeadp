@@ -369,7 +369,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		if w.ObservedAt == nil || now.Sub(w.ObservedAt.Time) >= 30*time.Second {
 			w.ObservedAt = &nowMeta
 		}
-		if agentBootID != "" && (w.BootID == "" || dec.Kind == JobDecisionRunningVerified || dec.Kind == JobDecisionPaused || dec.IsTerminal()) {
+		if agentBootID != "" && (w.BootID == "" || dec.Kind == JobDecisionRunningVerified || dec.Kind == JobDecisionPaused || dec.Kind == JobDecisionInterrupted || dec.Kind == JobDecisionWaitingCreds || dec.IsTerminal()) {
 			w.BootID = agentBootID
 		}
 		// The worker's live view is the single source of truth: mirror it always so a
@@ -398,6 +398,10 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		// Mirror the worker's reported termination reason (empty clears it), so a
 		// terminal job carries a concrete reason instead of only the generic status.
 		w.Reason = wjob.Reason
+		// Mirror the message-queue bookkeeping (empty clears): which messages wait
+		// for the next turn, and which recent ones were injected into a turn.
+		w.QueuedMessages = mirrorWorkerQueuedMessages(wjob.QueuedMessages)
+		w.DeliveredMessages = mirrorWorkerDeliveredMessages(wjob.DeliveredMessages)
 		// Mirror per-job Hindsight memory save status directly from the worker job API.
 		job.Status.HindsightMemory = hindsightMemoryStatus(wjob.HindsightMemory)
 		// A retry uses the current bank of the Project: report the one really used.
@@ -439,6 +443,38 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 		// worker has no finished_at yet, otherwise the field reflects the current run.
 		if completed := parseWorkerTimestamp(wjob.CompletedAt); completed != nil {
 			w.FinishedAt = completed
+		}
+		// Surface the worker's turn-level state on the Ready condition: a paused or
+		// an interrupted job waits for user input and is not ready to continue on
+		// its own; a running job is. The Ready condition is set once at submit and
+		// only flipped here, so the flip back to True happens exactly when the
+		// worker reports the job running again (its own PID check, so it is
+		// trusted without waiting for liveness verification).
+		switch {
+		case wjob.Status == workerStatusInterrupted:
+			setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+				Type:               kubeadpv1alpha1.ConditionTypeReady,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeadpv1alpha1.ReasonJobInterrupted,
+				Message:            "The job's running turn was interrupted; it waits for a message or a retry",
+				ObservedGeneration: job.Generation,
+			})
+		case wjob.Status == workerStatusPaused:
+			setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+				Type:               kubeadpv1alpha1.ConditionTypeReady,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeadpv1alpha1.ReasonJobPaused,
+				Message:            "The job is paused; resume it to continue (held messages are kept)",
+				ObservedGeneration: job.Generation,
+			})
+		case wjob.Status == "running":
+			setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+				Type:               kubeadpv1alpha1.ConditionTypeReady,
+				Status:             metav1.ConditionTrue,
+				Reason:             reasonWorkerJobStarted,
+				Message:            "The job runs on the worker",
+				ObservedGeneration: job.Generation,
+			})
 		}
 	}
 
@@ -1032,6 +1068,32 @@ func parseWorkerLiveness(live *kubeadp.JobLiveness) *WorkerLiveness {
 	return out
 }
 
+// mirrorWorkerQueuedMessages converts the worker's queue bookkeeping into the
+// mirrored form; nil when empty, so the field drops out of the Job status.
+func mirrorWorkerQueuedMessages(in []kubeadp.QueuedMessage) []kubeadpv1alpha1.WorkerQueuedMessage {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]kubeadpv1alpha1.WorkerQueuedMessage, 0, len(in))
+	for _, m := range in {
+		out = append(out, kubeadpv1alpha1.WorkerQueuedMessage{MessageID: m.MessageID, QueuedAt: m.QueuedAt})
+	}
+	return out
+}
+
+// mirrorWorkerDeliveredMessages converts the worker's delivery bookkeeping
+// into the mirrored form; nil when empty.
+func mirrorWorkerDeliveredMessages(in []kubeadp.DeliveredMessage) []kubeadpv1alpha1.WorkerDeliveredMessage {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]kubeadpv1alpha1.WorkerDeliveredMessage, 0, len(in))
+	for _, m := range in {
+		out = append(out, kubeadpv1alpha1.WorkerDeliveredMessage{Channel: m.Channel, At: m.At})
+	}
+	return out
+}
+
 func mirrorJobLiveness(live *kubeadp.JobLiveness) *kubeadpv1alpha1.WorkerJobLiveness {
 	if live == nil {
 		return nil
@@ -1082,27 +1144,61 @@ func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 			Reason:  "Completed",
 			Message: "Job completed successfully",
 		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionTrue,
+			Reason:             "Completed",
+			Message:            "Job completed successfully",
+			ObservedGeneration: job.Generation,
+		})
 	case "failed", "incomplete", "quota-exhausted":
+		reason := workerStatusReason(status)
+		msg := workerOutcomeMessage("Job finished with status "+status, workerReason(job))
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeSucceeded,
 			Status:  metav1.ConditionFalse,
-			Reason:  workerStatusReason(status),
-			Message: workerOutcomeMessage("Job finished with status "+status, workerReason(job)),
+			Reason:  reason,
+			Message: msg,
+		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             reason,
+			Message:            msg,
+			ObservedGeneration: job.Generation,
 		})
 	case "self-terminated", "killed":
+		reason := workerStatusReason(status)
+		msg := workerOutcomeMessage("Job stopped with status "+status, workerReason(job))
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeStopped,
 			Status:  metav1.ConditionTrue,
-			Reason:  workerStatusReason(status),
-			Message: workerOutcomeMessage("Job stopped with status "+status, workerReason(job)),
+			Reason:  reason,
+			Message: msg,
+		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             reason,
+			Message:            msg,
+			ObservedGeneration: job.Generation,
 		})
 	case "lost":
 		job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
+		reason := workerStatusReason(status)
+		msg := fmt.Sprintf("Job lost with status %s", status)
 		meta.SetStatusCondition(&job.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeJobLost,
 			Status:  metav1.ConditionTrue,
-			Reason:  workerStatusReason(status),
-			Message: fmt.Sprintf("Job lost with status %s", status),
+			Reason:  reason,
+			Message: msg,
+		})
+		setStatusConditionSanitized(&job.Status.Conditions, metav1.Condition{
+			Type:               kubeadpv1alpha1.ConditionTypeReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             reason,
+			Message:            msg,
+			ObservedGeneration: job.Generation,
 		})
 	}
 }

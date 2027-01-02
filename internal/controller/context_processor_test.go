@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -354,6 +355,21 @@ func TestResolveContextContentFromReader_Git(t *testing.T) {
 		}
 		if gm.depth != DefaultGitDepth {
 			t.Errorf("depth = %d, want default %d", gm.depth, DefaultGitDepth)
+		}
+	})
+
+	t.Run("depth 0 asks for the full history", func(t *testing.T) {
+		full := 0
+		item := &kubeadpv1alpha1.ContextItem{
+			Type: kubeadpv1alpha1.ContextTypeGit,
+			Git:  &kubeadpv1alpha1.GitContext{Repository: "https://github.com/example/repo.git", Depth: &full},
+		}
+		_, _, gm, err := resolveContextContentFromReader(reader, ctx, "default", "context", "/workspace", item, "/workspace/full")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg := planRepoSync("/workspace", []gitMount{*gm}).renderConfig(); !strings.Contains(cfg, "depth = 0\n") {
+			t.Errorf("repo-sync is not asked for the full history:\n%s", cfg)
 		}
 	})
 

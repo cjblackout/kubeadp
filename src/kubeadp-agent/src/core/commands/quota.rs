@@ -1,4 +1,4 @@
-//! `kubeadp-cli quota show`: shows the account's antigravity usage quota with a single
+//! `kubeadp-cli agent quota <agent>`: shows the account's antigravity usage quota with a single
 //! `-p "/usage"` turn (no model turn is consumed).
 //!
 //! The child runs the configured antigravity (`<config.antigravity_path>`) with the same

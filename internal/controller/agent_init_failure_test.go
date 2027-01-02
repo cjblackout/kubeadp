@@ -194,7 +194,11 @@ func TestObserveServerInitFailureIgnoresStalePods(t *testing.T) {
 		t.Helper()
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 		r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
-		return r.observeServerInitFailure(context.Background(), agent)
+		pod := r.currentServerPod(context.Background(), agent)
+		if pod == nil {
+			return initFailureObservation{}
+		}
+		return observeInitContainerFailure(pod)
 	}
 
 	t.Run("failure of a replaced pod does not count", func(t *testing.T) {
@@ -245,23 +249,66 @@ func TestObserveServerInitFailureIgnoresStalePods(t *testing.T) {
 	})
 }
 
+func TestPodStartProblem(t *testing.T) {
+	waiting := func(reason, message string) []corev1.ContainerStatus {
+		return []corev1.ContainerStatus{{Name: "kubeadp-agent", Image: "registry.example/agent:wrong",
+			State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: message}}}}
+	}
+	cases := []struct {
+		name string
+		pod  *corev1.Pod
+		want []string
+	}{
+		{"no pod", nil, nil},
+		{"starting", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: waiting("ContainerCreating", "")}}, nil},
+		{"waits for its init containers", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: waiting("PodInitializing", "")}}, nil},
+		{"running", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "kubeadp-agent", Ready: true}}}}, nil},
+		{"wrong image", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: waiting("ImagePullBackOff", "Back-off pulling image")}},
+			[]string{"kubeadp-agent", "registry.example/agent:wrong", "ImagePullBackOff", "Back-off pulling image"}},
+		{"wrong image of an init container", &corev1.Pod{Status: corev1.PodStatus{
+			InitContainerStatuses: waiting("ErrImagePull", "not found"), ContainerStatuses: waiting("PodInitializing", "")}},
+			[]string{"ErrImagePull", "not found"}},
+		{"missing Secret", &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: waiting("CreateContainerConfigError", `secret "login" not found`)}},
+			[]string{`secret "login" not found`}},
+		{"no node", &corev1.Pod{Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled,
+			Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/3 nodes are available: 3 Insufficient memory."}}}},
+			[]string{"not scheduled", "Insufficient memory"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := podStartProblem(tc.pod)
+			if len(tc.want) == 0 && got != "" {
+				t.Errorf("problem = %q, want none", got)
+			}
+			for _, part := range tc.want {
+				if !strings.Contains(got, part) {
+					t.Errorf("problem = %q, want it to contain %q", got, part)
+				}
+			}
+		})
+	}
+}
+
 func TestReadyConditionFor(t *testing.T) {
 	cases := []struct {
 		name          string
 		ready, deploy bool
 		worker        bool
+		problem       string
 		wantStatus    metav1.ConditionStatus
 		wantReason    string
 		wantInMessage string
 	}{
-		{"ready", true, true, true, metav1.ConditionTrue, "Ready", "ready"},
-		{"deployment rolling out", false, false, true, metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
-		{"worker not ready", false, true, false, metav1.ConditionFalse, "WorkerNotReady", "worker"},
-		{"neither ready", false, false, false, metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
+		{"ready", true, true, true, "", metav1.ConditionTrue, "Ready", "ready"},
+		{"deployment rolling out", false, false, true, "", metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
+		{"worker not ready", false, true, false, "", metav1.ConditionFalse, "WorkerNotReady", "worker"},
+		{"neither ready", false, false, false, "", metav1.ConditionFalse, "DeploymentNotReady", "deployment"},
+		{"pod cannot start", false, false, false, "container x: ImagePullBackOff", metav1.ConditionFalse, "DeploymentNotReady", "imagepullbackoff"},
+		{"old pod serves while the new one cannot start", true, true, true, "container x: ImagePullBackOff", metav1.ConditionTrue, "Ready", "ready"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			status, reason, message := readyConditionFor(tc.ready, tc.deploy, tc.worker)
+			status, reason, message := readyConditionFor(tc.ready, tc.deploy, tc.worker, tc.problem)
 			if status != tc.wantStatus || reason != tc.wantReason {
 				t.Errorf("got (%v, %q), want (%v, %q)", status, reason, tc.wantStatus, tc.wantReason)
 			}
@@ -279,4 +326,66 @@ func findAgentCondition(agent *kubeadpv1alpha1.Agent, condType string) *metav1.C
 		}
 	}
 	return nil
+}
+
+func TestInitContainerTerminationPolicyAndMissingSecretMessage(t *testing.T) {
+	c := buildRepoSyncContainer("--once", "/usr/local/bin/kubeadp-agent", "img:1", &repoSyncPlan{}, "/workspace", nil, agentConfig{})
+	if c.TerminationMessagePolicy != corev1.TerminationMessageFallbackToLogsOnError {
+		t.Fatalf("repo-sync-init TerminationMessagePolicy = %q, want %q", c.TerminationMessagePolicy, corev1.TerminationMessageFallbackToLogsOnError)
+	}
+
+	opt := true
+	pod := &corev1.Pod{
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{
+				{
+					Name: "repo-sync-init",
+					Env: []corev1.EnvVar{
+						{
+							Name: "GIT_TOKEN_GITHUB_COM",
+							ValueFrom: &corev1.EnvVarSource{
+								SecretKeyRef: &corev1.SecretKeySelector{
+									LocalObjectReference: corev1.LocalObjectReference{Name: "missing-git-secret"},
+									Key:                  "password",
+									Optional:             &opt,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{
+				{
+					Name: "repo-sync-init",
+					State: corev1.ContainerState{
+						Terminated: &corev1.ContainerStateTerminated{
+							ExitCode:   1,
+							FinishedAt: metav1.Now(),
+							Message:    "repo-sync: repo 'app' token_env names environment variable 'GIT_TOKEN_GITHUB_COM' which is not set",
+						},
+					},
+				},
+			},
+		},
+	}
+
+	obs := observeInitContainerFailure(pod)
+	for _, want := range []string{"missing-git-secret", "password"} {
+		if !strings.Contains(obs.Message, want) {
+			t.Fatalf("expected %q in init failure message %q", want, obs.Message)
+		}
+	}
+
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "ns"}}
+	reportInitFailure(context.Background(), agent, initFailureObservation{
+		ContainerName: "repo-sync-init",
+		ExitCode:      1,
+		Message:       "",
+	})
+	cond := findAgentCondition(agent, AgentConditionReady)
+	if cond == nil || strings.HasSuffix(cond.Message, ": ") {
+		t.Fatalf("empty termination message must not leave a trailing colon: %+v", cond)
+	}
 }

@@ -257,6 +257,32 @@ func TestFailRepetitionControl(t *testing.T) {
 	}
 }
 
+// A reconcile that reports a failure, plans a later attempt and returns without
+// an error has not ended the failure.
+func TestSucceededSinceKeepsWhatJustFailed(t *testing.T) {
+	sink, logger := testLogger()
+	now := time.Unix(1700000000, 0)
+	oldNow := rateNow
+	rateNow = func() time.Time { return now }
+	defer func() { rateNow = oldNow }()
+
+	const object = "reconcile:demo/agent"
+	for range 3 {
+		start := Now()
+		Fail(logger, LevelError, object+":apply the projects", "apply the projects", errors.New("project not found"))
+		SucceededSince(object, start)
+		now = now.Add(30 * time.Second)
+	}
+	if lines := sink.lines(); len(lines) != 1 {
+		t.Fatalf("three attempts of one lasting failure wrote %d lines, want 1: %v", len(lines), lines)
+	}
+	SucceededSince(object, Now())
+	lines := sink.lines()
+	if len(lines) != 2 || !strings.HasPrefix(lines[1].msg, "failure ended: ") {
+		t.Fatalf("lines after a clean attempt = %v, want one closing line", lines)
+	}
+}
+
 // TestGroupedInfoRefusalGrouped verifies that repeated identical 4xx refusals at
 // info level, grouped per (caller, permission), produce one line instead of one
 // per request, while a different caller or permission logs independently.

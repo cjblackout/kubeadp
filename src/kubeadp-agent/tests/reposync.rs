@@ -471,7 +471,7 @@ fn reposync_failed_fetch_starts_with_the_existing_checkout() {
 }
 
 #[test]
-fn reposync_once_syncs_the_others_and_fails_for_a_missing_checkout() {
+fn reposync_once_syncs_the_others_and_leaves_a_marker_for_a_missing_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let remote = make_remote(dir.path(), "good", 1);
     let gone = dir.path().join("gone.git");
@@ -496,12 +496,24 @@ fn reposync_once_syncs_the_others_and_fails_for_a_missing_checkout() {
 
     let out = run_bin(&["--once"], &cfg, &[]);
     assert!(
-        !out.status.success(),
-        "a missing checkout must stop the start"
+        out.status.success(),
+        "a missing checkout must not stop the start: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
     assert!(
         linked_dir(&links.join("good")).join("file.txt").exists(),
         "the other repository must be there"
+    );
+    // The repository without a checkout leaves a marker beside its source with
+    // a one-line reason, so the worker refuses its jobs until it can be cloned.
+    let marker =
+        kubeadp_agent::core::source::place_taken_marker(&dir.path().join("roots").join("gone"))
+            .unwrap();
+    let reason = std::fs::read_to_string(&marker).expect("marker written");
+    assert!(!reason.trim().is_empty(), "the marker must hold the reason");
+    assert!(
+        !reason.lines().nth(1).is_some(),
+        "the marker must be one line"
     );
 }
 
@@ -869,11 +881,12 @@ fn reposync_loop_default_never_exits_and_a_broken_repo_does_not_block_the_good_o
     let _ = child.wait();
 }
 
-/// A positive `max_failures` still aborts: with `max_failures = 1` a single
-/// failing repository makes the loop exit non-zero (the first cycle is
-/// immediate, so this happens at startup).
+/// A positive `max_failures` must not take the sidecar down for a repository
+/// that never had a checkout: it is expected to keep retrying until the
+/// credential works. The loop keeps running and leaves a marker with the
+/// reason.
 #[test]
-fn reposync_loop_aborts_when_a_positive_max_failures_is_reached() {
+fn reposync_loop_never_aborts_for_a_repository_that_never_worked() {
     let dir = tempfile::tempdir().unwrap();
     let broken_url = dir
         .path()
@@ -894,10 +907,61 @@ fn reposync_loop_aborts_when_a_positive_max_failures_is_reached() {
     write_config(&cfg, &toml);
 
     let mut child = spawn_loop(&["--loop"], &cfg, &log);
-    // The loop must exit on the first consecutive failure.
+    // The loop must keep running: the missing checkout is never counted toward
+    // the abort.
+    assert!(
+        poll(30, 200, || child.try_wait().ok().flatten().is_none()),
+        "repo-sync --loop must not abort for a repository that never worked"
+    );
+    // ...and it leaves the marker with a reason beside the source.
+    let marker =
+        kubeadp_agent::core::source::place_taken_marker(&root.join("roots").join("broken"))
+            .unwrap();
+    assert!(
+        poll(30, 200, || marker.exists()),
+        "a repository without a checkout must leave a marker"
+    );
+    let reason = std::fs::read_to_string(&marker).unwrap();
+    assert!(!reason.trim().is_empty(), "the marker must hold the reason");
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A positive `max_failures` still aborts for a repository that worked and
+/// then broke: that is a regression, not an initial failure, so it is counted.
+#[test]
+fn reposync_loop_aborts_when_a_checked_out_repository_breaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 1);
+    let root = dir.path().join("data");
+    let link = dir.path().join("workspace").join("proj");
+    let cfg = dir.path().join("cfg.toml");
+    let log = dir.path().join("loop.log");
+    let toml = format!(
+        "[repo_sync]\nmax_failures = 1\nrepos = [\n  \
+         {{ name = \"proj\", url = \"{}\", root = \"{}\", link = \"{}\", period_secs = 30 }},\n]\n",
+        remote.bare.to_str().unwrap(),
+        root.join("roots").join("proj").display(),
+        link.display(),
+    );
+    write_config(&cfg, &toml);
+
+    // First clone succeeds, so the repository has a checkout.
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Break the remote: now every fetch fails, and the repository that once
+    // worked aborts the loop once max_failures is reached.
+    std::fs::remove_dir_all(&remote.bare).unwrap();
+    let mut child = spawn_loop(&["--loop"], &cfg, &log);
     assert!(
         poll(30, 200, || child.try_wait().ok().flatten().is_some()),
-        "repo-sync --loop must exit once max_failures (1) is reached"
+        "repo-sync --loop must exit since a checked-out repository broke"
     );
     let status = child.wait().unwrap();
     assert!(
@@ -1753,4 +1817,616 @@ fn reposync_jobs_follow_a_repository_that_is_added_and_removed() {
         git_in(&store, &["remote", "get-url", "origin"]),
         link.to_str().unwrap()
     );
+}
+
+type AuthLog = Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+/// Minimal local smart-HTTP git server backed by `git http-backend`, recording
+/// received Authorization headers per request path.
+struct GitHttpServer {
+    addr: String,
+    auth_seen: AuthLog,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl GitHttpServer {
+    fn start(root: PathBuf) -> Self {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        let exec_path = String::from_utf8(
+            Command::new("git")
+                .arg("--exec-path")
+                .output()
+                .expect("git --exec-path")
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        let backend = PathBuf::from(exec_path).join("git-http-backend");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local git http server");
+        let addr = listener.local_addr().unwrap().to_string();
+        listener.set_nonblocking(true).unwrap();
+
+        let auth_seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let auth_bg = Arc::clone(&auth_seen);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+
+        let thread = std::thread::spawn(move || {
+            while !stop_bg.load(Ordering::Relaxed) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(s) => s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let mut parts = request_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET").to_string();
+                let full_target = parts.next().unwrap_or("/").to_string();
+                let (path_info, query) = match full_target.split_once('?') {
+                    Some((p, q)) => (p.to_string(), q.to_string()),
+                    None => (full_target.clone(), String::new()),
+                };
+                let mut content_length: usize = 0;
+                let mut content_type = String::new();
+                let mut auth_header = None;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+                    if trimmed.is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = trimmed.split_once(':') {
+                        let key = k.trim().to_ascii_lowercase();
+                        let val = v.trim().to_string();
+                        match key.as_str() {
+                            "content-length" => content_length = val.parse().unwrap_or(0),
+                            "content-type" => content_type = val,
+                            "authorization" => auth_header = Some(val),
+                            _ => {}
+                        }
+                    }
+                }
+                auth_bg
+                    .lock()
+                    .unwrap()
+                    .push((path_info.clone(), auth_header));
+                let mut body = vec![0u8; content_length];
+                if content_length > 0 {
+                    let _ = reader.read_exact(&mut body);
+                }
+                let mut cmd = Command::new(&backend);
+                cmd.env("GIT_PROJECT_ROOT", &root)
+                    .env("GIT_HTTP_EXPORT_ALL", "1")
+                    .env("REQUEST_METHOD", &method)
+                    .env("PATH_INFO", &path_info)
+                    .env("QUERY_STRING", &query)
+                    .env("CONTENT_LENGTH", content_length.to_string())
+                    .env("CONTENT_TYPE", &content_type)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null());
+                let Ok(mut child) = cmd.spawn() else {
+                    continue;
+                };
+                if !body.is_empty() {
+                    if let Some(mut si) = child.stdin.take() {
+                        let _ = si.write_all(&body);
+                    }
+                }
+                let Ok(out) = child.wait_with_output() else {
+                    continue;
+                };
+                let sep = out
+                    .stdout
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .map(|p| (p, 4))
+                    .or_else(|| {
+                        out.stdout
+                            .windows(2)
+                            .position(|w| w == b"\n\n")
+                            .map(|p| (p, 2))
+                    });
+                let (hdr_bytes, resp_body) = match sep {
+                    Some((p, n)) => (&out.stdout[..p], &out.stdout[p + n..]),
+                    None => (&b""[..], &out.stdout[..]),
+                };
+                let hdr_text = String::from_utf8_lossy(hdr_bytes);
+                let mut status = "200 OK".to_string();
+                let mut resp_headers = Vec::new();
+                for line in hdr_text.lines() {
+                    if let Some(s) = line.strip_prefix("Status:") {
+                        status = s.trim().to_string();
+                    } else if !line.trim().is_empty() {
+                        resp_headers.push(line.trim().to_string());
+                    }
+                }
+                let mut resp = format!("HTTP/1.1 {status}\r\n");
+                for h in resp_headers {
+                    resp.push_str(&h);
+                    resp.push_str("\r\n");
+                }
+                resp.push_str(&format!(
+                    "Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    resp_body.len()
+                ));
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.write_all(resp_body);
+            }
+        });
+
+        Self {
+            addr,
+            auth_seen,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    fn url(&self, repo_name: &str) -> String {
+        format!("http://{}/{repo_name}.git", self.addr)
+    }
+
+    fn seen_auth_for(&self, prefix: &str) -> Vec<Option<String>> {
+        self.auth_seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(p, _)| p.starts_with(prefix))
+            .map(|(_, a)| a.clone())
+            .collect()
+    }
+}
+
+impl Drop for GitHttpServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Builds a bare `leaf.git`, `sub.git` (with nested submodule `inner` -> `leaf`),
+/// and `main.git` (with submodule `libs/sub` -> `sub`) under `root`.
+fn make_nested_submodule_remotes(root: &Path, server: &GitHttpServer) {
+    let leaf = make_remote(root, "leaf", 1);
+    std::fs::write(leaf.work.join("leaf.txt"), "leaf-v1\n").unwrap();
+    git_ok(&leaf.work, &["add", "."]);
+    git_ok(&leaf.work, &["commit", "-q", "-m", "leaf"]);
+    git_ok(&leaf.work, &["push", "-q", "origin", "main"]);
+
+    let sub = make_remote(root, "sub", 1);
+    std::fs::write(sub.work.join("sub.txt"), "sub-v1\n").unwrap();
+    git_ok(&sub.work, &["add", "sub.txt"]);
+    git_ok(
+        &sub.work,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "-q",
+            "add",
+            &server.url("leaf"),
+            "inner",
+        ],
+    );
+    git_ok(&sub.work, &["commit", "-q", "-m", "add leaf submodule"]);
+    git_ok(&sub.work, &["push", "-q", "origin", "main"]);
+
+    let main_repo = make_remote(root, "main", 1);
+    git_ok(
+        &main_repo.work,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "-q",
+            "add",
+            &server.url("sub"),
+            "libs/sub",
+        ],
+    );
+    git_ok(
+        &main_repo.work,
+        &["commit", "-q", "-m", "add sub submodule"],
+    );
+    git_ok(&main_repo.work, &["push", "-q", "origin", "main"]);
+}
+
+#[test]
+fn reposync_recurse_submodules_populates_nested_and_false_leaves_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = GitHttpServer::start(dir.path().to_path_buf());
+    make_nested_submodule_remotes(dir.path(), &server);
+
+    // recurse_submodules = false: folder stays empty.
+    let link_off = dir.path().join("ws").join("off");
+    let cfg_off = dir.path().join("off.toml");
+    write_config(
+        &cfg_off,
+        &one_repo_config(
+            &dir.path().join("data-off"),
+            "off",
+            &server.url("main"),
+            &link_off,
+            ", depth = 1",
+        ),
+    );
+    let out = run_bin(&["--once"], &cfg_off, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !linked_dir(&link_off).join("libs/sub/sub.txt").exists(),
+        "recurse_submodules = false must not populate submodules"
+    );
+
+    // recurse_submodules = true: nested submodules are populated.
+    let link_on = dir.path().join("ws").join("on");
+    let cfg_on = dir.path().join("on.toml");
+    write_config(
+        &cfg_on,
+        &one_repo_config(
+            &dir.path().join("data-on"),
+            "on",
+            &server.url("main"),
+            &link_on,
+            ", depth = 1, recurse_submodules = true",
+        ),
+    );
+    let out = run_bin(&["--once"], &cfg_on, &[]);
+    assert!(
+        out.status.success(),
+        "sync with recurse_submodules failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(linked_dir(&link_on).join("libs/sub/sub.txt")).unwrap(),
+        "sub-v1\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(linked_dir(&link_on).join("libs/sub/inner/leaf.txt")).unwrap(),
+        "leaf-v1\n"
+    );
+}
+
+#[test]
+fn reposync_recurse_submodules_failure_keeps_previous_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = GitHttpServer::start(dir.path().to_path_buf());
+    make_nested_submodule_remotes(dir.path(), &server);
+
+    let root = dir.path().join("data");
+    let link = dir.path().join("ws").join("proj");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &one_repo_config(
+            &root,
+            "proj",
+            &server.url("main"),
+            &link,
+            ", depth = 1, recurse_submodules = true",
+        ),
+    );
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "initial sync failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let first_sha = linked_sha(&link).unwrap();
+
+    // Push a commit that references a missing submodule repository.
+    let main_work = dir.path().join("main-work");
+    let broken_url = server.url("does-not-exist");
+    std::fs::write(
+        main_work.join(".gitmodules"),
+        format!(
+            "[submodule \"libs/sub\"]\n\tpath = libs/sub\n\turl = {}\n[submodule \"libs/broken\"]\n\tpath = libs/broken\n\turl = {broken_url}\n",
+            server.url("sub")
+        ),
+    )
+    .unwrap();
+    let leaf_sha = git_in(&dir.path().join("leaf.git"), &["rev-parse", "main"]);
+    git_ok(&main_work, &["add", ".gitmodules"]);
+    git_ok(
+        &main_work,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{leaf_sha},libs/broken"),
+        ],
+    );
+    git_ok(&main_work, &["commit", "-q", "-m", "add broken submodule"]);
+    git_ok(&main_work, &["push", "-q", "origin", "main"]);
+
+    let out = run_bin(&["--once"], &cfg, &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("\"action\":\"degraded\""),
+        "broken submodule must log degraded sync failure, got: {err}"
+    );
+    assert!(
+        err.contains("libs/broken"),
+        "error must name the failing submodule, got: {err}"
+    );
+    assert_eq!(
+        linked_sha(&link).as_deref(),
+        Some(first_sha.as_str()),
+        "previous good checkout must remain linked after submodule failure"
+    );
+}
+
+#[test]
+fn reposync_recurse_submodules_rejects_unsafe_gitmodules() {
+    let cases = [
+        ("file_url", "evil", "libs/bad", "file:///etc/passwd"),
+        ("ext_url", "evil", "libs/bad", "ext::sh -c id"),
+        (
+            "escape_path",
+            "evil",
+            "../escape",
+            "https://example.com/sub.git",
+        ),
+        ("option_name", "a=b", "libs/bad", "../other"),
+    ];
+    for (name, submodule, path, url) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let server = GitHttpServer::start(dir.path().to_path_buf());
+        let main_repo = make_remote(dir.path(), "main", 1);
+        let dummy_sha = git_in(&main_repo.work, &["rev-parse", "HEAD"]);
+        std::fs::write(
+            main_repo.work.join(".gitmodules"),
+            format!("[submodule \"{submodule}\"]\n\tpath = {path}\n\turl = {url}\n"),
+        )
+        .unwrap();
+        git_ok(&main_repo.work, &["add", ".gitmodules"]);
+        if path != "../escape" {
+            git_ok(
+                &main_repo.work,
+                &[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("160000,{dummy_sha},{path}"),
+                ],
+            );
+        }
+        git_ok(&main_repo.work, &["commit", "-q", "-m", "unsafe"]);
+        git_ok(&main_repo.work, &["push", "-q", "origin", "main"]);
+
+        let link = dir.path().join("ws").join("proj");
+        let cfg = dir.path().join("cfg.toml");
+        write_config(
+            &cfg,
+            &one_repo_config(
+                &dir.path().join("data"),
+                "proj",
+                &server.url("main"),
+                &link,
+                ", depth = 1, recurse_submodules = true",
+            ),
+        );
+        let out = run_bin(&["--once"], &cfg, &[]);
+        assert!(
+            out.status.success(),
+            "case {name}: the Agent must start even when a repository is refused"
+        );
+        assert!(
+            !link.exists(),
+            "case {name}: rejected checkout must not be linked"
+        );
+        let marker = marker_of(&cfg);
+        assert!(
+            marker.exists(),
+            "case {name}: a refused repository leaves a marker with the reason"
+        );
+        let reason = std::fs::read_to_string(&marker).unwrap();
+        let line = reason.trim();
+        assert!(
+            !line.is_empty() && !line.contains('\n'),
+            "case {name}: marker holds a one-line reason, got {reason:?}"
+        );
+    }
+}
+
+#[test]
+fn reposync_recurse_submodules_credentials_stay_on_same_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let other_dir = tempfile::tempdir().unwrap();
+    let main_server = GitHttpServer::start(dir.path().to_path_buf());
+    let other_server = GitHttpServer::start(other_dir.path().to_path_buf());
+
+    let other_sub = make_remote(other_dir.path(), "other", 1);
+    std::fs::write(other_sub.work.join("other.txt"), "other\n").unwrap();
+    git_ok(&other_sub.work, &["add", "."]);
+    git_ok(&other_sub.work, &["commit", "-q", "-m", "other"]);
+    git_ok(&other_sub.work, &["push", "-q", "origin", "main"]);
+
+    let main_repo = make_remote(dir.path(), "main", 1);
+    git_ok(
+        &main_repo.work,
+        &[
+            "submodule",
+            "-q",
+            "add",
+            &other_server.url("other"),
+            "libs/other",
+        ],
+    );
+    git_ok(&main_repo.work, &["commit", "-q", "-m", "add other"]);
+    git_ok(&main_repo.work, &["push", "-q", "origin", "main"]);
+
+    let link = dir.path().join("ws").join("proj");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &one_repo_config(
+            &dir.path().join("data"),
+            "proj",
+            &main_server.url("main"),
+            &link,
+            ", depth = 1, recurse_submodules = true, token_env = \"TEST_SYNC_TOKEN\"",
+        ),
+    );
+    let out = run_bin(&["--once"], &cfg, &[("TEST_SYNC_TOKEN", "s3cr3t-tok")]);
+    assert!(
+        out.status.success(),
+        "sync failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        other_server
+            .seen_auth_for("/other.git")
+            .iter()
+            .all(|h| h.is_none()),
+        "repository credentials must never be sent to another host: {:?}",
+        other_server.seen_auth_for("/other.git")
+    );
+}
+
+#[test]
+fn reposync_recurse_submodules_populates_session_offline() {
+    use kubeadp_agent::core::config::Config;
+    use kubeadp_agent::orchestrate::config::SessionConfig;
+    use kubeadp_agent::orchestrate::session_repo;
+
+    let dir = tempfile::tempdir().unwrap();
+    let server = GitHttpServer::start(dir.path().to_path_buf());
+    make_nested_submodule_remotes(dir.path(), &server);
+
+    let ws = dir.path().join("workspace");
+    let link = ws.join("shop/contexts/app");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &format!(
+            "[repo_sync]\nrepos = [\n  {{ name = \"shop.app\", url = \"{}\", root = \"{}\", link = \"{}\", depth = 1, recurse_submodules = true }},\n]\n",
+            server.url("main"),
+            ws.join(".roots/shop.app").display(),
+            link.display()
+        ),
+    );
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "repo-sync failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Stop the HTTP server: session creation must need no network and no creds.
+    drop(server);
+
+    let config = Config {
+        workspace_root: ws.clone(),
+        repos_root: ws.join(".agent-repos"),
+        state_root: dir.path().join("state"),
+        ..Default::default()
+    };
+    let session_dir = ws.join("shop/sessions/sess-1");
+    let session: SessionConfig = serde_json::from_value(serde_json::json!({
+        "name": "s-sess-1",
+        "workdir": session_dir,
+        "session_id": "sess-1",
+        "repository": {"key": "shop/app", "branch": "session/sess-1", "base_branch": null},
+    }))
+    .unwrap();
+    session_repo::prepare(&config, &session).expect("session prepare failed");
+    assert_eq!(
+        std::fs::read_to_string(session_dir.join("libs/sub/sub.txt")).unwrap(),
+        "sub-v1\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(session_dir.join("libs/sub/inner/leaf.txt")).unwrap(),
+        "leaf-v1\n"
+    );
+}
+
+#[test]
+fn reposync_recurse_submodules_populates_job_worktree_offline_and_removes() {
+    use kubeadp_agent::core::config::Config;
+    use kubeadp_agent::core::{contexts, git, repos};
+
+    let dir = tempfile::tempdir().unwrap();
+    let server = GitHttpServer::start(dir.path().to_path_buf());
+    make_nested_submodule_remotes(dir.path(), &server);
+
+    let ws = dir.path().join("workspace");
+    let link = ws.join("shop/contexts/app");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &format!(
+            "[repo_sync]\nrepos = [\n  {{ name = \"shop.app\", url = \"{}\", root = \"{}\", link = \"{}\", depth = 1, recurse_submodules = true }},\n]\n",
+            server.url("main"),
+            ws.join(".roots/shop.app").display(),
+            link.display()
+        ),
+    );
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "repo-sync failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Stop the HTTP server: job worktree must populate submodules offline.
+    drop(server);
+
+    let config = Config {
+        workspace_root: ws.clone(),
+        repos_root: ws.join(".agent-repos"),
+        state_root: dir.path().join("state"),
+        ..Default::default()
+    };
+    let (store, base) = repos::ensure_repo_and_base(&config, "shop/app", &link, "HEAD").unwrap();
+    let job_wt = ws.join("shop/jobs/job123456789");
+    git::create_worktree(&store, &job_wt, "job/job123456789", &base).unwrap();
+    contexts::populate_submodules_from_checkout(&job_wt, &link).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(job_wt.join("libs/sub/sub.txt")).unwrap(),
+        "sub-v1\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(job_wt.join("libs/sub/inner/leaf.txt")).unwrap(),
+        "leaf-v1\n"
+    );
+    // The submodule gitdir must live in the job store, never in .roots/.
+    let sub_git = std::fs::read_to_string(job_wt.join("libs/sub/.git")).unwrap();
+    assert!(
+        sub_git.contains(".agent-repos") && !sub_git.contains(".roots"),
+        "submodule gitdir must be inside the job store, got: {sub_git}"
+    );
+    // The job owns copies: no file is shared with the store of repo-sync.
+    let linked = Command::new("find")
+        .args([&store, &job_wt])
+        .args(["-path", "*modules*", "-type", "f", "-links", "+1"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&linked.stdout), "");
+    // Removal with submodules must succeed and leave no folder behind.
+    git::remove_worktree(&store, &job_wt).unwrap();
+    assert!(!job_wt.exists(), "job worktree folder must be removed");
 }

@@ -1,4 +1,4 @@
-//! `kubeadp-cli worker info` -- one command answering "is the server healthy and what
+//! `kubeadp-cli agent info <agent>` -- one command answering "is the server healthy and what
 //! can jobs do": server identity/uptime, resolved config, current capacity,
 //! disk headroom, auth credential state, and toolchain availability.
 //!

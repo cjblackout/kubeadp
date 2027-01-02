@@ -1176,3 +1176,107 @@ func TestStartedJobWithoutProjectFollowsItsWorkerJob(t *testing.T) {
 		t.Fatalf("phase = %s, want Completed; conditions %+v", got.Status.Phase, got.Status.Conditions)
 	}
 }
+
+// TestReadyConditionTracksWorkerTurnState pins the Ready condition as a
+// turn-level signal: a paused or an interrupted worker job is not ready to
+// continue on its own (False with a distinct reason), and a verified running
+// job is (True). The message-queue bookkeeping is mirrored onto the worker
+// status and cleared when the worker reports none.
+func TestReadyConditionTracksWorkerTurnState(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+
+	run := func(t *testing.T, workerStatus string, extra *kubeadp.Job) *kubeadpv1alpha1.Job {
+		t.Helper()
+		fw := fakeWorker.New("token-xyz")
+		t.Cleanup(fw.Close)
+		jobID := "job-" + workerStatus
+		j := &kubeadp.Job{JobID: jobID, Status: workerStatus, Engine: "opencode"}
+		if extra != nil {
+			j.QueuedMessages = extra.QueuedMessages
+			j.DeliveredMessages = extra.DeliveredMessages
+		}
+		fw.AddJob(j)
+
+		agent := &kubeadpv1alpha1.Agent{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"},
+			Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+		}
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: KubeadpSecretName("test-agent"), Namespace: "default"},
+			Data:       map[string][]byte{KubeadpAPITokenKey: []byte("token-xyz")},
+		}
+		job := &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: "job-" + workerStatus, Namespace: "default"},
+			Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "test-agent"}},
+			Status: kubeadpv1alpha1.JobExecutionStatus{
+				Phase:  kubeadpv1alpha1.JobPhaseRunning,
+				JobID:  jobID,
+				Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: workerStatus},
+			},
+		}
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).
+			WithObjects(agent, secret, job).Build()
+		r := &JobReconciler{Client: cl, Scheme: scheme}
+		if _, err := r.syncWorkerJob(context.Background(), job); err != nil {
+			t.Fatalf("syncWorkerJob (%s): %v", workerStatus, err)
+		}
+		return getTestJob(t, cl, "job-"+workerStatus)
+	}
+
+	// Interrupted: not ready, with its own reason.
+	interrupted := run(t, "interrupted", &kubeadp.Job{
+		QueuedMessages:    []kubeadp.QueuedMessage{{MessageID: "msg-1", QueuedAt: 1798761600}},
+		DeliveredMessages: []kubeadp.DeliveredMessage{{Channel: "resume", At: 1798761590}},
+	})
+	c := meta.FindStatusCondition(interrupted.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != kubeadpv1alpha1.ReasonJobInterrupted {
+		t.Fatalf("ready condition = %+v, want False/%s", c, kubeadpv1alpha1.ReasonJobInterrupted)
+	}
+	if interrupted.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Errorf("interrupted job phase = %s, want Running", interrupted.Status.Phase)
+	}
+	if w := interrupted.Status.Worker; w == nil || w.Status != "interrupted" {
+		t.Errorf("worker status = %+v, want interrupted", w)
+	}
+	if w := interrupted.Status.Worker; w == nil || len(w.QueuedMessages) != 1 || w.QueuedMessages[0].MessageID != "msg-1" {
+		t.Errorf("queued messages not mirrored: %+v", w)
+	}
+	if w := interrupted.Status.Worker; w == nil || len(w.DeliveredMessages) != 1 || w.DeliveredMessages[0].Channel != "resume" {
+		t.Errorf("delivered messages not mirrored: %+v", w)
+	}
+
+	// Paused: not ready, with its own reason.
+	paused := run(t, "paused", nil)
+	c = meta.FindStatusCondition(paused.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != kubeadpv1alpha1.ReasonJobPaused {
+		t.Fatalf("ready condition = %+v, want False/%s", c, kubeadpv1alpha1.ReasonJobPaused)
+	}
+	if paused.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Errorf("paused job phase = %s, want Running", paused.Status.Phase)
+	}
+
+	// Running (legacy worker, no liveness): ready, and the empty queue
+	// bookkeeping is cleared.
+	running := run(t, "running", nil)
+	c = meta.FindStatusCondition(running.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "WorkerJobStarted" {
+		t.Fatalf("ready condition = %+v, want True/WorkerJobStarted", c)
+	}
+
+	// Stopping an interrupted job must replace False/JobInterrupted on Ready
+	// with the terminal outcome instead of leaving JobInterrupted stuck.
+	interruptedStopped := interrupted.DeepCopy()
+	mapWorkerStatusToJobOutcome(interruptedStopped, "killed")
+	c = meta.FindStatusCondition(interruptedStopped.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != kubeadpv1alpha1.ReasonJobKilled {
+		t.Fatalf("ready condition after stopping interrupted job = %+v, want False/%s", c, kubeadpv1alpha1.ReasonJobKilled)
+	}
+	interruptedDone := interrupted.DeepCopy()
+	mapWorkerStatusToJobOutcome(interruptedDone, "done")
+	c = meta.FindStatusCondition(interruptedDone.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "Completed" {
+		t.Fatalf("ready condition after completing interrupted job = %+v, want True/Completed", c)
+	}
+}

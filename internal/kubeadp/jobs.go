@@ -45,6 +45,22 @@ type JobLiveness struct {
 	Compacting bool `json:"compacting,omitempty"`
 }
 
+// QueuedMessage is a message queued for a job, awaiting its next turn.
+type QueuedMessage struct {
+	// MessageID is the queue entry id minted by the worker.
+	MessageID string `json:"message_id"`
+	// QueuedAt is the Unix seconds the message was queued.
+	QueuedAt int64 `json:"queued_at"`
+}
+
+// DeliveredMessage is a queue message that was injected into a turn.
+type DeliveredMessage struct {
+	// Channel is how the message reached the engine (store, resume, drain, turn).
+	Channel string `json:"channel"`
+	// At is the Unix seconds the message was injected.
+	At int64 `json:"at"`
+}
+
 // JobContexts are files and repositories the worker writes into the worktree of a job before its
 // engine starts. Paths are relative to the worktree.
 type JobContexts struct {
@@ -158,11 +174,13 @@ type Job struct {
 	// was started. The controller sets it to the UID of the Job CR that
 	// submitted the job, so a worker job can be matched back to its Job CR
 	// even before status.jobId has been written.
-	IdempotencyKey  string          `json:"idempotency_key,omitempty"`
-	Reason          string          `json:"reason,omitempty"`
-	Live            *JobLiveness    `json:"live,omitempty"`
-	HindsightMemory map[string]any  `json:"hindsight_memory,omitempty"`
-	Raw             json.RawMessage `json:"-"`
+	IdempotencyKey    string             `json:"idempotency_key,omitempty"`
+	Reason            string             `json:"reason,omitempty"`
+	Live              *JobLiveness       `json:"live,omitempty"`
+	HindsightMemory   map[string]any     `json:"hindsight_memory,omitempty"`
+	QueuedMessages    []QueuedMessage    `json:"queued_messages,omitempty"`
+	DeliveredMessages []DeliveredMessage `json:"delivered_messages,omitempty"`
+	Raw               json.RawMessage    `json:"-"`
 }
 
 // UnmarshalJSON implements custom unmarshaling to handle { "job": { ... } } or flat { "job_id": ... }
@@ -170,53 +188,57 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 	j.Raw = append(j.Raw[:0], b...)
 	var wrapper struct {
 		Job *struct {
-			JobID           string         `json:"job_id"`
-			Status          string         `json:"status"`
-			Project         string         `json:"project"`
-			Prompt          string         `json:"prompt"`
-			Engine          string         `json:"engine"`
-			Model           string         `json:"model"`
-			Branch          string         `json:"branch"`
-			Worktree        string         `json:"worktree_path"`
-			ConversationID  string         `json:"conversation_id"`
-			CreatedAt       string         `json:"created_at"`
-			StartedAt       string         `json:"started_at"`
-			CompletedAt     string         `json:"completed_at"`
-			FinishedAt      string         `json:"finished_at"`
-			ElapsedSeconds  int64          `json:"elapsed_seconds"`
-			Commit          string         `json:"commit"`
-			Commits         []string       `json:"commits"`
-			ExitCode        *int           `json:"exit_code"`
-			Error           string         `json:"error"`
-			Origin          string         `json:"origin"`
-			IdempotencyKey  string         `json:"idempotency_key"`
-			Reason          string         `json:"reason"`
-			Live            *JobLiveness   `json:"live"`
-			HindsightMemory map[string]any `json:"hindsight_memory"`
+			JobID             string             `json:"job_id"`
+			Status            string             `json:"status"`
+			Project           string             `json:"project"`
+			Prompt            string             `json:"prompt"`
+			Engine            string             `json:"engine"`
+			Model             string             `json:"model"`
+			Branch            string             `json:"branch"`
+			Worktree          string             `json:"worktree_path"`
+			ConversationID    string             `json:"conversation_id"`
+			CreatedAt         string             `json:"created_at"`
+			StartedAt         string             `json:"started_at"`
+			CompletedAt       string             `json:"completed_at"`
+			FinishedAt        string             `json:"finished_at"`
+			ElapsedSeconds    int64              `json:"elapsed_seconds"`
+			Commit            string             `json:"commit"`
+			Commits           []string           `json:"commits"`
+			ExitCode          *int               `json:"exit_code"`
+			Error             string             `json:"error"`
+			Origin            string             `json:"origin"`
+			IdempotencyKey    string             `json:"idempotency_key"`
+			Reason            string             `json:"reason"`
+			Live              *JobLiveness       `json:"live"`
+			HindsightMemory   map[string]any     `json:"hindsight_memory"`
+			QueuedMessages    []QueuedMessage    `json:"queued_messages"`
+			DeliveredMessages []DeliveredMessage `json:"delivered_messages"`
 		} `json:"job"`
-		JobID           string         `json:"job_id"`
-		Status          string         `json:"status"`
-		Project         string         `json:"project"`
-		Prompt          string         `json:"prompt"`
-		Engine          string         `json:"engine"`
-		Model           string         `json:"model"`
-		Branch          string         `json:"branch"`
-		Worktree        string         `json:"worktree_path"`
-		ConversationID  string         `json:"conversation_id"`
-		CreatedAt       string         `json:"created_at"`
-		StartedAt       string         `json:"started_at"`
-		CompletedAt     string         `json:"completed_at"`
-		FinishedAt      string         `json:"finished_at"`
-		ElapsedSeconds  int64          `json:"elapsed_seconds"`
-		Commit          string         `json:"commit"`
-		Commits         []string       `json:"commits"`
-		ExitCode        *int           `json:"exit_code"`
-		Error           string         `json:"error"`
-		Origin          string         `json:"origin"`
-		IdempotencyKey  string         `json:"idempotency_key"`
-		Reason          string         `json:"reason"`
-		Live            *JobLiveness   `json:"live"`
-		HindsightMemory map[string]any `json:"hindsight_memory"`
+		JobID             string             `json:"job_id"`
+		Status            string             `json:"status"`
+		Project           string             `json:"project"`
+		Prompt            string             `json:"prompt"`
+		Engine            string             `json:"engine"`
+		Model             string             `json:"model"`
+		Branch            string             `json:"branch"`
+		Worktree          string             `json:"worktree_path"`
+		ConversationID    string             `json:"conversation_id"`
+		CreatedAt         string             `json:"created_at"`
+		StartedAt         string             `json:"started_at"`
+		CompletedAt       string             `json:"completed_at"`
+		FinishedAt        string             `json:"finished_at"`
+		ElapsedSeconds    int64              `json:"elapsed_seconds"`
+		Commit            string             `json:"commit"`
+		Commits           []string           `json:"commits"`
+		ExitCode          *int               `json:"exit_code"`
+		Error             string             `json:"error"`
+		Origin            string             `json:"origin"`
+		IdempotencyKey    string             `json:"idempotency_key"`
+		Reason            string             `json:"reason"`
+		Live              *JobLiveness       `json:"live"`
+		HindsightMemory   map[string]any     `json:"hindsight_memory"`
+		QueuedMessages    []QueuedMessage    `json:"queued_messages"`
+		DeliveredMessages []DeliveredMessage `json:"delivered_messages"`
 	}
 	if err := json.Unmarshal(b, &wrapper); err != nil {
 		return j.unmarshalTolerant(b)
@@ -245,6 +267,8 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Reason = wrapper.Job.Reason
 		j.Live = wrapper.Job.Live
 		j.HindsightMemory = wrapper.Job.HindsightMemory
+		j.QueuedMessages = wrapper.Job.QueuedMessages
+		j.DeliveredMessages = wrapper.Job.DeliveredMessages
 	} else {
 		j.JobID = wrapper.JobID
 		j.Status = wrapper.Status
@@ -269,6 +293,8 @@ func (j *Job) UnmarshalJSON(b []byte) error {
 		j.Reason = wrapper.Reason
 		j.Live = wrapper.Live
 		j.HindsightMemory = wrapper.HindsightMemory
+		j.QueuedMessages = wrapper.QueuedMessages
+		j.DeliveredMessages = wrapper.DeliveredMessages
 	}
 	return nil
 }
@@ -324,6 +350,8 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 	decodeField("idempotency_key", &j.IdempotencyKey)
 	decodeField("reason", &j.Reason)
 	decodeField("hindsight_memory", &j.HindsightMemory)
+	decodeField("queued_messages", &j.QueuedMessages)
+	decodeField("delivered_messages", &j.DeliveredMessages)
 	if rawLive, ok := top["live"]; ok && len(rawLive) > 0 && string(rawLive) != "null" {
 		var liveObj map[string]json.RawMessage
 		if err := json.Unmarshal(rawLive, &liveObj); err != nil {
@@ -395,11 +423,14 @@ type JobUsage struct {
 
 // JobResult represents the final structured result of a job.
 type JobResult struct {
-	JobID    string    `json:"job_id"`
-	Status   string    `json:"status"`
-	Response string    `json:"response"`
-	Error    string    `json:"error"`
-	Usage    *JobUsage `json:"usage,omitempty"`
+	JobID    string `json:"job_id"`
+	Status   string `json:"status"`
+	Response string `json:"response"`
+	Error    string `json:"error"`
+	// Reason is the worker's recorded cause of a non-done terminal outcome
+	// (engine error text, or the kill reason for stopped/timed-out jobs).
+	Reason string    `json:"reason,omitempty"`
+	Usage  *JobUsage `json:"usage,omitempty"`
 }
 
 // Event represents a Server-Sent Event emitted by GET /api/v1/jobs/{id}/events.
@@ -1074,12 +1105,18 @@ type MessageResult struct {
 	Delivered bool `json:"delivered,omitempty"`
 	// Queued is true when the message was queued for the job's next turn.
 	Queued bool `json:"queued,omitempty"`
+	// Delivery is the worker's own label for what happened with the message:
+	// "live" (stored in the engine's conversation and seen in the turn that is
+	// running right now), "stored" (saved in the conversation, seen at the next
+	// step or turn) or "queued" (held by the worker, delivered at the next
+	// resume or retry). Empty for older workers that answer only the flags.
+	Delivery string `json:"delivery,omitempty"`
 }
 
 // Message delivers a message to a job's queue (POST /api/v1/jobs/{id}/message).
-// The worker reports whether the message was delivered to the running turn or
-// queued for the next one; older workers answer without flags, which the caller
-// treats as delivered.
+// The worker reports how it handled the message: the delivered/queued flags
+// plus a delivery label ("live", "stored" or "queued"); older workers answer
+// without the label, which the caller falls back to the flags.
 func (c *Client) Message(ctx context.Context, jobID, text string) (*MessageResult, error) {
 	path := fmt.Sprintf("/api/v1/jobs/%s/message", url.PathEscape(jobID))
 	body := map[string]string{

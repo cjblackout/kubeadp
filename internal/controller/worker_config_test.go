@@ -352,3 +352,28 @@ func TestRenderWorkerConfigQuotaBadCost(t *testing.T) {
 		t.Errorf("expected error key quota.budgets.fiveHour.costUSD, got %+v", rendered.Errors)
 	}
 }
+
+func TestRenderWorkerConfigGlobalInstructionsFile(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		Spec: kubeadpv1alpha1.AgentSpec{
+			Instructions: &kubeadpv1alpha1.OrchestratorInstructions{
+				Global: &corev1.ConfigMapKeySelector{
+					LocalObjectReference: corev1.LocalObjectReference{Name: "global-rules"},
+					Key:                  "rules.md",
+				},
+			},
+		},
+	}
+	rendered := RenderWorkerConfig(agent, nil, nil)
+	tomlStr := string(rendered.ConfigTOML)
+	want := `instructions_file = "/etc/kubeadp-agent/instructions/global.md"`
+	if !strings.Contains(tomlStr, "[common]") || !strings.Contains(tomlStr, want) {
+		t.Fatalf("expected [common] %s in config.toml, got:\n%s", want, tomlStr)
+	}
+
+	// Without spec.instructions.global, instructions_file must not be emitted.
+	empty := string(RenderWorkerConfig(&kubeadpv1alpha1.Agent{}, nil, nil).ConfigTOML)
+	if strings.Contains(empty, "instructions_file") {
+		t.Fatalf("did not expect instructions_file without spec.instructions.global, got:\n%s", empty)
+	}
+}

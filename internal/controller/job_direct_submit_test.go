@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,6 +22,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
@@ -735,5 +738,316 @@ func TestSubmitJobToWorker_DeletedBeforeTheStartStartsNothing(t *testing.T) {
 	}
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("a deleted Job was sent to the agent %d times", n)
+	}
+}
+
+// The requeue delay depends on what the start attempt found: while the agent
+// prepares the job (submit context expired, or 409 start_in_progress) the Job
+// requeues quickly, because the repeated request with the same idempotency key
+// binds it as soon as the agent answers. Every other transient error keeps the
+// 30-second backoff, and a permanent server error counts toward the attempt
+// limit.
+func TestSubmitJobToWorker_RequeueTimePerError(t *testing.T) {
+	transientBody := func(code string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "error": "try again"})
+		}
+	}
+	for _, tc := range []struct {
+		name          string
+		handler       http.HandlerFunc
+		shrinkTimeout bool
+		wantDelay     time.Duration
+		wantReason    string
+		wantAttempts  bool
+	}{
+		{
+			name: "submit context expired",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				// Block until the request context is done, with a bound: an
+				// HTTP/1 server does not notice a client abort while the
+				// handler does no connection I/O, so the context may stay open
+				// after the client gave up. The bound keeps the test (and the
+				// server shutdown) finite; the client's 100 ms deadline fires
+				// first either way.
+				select {
+				case <-r.Context().Done():
+				case <-time.After(500 * time.Millisecond):
+				}
+				w.WriteHeader(http.StatusGatewayTimeout)
+			},
+			shrinkTimeout: true,
+			wantDelay:     directSubmitPreparingRequeue,
+			wantReason:    "AgentPreparing",
+		},
+		{
+			name:       "409 start_in_progress",
+			handler:    transientBody(codeStartInProgress),
+			wantDelay:  directSubmitPreparingRequeue,
+			wantReason: "AgentPreparing",
+		},
+		{
+			name:       "409 other code",
+			handler:    transientBody("transient"),
+			wantDelay:  directSubmitMaxBackoff,
+			wantReason: "SubmitRetrying",
+		},
+		{
+			name: "429 Too Many Requests",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "slow_down", "error": "try again"})
+			},
+			wantDelay:  directSubmitMaxBackoff,
+			wantReason: "SubmitRetrying",
+		},
+		{
+			name: "503 Service Unavailable",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "unavailable", "error": "restarting"})
+			},
+			wantDelay:  directSubmitMaxBackoff,
+			wantReason: "SubmitRetrying",
+		},
+		{
+			name: "connection dropped",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				// Drop the connection without answering: the client sees a
+				// transport error (like a refused connection), not an HTTP
+				// response. A closed random port is not usable here, because
+				// the port may be taken by another process before the dial.
+				if h, ok := w.(http.Hijacker); ok {
+					if conn, _, err := h.Hijack(); err == nil {
+						_ = conn.Close()
+					}
+				}
+			},
+			wantDelay:  directSubmitMaxBackoff,
+			wantReason: "SubmitRetrying",
+		},
+		{
+			name: "500 Internal Server Error",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "internal", "error": "boom"})
+			},
+			wantDelay:    directSubmitBaseBackoff,
+			wantReason:   "SubmitRetrying",
+			wantAttempts: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.shrinkTimeout {
+				orig := directSubmitTimeout
+				directSubmitTimeout = 100 * time.Millisecond
+				t.Cleanup(func() { directSubmitTimeout = orig })
+			}
+			handler := tc.handler
+			if handler == nil {
+				handler = func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			}
+			r, job, _, _ := newDirectSubmitTestEnv(t, handler)
+			r.Clock = &fakePassiveClock{now: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)}
+
+			res, err := r.submitJobToWorker(context.Background(), job, agentConfig{workspaceDir: "/workspace"})
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if res.RequeueAfter != tc.wantDelay {
+				t.Fatalf("expected requeue after %s, got %s", tc.wantDelay, res.RequeueAfter)
+			}
+			got := &kubeadpv1alpha1.Job{}
+			_ = r.Get(context.Background(), types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, got)
+			if got.Status.Phase != kubeadpv1alpha1.JobPhasePending {
+				t.Fatalf("expected Pending, got %s", got.Status.Phase)
+			}
+			c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+			if c == nil || c.Reason != tc.wantReason {
+				t.Fatalf("expected Ready reason %s, got %+v", tc.wantReason, c)
+			}
+			if _, hasAttempts := got.Annotations[directSubmitAttemptsAnnotation]; hasAttempts != tc.wantAttempts {
+				t.Fatalf("expected hasAttempts=%v, got %v (annotations=%v)", tc.wantAttempts, hasAttempts, got.Annotations)
+			}
+		})
+	}
+}
+
+// A start the agent answers 409 start_in_progress for keeps the Job pending
+// with a quick requeue and the preparing condition; when the start finally
+// answers with the job, the Job binds exactly once and is not submitted again.
+func TestSubmitJobToWorker_409TwiceThenStartBindsOnce(t *testing.T) {
+	const workerJobID = "agent-prepared-1"
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var keys []string
+
+	r, job, _, _ := newDirectSubmitTestEnv(t, func(w http.ResponseWriter, req *http.Request) {
+		n := calls.Add(1)
+		var body map[string]any
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		if k, ok := body["idempotency_key"].(string); ok {
+			mu.Lock()
+			keys = append(keys, k)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if n <= 2 {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "start_in_progress", "error": "a start with this idempotency key is already in progress"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"job_id": workerJobID}})
+	})
+	r.Clock = &fakePassiveClock{now: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)}
+	cfg := agentConfig{workspaceDir: "/workspace"}
+
+	// First 409: quick requeue, preparing condition, still Pending.
+	res, err := r.submitJobToWorker(context.Background(), job, cfg)
+	if err != nil {
+		t.Fatalf("first submit unexpected err: %v", err)
+	}
+	if res.RequeueAfter != directSubmitPreparingRequeue {
+		t.Fatalf("expected requeue after %s, got %s", directSubmitPreparingRequeue, res.RequeueAfter)
+	}
+	got := &kubeadpv1alpha1.Job{}
+	_ = r.Get(context.Background(), types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, got)
+	if got.Status.Phase != kubeadpv1alpha1.JobPhasePending || got.Status.JobID != "" {
+		t.Fatalf("expected Pending without JobID after 409, got phase=%s id=%q", got.Status.Phase, got.Status.JobID)
+	}
+	c := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Reason != "AgentPreparing" {
+		t.Fatalf("expected AgentPreparing condition, got %+v", c)
+	}
+	if strings.Contains(c.Message, "kubeadp api error") || strings.Contains(c.Message, "context deadline") {
+		t.Fatalf("condition message must not carry the raw Go error text: %q", c.Message)
+	}
+	rvAfterFirst := got.ResourceVersion
+
+	// Second 409: same requeue, and nothing changed, so no status write.
+	res, err = r.submitJobToWorker(context.Background(), got, cfg)
+	if err != nil {
+		t.Fatalf("second submit unexpected err: %v", err)
+	}
+	if res.RequeueAfter != directSubmitPreparingRequeue {
+		t.Fatalf("expected requeue after %s, got %s", directSubmitPreparingRequeue, res.RequeueAfter)
+	}
+	_ = r.Get(context.Background(), types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, got)
+	if got.ResourceVersion != rvAfterFirst {
+		t.Fatalf("expected no status churn while the condition is unchanged (rv %s != %s)", rvAfterFirst, got.ResourceVersion)
+	}
+	c = meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Reason != "AgentPreparing" {
+		t.Fatalf("expected AgentPreparing condition to persist, got %+v", c)
+	}
+
+	// The start answers with the job: the Job binds.
+	res, err = r.submitJobToWorker(context.Background(), got, cfg)
+	if err != nil {
+		t.Fatalf("third submit unexpected err: %v", err)
+	}
+	_ = r.Get(context.Background(), types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, got)
+	if got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning || got.Status.JobID != workerJobID {
+		t.Fatalf("expected Running %s, got phase=%s id=%q", workerJobID, got.Status.Phase, got.Status.JobID)
+	}
+	if got.Status.StartTime == nil {
+		t.Fatalf("expected StartTime set after the bind")
+	}
+	c = meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "WorkerJobStarted" {
+		t.Fatalf("expected WorkerJobStarted condition, got %+v", c)
+	}
+
+	// Already bound: a further reconcile submits nothing.
+	if _, err := r.submitJobToWorker(context.Background(), got, cfg); err != nil {
+		t.Fatalf("fourth submit unexpected err: %v", err)
+	}
+	if n := calls.Load(); n != 3 {
+		t.Fatalf("expected 3 worker calls (two 409s, one bind), got %d", n)
+	}
+	for i, k := range keys {
+		if k != string(job.UID) {
+			t.Fatalf("request %d used wrong idempotency_key %q (want %q)", i+1, k, job.UID)
+		}
+	}
+}
+
+// A wait in the preparing state that spans many reconciles produces one begin
+// line and one end line, not one line per reconcile.
+func TestSubmitJobToWorker_AgentPreparingLogsOneLinePerEpisode(t *testing.T) {
+	var mu sync.Mutex
+	var lines []string
+	capture := funcr.New(func(prefix, args string) {
+		mu.Lock()
+		lines = append(lines, prefix+args)
+		mu.Unlock()
+	}, funcr.Options{Verbosity: 1})
+
+	var calls atomic.Int32
+	r, job, _, _ := newDirectSubmitTestEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if n <= 2 {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "start_in_progress", "error": "in progress"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"job_id": "log-job-1"}})
+	})
+	// A unique name keeps this test independent of the process-wide logging
+	// state map.
+	logJob := job.DeepCopy()
+	logJob.Name = "preparing-log-job"
+	logJob.ResourceVersion = ""
+	if err := r.Client.Create(context.Background(), logJob); err != nil {
+		t.Fatalf("create log job: %v", err)
+	}
+	r.Clock = &fakePassiveClock{now: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)}
+	ctx := log.IntoContext(context.Background(), capture)
+	cfg := agentConfig{workspaceDir: "/workspace"}
+
+	// Two 409s (the agent keeps preparing), then the start answers.
+	var current *kubeadpv1alpha1.Job
+	for i := 0; i < 3; i++ {
+		if i == 0 {
+			current = logJob
+		} else {
+			current = &kubeadpv1alpha1.Job{}
+			if err := r.Get(ctx, types.NamespacedName{Name: logJob.Name, Namespace: logJob.Namespace}, current); err != nil {
+				t.Fatalf("get job: %v", err)
+			}
+		}
+		if _, err := r.submitJobToWorker(ctx, current, cfg); err != nil {
+			t.Fatalf("submit %d: %v", i+1, err)
+		}
+	}
+
+	// funcr renders each pair with the key and the string value quoted:
+	// "state"="begun".
+	begun, ended := 0, 0
+	mu.Lock()
+	for _, line := range lines {
+		if strings.Contains(line, `"state"="begun"`) {
+			begun++
+		}
+		if strings.Contains(line, `"state"="ended"`) {
+			ended++
+		}
+	}
+	mu.Unlock()
+	if begun != 1 {
+		t.Fatalf("expected exactly one begin line for the preparing state, got %d (lines: %v)", begun, lines)
+	}
+	if ended != 1 {
+		t.Fatalf("expected exactly one end line for the preparing state, got %d (lines: %v)", ended, lines)
 	}
 }

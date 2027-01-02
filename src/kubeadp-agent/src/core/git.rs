@@ -1864,29 +1864,99 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
     Ok(count)
 }
 
-/// Best-effort commit info for a job worktree, read-only and non-fatal.
+/// The commits a job added on top of its base, for the status routes.
 ///
-/// Returns the worktree's `HEAD` commit SHA (or `None` if it cannot be
-/// resolved) and the list of commit SHAs the job added on top of `base_ref`
-/// (newest first; empty when `base_ref` is empty or unresolvable). Every git
-/// failure is swallowed to `(None, [])` -- this feeds the status route, which
-/// must never fail because of a missing, detached or freshly created worktree.
+/// Running a git in the job's worktree is the only status-route fact that
+/// needs a program at all: the worktree's gitdir is job-writable, which is
+/// exactly why the call runs in the job's sandbox. Everything else the
+/// status route touches is in-memory state or a bounded file read (the job
+/// record, the log tail, `/proc` for the live pid, the per-run queue files,
+/// the bounded worktree scan of the running activity) and cannot block.
+/// This function is therefore the one place that must not block either:
+///
+/// - a live job answers the last known commits at once (none at first), and
+///   the sandboxed call refreshes them in the background only when the last
+///   answer is older than [`WORKTREE_COMMITS_REFRESH_AFTER`] and none is
+///   running for the job; the new commits follow on a later poll;
+/// - a settled (terminal) job runs the call directly, as before, so its
+///   answer is authoritative;
+/// - a job's entry leaves the cache when the job ends or is removed, so the
+///   map stays small without a limit.
+///
+/// The cache lock is only ever held for the map itself: never while a
+/// program runs, so one slow call cannot block the status of another job.
+///
+/// Best-effort throughout: any git failure degrades to the last known (or
+/// empty) list — this feeds the status route, which must never fail or
+/// stall because of a missing, detached, hostile, or freshly created
+/// worktree. `policy` follows [`worktree_git_command`]: the call is
+/// read-only and executes no worktree program, but it still follows the
+/// worktree's (job-tamperable) gitdir, so a job worktree passes the job's
+/// policy when it is still available.
 pub fn worktree_job_commits(
     worktree_path: &Path,
     base_ref: &str,
     policy: Option<&Path>,
+    job_id: &str,
+    settled: bool,
 ) -> Vec<String> {
     if !worktree_path.is_dir() || base_ref.is_empty() {
         return Vec::new();
     }
-    // The commits the job added on top of its base (newest first), in a single
-    // read-only git call. The newest of these is the job's own tip; a job that
-    // never committed yields an empty list, so its base commit is never
-    // reported as its own. Best-effort: any git failure degrades to none.
-    // `policy` follows [`worktree_git_command`]: the call is read-only and
-    // executes no worktree program, but it still follows the worktree's
-    // (job-tamperable) gitdir, so a job worktree passes the job's policy when
-    // it is still available.
+    let mut cache = WORKTREE_COMMITS_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if settled {
+        // The job is over: run the call directly and let the entry leave
+        // the cache. The lock is dropped before the program runs.
+        cache.remove(job_id);
+        drop(cache);
+        return sandboxed_worktree_commits(policy, worktree_path, base_ref);
+    }
+    let entry = cache
+        .entry(job_id.to_string())
+        .or_insert(WorktreeCommitsEntry {
+            commits: Vec::new(),
+            answered_at: None,
+            in_flight: false,
+        });
+    let start_refresh = !entry.in_flight
+        && entry
+            .answered_at
+            .is_none_or(|t| t.elapsed() > WORKTREE_COMMITS_REFRESH_AFTER);
+    if start_refresh {
+        entry.in_flight = true;
+    }
+    let last = entry.commits.clone();
+    drop(cache);
+    if start_refresh {
+        let worktree = worktree_path.to_path_buf();
+        let base = base_ref.to_string();
+        let pol = policy.map(Path::to_path_buf);
+        let job = job_id.to_string();
+        std::thread::spawn(move || {
+            let commits = sandboxed_worktree_commits(pol.as_deref(), &worktree, &base);
+            let mut cache = WORKTREE_COMMITS_CACHE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = cache.get_mut(&job) {
+                entry.commits = commits;
+                entry.answered_at = Some(std::time::Instant::now());
+                entry.in_flight = false;
+            }
+        });
+    }
+    last
+}
+
+/// The sandboxed `git log base..HEAD` itself (newest first), best effort:
+/// any failure (missing git, sandbox spawn, non-zero exit) yields an empty
+/// list rather than an error.
+fn sandboxed_worktree_commits(
+    policy: Option<&Path>,
+    worktree_path: &Path,
+    base_ref: &str,
+) -> Vec<String> {
     let Ok(mut c) = worktree_git_command(policy, worktree_path) else {
         return Vec::new();
     };
@@ -1902,6 +1972,35 @@ pub fn worktree_job_commits(
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty())
         .collect()
+}
+
+/// How stale a live job's last known commits may be before a background
+/// refresh runs again.
+const WORKTREE_COMMITS_REFRESH_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// One job's last known answer to "which commits did it make on top of its
+/// base" and when it was answered; `in_flight` marks a background refresh
+/// that is still running, so concurrent polls never start one twice.
+#[derive(Default)]
+struct WorktreeCommitsEntry {
+    commits: Vec<String>,
+    answered_at: Option<std::time::Instant>,
+    in_flight: bool,
+}
+
+/// The per-job commit answers for the status routes (see
+/// [`worktree_job_commits`]): one entry per job id, left behind neither by
+/// a finished job nor by a removed one.
+static WORKTREE_COMMITS_CACHE: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, WorktreeCommitsEntry>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// A job's entry leaves the cache when the job is removed.
+pub(crate) fn evict_worktree_commits(job_id: &str) {
+    let mut cache = WORKTREE_COMMITS_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    cache.remove(job_id);
 }
 
 /// Checks whether a worktree contains uncommitted modifications or untracked files.
@@ -5709,13 +5808,15 @@ mod tests {
         let _g = crate::core::git::GIT_ENV_LOCK
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        std::env::set_var("GIT_CONFIG_COUNT", "3");
         std::env::set_var("GIT_CONFIG_KEY_0", "user.name");
         std::env::set_var("GIT_CONFIG_VALUE_0", "Blackbox Tree");
         std::env::set_var("GIT_CONFIG_KEY_1", "user.email");
         std::env::set_var("GIT_CONFIG_VALUE_1", "tree@example.com");
         std::env::set_var("GIT_CONFIG_KEY_2", "http.extraheader");
         std::env::set_var("GIT_CONFIG_VALUE_2", TOKEN);
+        // The count comes last and goes first: git of a test that runs at the same
+        // time fails on a count without its keys.
+        std::env::set_var("GIT_CONFIG_COUNT", "3");
         std::env::set_var(
             "KUBEADP_SANDBOX_LAUNCHER",
             super::test_support::agent_binary_for_tests(),

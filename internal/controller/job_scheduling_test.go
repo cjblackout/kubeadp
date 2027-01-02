@@ -375,6 +375,50 @@ func TestStoppedJobDoesNotStartARetry(t *testing.T) {
 	}
 }
 
+// Stop, then Retry continues the Job: the stop mark goes away, or the new run would end at once.
+func TestRetryAfterACarriedOutStopRunsTheJobAgain(t *testing.T) {
+	e := newSchedEnv(t, nil, nil)
+	j := e.job("stopped", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
+	j.Status.Conditions = []metav1.Condition{{Type: kubeadpv1alpha1.ConditionTypeStopped, Status: metav1.ConditionTrue,
+		Reason: kubeadpv1alpha1.ReasonUserStopped, LastTransitionTime: metav1.Now()}}
+	if err := e.cl.Status().Update(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	j.Annotations = map[string]string{AnnotationStop: "true", "keep": "me"}
+	if err := e.cl.Update(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	got := e.run("stopped")
+	if a := recorded(got, "r1"); a == nil || a.Error != "" || e.retries.Load() != 1 {
+		t.Fatalf("actions=%+v retries=%d", got.Status.Actions, e.retries.Load())
+	}
+	if isJobStoppedByUser(got) || got.Annotations["keep"] != "me" || got.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+		t.Fatalf("annotations=%v phase=%s", got.Annotations, got.Status.Phase)
+	}
+}
+
+// A stop cancels the retry that waits for a slot, and does not refuse the next one.
+func TestStopCancelsOnlyTheWaitingRetry(t *testing.T) {
+	e := newSchedEnv(t, nil, nil)
+	j := e.job("waits", kubeadpv1alpha1.JobPhaseCompleted, retryReq("r1"))
+	j.Annotations = map[string]string{AnnotationStop: "true"}
+	if err := e.cl.Update(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	e.waitingSince("waits", false, time.Now())
+	got := e.run("waits")
+	if a := recorded(got, "r1"); a == nil || !strings.Contains(a.Error, "stopped") || isJobStoppedByUser(got) {
+		t.Fatalf("actions=%+v annotations=%v", got.Status.Actions, got.Annotations)
+	}
+	got.Spec.ActionRequests = append(got.Spec.ActionRequests, retryReq("r2"))
+	if err := e.cl.Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	if got = e.run("waits"); recorded(got, "r2") == nil || recorded(got, "r2").Error != "" || e.retries.Load() != 1 {
+		t.Fatalf("actions=%+v retries=%d", got.Status.Actions, e.retries.Load())
+	}
+}
+
 // A retry is given up only for an Agent that has not run for actionQueueTimeout; the time it waited
 // for a slot before does not count, and its place in the queue stays.
 func TestWaitingRetryTimesOutOnlyWhenTheWaitIsPointless(t *testing.T) {

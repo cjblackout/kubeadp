@@ -481,7 +481,6 @@ pub fn run_session_loop(
                         Some(&child_pid_tracker),
                         Some(&control.child_start_tracker),
                         &mut crash_tracker,
-                        &mut restart_count,
                         None,
                     );
                     // After cooldown we resume supervising (break this match arm
@@ -570,7 +569,6 @@ fn handle_failed_cooldown(
     child_pid_tracker: Option<&Arc<AtomicU32>>,
     child_start_tracker: Option<&Arc<AtomicU64>>,
     crash_tracker: &mut CrashWindowTracker,
-    restart_count: &mut u32,
     stuck_pid: Option<u32>,
 ) {
     handle_failed_cooldown_custom(
@@ -582,7 +580,6 @@ fn handle_failed_cooldown(
         child_pid_tracker,
         child_start_tracker,
         crash_tracker,
-        restart_count,
         stuck_pid,
         is_pid_alive_sys,
     );
@@ -598,7 +595,6 @@ pub fn handle_failed_cooldown_custom<F>(
     child_pid_tracker: Option<&Arc<AtomicU32>>,
     child_start_tracker: Option<&Arc<AtomicU64>>,
     crash_tracker: &mut CrashWindowTracker,
-    restart_count: &mut u32,
     stuck_pid: Option<u32>,
     mut is_pid_alive_fn: F,
 ) where
@@ -673,7 +669,6 @@ pub fn handle_failed_cooldown_custom<F>(
     }
 
     crash_tracker.clear();
-    *restart_count = 0;
 
     {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1941,6 +1936,27 @@ fn run_session_iteration(
             format!("workdir-error: {}", e),
         );
         return true;
+    }
+
+    // The session-clone init container keeps a note next to the workdir of
+    // what it did to the session's repository (the kept folder of a changed
+    // url, or a blocked ref change). Report it to the control plane, which
+    // surfaces it in the AgentSession conditions.
+    let repo_note = crate::orchestrate::session_repo::read_repo_note(&session.workdir);
+    let repo_note_changed = {
+        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+        let sess_st = st
+            .sessions
+            .entry(session.name.clone())
+            .or_insert_with(|| SessionState::new(session.name.clone()));
+        let changed = sess_st.repo_note != repo_note;
+        if changed {
+            sess_st.repo_note = repo_note.clone();
+        }
+        changed
+    };
+    if repo_note_changed {
+        save_shared_state(state_root, shared_state);
     }
 
     let mut cmd = Command::new(&launch_plan.program);
@@ -3986,7 +4002,6 @@ fn run_session_iteration(
             Some(child_pid_tracker),
             Some(child_start_tracker),
             crash_tracker,
-            restart_count,
             Some(child_pid),
         );
         return !shutdown.load(Ordering::SeqCst);
@@ -4056,7 +4071,6 @@ fn run_session_iteration(
                 Some(child_pid_tracker),
                 Some(child_start_tracker),
                 crash_tracker,
-                restart_count,
                 None,
             );
             // After cooldown, resume supervising.
@@ -4145,7 +4159,6 @@ fn handle_spawn_error(
             None,
             None,
             crash_tracker,
-            restart_count,
             None,
         );
         return;
@@ -4347,6 +4360,7 @@ mod tests {
             let mut sess = SessionState::new("test-session".to_string());
             sess.status = SessionStatus::Failed;
             sess.pid = Some(12345);
+            sess.restart_count = 5;
             st.sessions.insert("test-session".to_string(), sess);
         }
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -4354,7 +4368,6 @@ mod tests {
         let child_start_tracker = Arc::new(AtomicU64::new(0));
         let mut crash_tracker = CrashWindowTracker::new(3, 60.0);
         crash_tracker.record_crash(1.0);
-        let mut restart_count = 5;
 
         let mut check_count = 0;
         handle_failed_cooldown_custom(
@@ -4366,7 +4379,6 @@ mod tests {
             Some(&child_pid_tracker),
             Some(&child_start_tracker),
             &mut crash_tracker,
-            &mut restart_count,
             Some(12345),
             |_pid| {
                 check_count += 1;
@@ -4375,12 +4387,12 @@ mod tests {
             },
         );
 
-        assert_eq!(restart_count, 0);
         assert_eq!(child_pid_tracker.load(Ordering::SeqCst), 0);
         let st = shared_state.lock().unwrap();
         let sess = st.sessions.get("test-session").unwrap();
         assert_eq!(sess.status, SessionStatus::Starting);
         assert_eq!(sess.pid, None);
+        assert_eq!(sess.restart_count, 5);
         let _ = std::fs::remove_dir_all(&state_root);
     }
 

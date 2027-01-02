@@ -47,16 +47,60 @@ pub fn git_dir(workspace_root: &Path, checkout: &Path) -> Option<PathBuf> {
     .then(|| git_dir.to_path_buf())
 }
 
-/// The file beside the source `root` that says that a folder is in the place of
-/// its checkout. Repo-sync writes and removes it; the start script of the Agent
-/// removes it for a project without repositories.
+/// The file beside the source `root` that says the checkout is not in its
+/// place: a folder is there, or repo-sync could not clone the repository yet.
+/// Repo-sync writes and removes it; the start script of the Agent removes it for
+/// a project without repositories. Its content is one line of reason, without
+/// any credential.
 pub fn place_taken_marker(root: &Path) -> Option<PathBuf> {
     let name = root.file_name()?.to_str()?;
     Some(root.parent()?.join(format!(".place-taken-{name}")))
 }
 
+/// The reason recorded in the marker `path`, or a stable fallback when the
+/// marker has no content (a folder in the place of the checkout).
+pub fn place_taken_reason(path: &Path, checkout: &Path) -> String {
+    fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "another folder is in its place, {}; the log of repo-sync names the cause and the remedy",
+                checkout.display()
+            )
+        })
+}
+
+/// The reasons recorded against every checked-out-later repository of the
+/// workspace: `(key, reason)` for each marker that exists.
+pub fn place_taken_reasons(workspace_root: &Path) -> Vec<(String, String)> {
+    let roots = workspace_root.join(".roots");
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(&roots) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy().into_owned();
+        let Some(key) = name.strip_prefix(".place-taken-") else {
+            continue;
+        };
+        let Some((project, context)) = key.split_once('.') else {
+            continue;
+        };
+        let key = format!("{project}/{context}");
+        let marker = entry.path();
+        let checkout = crate::core::workspace_layout::project_checkout(workspace_root, &key);
+        out.push((key, place_taken_reason(&marker, &checkout)));
+    }
+    out.sort();
+    out
+}
+
 /// Fails when repo-sync could not put the checkout of the repository `key` in
-/// its place yet, because a folder is there.
+/// its place yet, because a folder is there or the repository has no checkout.
+/// The error names the reason the marker holds.
 pub fn require_checkout(workspace_root: &Path, key: &str, checkout: &Path) -> Result<()> {
     let Some((project, context)) = crate::core::workspace_layout::split_key(key) else {
         return Ok(());
@@ -64,12 +108,13 @@ pub fn require_checkout(workspace_root: &Path, key: &str, checkout: &Path) -> Re
     let root = workspace_root
         .join(".roots")
         .join(format!("{project}.{context}"));
-    if place_taken_marker(&root).is_some_and(|m| m.exists()) {
-        bail!(
-            "the repository '{key}' has no checkout yet: another folder is in its place, {}; \
-             the log of repo-sync names the cause and the remedy",
-            checkout.display()
-        );
+    if let Some(marker) = place_taken_marker(&root) {
+        if marker.exists() {
+            bail!(
+                "the repository '{key}' has no checkout yet: {}",
+                place_taken_reason(&marker, checkout)
+            );
+        }
     }
     Ok(())
 }
@@ -351,6 +396,49 @@ mod tests {
         assert_eq!(
             fs::read_to_string(git_dir.join("objects").join("info").join("alternates")).unwrap(),
             format!("{}\n", source.join("objects").display())
+        );
+    }
+
+    #[test]
+    fn a_marker_holds_its_reason_and_require_checkout_names_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = tmp.path().join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let roots = workspace.join(".roots");
+        fs::create_dir_all(&roots).unwrap();
+        let root = roots.join("proj.ctx");
+        let marker = place_taken_marker(&root).unwrap();
+
+        // No marker: the checkout is required and allowed.
+        assert!(
+            require_checkout(&workspace, "proj/ctx", &workspace.join("proj")).is_ok(),
+            "no marker must let the checkout pass"
+        );
+
+        // A marker with a one-line reason is reported by require_checkout.
+        fs::write(&marker, "cannot clone: authentication failed\n").unwrap();
+        let reasons = place_taken_reasons(&workspace);
+        assert_eq!(reasons.len(), 1);
+        assert_eq!(reasons[0].0, "proj/ctx");
+        assert_eq!(reasons[0].1, "cannot clone: authentication failed");
+
+        let err = require_checkout(&workspace, "proj/ctx", &workspace.join("proj"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("cannot clone: authentication failed"),
+            "require_checkout must name the marker reason: {err}"
+        );
+
+        // An empty marker (a folder in the place of the checkout) still fails
+        // and reports a stable fallback.
+        fs::write(&marker, "").unwrap();
+        let err = require_checkout(&workspace, "proj/ctx", &workspace.join("proj"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("another folder is in its place"),
+            "an empty marker must fall back to the folder message: {err}"
         );
     }
 }

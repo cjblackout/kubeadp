@@ -1306,7 +1306,9 @@ func refuseSystemRole(w http.ResponseWriter, kind, name string, labels map[strin
 // caller does not hold (escalation), which is surfaced as an error.
 func (h *RolesHandler) setRoleAvailable(w http.ResponseWriter, r *http.Request, kind, namespace, name string) {
 	var req types.SetRoleAvailableRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "InvalidRequest", "invalid payload: "+err.Error())
 		return
 	}

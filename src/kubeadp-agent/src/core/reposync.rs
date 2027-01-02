@@ -5,7 +5,7 @@
 //! exposed through an atomically-flipped relative symlink `link`, and stale
 //! worktrees are pruned by [`cleanup`]. Port of kubernetes/git-sync v4.7.1
 //! adapted to "one process for all repos from one TOML" (out of scope: hooks,
-//! HTTP/metrics, submodules, sparse/partial clone, pid1, SSH/cookie/GitHub
+//! HTTP/metrics, sparse/partial clone, pid1, SSH/cookie/GitHub
 //! app auth, `env.go` flags; see DOCS.md).
 //!
 //! One cycle per repo (under a flock): store credentials, [`init_repo`], read
@@ -128,6 +128,9 @@ pub struct RepoFile {
     /// Name of the env var holding THIS repo's git username (optional; overrides file-level `username_env`).
     #[serde(default)]
     pub username_env: Option<String>,
+    /// Recursively initialize and update Git submodules in each checkout.
+    #[serde(default)]
+    pub recurse_submodules: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +149,8 @@ pub struct Repo {
     pub token_env: Option<String>,
     /// Env var holding this repo's own git username; `None` uses the file-level `username_env`.
     pub username_env: Option<String>,
+    /// Whether to recursively populate Git submodules in each checkout.
+    pub recurse_submodules: bool,
 }
 
 impl Repo {
@@ -391,6 +396,7 @@ fn resolve_file_config(file: RepoSyncFile) -> Result<RepoSyncConfig> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
+            recurse_submodules: r.recurse_submodules,
         });
     }
     if repos.is_empty() {
@@ -1480,12 +1486,33 @@ fn announce_place(repo: &Repo) -> Result<()> {
         return fs::write(&marker, "")
             .with_context(|| format!("failed to write {}", marker.display()));
     }
+    // A real checkout stands: the marker goes, so runs may start. When no
+    // checkout exists yet the marker is left in place (or written later by
+    // a failed sync) so the reason survives.
+    if !repo.link.exists() {
+        return Ok(());
+    }
     match fs::remove_file(&marker) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             Err(e).with_context(|| format!("failed to remove {}", marker.display()))
         }
         _ => Ok(()),
     }
+}
+
+/// Leaves the marker that says the checkout of `repo` is not in its place yet,
+/// holding the one-line `reason` (no credential). `announce_place` removes it
+/// after the first successful sync.
+fn announce_no_checkout(repo: &Repo, reason: &str) -> Result<()> {
+    let Some(marker) = crate::core::source::place_taken_marker(&repo.root) else {
+        return Ok(());
+    };
+    if let Some(dir) = marker.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
+    }
+    let one_line = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    fs::write(&marker, format!("{one_line}\n"))
+        .with_context(|| format!("failed to write {}", marker.display()))
 }
 
 /// Prunes worktrees beyond the keep-count grace period; returns count removed.
@@ -1795,7 +1822,63 @@ fn configure_worktree(repo: &Repo, sha: &str, worktree: &Worktree) -> Result<()>
             worktree.path().display()
         )
     })?;
+    update_submodules(repo, worktree)?;
     Ok(())
+}
+
+/// Validates `.gitmodules` and recursively initializes submodules when
+/// `repo.recurse_submodules` is enabled. When disabled, performs no git call.
+fn update_submodules(repo: &Repo, worktree: &Worktree) -> Result<()> {
+    if !repo.recurse_submodules {
+        return Ok(());
+    }
+    let entries = crate::core::contexts::validate_gitmodules(worktree.path())
+        .with_context(|| format!("invalid .gitmodules in repository '{}'", repo.name))?;
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let wt = worktree.path().to_string_lossy();
+    let depth = (repo.depth > 0).then_some(repo.depth);
+    let sub_args = crate::core::contexts::submodule_update_args(depth);
+    let mut cmd = git_base_command()?;
+    cmd.arg("-C")
+        .arg(wt.as_ref())
+        .args([
+            "-c",
+            "protocol.file.allow=never",
+            "-c",
+            "protocol.ext.allow=never",
+        ])
+        .args(&sub_args);
+    let out = run_git_with_timeout(&mut cmd, repo.fetch_timeout).with_context(|| {
+        format!(
+            "failed to update submodules for repository '{}' ({}s timeout)",
+            repo.name,
+            repo.fetch_timeout.as_secs()
+        )
+    })?;
+    if !out.status.success() {
+        bail!(
+            "submodule update failed for repository '{}': {}",
+            repo.name,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// Returns whether a linked worktree still needs submodule population when
+/// `repo.recurse_submodules` is enabled (always `false` when disabled).
+fn worktree_missing_submodules(repo: &Repo, worktree: &Worktree) -> bool {
+    if !repo.recurse_submodules {
+        return false;
+    }
+    let Ok(entries) = crate::core::contexts::validate_gitmodules(worktree.path()) else {
+        return true;
+    };
+    entries
+        .iter()
+        .any(|(_, rel)| !worktree.path().join(rel).join(".git").exists())
 }
 
 /// Number of commits in `new` that are not reachable from `old`, i.e. the
@@ -1861,7 +1944,11 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     let sha = resolve_fetched_hash(repo)?;
     let elapsed = || started.elapsed();
 
-    if old.as_deref() == Some(sha.as_str()) {
+    if old.as_deref() == Some(sha.as_str())
+        && !current
+            .as_ref()
+            .is_some_and(|wt| worktree_missing_submodules(repo, wt))
+    {
         // Already at the fetched commit; no update needed. Log nothing: an
         // unchanged sync is not a state change.
         return Ok(CycleOutcome::UpToDate {
@@ -1905,12 +1992,13 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
 }
 
 /// Runs one cycle per repo (`repo-sync --once`, before the server starts).
-/// Every repository is tried. A repository that fails but has a checkout from
-/// an earlier start does not stop the start (the loop keeps retrying it); one
-/// without any checkout does, after the others are done.
+/// Every repository is tried and none of them stops the start: a repository
+/// that fails keeps its marker beside the source with the reason and is
+/// retried by the loop, while the Agent starts with the checkouts it has.
+/// Only an error that is not about one repository (git setup) still ends the
+/// start.
 pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
     setup_git_defaults()?;
-    let mut missing = None;
     for repo in &cfg.repos {
         announce_place(repo)?;
         match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
@@ -1924,16 +2012,24 @@ pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
                 return Ok(());
             }
             // `exists` follows the link: it is true only for a real checkout.
-            Err(e) if repo.link.exists() => {
-                tracing::warn!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), action = "degraded", "sync failed; starting with the existing checkout");
-            }
+            // An existing checkout keeps the Agent; a missing one leaves the
+            // marker with the reason. Either way the start moves on.
             Err(e) => {
-                tracing::error!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), action = "gave-up", "sync failed");
-                missing.get_or_insert(e);
+                let err_msg = format!("{e:#}");
+                tracing::warn!(
+                    component = "repo-sync",
+                    repo = %repo.name,
+                    error = %err_msg,
+                    action = "degraded",
+                    "sync failed; the agent starts and the repository is retried"
+                );
+                if !repo.link.exists() {
+                    announce_no_checkout(repo, &err_msg)?;
+                }
             }
         }
     }
-    missing.map_or(Ok(()), Err)
+    Ok(())
 }
 
 /// Per-repository loop state: when it was last attempted and how many
@@ -2071,13 +2167,22 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
                 }
                 Err(e) => {
                     st.fail(Instant::now());
-                    let action = if should_abort(st.consecutive_failures, cfg.max_failures) {
+                    let err_msg = format!("{e:#}");
+                    // A repository without a checkout never counts toward the
+                    // abort: it is expected to keep retrying until the
+                    // credential works, so it must not take the sidecar down.
+                    let has_checkout = repo.link.exists();
+                    if !has_checkout {
+                        announce_no_checkout(repo, &err_msg)?;
+                    }
+                    let action = if has_checkout
+                        && should_abort(st.consecutive_failures, cfg.max_failures)
+                    {
                         "gave-up"
                     } else {
                         "retry"
                     };
                     let key = format!("repo-sync:{}", repo.name);
-                    let err_msg = format!("{e:#}");
                     let decision = crate::logging::rate_check(
                         &key,
                         &crate::logging::FailureContext {
@@ -2100,7 +2205,7 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
                             "sync failed"
                         );
                     }
-                    if should_abort(st.consecutive_failures, cfg.max_failures) {
+                    if has_checkout && should_abort(st.consecutive_failures, cfg.max_failures) {
                         return Err(anyhow::anyhow!(
                             "too many consecutive failures for '{}' ({} >= {}), aborting",
                             repo.name,
@@ -2562,6 +2667,7 @@ link = "/workspace/c"
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
                 token_env: None,
                 username_env: None,
+                recurse_submodules: false,
             };
             init_repo(&repo).unwrap();
             assert!(root.join(".git").is_dir(), ".git must exist after init");
@@ -2632,6 +2738,7 @@ link = "/workspace/c"
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
                 token_env: None,
                 username_env: None,
+                recurse_submodules: false,
             };
             assert!(!sanity_check_repo(&repo), "garbage dir must fail sanity");
             init_repo(&repo).unwrap();
@@ -2679,6 +2786,7 @@ link = "/workspace/c"
                 fetch_timeout: Duration::from_secs(DEFAULT_FETCH_TIMEOUT_SECS),
                 token_env: None,
                 username_env: None,
+                recurse_submodules: false,
             };
 
             // First sync: the worktree has no checkout yet -> old is None -> the
@@ -2827,6 +2935,7 @@ link = "/workspace/c"
             fetch_timeout: Duration::from_secs(5),
             token_env: None,
             username_env: None,
+            recurse_submodules: false,
         };
         // First publication is atomic too.
         publish_symlink(&repo, &Worktree(a.clone())).unwrap();
