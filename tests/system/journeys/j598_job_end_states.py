@@ -112,6 +112,9 @@ def _case_worker_end_states(ctx, engine):
         c = _wait_cond(ctx, "job", jf, "Succeeded", "False", "Failed")
         ctx.prove_condition("Job", "Succeeded", "False", "Failed", c,
                             label="j598.end.failed")
+        csf = _wait_cond(ctx, "job", jf, "Stopped", "True", "Failed")
+        ctx.prove_condition("Job", "Stopped", "True", "Failed", csf,
+                            label="j598.stopped.failed")
 
         # QuotaExhausted
         jq = ctx.env.create_job(ctx.case.case_id, engine, "j5_quota",
@@ -121,6 +124,9 @@ def _case_worker_end_states(ctx, engine):
         c = _wait_cond(ctx, "job", jq, "Succeeded", "False", "QuotaExhausted")
         ctx.prove_condition("Job", "Succeeded", "False", "QuotaExhausted", c,
                             label="j598.end.quota_exhausted")
+        csq = _wait_cond(ctx, "job", jq, "Stopped", "True", "QuotaExhausted")
+        ctx.prove_condition("Job", "Stopped", "True", "QuotaExhausted", csq,
+                            label="j598.stopped.quota_exhausted")
 
         # Incomplete (timeout)
         ji = ctx.env.create_job(ctx.case.case_id, engine, "j4_timeout",
@@ -131,6 +137,9 @@ def _case_worker_end_states(ctx, engine):
         c = _wait_cond(ctx, "job", ji, "Succeeded", "False", "Incomplete")
         ctx.prove_condition("Job", "Succeeded", "False", "Incomplete", c,
                             label="j598.end.incomplete")
+        csi = _wait_cond(ctx, "job", ji, "Stopped", "True", "Incomplete")
+        ctx.prove_condition("Job", "Stopped", "True", "Incomplete", csi,
+                            label="j598.stopped.incomplete")
 
         # Killed
         jk = ctx.env.create_job(ctx.case.case_id, engine, BUSY,

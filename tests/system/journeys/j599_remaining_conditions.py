@@ -253,6 +253,20 @@ def _case_template_conditions(ctx, engine):
                             _wait_cond(ctx, "agenttemplate", t_bad, "ConfigValid", "False", "InvalidProjects"),
                             label="j599.tpl.invalid_projects")
 
+        t_ctx = "j599-tpl-ctx-%s" % engine
+        ctx.env.cluster.apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentTemplate",
+            "metadata": {"name": t_ctx, "namespace": ns},
+            "spec": {"engine": engine, "projects": [{"name": proj}],
+                     "contexts": [{"name": "bad-cm",
+                                   "configMap": {"name": "j599-absent-cm"}}]},
+        })
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agenttemplate", t_ctx, ns),
+                    "template " + t_ctx)
+        ctx.prove_condition("AgentTemplate", "ConfigValid", "False", "InvalidContexts",
+                            _wait_cond(ctx, "agenttemplate", t_ctx, "ConfigValid", "False", "InvalidContexts"),
+                            label="j599.tpl.invalid_contexts")
+
 
 def _case_events_and_keys(ctx, engine):
     if ctx.env.mode != "real":

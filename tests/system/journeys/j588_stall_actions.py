@@ -114,6 +114,10 @@ def _case_stall_events(ctx, engine):
         ctx.prove_condition("Job", "JobStalled", "True", "JobStalled",
                             stalled[0] if stalled else {},
                             label="j588-01.job.stalled")
+        succ = [c for c in conds if c.get("type") == "Succeeded"]
+        ctx.prove_condition("Job", "Succeeded", "False", "JobStalled",
+                            succ[0] if succ else {},
+                            label="j588-01.job.succeeded.stalled")
 
 
 def _case_action_failed(ctx, engine):
