@@ -62,8 +62,8 @@ def _agent_boot_id(ctx, agent, ns):
     # The worker reports its boot id a few seconds after the Agent is
     # Ready, so wait for it instead of reading it once.
     def _boot():
-        agent = ctx.env.cluster.get("agent", agent, ns) or {}
-        return (((agent.get("status") or {}).get("worker") or {}).get("bootId")) or ""
+        obj = ctx.env.cluster.get("agent", agent, ns) or {}
+        return (((obj.get("status") or {}).get("worker") or {}).get("bootId")) or ""
 
     return poll_until(_boot, timeout=120.0, interval=2.0,
                       desc="the worker boot id of %s" % agent)

@@ -26,8 +26,8 @@ _HOLD_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 1,
 # Short threshold: the engine ends the run inside the stall window.
 _END_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 1,
                              "threshold": "5s", "backoff": "600s"}}
-# One retry, then the abort.
-_DBL_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 1,
+# Two retries so the second stall emits "stalled again", then abort.
+_DBL_SPEC = {"stallPolicy": {"enabled": True, "maxRetries": 2,
                              "threshold": "15s", "backoff": "10s"}}
 
 
@@ -180,7 +180,15 @@ def run_stalled_user_ends(ctx, engine):
                       detail="the stopped run did not complete: %r" % phase)
         ctx.observe("job", "stop", "Running", "Completed",
                     key="job/" + stopped, observed=phase)
-        _retry_queued(ctx, stopped, "Completed", "stop")
+        # Retrying a stopped Job is intentionally refused with 409
+        # ("cancelled: the Job is stopped", internal/controller/job_actions.go:197).
+        rc, rbody = ctx.env.rest.post_json(
+            _BASE % (ctx.env.namespace, stopped) + "/retry",
+            {"prompt": "scenario:noop j466 retry of stopped %s" % stopped})
+        ctx.assert_eq("j466.stop.retry.post", rc, 409,
+                      detail="expected stopped-job retry refusal: %s" % str(rbody)[:200])
+        ctx.assert_in("j466.stop.retry.msg", "cancelled: the Job is stopped",
+                      str(rbody))
 
 
 def run_stalled_pause_unreachable(ctx, engine):
@@ -211,7 +219,7 @@ def run_stalled_pause_unreachable(ctx, engine):
         pod = ((pods[0].get("metadata") or {}).get("name", "") if pods else "")
         ctx.assert_eq("j466.unreach.pod", pod != "", True,
                       detail="no server pod for %s" % agent)
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
         try:
             def _unreachable():
                 obj = cluster.get("job", lost, ns) or {}
@@ -229,7 +237,7 @@ def run_stalled_pause_unreachable(ctx, engine):
             ctx.observe("job", "worker-unreachable", "Running", "Running",
                         key="job/" + lost, observed=_phase(ctx, lost))
         finally:
-            cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(pod, ns)
 
 
 def run_stalled_engine_ends(ctx, engine):

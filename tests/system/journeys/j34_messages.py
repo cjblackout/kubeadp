@@ -312,11 +312,15 @@ def run_messages(ctx, engine) -> None:
             # An allowed message is delivered (200 + a delivery verdict), and
             # an outsider (non-agent) token is refused (403) - the /messages
             # route requires an Agent's own mesh token.
+            # Send using A2APostMessageRequest (types.go:831-838,
+            # a2a_messages_handler.go:325-350): messageId, from job/session,
+            # to {namespace, agent, kind, name}.
             code, resp = ctx.env.rest.post_json(
                 "/api/v1/a2a/v1/messages",
-                {"from": {"kind": "agent", "name": sender},
-                 "to": {"kind": "agent", "name": receiver},
-                 "id": "j34-1", "text": "hello", "sender": "j34-sender"},
+                {"messageId": "j34-1", "text": "hello", "hop": 0,
+                 "from": {"kind": "job", "name": sjob},
+                 "to": {"namespace": ns, "agent": receiver,
+                        "kind": "job", "name": rjob}},
                 headers=hdrs)
             ctx.assert_eq("message.allowed.code", code, 200)
             ctx.assert_true("message.allowed.delivered",
@@ -348,27 +352,31 @@ def run_messages(ctx, engine) -> None:
             # A duplicate id is refused (409) - nothing is delivered twice.
             code, resp = ctx.env.rest.post_json(
                 "/api/v1/a2a/v1/messages",
-                {"from": {"kind": "agent", "name": sender},
-                 "to": {"kind": "agent", "name": receiver},
-                 "id": "j34-1", "text": "duplicate", "sender": "j34-sender"},
+                {"messageId": "j34-1", "text": "duplicate", "hop": 0,
+                 "from": {"kind": "job", "name": sjob},
+                 "to": {"namespace": ns, "agent": receiver,
+                        "kind": "job", "name": rjob}},
                 headers=hdrs)
             ctx.assert_eq("message.duplicate.code", code, 409)
 
             # A policy-denied message is refused (a different team has no rule).
             code, resp = ctx.env.rest.post_json(
                 "/api/v1/a2a/v1/messages",
-                {"from": {"kind": "agent", "name": sender},
-                 "to": {"kind": "agent", "name": other},
-                 "id": "j34-2", "text": "denied", "sender": "j34-sender"},
+                {"messageId": "j34-2", "text": "denied", "hop": 0,
+                 "from": {"kind": "job", "name": sjob},
+                 "to": {"namespace": ns, "agent": other,
+                        "kind": "job", "name": ojob}},
                 headers=hdrs)
             ctx.assert_eq("message.denied.code", code, 403)
 
             # An unknown receiver (a session nobody runs) is unknown_target.
             code, resp = ctx.env.rest.post_json(
                 "/api/v1/a2a/v1/messages",
-                {"from": {"kind": "agent", "name": sender},
-                 "to": {"kind": "session", "name": "j34-no-such-session%s" % engine},
-                 "id": "j34-3", "text": "gone", "sender": "j34-sender"},
+                {"messageId": "j34-3", "text": "gone", "hop": 0,
+                 "from": {"kind": "job", "name": sjob},
+                 "to": {"namespace": ns, "agent": receiver,
+                        "kind": "session",
+                        "name": "j34-no-such-session%s" % engine}},
                 headers=hdrs)
             ctx.assert_eq("message.unknown.code", code, 404)
 
@@ -424,13 +432,27 @@ def run_same_agent(ctx, engine) -> None:
                 "noop", engine, "j34 same-agent run",
                 max_runtime=240, wait_terminal=False)
             _wait_worker_live(ctx, job, 120.0)
-            token = _mesh_token(ctx, agent)
+            token = ""
+
+            def _published():
+                nonlocal token
+                token = _mesh_token(ctx, agent)
+                return bool(token)
+
+            try:
+                poll_until(_published, timeout=240.0, interval=5.0,
+                           desc="mesh token of %s" % agent)
+            except TimeoutError:
+                ctx.fail("sameagent.sender.token",
+                         "the agent published no mesh token within 240s")
+                return
             hdrs = {"Authorization": "Bearer " + token}
             code, resp = ctx.env.rest.post_json(
                 "/api/v1/a2a/v1/messages",
-                {"from": {"kind": "agent", "name": agent},
-                 "to": {"kind": "agent", "name": agent},
-                 "id": "j34-same-1", "text": "self", "sender": "self"},
+                {"messageId": "j34-same-1", "text": "self", "hop": 0,
+                 "from": {"kind": "job", "name": job},
+                 "to": {"namespace": ns, "agent": agent,
+                        "kind": "job", "name": job}},
                 headers=hdrs)
             ctx.assert_eq("sameagent.self.code", code, 200)
             ctx.assert_true("sameagent.self.delivered",

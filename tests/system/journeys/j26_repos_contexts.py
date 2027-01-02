@@ -157,6 +157,7 @@ def run_from_patch(ctx, engine):
     })
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                              agent=AGENT,
+                             wait_terminal=(ctx.env.mode != "real"),
                              spec={"project": PROJ, "repository": REPO,
                                    "fromPatch": {"configMapKeyRef": {
                                        "name": "w6-patch", "key": "change.patch"}}})
@@ -210,6 +211,12 @@ def _poll(ctx, name, pred, timeout_s, engine):
 # the first via fromWorktree (workflow c, part 2).
 # ---------------------------------------------------------------------------
 def run_context_refused_and_second(ctx, engine):
+    # Ensure the Project and Agent exist even when W6-03 runs alone (--only).
+    src = _repo_source(ctx, REPO)
+    ctx.env.cluster.create_project(PROJ, ctx.env.namespace, {"repos": [
+        {"name": REPO, "git": {"repository": src, "ref": "HEAD"}},
+    ]})
+    ctx.env.cluster.create_agent(AGENT, ctx.env.namespace, {"projects": [{"name": PROJ}]})
     # One completed first job to build a second from.
     first = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                                agent=AGENT, spec={"project": PROJ, "repository": REPO})

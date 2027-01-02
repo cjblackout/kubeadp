@@ -8,9 +8,9 @@ consumes a kubeadp.io/trigger annotation on the CronJob and creates the child
 run through the same gate as the schedule
 (internal/controller/cronjob_controller.go:89-99).
 
-The worker is frozen with kill -STOP on the daemon process (the pod stays up,
+The worker is cut off from the network (the pod stays up,
 the HTTP server stops answering, the submit times out and retries), then
-released with kill -CONT.
+reconnected.
 """
 
 from __future__ import annotations
@@ -86,7 +86,7 @@ def run_submit_retry(ctx, engine):
                       detail="no server pod for %s" % agent)
 
         # Freeze the daemon: the submit has no answer to reach.
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
 
         # The operator's job: admitted by the API server, submitted to a
         # worker that cannot answer.
@@ -99,7 +99,6 @@ def run_submit_retry(ctx, engine):
                 "project": proj,
                 "model": "mock-model-a",
                 "description": "j453 submit retry",
-                "prompt": "scenario:noop",
             },
         })
         stored_j = ((cluster.get("job", job, ns) or {}).get("spec") or {})
@@ -124,7 +123,7 @@ def run_submit_retry(ctx, engine):
 
         # The frozen worker is thawed before any assert so the case never
         # leaves a stopped daemon behind.
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+        cluster.reconnect(pod, ns)
 
         ctx.assert_eq("j453.submit.attempts", attempts != "", True,
                       detail="the submit never retried: annotations=%s"
@@ -193,7 +192,6 @@ def run_cron_trigger_annotation(ctx, engine):
                     "project": proj,
                     "model": "mock-model-a",
                     "description": "j453 triggered child",
-                    "prompt": "scenario:noop",
                 }},
             },
         })

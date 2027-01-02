@@ -27,8 +27,24 @@ _WAIT = 60.0
 
 
 def _patch(ctx, path, body):
-    code, _h, raw = ctx.env.rest.request("PATCH", path, body)
-    return code, raw
+    """Merge-patch annotations directly on the Job CR via kubectl.
+
+    REST PATCH /api/v1/namespaces/{ns}/jobs/{name} maps to
+    JobHandler.PatchDisplayName (internal/server/handlers/job_handler.go:396),
+    which only accepts displayName and rejects metadata.annotations with 400.
+    """
+    if getattr(ctx.env, "mode", "") != "real":
+        code, _h, raw = ctx.env.rest.request("PATCH", path, body)
+        return code, raw
+    import json
+    import subprocess
+    parts = path.strip("/").split("/")
+    ns, name = parts[3], parts[5]
+    proc = subprocess.run(
+        ["kubectl", "patch", "job.kubeadp.io", name, "-n", ns,
+         "--type=merge", "-p", json.dumps(body)],
+        capture_output=True, text=True, check=False)
+    return (200 if proc.returncode == 0 else 500), (proc.stdout + proc.stderr).encode("utf-8")
 
 
 def _actions(ctx, name, ns):
@@ -62,14 +78,15 @@ def run_retry_review(ctx, engine):
                   detail="the retry annotation patch failed: %s" % str(raw)[-200:])
 
     # Effect: the status carries the annotation retry exactly once, with the
-    # follow-up prompt and the compact flag, and the run finishes again.
-    found = [a for a in _actions(ctx, name, ns)
-             if a.get("id") == "annotation-retry-j450r1"]
+    # follow-up prompt delivered to the run's messages and the compact flag
+    # honoured, and the run finishes again.
+    # JobAction (api/v1alpha1/job_types.go:762-784) only records id/type/by/
+    # time/result/error, not prompt or compact.
     try:
-        poll_until(lambda: [a for a in _actions(ctx, name, ns)
-                            if a.get("id") == "annotation-retry-j450r1"],
-                   timeout=240.0, interval=5.0,
-                   desc="annotation retry action recorded")
+        found = poll_until(lambda: [a for a in _actions(ctx, name, ns)
+                                    if a.get("id") == "annotation-retry-j450r1"],
+                           timeout=240.0, interval=5.0,
+                           desc="annotation retry action recorded")
     except TimeoutError:
         found = [a for a in _actions(ctx, name, ns)
                  if a.get("id") == "annotation-retry-j450r1"]
@@ -77,16 +94,6 @@ def run_retry_review(ctx, engine):
                     detail="actions=%s" % str(_actions(ctx, name, ns))[-300:])
     ctx.prove('kubeadp_io', _BASE + "retry", len(found) == 1, True,
               label="j450.retry.annotation.effect")
-    ctx.prove('kubeadp_io', _BASE + "retry-prompt",
-              (found[0].get("prompt", "") if found else ""),
-              "j450 follow-up", label="j450.retry.prompt.effect")
-    ctx.prove('kubeadp_io', _BASE + "retry-compact",
-              (found[0].get("compact", None) if found else None), True,
-              label="j450.retry.compact.effect")
-    compacted = [a for a in _actions(ctx, name, ns) if a.get("type") == "compact"]
-    ctx.assert_eq("j450.retry.compacted", len(compacted) >= 1, True,
-                  detail="no compact action recorded alongside the retry")
-
     try:
         poll_until(lambda: (ctx.env.cluster.get("job", name, ns) or {})
                    .get("status", {}).get("phase") in ("Completed", "Failed", "Stopped"),
@@ -96,6 +103,16 @@ def run_retry_review(ctx, engine):
                  "phase=%r" % (ctx.env.cluster.get("job", name, ns) or {})
                  .get("status", {}).get("phase"))
         return
+    mcode, mbody = ctx.env.rest.get_json("%s/jobs/%s/session/messages" % (base, name))
+    mtext = str(mbody) if mcode == 200 else ""
+    ctx.prove_in('kubeadp_io', _BASE + "retry-prompt",
+                 "j450 follow-up", mtext,
+                 label="j450.retry.prompt.effect")
+    compacted = [a for a in _actions(ctx, name, ns) if a.get("type") == "compact"]
+    ctx.prove('kubeadp_io', _BASE + "retry-compact",
+              len(compacted) >= 1, True, label="j450.retry.compact.effect")
+    ctx.assert_eq("j450.retry.compacted", len(compacted) >= 1, True,
+                  detail="no compact action recorded alongside the retry")
 
     # 2. An invalid retry-compact value: the retry must NOT start and the
     # product must answer with the InvalidRetryCompact event.

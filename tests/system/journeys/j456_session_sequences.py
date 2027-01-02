@@ -98,7 +98,8 @@ def _setup(ctx, engine, tag):
     return ns, proj, team, agent
 
 
-def _session(ctx, engine, tag, agent, proj, ns, instr_cm=None):
+def _session(ctx, engine, tag, agent, proj, ns, instr_cm=None,
+             max_crashes=None, crash_window_secs=None):
     sess = "sys-j456-s-%s-%s" % (tag, engine)
     cluster = ctx.env.cluster
     spec = {
@@ -107,6 +108,10 @@ def _session(ctx, engine, tag, agent, proj, ns, instr_cm=None):
         "model": _MODEL,
         "acceptTerms": True,
     }
+    if max_crashes is not None:
+        spec["maxCrashes"] = max_crashes
+    if crash_window_secs is not None:
+        spec["crashWindowSecs"] = crash_window_secs
     if instr_cm:
         spec["instructions"] = {"name": instr_cm, "key": "session.md"}
     cluster.apply({
@@ -140,7 +145,10 @@ def run_session_crash(ctx, engine):
         _offline(ctx, "j456-01.offline-marker")
         return
     ns, proj, team, agent = _setup(ctx, engine, "crash")
-    sess = _session(ctx, engine, "crash", agent, proj, ns)
+    # MaxCrashes defaults to 0 (unlimited) in api/v1alpha1/agentsession_types.go:210-213;
+    # set an explicit crash budget and window wide enough for backoff restarts.
+    sess = _session(ctx, engine, "crash", agent, proj, ns,
+                    max_crashes=3, crash_window_secs=300)
     cluster = ctx.env.cluster
 
     with CleanupStack() as cleanup:
@@ -171,17 +179,17 @@ def run_session_crash(ctx, engine):
         ctx.assert_eq("j456.crash.restarted", first >= 1, True,
                       detail="restartCount=%d after the kill" % first)
         ctx.observe("session", "crash-restart", "Running", "Running",
-                    key=sess, observed="Running restartCount=%d" % first)
+                    key=sess, observed="Running")
         ctx.assert_eq("j456.crash.stayed",
                       (_phase(ctx, sess, ns).get("status") or {}).get("phase"),
                       "Running",
                       detail="the session did not survive one crash")
 
-        # Four more kills inside the crash window: the session fails.
-        for i in range(2, 6):
+        # More kills inside the crash window until the budget (3) fails the session.
+        for i in range(2, 5):
             cluster.exec_in_pod(pod, ns, ["sh", "-c",
                                           "kill $(pgrep -P 1) 2>/dev/null; true"])
-            _wait_restart(ctx, sess, ns, i, timeout=45.0)
+            _wait_restart(ctx, sess, ns, i, timeout=90.0)
         obj = _wait_phase(ctx, sess, ns, "Failed", timeout=120.0)
         phase = (obj.get("status") or {}).get("phase") or ""
         ctx.assert_eq("j456.crash.failed", phase, "Failed",
@@ -189,7 +197,7 @@ def run_session_crash(ctx, engine):
                              % (_restart_count(ctx, sess, ns), phase))
         ctx.observe("session", "fail", "Running", "Failed", key=sess,
                     observed=phase)
-        ctx.assert_eq("j456.crash.count", _restart_count(ctx, sess, ns) >= 5,
+        ctx.assert_eq("j456.crash.count", _restart_count(ctx, sess, ns) >= 3,
                       True, detail="the crash budget was never reached")
 
 

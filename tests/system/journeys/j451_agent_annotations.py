@@ -62,9 +62,11 @@ def _wait_phase(ctx, kind, name, ns, phase, timeout=_WAIT):
 
 
 def _template_hash(ctx, name, ns):
+    # agent_controller.go:799,873,971 writes kubeadp.io/pod-template-hash on
+    # deployment.metadata.annotations, not spec.template.metadata.annotations.
     dep = ctx.env.cluster.get("deployment", "%s-server" % name, ns) or {}
-    t = ((dep.get("spec") or {}).get("template") or {}).get("metadata") or {}
-    return (t.get("annotations") or {}).get(_BASE + "pod-template-hash", "")
+    return ((dep.get("metadata") or {}).get("annotations") or {}).get(
+        _BASE + "pod-template-hash", "")
 
 
 def run_update_now(ctx, engine):
@@ -72,8 +74,20 @@ def run_update_now(ctx, engine):
     ns = ctx.env.namespace
     agent = "sys-mock-agent-%s" % engine
 
-    ready = ((ctx.env.cluster.get("agent", agent, ns) or {}).get("status")
-             or {}).get("ready")
+    # Ensure the shared mock agent is present and ready (it may not exist yet
+    # when J451-01 runs alone with --only).
+    ready = None
+    if ctx.env.mode == "real":
+        try:
+            poll_until(lambda: ((ctx.env.cluster.get("agent", agent, ns) or {})
+                                .get("status") or {}).get("ready") is True,
+                       timeout=120.0, interval=2.0,
+                       desc="shared mock agent %s ready" % agent)
+        except TimeoutError:
+            ready = False
+    if ready is None:
+        ready = ((ctx.env.cluster.get("agent", agent, ns) or {}).get("status")
+                 or {}).get("ready")
     ctx.assert_eq("j451.agent.ready", ready, True,
                   detail="the shared mock agent never became ready")
 
@@ -199,6 +213,19 @@ def run_connection_heartbeat(ctx, engine):
         ctx.assert_eq("j451.session.start", code, 200,
                       detail="start refused: %s" % str(raw)[-200:])
 
+        def _running():
+            obj = cluster.get("agentsession", session, ns) or {}
+            last[0] = obj
+            return obj if (obj.get("status") or {}).get("phase") == "Running" else None
+
+        try:
+            poll_until(_running, timeout=180.0, interval=2.0,
+                       desc="j451 session running")
+        except TimeoutError:
+            ctx.fail("j451.session.running",
+                     "phase=%r" % ((last[0].get("status") or {}).get("phase")))
+            return
+
         term = "%s/agentsessions/%s/terminal" % (base, session)
         conn = ws.connect(term, base=ctx.env.rest.base, token="",
                           timeout_s=10.0)
@@ -272,17 +299,17 @@ def run_worker_unreachable(ctx, engine):
                       detail="no server pod for %s" % agent)
 
         # Freeze the daemon: the worker stops answering the controller.
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
         try:
-            obj = _wait_cond(ctx, "agent", agent, ns, "Ready", "False",
+            obj = _wait_cond(ctx, "agent", agent, ns, "WorkerReachable", "False",
                              "WorkerUnreachable", timeout=120.0)
-            deg = _cond(obj, "Ready").get("reason")
+            deg = _cond(obj, "WorkerReachable").get("reason")
             ctx.assert_eq("j451.degraded", deg, "WorkerUnreachable",
                           detail="the agent never degraded: %s" % str(deg))
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",
                         key=agent, observed=deg or "")
         finally:
-            cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(pod, ns)
 
         obj = _wait_cond(ctx, "agent", agent, ns, "Ready", "True", "Ready",
                          timeout=180.0)

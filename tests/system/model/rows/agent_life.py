@@ -157,7 +157,7 @@ def agent_template_and_own(world, engine=None, **_):
     tpl, agent = "alife-tpl", "alife-tpl-agent"
     try:
         _apply_agenttemplate(world, tpl,
-                             {"hosts": ["jobs"], "maxConcurrentJobs": 3,
+                             {"engine": e, "hosts": ["jobs"], "maxConcurrentJobs": 3,
                               "workspaceDir": "/template-ws"})
         _clu(world).create_agent(agent, ns, {"engine": e},
                                  wait_ready=False)
@@ -192,14 +192,14 @@ def agent_follows_changed_template(world, engine=None, **_):
     e = _engine(world, engine)
     tpl, agent = "alife-follow", "alife-follow-agent"
     try:
-        _apply_agenttemplate(world, tpl, {"hosts": ["jobs"], "maxConcurrentJobs": 3})
+        _apply_agenttemplate(world, tpl, {"engine": e, "hosts": ["jobs"], "maxConcurrentJobs": 3})
         _clu(world).create_agent(agent, ns, {"engine": e}, wait_ready=False)
         full = _agent_obj(world, agent)
         full["spec"]["templateRef"] = {"name": tpl}
         _clu(world).put(full)
         ctx.assert_true("agent-follow.ready-ready", _wait_ready(world, agent),
                         "the templated agent became ready")
-        _apply_agenttemplate(world, tpl, {"hosts": ["jobs", "sessions"],
+        _apply_agenttemplate(world, tpl, {"engine": e, "hosts": ["jobs", "sessions"],
                                           "maxConcurrentJobs": 3})
         ctx.assert_true("agent-follow.followed",
                         _within(world, lambda: sorted(
@@ -578,8 +578,8 @@ def agent_pod_spec_settings(world, engine=None, **_):
                 "resources": {"requests": {"cpu": "50m", "memory": "128Mi"},
                               "limits": {"cpu": "500m", "memory": "1Gi"}},
                 "extraVolumes": [{"name": "alife-cfg", "configMap": {"name": cm}}],
-                "extraVolumeMounts": [{"name": "alife-cfg", "mountPath": "/etc/alife"}]},
-            "lifecycle": {"postStart": {"exec": {"command": ["sh", "-c", "touch /alife-sidecar; true"]}}}},
+                "extraVolumeMounts": [{"name": "alife-cfg", "mountPath": "/etc/alife"}],
+                "lifecycle": {"postStart": {"exec": {"command": ["sh", "-c", "touch /alife-sidecar; true"]}}}}},
             wait_ready=False)
         ctx.assert_true("agent-podspec.staged", _within(world, lambda: _podspec_staged(world, agent, "1Gi", "alife-cfg"), 180.0), "the deployment carries the podSpec settings")
         ctx.assert_true("agent-podspec.ready", _wait_ready(world, agent), "the agent became ready with the podSpec settings")
@@ -654,20 +654,37 @@ def agent_hosts_and_refuses(world, engine=None, hosts=None, **_):
                                     == "AgentDoesNotHostJobs", 120.0),
                             "a job on an agent that does not host jobs is refused")
         sname = agent + "-s"
-        code, _ = ctx.env.rest.post_json(
+        code, body = ctx.env.rest.post_json(
             "/api/v1/namespaces/%s/agentsessions" % ns,
             {"name": sname, "agentName": agent, "project": "mock-project",
              "model": "mock-model-a", "spec": {"acceptTerms": True}})
-        ctx.assert_true("agent-host.session.created", 200 <= code < 300,
-                        "an AgentSession for the agent was created")
-        session = sname
-        ctx.env.rest.post_json(
-            "/api/v1/namespaces/%s/agentsessions/%s/start" % (ns, sname), {})
         if "sessions" in hosted:
+            ctx.assert_true("agent-host.session.created", 200 <= code < 300,
+                            "an AgentSession for the agent was created")
+            session = sname
+            ctx.env.rest.post_json(
+                "/api/v1/namespaces/%s/agentsessions/%s/start" % (ns, sname), {})
             ctx.assert_true("agent-host.session.run",
                             _within(world, lambda: _session_phase(world, sname) == "Running", 180.0),
                             "a session runs on an agent that hosts sessions")
         else:
+            ctx.assert_eq("agent-host.session.rest-refused", code, 422,
+                          "REST refuses creating a session on an agent that does not host sessions")
+            ctx.prove_in("agentsession", "error", "does not host sessions",
+                         str(body or ""),
+                         "the REST error names why the session was refused")
+            _clu(world).apply({
+                "apiVersion": "kubeadp.io/v1alpha1",
+                "kind": "AgentSession",
+                "metadata": {"name": sname, "namespace": ns},
+                "spec": {
+                    "agentRef": {"name": agent},
+                    "project": "mock-project",
+                    "model": "mock-model-a",
+                    "acceptTerms": True,
+                },
+            })
+            session = sname
             ctx.assert_true("agent-host.session.refused",
                             _within(world, lambda:
                                     _session_refused_reason(world, sname)

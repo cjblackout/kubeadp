@@ -45,6 +45,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+import agent_image
 from crd_validate import validate_cr
 from rest import RESTMixin
 from truth import ClusterError, DEFAULT_PROJECT, PodFS
@@ -657,7 +658,17 @@ class FakeCluster:
         return (pname if ("pod", ns, pname) in self.objects else None), "kubeadp-agent"
 
     def exec_in_pod(self, pod, ns: str, cmd, container: str = None):
+        # The agent image's programs are known: a command naming one the image
+        # does not have (python3, sqlite3, base64, ps) is an error at once, the
+        # way kubectl exec answers "executable file not found in $PATH".
+        agent_image.check(cmd)
         return ""
+
+    def cut_off(self, pod, ns: str) -> None:
+        return None
+
+    def reconnect(self, pod, ns: str) -> None:
+        return None
 
     def _cond(self, ctype: str, status: str, reason: str, message: str) -> Dict[str, Any]:
         """A k8s condition exactly as the CRD requires: all five fields set."""
@@ -3344,22 +3355,18 @@ class FakeREST(RESTMixin):
             if not prov or not key:
                 return self._err("provider and api_key are required", 400)
             agent_creds[prov] = key
-            # mod.rs auth_set_credentials: CommandOutput envelope,
-            # data.authenticated + data.provider + data.engine.
+            # Operator proxy unwraps CommandOutput into AuthCredentialsResponse
+            # (internal/server/handlers/agent_worker.go:680, internal/kubeadp/auth.go:82-86).
             return self._ok({
-                "stdout_lines": [], "stderr_lines": [], "exit_code": 0,
-                "data": {"authenticated": True, "engine": engine,
-                         "provider": prov},
+                "authenticated": True, "engine": engine, "provider": prov,
             })
         if method == "DELETE":
             prov = provider or ""
             agent_creds.pop(prov, None)
-            # mod.rs auth_delete_credentials: CommandOutput envelope,
-            # data.deleted + data.provider + data.engine.
+            # Operator proxy unwraps CommandOutput into AuthDeleteResponse
+            # (internal/kubeadp/auth.go:89-93).
             return self._ok({
-                "stdout_lines": [], "stderr_lines": [], "exit_code": 0,
-                "data": {"deleted": True, "engine": engine,
-                         "provider": prov},
+                "deleted": True, "engine": engine, "provider": prov,
             })
         return self._err("method not allowed", 405)
 

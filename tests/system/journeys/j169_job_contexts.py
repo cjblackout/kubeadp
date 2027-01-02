@@ -121,7 +121,9 @@ def run_job_contexts(ctx, engine) -> None:
         {"type": "ConfigMap", "name": "j67-map",
          "description": "the settings map",
          "mountPath": "conf",
-         "configMap": {"name": "j67-map", "key": "settings"}},
+         # Omit key so addJobContext mounts the ConfigMap as a directory
+         # containing its keys (job_contexts.go:215); setting key writes a file.
+         "configMap": {"name": "j67-map"}},
         {"type": "ConfigMap", "name": "j67-opt",
          "description": "an optional map that does not exist",
          "mountPath": "optconf",
@@ -140,7 +142,8 @@ def run_job_contexts(ctx, engine) -> None:
 
     # The job runs to completion; its worktree (read through the pod) then
     # shows the context files. The worktree is the independent source.
-    _wait_job_completed(ctx, NAME_JO, 180.0)
+    phase = _wait_job_completed(ctx, NAME_JO, 180.0)
+    ctx.assert_eq("ctx.accepted.phase", phase, "Completed")
     pfs = ctx.env.pod_fs(_job(ctx, NAME_JO))
 
     # Effect 1: the Text context with a mountPath became a file with the exact
@@ -149,7 +152,7 @@ def run_job_contexts(ctx, engine) -> None:
                     "no notes/STANDING.md in the job worktree")
     ctx.prove("cluster", "job %s text context file" % NAME_JO,
               pfs.read("notes/STANDING.md").strip(),
-              "# standing notes", "ctx.text.effect")
+              "# standing notes\nready", "ctx.text.effect")
     if pfs.exists("notes/STANDING.md"):
         mode = _file_mode(ctx, NAME_JO, "notes/STANDING.md")
         ctx.prove("cluster", "job %s text context fileMode" % NAME_JO,
@@ -176,7 +179,8 @@ def run_job_contexts(ctx, engine) -> None:
 
     # Clean up: the job is freed and nothing is left behind.
     ctx.env.cluster.delete_kind("job", NAME_JO, ns)
-    ctx.prove("cluster", "DELETE job %s" % NAME_JO, _job(ctx, NAME_JO), None,
+    ctx.prove("cluster", "DELETE job %s" % NAME_JO,
+              ctx.env.cluster.get("job", NAME_JO, ns), None,
               "ctx.delete.job.absent")
 
 

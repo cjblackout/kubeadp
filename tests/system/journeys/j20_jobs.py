@@ -410,8 +410,18 @@ def run_crowded_agent(ctx, engine):
                                      agent=cap_agent, wait_terminal=False)
         dname = dropped["metadata"]["name"]
         ctx.env.rest.delete("/api/v1/namespaces/%s/jobs/%s" % (ctx.env.namespace, dname))
-        code, worker_jobs = ctx.env.rest.get_json(
-            "/api/v1/namespaces/%s/agents/%s/worker/jobs" % (ctx.env.namespace, cap_agent))
+        worker_url = "/api/v1/namespaces/%s/agents/%s/worker/jobs" % (ctx.env.namespace, cap_agent)
+        code, worker_jobs = ctx.env.rest.get_json(worker_url)
+        if ctx.env.mode == "real":
+            def _slot_freed():
+                c, wj = ctx.env.rest.get_json(worker_url)
+                still = [w for w in (wj or []) if (w or {}).get("status") == "running"]
+                return (c, wj) if c == 200 and not still else None
+            try:
+                code, worker_jobs = poll_until(_slot_freed, timeout=60.0, interval=2.0,
+                                               desc="deleted job %s frees worker slot" % dname)
+            except TimeoutError:
+                code, worker_jobs = ctx.env.rest.get_json(worker_url)
         ctx.assert_eq("agent.worker.jobs.code", code, 200)
         gone = [w for w in (worker_jobs or []) if (w or {}).get("status") == "running"]
         ctx.assert_true("deleted.job.frees.slot", len(gone) == 0,
@@ -583,7 +593,7 @@ def run_creds_terms_ports(ctx, engine):
             "imagePullSecrets": [{"name": "regcred"}],
             "instructions": {"global": {"name": inst_cm, "key": "global.md"}},
             "kubeadpImage": kimage,
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         executor = _executor_spec(deploy)
         tpl_spec = ((deploy.get("spec") or {}).get("template") or {}).get("spec") or {}
@@ -773,7 +783,7 @@ def run_persistence_plugins(ctx, engine):
             },
             "plugins": [{"name": plugin_name, "options": {"model": "probe"},
                          "target": "server"}],
-        })
+        }, wait_ready=False)
 
         sess = _wait_pvc(ctx, sess_pvc)
         work = _wait_pvc(ctx, work_pvc)
@@ -893,7 +903,7 @@ def run_podspec(ctx, engine):
                 "resources": {"limits": {"cpu": "100m", "memory": "128Mi"}},
                 "runtimeClassName": "j20-runtime",
             },
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         template = ((deploy.get("spec") or {}).get("template") or {})
         meta = template.get("metadata") or {}
@@ -1003,6 +1013,9 @@ def run_port_profile_proxy(ctx, engine):
     try:
         ctx.env.cluster.create_agent(agent, ns, {
             "engine": engine,
+            # spec.port applies to agents that host only jobs; with the default
+            # [jobs, sessions] the agent listens on spec.sessions.a2a.port (8002).
+            "hosts": ["jobs"],
             "workspaceDir": "/ws",
             "port": 5200,
             "profile": "j20-h-profile",
@@ -1028,6 +1041,26 @@ def run_port_profile_proxy(ctx, engine):
                   and (envs.get("AGENT_RUN_HTTPS_PROXY") or {}).get("value") == px["httpsProxy"]
                   and (envs.get("AGENT_RUN_NO_PROXY") or {}).get("value") == px["noProxy"],
                   True, "field.agent.proxy.env")
+        if ctx.env.mode == "real":
+            ag_obj = ctx.env.cluster.get("agent", agent, ns) or {}
+            ag_st = ag_obj.get("status") or {}
+            ctx.prove("crd", "Agent.status.deploymentName",
+                      ag_st.get("deploymentName"), "%s-server" % agent,
+                      "field.agent.status.deploymentName")
+            ctx.prove("crd", "Agent.status.serviceName",
+                      ag_st.get("serviceName"), agent,
+                      "field.agent.status.serviceName")
+            ctx.assert_in("field.agent.status.url", agent, ag_st.get("url") or "")
+            for env_key in ("HOME", "SHELL", "WORKSPACE_DIR"):
+                ctx.assert_true("field.agent.env." + env_key.lower(),
+                                env_key in envs, "env=%r" % sorted(envs))
+            ctx.prove("crd", "Agent.env.WORKSPACE_DIR",
+                      (envs.get("WORKSPACE_DIR") or {}).get("value"), "/ws",
+                      "field.agent.env.workspace_dir.value")
+            if engine == "opencode":
+                ctx.prove("crd", "Agent.env.OPENCODE_PERMISSION",
+                          (envs.get("OPENCODE_PERMISSION") or {}).get("value"),
+                          '{"*":"allow"}', "field.agent.env.opencode_permission")
     finally:
         ctx.env.cluster.delete_agent(agent, ns)
 
@@ -1093,7 +1126,7 @@ def run_pod_system_containers(ctx, engine):
                         "extraVolumeMounts": [{"name": "j20-cfg", "mountPath": "/sys/repo"}]},
                 },
             },
-        })
+        }, wait_ready=False)
         deploy = _wait_deploy(ctx, agent)
         template = ((deploy.get("spec") or {}).get("template") or {})
         inits = ("spec" in template and ((template.get("spec") or {}).get("initContainers") or [])) or []

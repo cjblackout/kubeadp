@@ -241,21 +241,27 @@ def cmd_session(flags, positional, argv_orig):
             if not line:
                 continue
             common.emit_raw("user: " + line)
-            text = line
-            try:
-                msg = json.loads(line)
-                if isinstance(msg, dict):
-                    content = msg.get("content") or msg.get("text") or ""
-                    if isinstance(content, list):
-                        text = " ".join(
-                            p.get("text", "") for p in content if isinstance(p, dict)
-                        )
-                    else:
-                        text = str(content)
-            except Exception:
-                pass
+            text = common.user_text_from_frame(line)
             scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
             sc = scenarios.get(scen_name)
+            if sc.get("status") in ("error", "quota"):
+                # An engine that ends on the error its scenario carries (the
+                # job path mirrors this): the line lands on the terminal and
+                # the exit is non-zero, so the supervisor counts the crash
+                # and classifies the reason from the terminal line. A quota
+                # status is the same shape here - a provider rate limit ends
+                # the turn with its text on the terminal.
+                common.emit_raw(sc.get("error") or "engine error")
+                sys.exit(1)
+            # perform work for real (the turn takes its time, writes its
+            # files and runs its shell command in the worktree)
+            delay_s = float(sc.get("delay_s") or 0)
+            if delay_s > 0:
+                time.sleep(delay_s)
+            for entry in sc.get("files", []):
+                common.write_file(os.getcwd(), entry[0], entry[1])
+            if sc.get("shell"):
+                common.run_shell(sc["shell"], os.getcwd())
             result_text = sc.get("result_text") or "ok"
             common.emit({"event": "text", "text": result_text})
             common.emit(
@@ -329,7 +335,10 @@ def main():
     if "--print" in flags and not prompt:
         first = common.read_first_stdin_line()
         if first:
-            prompt = first
+            # The daemon delivers the prompt as one framed NDJSON user
+            # envelope (engine/antigravity.rs StdinMode::Pipe); the raw line
+            # would corrupt a "RUN:" command with the envelope's tail.
+            prompt = common.user_text_from_frame(first)
     if prompt == "/usage":
         common.invocation_log("antigravity", argv_orig, "quota-usage", None, 0)
         usage_text = (

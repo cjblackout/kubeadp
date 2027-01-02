@@ -90,14 +90,19 @@ def run_agent_logs(ctx, engine) -> None:
         ctx.assert_eq("pod.logs.code", code, 200)
         ctx.prove_in("rest", "GET " + base + "/pods/" + str(pods[0].get("name", "")) + "/logs",
                      '"level"', text or "", "pod.logs.content")
-        # The Logs console page also lists the control-plane sources it can
-        # stream (controller, server, tracker-bridge) via GET /api/v1/system/logs.
+        # The Logs console page lists the control-plane sources running in the
+        # server's namespace (controller, server, and optional tracker-bridge
+        # when tracker.enabled=true) via GET /api/v1/system/logs.
+        # tracker.enabled defaults to false (charts/kubeadp/values.yaml:377),
+        # so tracker-bridge is present only when enabled.
         code, logs = ctx.env.rest.get_json("/api/v1/system/logs")
         ctx.assert_eq("system.logs.code", code, 200)
         sources = (logs or {}).get("sources") or []
         components = sorted(s.get("component") for s in sources)
-        ctx.prove("rest", "GET /api/v1/system/logs", components,
-                  ["controller", "server", "tracker-bridge"],
+        ctx.prove("rest", "GET /api/v1/system/logs",
+                  {"controller", "server"} <= set(components)
+                  and set(components) <= {"controller", "server", "tracker-bridge"},
+                  True,
                   "system.logs.components")
         # Maintenance surfaces through the operator: the worker's gc and
         # init (server proxies POST /agents/{name}/worker/gc|init;

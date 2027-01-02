@@ -29,6 +29,13 @@ const { loadControlMap } = require('./control-map');
 const table = loadTable(__dirname + '/effect-table.json');
 const map = loadControlMap();
 
+// (A3b) This run's objects, like the real walk's: one run-prefixed job that the
+// detail/filter assertions act on. The effect table carries {ns}/{name}/{prefix}
+// placeholders; the Walk's _fill() substitutes them from OBJECTS + PREFIX.
+const PREFIX = process.env.WALK_PREFIX || 'proof';
+const OBJECTS = { job: { ns: 'default', name: `${PREFIX}-job` } };
+const WALK_OPTS = { map, table, ns: 'default', objects: OBJECTS, prefix: PREFIX };
+
 /* ------------------------------------------------------------------ *
  * A tiny recorded-DOM emulation: a fake Playwright `page`.            *
  * The recorded data (jobs, toast, rows) lives in a single `store`     *
@@ -38,9 +45,11 @@ const map = loadControlMap();
 function spec() {
   return {
     jobs: [
-      { name: 'migrate-database', displayName: undefined, namespace: 'staging' },
-      { name: 'fix-auth-bug', displayName: 'Auth hotfix', namespace: 'default', phase: 'Running' },
-      { name: 'deploy-staging', displayName: undefined, namespace: 'platform' },
+      { name: `${PREFIX}-migrate`, displayName: undefined, namespace: 'staging' },
+      { name: `${PREFIX}-job`, displayName: 'Auth hotfix', namespace: 'default', phase: 'Running' },
+      // A surviving NON-prefixed row: the run-prefix filter must exclude it, so a
+      // filter that fails to filter is detectable even after the delete row is gone.
+      { name: 'legacy-staging', displayName: undefined, namespace: 'platform' },
     ],
     filterName: null,
     toastText: null,
@@ -52,9 +61,9 @@ function spec_alt() {
   // operating (see object-before-already fault below).
   return {
     jobs: [
-      { name: 'migrate-database', displayName: undefined, namespace: 'staging' },
-      { name: 'fix-auth-bug', displayName: 'Auth hotfix v2', namespace: 'default', phase: 'Running' },
-      { name: 'deploy-staging', displayName: undefined, namespace: 'platform' },
+      { name: `${PREFIX}-migrate`, displayName: undefined, namespace: 'staging' },
+      { name: `${PREFIX}-job`, displayName: 'Auth hotfix v2', namespace: 'default', phase: 'Running' },
+      { name: 'legacy-staging', displayName: undefined, namespace: 'platform' },
     ],
     filterName: null,
     toastText: null,
@@ -69,7 +78,7 @@ function rowsFor(s) {
 
 // The recorded console elements (real attributes captured by the probe).
 const ELEMENTS = [
-  { tag: 'button', title: 'Delete migrate-database', aria: 'Delete migrate-database', role: 'button', text: '', id: 'delete' },
+  { tag: 'button', title: `Delete ${PREFIX}-migrate`, aria: `Delete ${PREFIX}-migrate`, role: 'button', text: '', id: 'delete' },
   { tag: 'button', text: 'Delete', id: 'confirm-delete', role: 'button' },
   { tag: 'button', aria: 'Edit Display Name', title: 'Edit Display Name', role: 'button', text: '', id: 'edit' },
   { tag: 'input', placeholder: 'Display name', id: 'name-input' },
@@ -90,13 +99,13 @@ const FAULTS = {
 // Normal (correct) behavior of each recorded control.
 function behave(s, el) {
   if (el.id === 'confirm-delete') {
-    s.jobs = s.jobs.filter((j) => j.name !== 'migrate-database');
-    s.toastText = 'Job "migrate-database" deleted';
-    return { method: 'DELETE', url: '/api/v1/namespaces/staging/jobs/migrate-database' };
+    s.jobs = s.jobs.filter((j) => j.name !== `${PREFIX}-migrate`);
+    s.toastText = `Job "${PREFIX}-migrate" deleted`;
+    return { method: 'DELETE', url: `/api/v1/namespaces/staging/jobs/${PREFIX}-migrate` };
   }
   if (el.id === 'name-input') { s.nameInput = el.value; return null; }
   if (el.id === 'save') {
-    const j = s.jobs.find((x) => x.name === 'fix-auth-bug');
+    const j = s.jobs.find((x) => x.name === `${PREFIX}-job`);
     if (j) j.displayName = s.nameInput;             // field IS stored
     return null;
   }
@@ -212,7 +221,7 @@ function makeApi(page) {
 
 async function run(faultKey, specFn, viewer) {
   const page = new FakePage(faultKey, specFn, viewer);
-  const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {} });
+  const walk = new Walk(page, { api: makeApi(page), ...WALK_OPTS, report: () => {} });
   const out = [];
   const SIM = ['/jobs', '/jobs/:ns/:name'];
   for (const entry of table.entries) {
@@ -289,7 +298,7 @@ async function main() {
 
   console.log('== 5. refused (viewer) is gated on the operator having located the twin ==');
   // The EditIconButton rename has a viewer-refused twin on the job detail
-  // pattern (the pattern key of /jobs/default/fix-auth-bug).
+  // pattern (the pattern key this run's objects fill).
   const REF = { id: 'src/components/EditIconButton.tsx button#1', route: '/jobs/:ns/:name' };
   const { located: opLocated } = await run(null);
   const refusedEntry = table.entries.find((e) => e.id === REF.id && e.kind === 'refused' && (e.routes || []).includes(REF.route));
@@ -297,7 +306,7 @@ async function main() {
   // must FAIL — isVisible()==false on the viewer page proves nothing by itself.
   {
     const page = new FakePage(null, spec, true);
-    const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {}, located: new Set() });
+    const walk = new Walk(page, { api: makeApi(page), ...WALK_OPTS, report: () => {}, located: new Set() });
     try {
       await walk.operate(refusedEntry, { route: REF.route, state: 'proof-viewer' });
       check(false, 'refused with twin NOT operator-located fails');
@@ -309,7 +318,7 @@ async function main() {
   // viewer-token mutation is 403 AND the object is unchanged: the refusal passes.
   {
     const page = new FakePage(null, spec, true);
-    const walk = new Walk(page, { api: makeApi(page), map, table, ns: 'default', report: () => {}, located: opLocated });
+    const walk = new Walk(page, { api: makeApi(page), ...WALK_OPTS, report: () => {}, located: opLocated });
     const ok = await walk.operate(refusedEntry, { route: REF.route, state: 'proof-viewer' });
     check(ok === true && walk.failures.length === 0, 'refused passes only with operator-located twin + withheld control + 403 + unchanged object', walk.failures.join('; '));
   }

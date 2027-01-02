@@ -70,8 +70,9 @@ def run_configmap_context(ctx, engine):
         ctx.env.cluster.create_project(proj, ctx.env.namespace, {
             "displayName": "J263",
             "contexts": [
-                # A ConfigMap context with a key: a single file at
-                # mountPath/key whose content is the ConfigMap key's value.
+                # A ConfigMap context with a key: a single file at mountPath
+                # whose content is the ConfigMap key's value
+                # (cmd/kubeadp/context_init.go:29-31, 55).
                 {"name": "envfile", "type": "ConfigMap", "mountPath": "cfg",
                  "fileMode": 384, "configMap": {"name": cm, "key": "env"}},
                 # A ConfigMap context without a key: a directory of files, one
@@ -95,9 +96,9 @@ def run_configmap_context(ctx, engine):
             "agentRef": {"name": ag}, "project": proj,
             "model": "mock-model-a",
             "description":
-                "RUN: cat cfg/env > .k1 && cat bundle/env > .k2 "
-                "&& cat bundle/other > .k3 && stat -c %a cfg/env > .mode "
-                "&& wc -c < opt/env > .opt",
+                "RUN: cat cfg > .k1 && cat bundle/env > .k2 "
+                "&& cat bundle/other > .k3 && stat -c %a cfg > .mode "
+                "&& wc -c < opt > .opt",
         }
         j = ctx.env.cluster.create_job(job, ctx.env.namespace, spec,
                                        "noop", engine, "configmap context probes",

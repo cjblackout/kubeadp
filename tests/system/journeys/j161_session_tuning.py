@@ -27,6 +27,7 @@ case, never read back from the object that was written.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 
@@ -61,12 +62,14 @@ def _status(ctx, name=NAME):
     return _crd(ctx, name).get("status") or {}
 
 
-def _wait_status(ctx, field, name=NAME, timeout_s=90.0):
+def _wait_status(ctx, field, name=NAME, timeout_s=90.0, want=None):
     last = [None]
 
     def _check():
         v = _status(ctx, name).get(field)
         last[0] = v
+        if want is not None:
+            return v if v == want else None
         return v if v else None
 
     try:
@@ -94,8 +97,8 @@ def _retry_transient(fn, *args, attempts=8, delay=2.0):
         return last[0]
 
 
-def _condition(ctx, ctype):
-    for c in _status(ctx).get("conditions") or []:
+def _condition(ctx, ctype, name=NAME):
+    for c in _status(ctx, name).get("conditions") or []:
         if c.get("type") == ctype:
             return c
     return None
@@ -142,21 +145,28 @@ def run_session_tuning(ctx, engine) -> None:
 
     # ConfigValid: the whole spec (timings, instructions, remote control) is a
     # valid session configuration -> True (agentsession_controller.go:180).
-    cond = _condition(ctx, "ConfigValid")
+    cond = _condition(ctx, "ConfigValid", act_name)
     ctx.prove_condition("session", "ConfigValid",
                         (cond or {}).get("status"), (cond or {}).get("reason"),
                         cond, "tuning.config.valid")
 
-    # The instructions were accepted into the applied instructions (the mounted
-    # guide text is part of what the engine reads).
-    instr = _wait_status(ctx, "lastAppliedInstructions")
-    ctx.assert_in("tuning.instructions", "propose a plan", instr or "")
-
     # start -> Running; the converged phase is the effect.
     s_code, _ = _retry_transient(ctx.env.rest.post_json, _path(ctx, act_name, "start"))
     ctx.assert_eq("start.code", s_code, 200)
-    ctx.assert_eq("start.phase", _wait_status(ctx, "phase", act_name, 120.0),
+    ctx.assert_eq("start.phase", _wait_status(ctx, "phase", act_name, 120.0, want="Running"),
                   "Running")
+
+    # lastAppliedInstructions records the JSON-encoded instructions selector
+    # the pod rolled with (api/v1alpha1/agentsession_types.go:364-368,
+    # orchestrator.go:390-405), not the ConfigMap text.
+    instr = _wait_status(ctx, "lastAppliedInstructions", act_name)
+    try:
+        parsed_instr = json.loads(instr) if instr else {}
+    except (ValueError, TypeError):
+        parsed_instr = {}
+    ctx.prove("cluster", "status.lastAppliedInstructions",
+              {"name": parsed_instr.get("name"), "key": parsed_instr.get("key")},
+              {"name": "j161-guide", "key": "note"}, "tuning.instructions")
 
     # remoteControl: the effective value is reported in status. We asked for
     # true; the engine that supports it (claude-code, antigravity) reaches a
@@ -177,7 +187,8 @@ def run_session_tuning(ctx, engine) -> None:
     # Cleanup.
     d_status, _h, _b = ctx.env.rest.delete(_path(ctx, act_name))
     ctx.assert_eq("delete.code", d_status, 204)
-    ctx.prove("cluster", "DELETE %s/%s" % (_base(ctx), act_name), _crd(ctx, act_name),
+    ctx.prove("cluster", "DELETE %s/%s" % (_base(ctx), act_name),
+              ctx.env.cluster.get("agentsession", act_name, ns),
               None, "delete.crd.absent")
 
 

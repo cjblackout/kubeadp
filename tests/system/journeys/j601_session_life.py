@@ -283,7 +283,7 @@ def _engine_model_seen(ctx, agent, ns, engine, want) -> bool:
         if rec.get("mode") not in ("session", "serve"):
             continue
         if engine == "opencode":
-            return (rec.get("extra") or {}).get("model") == want
+            return rec.get("model") == want
         return want in (rec.get("argv") or [])
     return False
 
@@ -1112,31 +1112,21 @@ def _start_hindsight_mock(ctx, agent, ns) -> None:
     from spec.worker.hindsight.url)."""
     pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
     src = (
-        "import json\n"
-        "from http.server import BaseHTTPRequestHandler, HTTPServer\n"
-        "class H(BaseHTTPRequestHandler):\n"
-        "    def log_message(self, *a):\n"
-        "        pass\n"
-        "    def _ans(self, obj):\n"
-        "        b = json.dumps(obj).encode()\n"
-        "        self.send_response(200)\n"
-        "        self.send_header('content-type', 'application/json')\n"
-        "        self.send_header('content-length', str(len(b)))\n"
-        "        self.end_headers()\n"
-        "        self.wfile.write(b)\n"
-        "    def do_POST(self):\n"
-        "        self._ans({'results': []} if self.path.endswith('/recall')"
-        " else {'operation_id': 'op-1'})\n"
-        "    def do_GET(self):\n"
-        "        self._ans({})\n"
-        "    def do_DELETE(self):\n"
-        "        self._ans({})\n"
-        "HTTPServer(('127.0.0.1', 8888), H).serve_forever()\n")
+        "const http = require('http');\n"
+        "http.createServer((req, res) => {\n"
+        "  let body = {};\n"
+        "  if (req.method === 'POST') {\n"
+        "    body = req.url.endsWith('/recall') ? {results: []} : {operation_id: 'op-1'};\n"
+        "  }\n"
+        "  const buf = Buffer.from(JSON.stringify(body));\n"
+        "  res.writeHead(200, {'content-type': 'application/json', 'content-length': buf.length});\n"
+        "  res.end(buf);\n"
+        "}).listen(8888, '127.0.0.1');\n")
     ctx.env.cluster.exec_in_pod(
         pod, ns,
         ["sh", "-c",
-         "cat > /tmp/j601-hindsight-mock.py <<'EOF'\n" + src +
-         "EOF\nnohup python3 /tmp/j601-hindsight-mock.py"
+         "cat > /tmp/j601-hindsight-mock.js <<'EOF'\n" + src +
+         "EOF\nnohup node /tmp/j601-hindsight-mock.js"
          " >/tmp/j601-hindsight.log 2>&1 &"],
         container)
 
@@ -1512,6 +1502,108 @@ def run_delete_matrix(ctx, engine) -> None:
         ctx.env.cluster.delete_agent(agent2, ns)
 
 
+def run_config_reasons(ctx, engine) -> None:
+    """The ConfigValid reasons by their drive: a project the agent hosts but
+    that does not exist reads ProjectNotFound; a project that exists but the
+    agent no longer hosts reads InvalidProject; a grant path outside the
+    allowed set reads InvalidGrants. The two-writers conflict of PUT /access
+    answers 409 for a stale generation and takes the current one. The
+    InvalidConfig reason has no drive from a spec value today: every 400
+    invalid_config path of the daemon (server/sessions.rs:500-540 -- name
+    mismatch, invalid contexts payload, duration bounds) is pre-guarded by
+    the CRD schema and admission, so a value that passes REST never reaches
+    the daemon invalid."""
+    ns = ctx.env.namespace
+    esuf = _esuf(engine)
+    agent = "j601-a8-%s" % esuf
+    ghost = "j601-ghost-%s" % esuf
+    alt = "j601-alt-%s" % esuf
+    ctx.env.cluster.create_agent(agent, ns, {"hosts": ["sessions"],
+                                             "engine": engine,
+                                             "projects": [
+                                                 {"name": DEFAULT_PROJECT},
+                                                 {"name": ghost}]})
+    if ctx.env.mode != "real":
+        _offline(ctx, "j601-08.offline-marker")
+        ctx.env.cluster.delete_agent(agent, ns)
+        return
+    sessions = []
+    try:
+        # ProjectNotFound: attached in the agent's list, no such object.
+        s_g = "j601-cfgp-%s" % esuf
+        sessions.append(s_g)
+        code, resp = ctx.env.rest.post_json(_base(ctx), {
+            "name": s_g, "agentName": agent, "project": ghost,
+            "model": DEFAULT_MODEL, "spec": {"acceptTerms": True}})
+        ctx.assert_eq("j601-08.ghost.create", 200 <= code < 300, True,
+                      detail=(resp or {}).get("detail"))
+        cond = _wait_cond_reason(ctx, s_g, "ConfigValid",
+                                 reason="ProjectNotFound", timeout_s=120)
+        ctx.prove_condition("agentsession", "ConfigValid", "False",
+                            "ProjectNotFound", cond)
+        # A real second project, attached next to the default one.
+        code, resp = ctx.env.rest.post_json(
+            "/api/v1/namespaces/%s/projects" % ns, {"name": alt})
+        ctx.assert_eq("j601-08.alt.project", 200 <= code < 300, True,
+                      detail=(resp or {}).get("detail"))
+        # InvalidProject: the project exists but the agent no longer hosts
+        # it (the ghost leaves the list first, so the reason above keeps
+        # its drive while it is read).
+        s_p = "j601-cfgj-%s" % esuf
+        sessions.append(s_p)
+        code, resp = ctx.env.rest.post_json(_base(ctx), {
+            "name": s_p, "agentName": agent, "project": alt,
+            "model": DEFAULT_MODEL, "spec": {"acceptTerms": True}})
+        ctx.assert_eq("j601-08.detach.create", 200 <= code < 300, True,
+                      detail=(resp or {}).get("detail"))
+        _wait_cond_reason(ctx, s_p, "ConfigValid", reason="Valid",
+                          timeout_s=120)
+        status, resp = _send(ctx, "PATCH",
+                             "/api/v1/namespaces/%s/agents/%s" % (ns, agent),
+                             {"spec": {"projects": [{"name": DEFAULT_PROJECT}]}})
+        ctx.assert_eq("j601-08.detach.agent", 200 <= status < 300, True,
+                      detail=(resp or {}).get("detail"))
+        cond = _wait_cond_reason(ctx, s_p, "ConfigValid",
+                                 reason="InvalidProject", timeout_s=120)
+        ctx.prove_condition("agentsession", "ConfigValid", "False",
+                            "InvalidProject", cond)
+        # InvalidGrants: a grant path outside the allowed set
+        # (orchestrator.go:519-531 -- /proc is refused).
+        s_i = "j601-cfgg-%s" % esuf
+        sessions.append(s_i)
+        code, resp = ctx.env.rest.post_json(_base(ctx), {
+            "name": s_i, "agentName": agent, "project": DEFAULT_PROJECT,
+            "model": DEFAULT_MODEL,
+            "spec": {"acceptTerms": True, "sandbox": True,
+                     "grants": {"roPaths": ["/proc"]}}})
+        ctx.assert_eq("j601-08.grants.create", 200 <= code < 300, True,
+                      detail=(resp or {}).get("detail"))
+        cond = _wait_cond_reason(ctx, s_i, "ConfigValid",
+                                 reason="InvalidGrants", timeout_s=120)
+        ctx.prove_condition("agentsession", "ConfigValid", "False",
+                            "InvalidGrants", cond)
+        # Two writers: a stale generation is refused 409, the current
+        # generation is taken (agentsession_handler.go:389-425).
+        gen = ((_crd(ctx, s_i).get("metadata") or {}).get("generation"))
+        status, resp = _send(ctx, "PUT",
+                             "%s/%s/access" % (_base(ctx), s_i),
+                             {"generation": (gen or 0) + 5,
+                              "access": {"rules": []}})
+        ctx.assert_eq("j601-08.access.conflict", status, 409)
+        msg = (resp or {}).get("message") or ""
+        ctx.assert_in("j601-08.access.conflict.msg",
+                      msg, "modified by another user")
+        status, resp = _send(ctx, "PUT",
+                             "%s/%s/access" % (_base(ctx), s_i),
+                             {"generation": gen, "access": {"rules": []}})
+        ctx.assert_eq("j601-08.access.current", 200 <= status < 300, True,
+                      detail=(resp or {}).get("detail"))
+    finally:
+        for s in sessions:
+            ctx.env.rest.delete("%s/%s" % (_base(ctx), s))
+        ctx.env.cluster.delete_agent(agent, ns)
+
+
 CASES = [
     CaseSpec(case_id="J601-01",
              title="a session from its least fields",
@@ -1593,4 +1685,19 @@ CASES = [
                          "sessionDeleteTimeout today -- that leg fails "
                          "until the product follows the doc)",
              run=run_delete_matrix),
+    CaseSpec(case_id="J601-08",
+             title="the ConfigValid reasons by their drive",
+             journey="J601",
+             description="a session on a project the agent hosts but that "
+                         "does not exist reads ConfigValid "
+                         "ProjectNotFound, a session whose project the "
+                         "agent stops hosting reads InvalidProject, a "
+                         "grant path outside the allowed set reads "
+                         "InvalidGrants, and PUT /access refuses a stale "
+                         "generation with 409 while the current "
+                         "generation is taken; the InvalidConfig reason "
+                         "has no drive from a spec value today (every "
+                         "daemon invalid_config path is pre-guarded by "
+                         "the CRD schema and admission)",
+             run=run_config_reasons),
 ]

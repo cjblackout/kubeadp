@@ -37,6 +37,7 @@ sys.path.insert(0, "/tests/system/runner")
 
 from framework import CaseSpec  # noqa: E402
 from gitea import ensure_gitea  # noqa: E402
+from probes import find_skill_dir_sh  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -79,14 +80,12 @@ def run_git_skills(ctx, engine) -> None:
                         "ref": "release",
                     },
                 }],
-                # The worker fetches the skill repository into the run's skills
-                # directory under /etc/kubeadp-run; locate it by the skill name
-                # and read the repository's README.
+                # The worker fetches git skills into creds_dir/settings/
+                # (run_settings.rs:312-316); locate via runner/probes.py (node).
                 "description": (
-                    "RUN: P=$(find /etc/kubeadp-run -type d -name %s "
-                    "-path '*/skills/*' 2>/dev/null | head -1); "
+                    "RUN: %s; "
                     "cat \"$P/README.md\" > .sk 2>/dev/null; "
-                    "echo ok > .done" % skill
+                    "echo ok > .done" % find_skill_dir_sh(skill, engine)
                 ),
             },
             "noop", engine, "git skills repository fetch",

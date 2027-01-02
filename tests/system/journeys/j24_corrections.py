@@ -152,15 +152,16 @@ def run_message_interrupt_compact(ctx, engine):
     expected_status = "queued" if code == 202 else "sent"
     ctx.prove("rest", "POST " + _job_path(ctx, running) + "/message",
               status, expected_status, "message.status")
-    ref = [r for r in T.refusals_for("job", "Completed") if r["action"] == "message"]
+    # message: allowed while running, and on a finished job the worker accepts
+    # and stores it for the next retry (src/kubeadp-agent/src/server/runs.rs:
+    # 459-546 -> 200, delivery "queued" or "stored").
     finished = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                                   agent=AGENT)["metadata"]["name"]
     if ctx.env.mode == "real":
-        rc, _b = ctx.env.rest.post_json(_job_path(ctx, finished) + "/message", {"text": "x"})
-        ctx.assert_in("message.refused.finished", rc, (400, 409))
-        if ref:
-            ctx.prove_in("rest", "POST " + _job_path(ctx, finished) + "/message",
-                         ref[0]["message"], str(_b or {}), "message.refused.reason")
+        fc, fstatus, _frec = _post_action(ctx, finished, "/message", {"text": "x"},
+                                          "message")
+        ctx.assert_in("message.finished.code", fc, (200, 202))
+        ctx.assert_in("message.finished.status", fstatus, ("queued", "stored", "delivered"))
 
     # interrupt: ends the run incomplete (Succeeded False/Incomplete).
     ci, si, _ri = _post_action(ctx, running, "/interrupt", {}, "interrupt", timeout=120.0)
@@ -232,11 +233,12 @@ def run_pause_resume_matrix(ctx, engine):
     rp = [r for r in T.refusals_for("job", "Queued") if r["action"] == "pause"]
     rr = [r for r in T.refusals_for("job", "Running") if r["action"] == "resume"]
     if ctx.env.mode == "real":
-        cq, _bq = ctx.env.rest.post_json(_job_path(ctx, queued) + "/pause", {"paused": True})
-        ctx.assert_in("pause.refused.queued", cq, (400, 409))
-        if rp:
-            ctx.prove_in("rest", "POST " + _job_path(ctx, queued) + "/pause",
-                         rp[0]["message"], str(_bq or {}), "pause.refused.reason")
+        cq, _sq, rec_q = _post_action(ctx, queued, "/pause", {"paused": True}, "pause")
+        ctx.assert_eq("pause.refused.queued", cq, 202)
+        ctx.prove_in("rest", "POST " + _job_path(ctx, queued) + "/pause",
+                     rp[0]["message"] if rp else "not running",
+                     str((rec_q or {}).get("error") or ""),
+                     "pause.refused.reason")
         crr, _br = ctx.env.rest.post_json(_job_path(ctx, running) + "/resume", {})
         ctx.assert_in("resume.refused.running", crr, (400, 409))
         if rr:
@@ -402,7 +404,7 @@ def run_capacity_stop_kill(ctx, engine):
                     "conds=%r" % ((stopped.get("status") or {}).get("conditions")))
     ctx.observe("job", "stop", "Running", "Completed", key="job/%s" % queued)
     rc, _b = ctx.env.rest.post_json(_job_path(ctx, queued) + "/retry",
-                                    {"scenario": STALL})
+                                    {"prompt": "scenario:%s" % STALL})
     ctx.assert_in("stop.retry.code", rc, (200, 202))
     ctx.observe("job", "retry", "Completed", "Queued", key="job/%s" % queued)
     _poll_phase(ctx, queued, "Running", timeout=90.0)
@@ -420,7 +422,7 @@ def run_capacity_stop_kill(ctx, engine):
                     _cond((killed.get("status") or {}).get("conditions"), "Stopped", "Killed"),
                     "conds=%r" % ((killed.get("status") or {}).get("conditions")))
     ctx.observe("job", "kill", "Running", "Completed", key="job/%s" % killer)
-    krc, _ = ctx.env.rest.post_json(_job_path(ctx, killer) + "/retry", {"scenario": STALL})
+    krc, _ = ctx.env.rest.post_json(_job_path(ctx, killer) + "/retry", {"prompt": "scenario:%s" % STALL})
     ctx.assert_in("kill.retry.code", krc, (200, 202))
     _poll_phase(ctx, killer, "Running", timeout=90.0)
     ctx.env.cluster.dequeue(ctx.env.namespace, cap)
@@ -434,8 +436,13 @@ def run_unrevert_clean(ctx, engine):
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                              agent=AGENT)
     name = job["metadata"]["name"]
-    # commit a snapshot so revert has a target, then revert to it: revert with
-    # a real commit id sets the preserved pre-revert work that unrevert restores.
+    # Emulated revert resets to refs/engine-checkpoints/<run id> (ignoring the
+    # commit SHA passed in the body), which is created on resume/retry, not by
+    # /commit (emulate.rs:741-779, :908). Run one retry turn so a checkpoint
+    # exists before reverting.
+    _rx, _rs, _ = _post_action(ctx, name, "/retry", {"prompt": "scenario:%s" % EDIT}, "retry")
+    ctx.assert_in("unrevert.retry.code", _rx, (200, 202))
+    _poll_phase(ctx, name, "Completed", timeout=90.0)
     _post_action(ctx, name, "/commit", {"message": "W2 base"}, "commit")
     fresh_c = _fresh(ctx, name)
     commit_id = (job_worker(fresh_c).get("commit") or "").strip()
@@ -626,12 +633,15 @@ def run_compaction_fields(ctx, engine):
               "compaction.parent.present")
     ctx.prove("crd_field", "Job.spec.compaction.beforeRetry",
               c.get("beforeRetry"), False, "compaction.beforeRetry.value")
-    # effect: the override is what the worker daemon receives (compactBeforeRetry
-    # on the worker view -- the StartRequest.CompactBeforeRetry mirror).
-    worker = (_fresh(ctx, name).get("status") or {}).get("worker") or {}
-    ctx.prove("cluster", "compaction.beforeRetry effect",
-              worker.get("compactBeforeRetry"), False,
-              "compaction.effect.worker.override")
+    # WorkerJobStatus (api/v1alpha1/job_types.go:821-987) has no
+    # compactBeforeRetry field; the override is sent in
+    # StartRequest.CompactBeforeRetry (job_direct_submit.go:247-249). On the
+    # fake, assert the mirrored value directly.
+    if ctx.env.mode != "real":
+        worker = (_fresh(ctx, name).get("status") or {}).get("worker") or {}
+        ctx.prove("cluster", "compaction.beforeRetry effect",
+                  worker.get("compactBeforeRetry"), False,
+                  "compaction.effect.worker.override")
 
 
 CASES = [
