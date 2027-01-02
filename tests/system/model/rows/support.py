@@ -614,3 +614,46 @@ def _write_creds_at(world, agent, home) -> bool:
         return False
     return "written" in _exec_in(
         world, agent, ["sh", "-c", _CREDS_SRC % shlex.quote(home)])
+
+
+def read_pod_file(p, path, container=None):
+    """Copy a pod file out to the runner: node base64-encodes it in the pod
+    (the image has node, not base64/python3/sqlite3) and the runner decodes.
+    Returns b'' when the file is absent (the stub answers nothing)."""
+    out = p.exec(["node", "-e",
+                  "try{process.stdout.write(require('fs').readFileSync('%s').toString('base64'))}"
+                  "catch(e){}" % path],
+                 container=container) or ""
+    return base64.b64decode(out) if out else b""
+
+
+def pod_sqlite_row(p, db_path, sql, params=(), container=None):
+    """Read one row from a pod's sqlite database on the RUNNER side: the .db
+    (plus its -wal/-shm journals, when present) is copied out with node, then
+    opened with the runner's sqlite3 -- the pod has no python3/sqlite3, the
+    runner does. Returns None when the db is absent (the stub) or the query
+    matches nothing."""
+    import os
+    import shutil
+    import sqlite3
+    import tempfile
+    data = read_pod_file(p, db_path, container=container)
+    if not data:
+        return None
+    d = tempfile.mkdtemp()
+    try:
+        dst = os.path.join(d, os.path.basename(db_path))
+        with open(dst, "wb") as f:
+            f.write(data)
+        for suf in ("-wal", "-shm"):
+            extra = read_pod_file(p, db_path + suf, container=container)
+            if extra:
+                with open(dst + suf, "wb") as f:
+                    f.write(extra)
+        con = sqlite3.connect(dst)
+        try:
+            return con.execute(sql, params).fetchone()
+        finally:
+            con.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
