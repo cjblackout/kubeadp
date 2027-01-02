@@ -28,6 +28,7 @@ if _SYSTEM_DIR not in sys.path:
 
 from framework import CaseSpec  # noqa: E402
 from gitea import ensure_gitea, ensure_git_secret  # noqa: E402
+from truth import wait_worker_worktree  # noqa: E402
 
 
 def _repo_source(ctx, repo: str) -> str:
@@ -105,6 +106,7 @@ def run_text_runtime_url(ctx, engine) -> None:
         jo = c.env.cluster.create_job(job, ns, spec,
                                       "noop", engine, "probe the job text/runtime/url contexts",
                                       max_runtime=30, wait_terminal=True)
+        jo = wait_worker_worktree(c.env.cluster, job, ns)
         pfs = c.env.pod_fs(jo)
         c.prove("podfs", "job text context reached the worktree",
                 pfs.read(".t1").strip(), "j167-text-note",
