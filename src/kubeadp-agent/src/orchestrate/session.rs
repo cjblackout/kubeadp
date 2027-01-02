@@ -30,6 +30,102 @@ use crate::orchestrate::session_exit::{
 };
 use crate::orchestrate::session_machine::{Input as MachineInput, Session as SessionMachine};
 
+fn read_instruction_opt(
+    session: &str,
+    label: &str,
+    path: &Path,
+    missing_suffix: &str,
+) -> Option<(PathBuf, String)> {
+    match crate::core::instructions::read(path) {
+        crate::core::instructions::ReadOutcome::None => None,
+        crate::core::instructions::ReadOutcome::Content { path, text } => Some((path, text)),
+        crate::core::instructions::ReadOutcome::Missing(p) => {
+            log_event(
+                session,
+                &format!(
+                    "instructions: {label} {} not present{missing_suffix}",
+                    p.display()
+                ),
+            );
+            None
+        }
+        crate::core::instructions::ReadOutcome::Unreadable { path: p, reason } => {
+            log_error(
+                session,
+                "degraded",
+                &format!("{}: {reason}", p.display()),
+                &format!("instructions: {label} cannot be read, continuing without it"),
+            );
+            None
+        }
+    }
+}
+
+fn materialize_session_instructions(
+    session: &SessionConfig,
+    engine: &str,
+    supports_legacy_memory_file: bool,
+) {
+    use crate::core::instructions;
+    let run_home = if !session.sandbox {
+        std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/home/agent"))
+    } else {
+        crate::core::config::Config::load()
+            .map(|c| c.sandbox_home.clone())
+            .unwrap_or_else(|_| PathBuf::from("/home/agent"))
+    };
+    let global = read_instruction_opt(
+        &session.name,
+        "global file",
+        &instructions::global_instructions_path(),
+        "; continuing without it",
+    );
+    let per_path = session
+        .instructions_file
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| instructions::session_instructions_path(&session.name));
+    let missing_suffix = if supports_legacy_memory_file && session.memory_file.is_some() {
+        "; falling back to the legacy memory_file"
+    } else {
+        "; continuing without it"
+    };
+    let per_session =
+        read_instruction_opt(&session.name, "per-session file", &per_path, missing_suffix).or_else(
+            || {
+                if supports_legacy_memory_file {
+                    session.memory_file.as_ref().and_then(|mf| {
+                        read_instruction_opt(
+                            &session.name,
+                            "legacy memory_file",
+                            mf,
+                            "; continuing without it",
+                        )
+                    })
+                } else {
+                    None
+                }
+            },
+        );
+    let (_materialized, lines) =
+        instructions::materialize(engine, &run_home, &session.workdir, global, per_session);
+    for line in &lines {
+        match line.strip_prefix("ERROR: ") {
+            Some(err) => log_error(
+                &session.name,
+                "degraded",
+                err,
+                "the session starts with incomplete settings",
+            ),
+            None => log_event(&session.name, line),
+        }
+    }
+}
+
 fn with_session_state(
     shared_state: &Arc<Mutex<SupervisorState>>,
     name: &str,
@@ -1154,124 +1250,7 @@ fn run_session_iteration(
         return true;
     }
 
-    {
-        use crate::core::instructions::{self, ReadOutcome};
-        let run_home = if !session.sandbox {
-            std::env::var("HOME")
-                .ok()
-                .filter(|h| !h.trim().is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/home/agent"))
-        } else {
-            crate::core::config::Config::load()
-                .map(|c| c.sandbox_home.clone())
-                .unwrap_or_else(|_| PathBuf::from("/home/agent"))
-        };
-
-        let global = match instructions::read(&instructions::global_instructions_path()) {
-            ReadOutcome::None => None,
-            ReadOutcome::Content { path, text } => Some((path, text)),
-            ReadOutcome::Missing(path) => {
-                log_event(
-                    &session.name,
-                    &format!(
-                        "instructions: global file {} not present; continuing without it",
-                        path.display()
-                    ),
-                );
-                None
-            }
-            ReadOutcome::Unreadable { path, reason } => {
-                log_error(
-                    &session.name,
-                    "degraded",
-                    &format!("{}: {reason}", path.display()),
-                    "instructions: global file cannot be read, continuing without it",
-                );
-                None
-            }
-        };
-
-        let explicit = session.instructions_file.as_deref();
-        let per_session_default = instructions::session_instructions_path(&session.name);
-        let per_used = explicit
-            .map(PathBuf::from)
-            .unwrap_or(per_session_default.clone());
-        let per_session = match instructions::read(&per_used) {
-            ReadOutcome::None => None,
-            ReadOutcome::Content { path, text } => Some((path, text)),
-            ReadOutcome::Missing(path) => {
-                log_event(
-                    &session.name,
-                    &format!(
-                        "instructions: per-session file {} not present{}",
-                        path.display(),
-                        if eng.supports_legacy_memory_file() && session.memory_file.is_some() {
-                            "; falling back to the legacy memory_file"
-                        } else {
-                            "; continuing without it"
-                        }
-                    ),
-                );
-                None
-            }
-            ReadOutcome::Unreadable { path, reason } => {
-                log_error(
-                    &session.name,
-                    "degraded",
-                    &format!("{}: {reason}", path.display()),
-                    "instructions: per-session file cannot be read, continuing without it",
-                );
-                None
-            }
-        };
-
-        let (_materialized, lines) = instructions::materialize(
-            &engine,
-            &run_home,
-            &session.workdir,
-            global,
-            // claude per-session CLAUDE.md: new instructions_file takes
-            // precedence over legacy memory_file when present.
-            if per_session.is_some() {
-                per_session
-            } else if eng.supports_legacy_memory_file() {
-                session.memory_file.as_ref().and_then(|mf| {
-                    match instructions::read(mf) {
-                        ReadOutcome::Content { path, text } => Some((path, text)),
-                        ReadOutcome::Missing(path) => {
-                            log_event(
-                                &session.name,
-                                &format!(
-                                    "instructions: legacy memory_file {} not present; continuing without it",
-                                    path.display()
-                                ),
-                            );
-                            None
-                        }
-                        ReadOutcome::Unreadable { path, reason } => {
-                            log_error(&session.name, "degraded", &format!("{}: {reason}", path.display()), "instructions: legacy memory_file cannot be read, continuing without it");
-                            None
-                        }
-                        ReadOutcome::None => None,
-                    }
-                })
-            } else {
-                None
-            },
-        );
-        for line in &lines {
-            match line.strip_prefix("ERROR: ") {
-                Some(error) => log_error(
-                    &session.name,
-                    "degraded",
-                    error,
-                    "the session starts with incomplete settings",
-                ),
-                None => log_event(&session.name, line),
-            }
-        }
-    }
+    materialize_session_instructions(session, &engine, eng.supports_legacy_memory_file());
 
     let session_file = eng.session_file(supervisor_config, session);
     if eng.has_session_transcript() {
