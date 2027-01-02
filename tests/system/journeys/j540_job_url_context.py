@@ -31,6 +31,7 @@ import base64
 import json
 import os
 import subprocess
+import tempfile
 import sys
 
 _SYSTEM_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -80,16 +81,17 @@ def _tls_pair() -> tuple:
     """A self-signed key/cert pair (generated here; the fetch asserts the
     insecureSkipTLSVerify flag, so validation is off and any self-signed
     pair does)."""
-    key = os.path.join("/tmp", "j540-key.pem")
-    cert = os.path.join("/tmp", "j540-cert.pem")
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-         "-keyout", key, "-out", cert, "-days", "2",
-         "-subj", "/CN=j540-recorder",
-         "-addext", "subjectAltName=IP:127.0.0.1"],
-        check=True, capture_output=True,
-    )
-    return open(key).read(), open(cert).read()
+    with tempfile.TemporaryDirectory() as folder:
+        key, cert = os.path.join(folder, "key.pem"), os.path.join(folder, "cert.pem")
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", key, "-out", cert, "-days", "2",
+             "-subj", "/CN=j540-recorder",
+             "-addext", "subjectAltName=IP:127.0.0.1"],
+            check=True, capture_output=True,
+        )
+        with open(key) as k, open(cert) as c:
+            return k.read(), c.read()
 
 
 def _start_server(c, ag: str, key_pem: str, cert_pem: str) -> None:
