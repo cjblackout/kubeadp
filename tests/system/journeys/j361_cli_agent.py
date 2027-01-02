@@ -107,7 +107,7 @@ def _diagnostics(ctx, engine) -> None:
                       "mock-model-a", 0)
         ctx.prove_cli("agent projects",
                       ["agent", "projects", agent] + _server_flags(ctx),
-                      "stdout_lines", 0)
+                      "mock-project", 0)
         ctx.prove_cli("agent quota",
                       ["agent", "quota", agent] + _server_flags(ctx),
                       "stdout_lines", 0)
@@ -169,7 +169,7 @@ def _maintenance(ctx, engine) -> None:
                       "dry_run", 0)
         ctx.prove_cli("agent init",
                       ["agent", "init", agent] + _server_flags(ctx),
-                      "exit_code", 0)
+                      "initialized", 0)
 
 
 def _repair_auth(ctx, engine) -> None:
@@ -190,7 +190,7 @@ def _repair_auth(ctx, engine) -> None:
                       "repaired", 0)
         ctx.prove_cli("agent auth",
                       ["agent", "auth", agent, "status"] + _server_flags(ctx),
-                      "stdout_lines", 0)
+                      "providers", 0)
         ctx.prove_cli("agent auth",
                       ["agent", "auth", agent, "methods"] + _server_flags(ctx),
                       "stdout_lines", 0)

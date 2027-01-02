@@ -241,7 +241,8 @@ def run_a2a_canmessage(ctx, engine) -> None:
             ctx.prove("a2a", "Deny:%s" % action, decision, "denied_by_rule",
                       label="a2a.deny.%s" % action)
             ctx.assert_eq("can.deny.%s.rule" % action,
-                          (body or {}).get("rule"), "can-deny")
+                          (body or {}).get("rule"),
+                          "%s/j13-can-deny/can-deny" % ns)
 
         # Real-cluster delivery proof with a real job's mesh token: refused
         # by the Deny rule (403 policy_denied), then delivered (200) once the

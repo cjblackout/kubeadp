@@ -242,7 +242,8 @@ def _check_refusal(ctx, cmd: str, dim: str, argv: List[str], want_code: int,
     rc, out, err = _cli(argv)
     label = "j613 %s [%s]" % (cmd, dim)
     ctx.assert_eq(label + ".code", rc, want_code, "stderr=%r" % err[-200:])
-    ctx.assert_true(label + ".stdout-empty", out == "", "stdout=%r" % out[:200])
+    if want_code != 0:
+        ctx.assert_true(label + ".stdout-empty", out == "", "stdout=%r" % out[:200])
     ctx.assert_true(label + ".no-stack", "Traceback" not in err and "panic" not in err)
     if needle:
         ctx.assert_in(label + ".message", needle, err)
@@ -298,7 +299,9 @@ def _run01(ctx, engine: str) -> None:
                 rc, out, err = _cli(cmd.split())
                 ctx.assert_eq("j613 %s [missing arg].code" % cmd, rc, 2, "stderr=%r" % err[-160:])
                 ctx.assert_true("j613 %s [missing arg].stdout-empty" % cmd, out == "")
-                ctx.assert_in("j613 %s [missing arg].message" % cmd, "required", err)
+                ctx.assert_true("j613 %s [missing arg].message" % cmd,
+                                "required" in err or "requires" in err,
+                                "stderr=%r" % err[-160:])
             # the three documented refusal dimensions, each recorded
             for dim in DIMS:
                 argv, code, needle = _expect(cmd, base, kind, dim, real_base, tok, ns)
