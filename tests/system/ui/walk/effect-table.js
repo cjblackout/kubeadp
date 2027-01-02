@@ -43,7 +43,7 @@ const fs = require('fs');
 const path = require('path');
 const { splitId } = require('./control-map');
 
-const KINDS = new Set(['opens', 'object', 'action', 'filter-sort', 'copy-download', 'refused']);
+const KINDS = new Set(['opens', 'object', 'action', 'filter-sort', 'copy-download', 'refused', 'delete']);
 
 function loadTable(file) {
   const raw = fs.readFileSync(file, 'utf8');
@@ -73,6 +73,8 @@ function validate(table) {
     if (e.kind === 'object' && !e.changed) throw new Error(e.id + ': object entry needs changed (field path)');
     if (e.kind === 'action' && !e.method) throw new Error(e.id + ': action entry needs method');
     if (e.kind === 'action' && !e.path) throw new Error(e.id + ': action entry needs path');
+    if (e.kind === 'delete' && !e.method) throw new Error(e.id + ': delete entry needs method');
+    if (e.kind === 'delete' && !e.path) throw new Error(e.id + ': delete entry needs path');
 
     const keys = (e.routes && e.routes.length) ? e.routes : ['*'];
     const roles = (e.roles && e.roles.length) ? e.roles.join(',') : '*';

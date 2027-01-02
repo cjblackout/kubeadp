@@ -78,8 +78,9 @@ function rowsFor(s) {
 
 // The recorded console elements (real attributes captured by the probe).
 const ELEMENTS = [
-  { tag: 'button', title: `Delete ${PREFIX}-migrate`, aria: `Delete ${PREFIX}-migrate`, role: 'button', text: '', id: 'delete' },
+  { tag: 'button', title: `Delete ${PREFIX}-job`, aria: `Delete ${PREFIX}-job`, role: 'button', text: '', id: 'delete' },
   { tag: 'button', text: 'Delete', id: 'confirm-delete', role: 'button' },
+  { tag: 'button', text: 'Cancel', id: 'cancel', role: 'button' },
   { tag: 'button', aria: 'Edit Display Name', title: 'Edit Display Name', role: 'button', text: '', id: 'edit' },
   { tag: 'input', placeholder: 'Display name', id: 'name-input' },
   { tag: 'button', text: 'Save', id: 'save', role: 'button' },
@@ -96,12 +97,28 @@ const FAULTS = {
   filterNoop: ({ el, s }) => { if (el.id === 'apply') return true; return false; },
 };
 
+function removeJob(s) {
+  s.jobs = s.jobs.filter((j) => !(j.name === `${PREFIX}-job` && j.namespace === 'default'));
+  s.toastText = `Job "${PREFIX}-job" deleted`;
+}
+
 // Normal (correct) behavior of each recorded control.
-function behave(s, el) {
+// The delete dialog: opening it never deletes, Cancel never sends a DELETE,
+// Delete removes the run job by name and sends the DELETE. Each of the three
+// delete faults overrides exactly one of those so the walk must fail.
+function behave(s, el, faultKey) {
+  if (el.id === 'delete') {
+    if (faultKey === 'deleteWithoutAsking') { removeJob(s); return { method: 'DELETE', url: `/api/v1/namespaces/default/jobs/${PREFIX}-job` }; }
+    return null; // just opens the dialog, sends nothing
+  }
+  if (el.id === 'cancel') {
+    if (faultKey === 'cancelDeletes') { removeJob(s); return { method: 'DELETE', url: `/api/v1/namespaces/default/jobs/${PREFIX}-job` }; }
+    return null; // cancel sends nothing, leaves the object
+  }
   if (el.id === 'confirm-delete') {
-    s.jobs = s.jobs.filter((j) => j.name !== `${PREFIX}-migrate`);
-    s.toastText = `Job "${PREFIX}-migrate" deleted`;
-    return { method: 'DELETE', url: `/api/v1/namespaces/staging/jobs/${PREFIX}-migrate` };
+    if (faultKey === 'confirmDeletesNothing') return null; // confirm should delete but does nothing
+    removeJob(s);
+    return { method: 'DELETE', url: `/api/v1/namespaces/default/jobs/${PREFIX}-job` };
   }
   if (el.id === 'name-input') { s.nameInput = el.value; return null; }
   if (el.id === 'save') {
@@ -145,7 +162,7 @@ class FakePage {
   activate(el) {
     const broken = FAULTS[this.faultKey];
     if (broken && broken({ el, s: this.s })) return; // planted fault: control does nothing
-    const req = behave(this.s, el);
+    const req = behave(this.s, el, this.faultKey);
     if (req) this.emitRequest(req);
   }
   emitRequest(req) { this.listeners.request.forEach((h) => h({ method: () => req.method, url: () => req.url, postDataJSON: () => null })); }
@@ -173,7 +190,7 @@ class FakePage {
     //   tag[attr*="..."]  attribute contains
     //   tag:has-text("...")
     return new FakeLocator(this, async () => {
-      const attrM = sel.match(/\[([a-z-]+)(\^=|\*=)"([^"]+)"\]/);
+      const attrM = sel.match(/\[([a-z-]+)(\^=|\*=|=(?!=))"([^"]+)"\]/);
       const attrName = attrM && attrM[1];
       const attrOp = attrM && attrM[2];
       const attrVal = attrM && attrM[3];
@@ -187,6 +204,7 @@ class FakePage {
           const a = String(e[KEY] || '');
           if (attrOp === '^=' && !a.startsWith(attrVal)) return false;
           if (attrOp === '*=' && !a.includes(attrVal)) return false;
+          if (attrOp === '=' && a !== attrVal) return false;
         }
         if (starM && !(e.text || '').includes(starM[1])) return false;
         if (tagM && e.tag !== tagM) return false;
@@ -224,11 +242,20 @@ async function run(faultKey, specFn, viewer) {
   const walk = new Walk(page, { api: makeApi(page), ...WALK_OPTS, report: () => {} });
   const out = [];
   const SIM = ['/jobs', '/jobs/:ns/:name'];
-  for (const entry of table.entries) {
+  // Run delete-last within the simulated routes so the /jobs/:ns/:name object
+  // rename runs before the /jobs list delete removes the run job (mirrors the
+  // real walk's destructive-last ordering).
+  const cand = table.entries
+    .filter((entry) => {
+      const route = entry.routes && entry.routes[0];
+      if (!SIM.includes(route)) return false; // not simulated by this fake page
+      if (entry.roles && entry.roles.length) return false; // refused twins are driven explicitly
+      if (entry.kind === 'opens' || entry.kind === 'copy-download') return false; // no dialog/clipboard model here
+      return true;
+    })
+    .sort((a, b) => ((a.kind === 'delete') ? 1 : 0) - ((b.kind === 'delete') ? 1 : 0));
+  for (const entry of cand) {
     const route = entry.routes && entry.routes[0];
-    if (!SIM.includes(route)) continue; // not simulated by this fake page
-    if (entry.roles && entry.roles.length) continue; // refused twins are driven explicitly
-    if (entry.kind === 'opens' || entry.kind === 'copy-download') continue; // no dialog/clipboard model here
     try {
       const ok = await walk.operate(entry, { route, state: 'proof' });
       out.push({ id: entry.id, ok, points: [...walk.points].filter((p) => p.startsWith('control:')), failures: walk.failures });
@@ -324,6 +351,26 @@ async function main() {
   }
   // (iii) the same run's operator walk genuinely located the twin.
   check(opLocated.has(`${REF.id}@@${REF.route}`), 'operator walk of this run located the refused twin', `located=${JSON.stringify([...opLocated])}`);
+
+  console.log('== 6. delete rule: cancel sends no DELETE, confirm deletes and reads gone ==');
+  // happy-path delete on /jobs records its point.
+  {
+    const res = (await run(null)).out;
+    const r = res.find((x) => x.id.includes('ActionIconButtons') && x.points && x.points.length);
+    check(!!r, 'delete on /jobs records a point on the happy path', r && (r.error || 'no point'));
+  }
+  // each of the three broken delete consoles makes the SAME walk+table fail.
+  const deleteFaults = [
+    { key: 'deleteWithoutAsking', re: /no DELETE after Cancel/, label: 'deletes-without-asking' },
+    { key: 'cancelDeletes', re: /no DELETE after Cancel/, label: 'cancel-deletes' },
+    { key: 'confirmDeletesNothing', re: /no matching request/, label: 'confirm-deletes-nothing' },
+  ];
+  for (const f of deleteFaults) {
+    const res = (await run(f.key)).out;
+    const r = res.find((x) => x.id.includes('ActionIconButtons'));
+    check(!!r && !r.ok, `fault: delete ${f.label} fails by name`, (r && (r.error || 'no failure')) || '');
+    check(!!r && f.re.test(r.error || ''), `fault: delete ${f.label} reports expected/seen`, r && r.error);
+  }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
