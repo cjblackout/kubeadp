@@ -521,11 +521,13 @@ def _session_url(world, name) -> str:
 
 def _make_session(world, name, agent=None, spec=None,
                   project="mock-project") -> None:
+    spec_d = dict({"acceptTerms": True}, **(spec or {}))
+    proj = spec_d.pop("project", project)
     code, body = world.ctx.env.rest.post_json(
         "/api/v1/namespaces/%s/agentsessions" % world.ctx.env.namespace,
         {"name": name, "agentName": agent or world.names["Agent"],
-         "project": project, "model": "mock-model-a",
-         "spec": dict({"acceptTerms": True}, **(spec or {}))})
+         "project": proj, "model": "mock-model-a",
+         "spec": spec_d})
     world.ctx.assert_eq("scenario.create.%s" % name, 200 <= code < 300, True,
                         detail=json.dumps(body or {})[:200])
 

@@ -107,7 +107,7 @@ def _diagnostics(ctx, engine) -> None:
                       "mock-model-a", 0)
         ctx.prove_cli("agent projects",
                       ["agent", "projects", agent] + _server_flags(ctx),
-                      "stdout_lines", 0)
+                      "mock-project", 0)
         ctx.prove_cli("agent quota",
                       ["agent", "quota", agent] + _server_flags(ctx),
                       "stdout_lines", 0)
@@ -118,7 +118,7 @@ def _diagnostics(ctx, engine) -> None:
 
 def _suspend_resume(ctx, engine) -> None:
     """suspend then resume an agent; each is proven by the controller-set
-    serverStatus.suspended transition, not by any hand-written status."""
+    status.suspended transition, not by any hand-written status."""
     if ctx.env.mode != "real":
         _offline_marker(ctx, "j361.lifecycle.offline")
         return
@@ -131,15 +131,14 @@ def _suspend_resume(ctx, engine) -> None:
         _wait_ready(ctx, agent)
         # suspend returns the agent object with its (controller-set) suspended
         # state; the agent name is the case's input. The effect is then read
-        # back from the CR's serverStatus (polled: the controller works after
+        # back from the CR's status (polled: the controller works after
         # the request).
         ctx.prove_cli("agent suspend",
                       ["agent", "suspend", agent] + _server_flags(ctx),
                       agent, 0)
         def _suspended():
             obj = ctx.env.cluster.get("agent", agent, _ns(ctx))
-            return ((obj.get("status") or {}).get("serverStatus") or {}).get(
-                "suspended")
+            return bool((obj.get("status") or {}).get("suspended"))
         poll_until(lambda: _suspended() is True, timeout=120, interval=2.0,
                    desc="agent suspended")
         ctx.assert_eq("j361.suspend.effect", _suspended(), True)
@@ -169,7 +168,7 @@ def _maintenance(ctx, engine) -> None:
                       "dry_run", 0)
         ctx.prove_cli("agent init",
                       ["agent", "init", agent] + _server_flags(ctx),
-                      "exit_code", 0)
+                      "initialized", 0)
 
 
 def _repair_auth(ctx, engine) -> None:
@@ -190,7 +189,7 @@ def _repair_auth(ctx, engine) -> None:
                       "repaired", 0)
         ctx.prove_cli("agent auth",
                       ["agent", "auth", agent, "status"] + _server_flags(ctx),
-                      "stdout_lines", 0)
+                      "providers", 0)
         ctx.prove_cli("agent auth",
                       ["agent", "auth", agent, "methods"] + _server_flags(ctx),
                       "stdout_lines", 0)
@@ -220,7 +219,7 @@ CASES = [
         journey="cli-agent",
         description="The real kubeadp-cli suspends an agent (agent suspend) and "
                     "resumes it (agent resume); each is proven by the "
-                    "controller-set serverStatus.suspended value in the cluster, "
+                    "controller-set status.suspended value in the cluster, "
                     "an effect, not a read-back of a write. Real only: needs a "
                     "live server and agent.",
         run=_suspend_resume,

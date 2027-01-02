@@ -303,9 +303,9 @@ def _case_update_held(ctx, engine):
         conds = ((ctx.env.cluster.get("agent", agent, ns).get("status") or {})
                  .get("conditions") or [])
         held = [c for c in conds if c.get("type") == "UpdatePending"]
-        ctx.prove("agent", "J590-04 UpdatePending reason",
-                  held[0].get("reason") if held else None, "JobsRunning",
-                  "the held update is recorded on the agent's state")
+        ctx.prove_condition("Agent", "UpdatePending", "True", "JobsRunning",
+                            held[0] if held else {},
+                            label="j590-04.update_pending")
 
 
 def _case_instructions(ctx, engine):
@@ -352,9 +352,9 @@ def _case_instructions(ctx, engine):
         conds = ((ctx.env.cluster.get("agent", agent, ns).get("status") or {})
                  .get("conditions") or [])
         loaded = [c for c in conds if c.get("type") == "InstructionsLoaded"]
-        ctx.prove("agent", "J590-05 InstructionsLoaded reason",
-                  loaded[0].get("reason") if loaded else None, "InstructionsMissing",
-                  "the missing instructions are recorded on the agent's state")
+        ctx.prove_condition("Agent", "InstructionsLoaded", "False", "InstructionsMissing",
+                            loaded[0] if loaded else {},
+                            label="j590-05.instructions_loaded")
 
 
 CASES = [

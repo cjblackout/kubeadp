@@ -85,26 +85,24 @@ def run_healthy(ctx, engine):
         # 1. A valid Agent configuration and a reconciled, ready Deployment.
         cfg = _wait_cond(ctx, _agent, "ConfigValid", "True", "ValidWorkerConfig")
         ctx.prove_condition("agent", "ConfigValid",
-                            (cfg or {}).get("status"),
-                            (cfg or {}).get("reason"),
+                            "True", "ValidWorkerConfig",
                             cfg, "agent.config_valid")
         deploy = _wait_cond(ctx, _agent, "DeploymentReady", "True", "DeploymentReady")
         ctx.prove_condition("agent", "DeploymentReady",
-                            (deploy or {}).get("status"),
-                            (deploy or {}).get("reason"),
+                            "True", "DeploymentReady",
                             deploy, "agent.deployment_ready")
 
         # 2. A Job that the operator starts is handed to the worker.
         job = ctx.env.create_job("J580-01", engine, "noop", "scenario:noop",
                                  agent=AGENT, wait_terminal=False)
         jname = (job.get("metadata") or {}).get("name", "")
-        ctx.prove("rest", "POST /jobs", jname != "", True,
-                  label="j580.job.created")
+        ctx.prove("rest", "POST /jobs",
+                  ((job.get("spec") or {}).get("agentRef") or {}).get("name"),
+                  AGENT, label="j580.job.created")
         started = _wait_cond(ctx, lambda: _job(ctx, jname),
                              "Ready", "True", "WorkerJobStarted")
         ctx.prove_condition("job", "Ready",
-                            (started or {}).get("status"),
-                            (started or {}).get("reason"),
+                            "True", "WorkerJobStarted",
                             started, "job.worker_job_started")
 
         # 3. A session created on the Agent is mirrored from its supervisor.
@@ -122,8 +120,7 @@ def run_healthy(ctx, engine):
         synced = _wait_cond(ctx, lambda: _session(ctx, session),
                             "Supervised", "True", "Synchronized")
         ctx.prove_condition("agentsession", "Supervised",
-                            (synced or {}).get("status"),
-                            (synced or {}).get("reason"),
+                            "True", "Synchronized",
                             synced, "session.supervised_synchronized")
     finally:
         ctx.env.cluster.delete_kind("agentsession", session, ns)

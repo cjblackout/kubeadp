@@ -90,19 +90,19 @@ def run_job_credentials(ctx, engine) -> None:
             "credentials": [
                 # key + mountPath: the key's value as a file, fileMode 0600.
                 {"name": "tok", "secretRef": {"name": sec, "key": "tok"},
-                 "mountPath": "/etc/j171/tok.txt", "fileMode": 384},
+                 "mountPath": "/etc/kubeadp-run/j171/tok.txt", "fileMode": 384},
                 # key + env: the key's value as an environment variable.
                 {"name": "envcred", "secretRef": {"name": sec, "key": "tok"},
                  "env": "J171_MY_ENV"},
                 # no key + mountPath: the whole Secret as a directory.
                 {"name": "dircred", "secretRef": {"name": sec},
-                 "mountPath": "/etc/j171/creds"},
+                 "mountPath": "/etc/kubeadp-run/j171/creds"},
             ],
             "description":
-                "RUN: cat /etc/j171/tok.txt > .c1; "
+                "RUN: cat /etc/kubeadp-run/j171/tok.txt > .c1; "
                 "echo $J171_MY_ENV > .c2; "
-                "cat /etc/j171/creds/tok > .c3; "
-                "stat -c %a /etc/j171/tok.txt > .cmode; "
+                "cat /etc/kubeadp-run/j171/creds/tok > .c3; "
+                "stat -c %a /etc/kubeadp-run/j171/tok.txt > .cmode; "
                 "( mkdir -p /mnt/j171-rw && echo wrok > /mnt/j171-rw/write.txt ) 2>/dev/null && echo wrok > .c5 || echo denied > .c5; "
                 "echo ok > .done",
         }

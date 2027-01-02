@@ -44,12 +44,16 @@ def run_job_sequences(ctx, engine):
     """The model fails and the run is retried; a long run is forked."""
     ns = ctx.env.namespace
     base = "/api/v1/namespaces/%s/jobs" % ns
+    cap = "sys-j457-cap-%s" % engine
 
     with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.cluster.delete_agent(cap, ns),
+                    "delete agent " + cap)
+        ctx.env.cluster.create_agent(cap, ns, {"maxConcurrentJobs": 1})
         # --- The model fails: Running --worker-fail--> Failed, then the
-        # retry of the failed run goes back to Queued.
+        # retry of the failed run goes back to Queued behind a j5_stall holder.
         failed = ctx.env.create_job(ctx.case.case_id, engine, "j5_model_error",
-                                    "scenario:j5_model_error", agent=AGENT,
+                                    "scenario:j5_model_error", agent=cap,
                                     wait_terminal=False)
         fname = failed["metadata"]["name"]
         cleanup.add(lambda n=fname: ctx.env.cluster.delete_job(n, ns),
@@ -59,6 +63,15 @@ def run_job_sequences(ctx, engine):
                       detail="the broken-model run ended %r" % phase)
         ctx.observe("job", "worker-fail", "Running", "Failed", key=fname,
                     observed=phase)
+
+        # Hold the single slot so the retried job stays Queued until observed.
+        holder = ctx.env.create_job(ctx.case.case_id, engine, "j5_stall",
+                                    "scenario:j5_stall", agent=cap,
+                                    wait_terminal=False)
+        hold_name = holder["metadata"]["name"]
+        cleanup.add(lambda n=hold_name: ctx.env.cluster.delete_job(n, ns),
+                    "delete job " + hold_name)
+        _poll_phase(ctx, hold_name, "Running", timeout=180.0)
 
         code, body = ctx.env.rest.post_json(
             base + "/" + fname + "/retry",
@@ -72,6 +85,9 @@ def run_job_sequences(ctx, engine):
                       detail="the retried run went to %r" % phase)
         ctx.observe("job", "retry", "Failed", "Queued", key=fname,
                     observed=phase)
+        ctx.env.cluster.free_job(hold_name, ns)
+        _poll_phase(ctx, hold_name, "Completed", timeout=180.0)
+        ctx.env.cluster.dequeue(ns, cap)
         phase = _poll_phase(ctx, fname, "Completed")
         ctx.assert_eq("j457.retry.done", phase, "Completed",
                       detail="the retried run ended %r" % phase)

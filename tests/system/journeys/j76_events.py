@@ -108,9 +108,11 @@ def _case_team_not_found(ctx, engine):
         "Agent %s TeamNotFound" % name,
     )
     st = fresh.get("status") or {}
+    tv = next((c for c in (st.get("conditions") or []) if c.get("type") == "TeamValid"), {})
 
-    ctx.prove("crd", "Agent.status.ready", bool(st.get("ready")), False,
-              "j76.team_not_found.ready")
+    ctx.prove_in("crd", "Agent.status.conditions[TeamValid].message",
+                 missing_team, tv.get("message") or "",
+                 "j76.team_not_found.message")
     prove_outcome(
         ctx, "Agent", name,
         events=("TeamNotFound",),
@@ -145,10 +147,12 @@ def _case_user_suspended(ctx, engine):
         "Agent %s UserSuspended" % name,
     )
     st = fresh.get("status") or {}
+    susp = next((c for c in (st.get("conditions") or []) if c.get("type") == "Suspended"), {})
     ctx.prove("crd", "Agent.status.suspended", st.get("suspended"), True,
               "j76.user_suspended.flag")
-    ctx.prove("crd", "Agent.status.ready", bool(st.get("ready")), False,
-              "j76.user_suspended.ready")
+    ctx.prove("crd", "Agent.status.conditions[Suspended].reason",
+              susp.get("reason") or "", "UserRequested",
+              "j76.user_suspended.reason")
     # The Suspended CONDITION reason is UserRequested (agent_controller.go
     # setAgentCondition Suspended/True/UserRequested); the emitted EVENT name
     # is UserSuspended. The two are intentionally different strings.

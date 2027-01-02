@@ -38,7 +38,7 @@ from rows import support  # noqa: E402
 _MODEL = "mock-model-a"
 _TEAM = "journeys"
 _LIVE_KINDS = ("Agent", "AgentTemplate", "KubeadpConfig", "Project",
-               "Team", "Job", "A2APolicy")
+               "Team", "Job", "A2APolicy", "AgentSession", "CronJob")
 _CLEAR_GONE = ("live_env", "live_deployment", "live_mount", "live_config_file",
                "live_configmap", "live_secret")
 
@@ -105,12 +105,21 @@ def _reference_objects(ctx, kind, ns, rows):
             refs(value)
 
 
+_EXTRA_LIVE_POINTS = frozenset((
+    "AgentSession.spec.displayName",
+    "Team.spec.displayName",
+    "Team.spec.a2a.enabled",
+    "A2APolicy.spec.rules",
+))
+
+
 def _live_rows(c):
     """The live area's field rows: the with-place generated rows of the
-    area's kinds (AgentSession is the sessions area's, CronJob the schedule
-    group's)."""
+    area's kinds plus the hand-written now-effect rows for AgentSession,
+    Team and A2APolicy."""
     return [r for r in c.ROWS.values()
-            if r.probe.startswith("live_") and r.kind in _LIVE_KINDS]
+            if (r.probe.startswith("live_") or r.point in _EXTRA_LIVE_POINTS)
+            and r.kind in _LIVE_KINDS]
 
 
 def _groups(c):
@@ -166,6 +175,29 @@ def _base(kind, engine, names):
         return {"agentRef": {"name": names["Agent"]},
                 "project": names["Project"],
                 "model": _MODEL}
+    if kind == "AgentSession":
+        return {"agentRef": {"name": names["Agent"]},
+                "project": names["Project"],
+                "acceptTerms": True,
+                "model": _MODEL}
+    if kind == "CronJob":
+        return {"schedule": "0 0 1 1 *",
+                "suspend": False,
+                "jobTemplate": {"spec": {
+                    "agentRef": {"name": names["Agent"]},
+                    "project": names["Project"],
+                    "model": _MODEL,
+                    "description": "cron live sweep",
+                }}}
+    if kind == "Team":
+        return {"displayName": "team live sweep"}
+    if kind == "A2APolicy":
+        return {"rules": [{
+            "name": "base", "effect": "Allow",
+            "from": {"team": _TEAM},
+            "to": {"team": _TEAM},
+            "actions": ["send"],
+        }]}
     if kind == "Project":
         return {"displayName": "live sweep"}
     return {}
@@ -184,7 +216,8 @@ def _setup(ctx, kind, engine, names, ns):
     project and agent that carry the anchor's effect). Returns the World."""
     c = _c()
     cl = ctx.env.cluster
-    if kind in ("Agent", "AgentTemplate", "KubeadpConfig", "Project", "Job"):
+    if kind in ("Agent", "AgentTemplate", "KubeadpConfig", "Project", "Job",
+                "AgentSession", "CronJob"):
         cl.create_project(names["Project"], ns,
                           {"displayName": "live sweep"})
     if kind == "AgentTemplate":
@@ -194,11 +227,26 @@ def _setup(ctx, kind, engine, names, ns):
         # cluster-scoped, under its one fixed name (no namespace)
         cl.apply(_obj("KubeadpConfig", names["KubeadpConfig"], None,
                       _base("KubeadpConfig", engine, names)))
-    if kind in ("Agent", "AgentTemplate", "KubeadpConfig", "Project", "Job"):
+    if kind == "Team":
+        cl.apply(_obj("Team", names["Team"], ns,
+                      _base("Team", engine, names)))
+    if kind == "A2APolicy":
+        cl.apply(_obj("A2APolicy", names["A2APolicy"], ns,
+                      _base("A2APolicy", engine, names)))
+    if kind in ("Agent", "AgentTemplate", "KubeadpConfig", "Project", "Job",
+                "AgentSession", "CronJob"):
         aspec = _base("Agent", engine, names)
         if kind == "AgentTemplate":
             aspec["templateRef"] = {"name": names["AgentTemplate"]}
+        if kind == "AgentSession":
+            aspec["hosts"] = ["sessions"]
         cl.create_agent(names["Agent"], ns, aspec)
+    if kind == "AgentSession":
+        cl.apply(_obj("AgentSession", names["AgentSession"], ns,
+                      _base("AgentSession", engine, names)))
+    if kind == "CronJob":
+        cl.apply(_obj("CronJob", names["CronJob"], ns,
+                      _base("CronJob", engine, names)))
     wnames = {"Project": names["Project"]}
     if kind == "Agent":
         wnames["Agent"] = names["Agent"]
@@ -210,6 +258,16 @@ def _setup(ctx, kind, engine, names, ns):
                       KubeadpConfig=names["KubeadpConfig"])
     elif kind == "Project":
         wnames["Agent"] = names["Agent"]
+    elif kind == "AgentSession":
+        wnames.update(Agent=names["Agent"],
+                      AgentSession=names["AgentSession"])
+    elif kind == "CronJob":
+        wnames.update(Agent=names["Agent"],
+                      CronJob=names["CronJob"])
+    elif kind == "Team":
+        wnames["Team"] = names["Team"]
+    elif kind == "A2APolicy":
+        wnames["A2APolicy"] = names["A2APolicy"]
     return c.World(ctx=ctx, settings={}, names=wnames)
 
 
@@ -360,7 +418,9 @@ def _walk(ctx, engine, kind, effect, rows):
     names = {k: "j614-%s-%s-%s" % (kind.lower(), effect.replace(" ", "-"), sfx)
              for k, sfx in (("Project", "p"), ("Agent", "a"),
                             ("AgentTemplate", "t"), ("KubeadpConfig", "k"),
-                            ("Job", "j"))}
+                            ("Job", "j"), ("AgentSession", "s"),
+                            ("CronJob", "c"), ("Team", "tm"),
+                            ("A2APolicy", "ap"))}
     if kind == "KubeadpConfig":
         names["KubeadpConfig"] = "cluster"  # the one fixed name on a cluster
     # the cluster config is a shared singleton: save it to restore after the
@@ -382,6 +442,18 @@ def _walk(ctx, engine, kind, effect, rows):
                  "delete value-1 run"),
                 (lambda: ctx.env.cluster.delete_job(names["Job"] + "-v0", ns),
                  "delete value-0 run"),
+                (lambda: ctx.env.cluster.delete_kind(
+                    "agentsession", names["AgentSession"], ns),
+                 "delete session"),
+                (lambda: ctx.env.cluster.delete_kind(
+                    "cronjob", names["CronJob"], ns),
+                 "delete cronjob"),
+                (lambda: ctx.env.cluster.delete_kind(
+                    "a2apolicy", names["A2APolicy"], ns),
+                 "delete policy"),
+                (lambda: ctx.env.cluster.delete_kind(
+                    "team", names["Team"], ns),
+                 "delete team"),
                 (lambda: ctx.env.cluster.delete_agent(names["Agent"], ns),
                  "delete agent"),
                 (lambda: ctx.env.cluster.delete_kind(

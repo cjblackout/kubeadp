@@ -61,10 +61,22 @@ def stall_hold(scenario):
 
 
 def log_path():
-    return os.environ.get(
-        "MOCK_ENGINE_LOG",
-        os.path.join(os.path.expanduser("~"), ".kubeadp-mock", "invocations.jsonl"),
-    )
+    explicit = os.environ.get("MOCK_ENGINE_LOG")
+    if explicit:
+        return explicit
+    home = os.path.expanduser("~")
+    # run_settings.rs overrides HOME for antigravity jobs to an ephemeral
+    # per-run agy-home inside creds/settings/; write invocations to the
+    # container's persistent passwd home so tests reading $HOME see them.
+    if "/creds/settings/" in home or home.rstrip("/").endswith("/agy-home"):
+        try:
+            import pwd
+            pw_home = pwd.getpwuid(os.getuid()).pw_dir
+            if pw_home and "/creds/settings/" not in pw_home:
+                home = pw_home
+        except (ImportError, KeyError, OSError):
+            pass
+    return os.path.join(home, ".kubeadp-mock", "invocations.jsonl")
 
 
 def invocation_log(binary, argv, mode, scenario, exit_code, extra=None):

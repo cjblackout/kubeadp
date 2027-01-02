@@ -114,9 +114,9 @@ def run_update_now(ctx, engine):
                       detail="the agent patch failed: %s" % str(raw)[-200:])
         held = _wait_cond(ctx, "agent", agent, ns, "UpdatePending", "True",
                           "JobsRunning")
-        got = _cond(held, "UpdatePending").get("reason")
-        ctx.assert_eq("j451.update.held", got, "JobsRunning",
-                      detail="the update was not held: %s" % str(got))
+        ctx.prove_condition("Agent", "UpdatePending", "True", "JobsRunning",
+                            _cond(held, "UpdatePending"),
+                            label="j451.update.held")
 
         before = _template_hash(ctx, agent, ns)
         ctx.assert_eq("j451.hash.set", before != "", True,
@@ -130,16 +130,30 @@ def run_update_now(ctx, engine):
 
         applied = _wait_cond(ctx, "agent", agent, ns, "UpdatePending", "False",
                              "UpdateApplied", timeout=180.0)
-        got = _cond(applied, "UpdatePending").get("reason")
-        ctx.assert_eq("j451.update.applied", got, "UpdateApplied",
-                      detail="the held update never applied: %s" % str(got))
+        ctx.prove_condition("Agent", "UpdatePending", "False", "UpdateApplied",
+                            _cond(applied, "UpdatePending"),
+                            label="j451.update.applied")
         after = _template_hash(ctx, agent, ns)
         ctx.assert_eq("j451.hash.changed", after != before, True,
                       detail="the pod template never changed (before=%s)" % before)
         ctx.prove('kubeadp_io', _BASE + "update-now", after != before, True,
                   label="j451.update-now.effect")
-        ctx.prove('kubeadp_io', _BASE + "pod-template-hash", after != "", True,
+        ctx.prove('kubeadp_io', _BASE + "pod-template-hash", after != before, True,
                   label="j451.pod-template-hash.effect")
+        # The controller emits UpdateApplied when the held update rolls out
+        # (agent_controller.go:653).
+        ev_reasons = []
+        try:
+            def _ev():
+                nonlocal ev_reasons
+                ev_reasons = ctx.env.cluster.events_for("agent", agent, ns)
+                return "UpdateApplied" in ev_reasons
+            poll_until(_ev, timeout=60.0, interval=2.0,
+                       desc="UpdateApplied event")
+        except TimeoutError:
+            ev_reasons = ctx.env.cluster.events_for("agent", agent, ns)
+        ctx.prove_in("event", "UpdateApplied", "UpdateApplied", ev_reasons,
+                     label="j451.update.applied.event")
     finally:
         if hname:
             ctx.env.cluster.free_job(hname, ns)

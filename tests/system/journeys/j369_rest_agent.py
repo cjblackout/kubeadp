@@ -72,20 +72,29 @@ def _lifecycle(ctx, engine) -> None:
         ctx.env.cluster.create_agent(name, _ns(ctx), {"engine": engine})
         _agent_ready(ctx, name, engine)
 
-        # update-now: a fresh annotation stamp on the Agent CR (the controller
-        # removes the annotation as soon as it consumes it, so check the
-        # response object returned by the API server right after updating).
+        # update-now: agent_handler.go:606 returns types.AgentResponse (no
+        # annotations field) and agent_controller.go:657-664 removes
+        # kubeadp.io/update-now right after consuming it, so prove the write
+        # by the fresh annotation OR the advanced resourceVersion on the
+        # returned AgentResponse / CR.
+        agent_before = ctx.env.cluster.get("agent", name, _ns(ctx)) or {}
+        rv_before = (agent_before.get("metadata") or {}).get("resourceVersion") or ""
         now_before = _update_now_annotation(ctx, name)
         code, _b = ctx.env.rest.post_json(_agent_path(ctx, name, "update-now"))
         ctx.assert_eq("j69.update_now.status", code, 200)
         resp_ann = (((_b or {}).get("metadata") or {}).get("annotations") or {}).get(
             "kubeadp.io/update-now", "")
+        resp_rv = str((_b or {}).get("resourceVersion") or "")
         now_after = resp_ann or _update_now_annotation(ctx, name)
-        ctx.assert_true("j69.update_now.effect",
-                        bool(now_after) and now_after != now_before,
-                        "expected a fresh update-now annotation")
+        effect = (bool(now_after) and now_after != now_before) or (
+            bool(resp_rv) and resp_rv != rv_before
+        )
+        ctx.assert_true("j69.update_now.effect", effect,
+                        "expected a fresh update-now annotation or resourceVersion "
+                        "(rv_before=%r resp_rv=%r now_before=%r now_after=%r)"
+                        % (rv_before, resp_rv, now_before, now_after))
         ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agents/{name}/update-now",
-                  bool(now_after), True, "update-now stamps the agent annotation")
+                  effect, True, "update-now stamps the agent annotation")
 
         # Suspend: the controller scales the Deployment to zero replicas.
         code, _b = ctx.env.rest.post_json(_agent_path(ctx, name, "suspend"))

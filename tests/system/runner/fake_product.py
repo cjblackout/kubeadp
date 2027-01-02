@@ -973,6 +973,15 @@ class FakeCluster:
             return 1, str(e)
         return 0, ""
 
+    def check_replace(self, obj: Dict[str, Any]) -> tuple:
+        """Replace semantics in the fake: validates against existing object
+        if present without storing."""
+        return self.check(obj)
+
+    def check_replace_object(self, obj: Dict[str, Any]) -> tuple:
+        """Replace semantics returning `(rc, defaulted_object)`."""
+        return self.check_create_object(obj)
+
     def delete_kind(self, kind: str, name: str, namespace: str,
                     wait: bool = True) -> None:
         # The fake deletes immediately and never blocks, so `wait` only keeps

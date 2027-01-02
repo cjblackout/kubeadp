@@ -38,6 +38,7 @@ import sys
 sys.path.insert(0, "/tests/system/runner")
 
 from framework import CaseSpec   # noqa: E402
+from truth import wait_worker_worktree  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -75,6 +76,7 @@ def run_runtime_context(ctx, engine) -> None:
             },
             "noop", engine, "runtime context prompt",
             max_runtime=30, wait_terminal=True)
+        jo = wait_worker_worktree(c.env.cluster, job, ns)
         pfs = c.env.pod_fs(jo)
         text = pfs.read(".done")
         c.prove("podfs", "AgentSession.spec.contexts[].runtime",

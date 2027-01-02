@@ -166,7 +166,7 @@ if (AS_SPEC) test.describe(`walk shard ${myShard}/${SHARDS} (role ${role})`, () 
       // (delete/stop) come last so earlier controls still run against the
       // object; a failed entry does NOT stop the others of its route - collect
       // all, report all.
-      const destructive = (e) => e && e.kind === 'action' && /DELETE|\/stop\b/i.test(`${e.method} ${e.path || ''}`);
+      const destructive = (e) => e && (e.kind === 'delete' || (e.kind === 'action' && /DELETE|\/stop\b/i.test(`${e.method} ${e.path || ''}`)));
       entered.sort((a, b) => (destructive(walk.entryFor(a.id, route, role)) ? 1 : 0) - (destructive(walk.entryFor(b.id, route, role)) ? 1 : 0));
 
       const routeFailures = [];

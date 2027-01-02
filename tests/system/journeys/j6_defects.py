@@ -189,10 +189,10 @@ def run_login_start_link_or_code(ctx, engine):
         # 3. Cancel the parked login flow cleanly.
         cancel_code, cancel_body = ctx.env.rest.post_json(cancel_path, {})
         ctx.assert_eq("auth.cancel.code", cancel_code, 200)
-        # mod.rs cancel_auth answers the CommandOutput envelope with
-        # data.cancelled.
+        # agent_worker.go:625 answers {"status": "cancelled"} after calling
+        # the worker's cancel_auth endpoint.
         ctx.prove("rest", "POST " + cancel_path,
-                  ((cancel_body or {}).get("data") or {}).get("cancelled"), True,
+                  (cancel_body or {}).get("status"), "cancelled",
                   "auth.cancel.cancelled")
 
         # 4. API-key credentials user flow: PUT -> status -> DELETE.
