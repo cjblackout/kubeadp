@@ -115,21 +115,73 @@ pub fn wait_with_signal_forwarding(shim_pid: libc::pid_t) -> i32 {
 }
 
 /// The launcher outside the bubblewrap sandbox: waits for the bwrap monitor
-/// (a direct child of the launcher) and passes every SIGTERM and SIGINT on to
-/// the in-namespace second stage (PID 1). Returns the exit code the monitor
-/// reported, which bwrap propagates from the stage.
+/// (a direct child of the launcher), passes every SIGTERM and SIGINT on to the
+/// in-namespace second stage (PID 1), and returns the exit code to surface.
+///
+/// bubblewrap writes `--json-status-fd` objects: a `{"child-pid": N}` once the
+/// sandbox is set up and a `{"exit-code": M}` only if the command really
+/// started. If the monitor exits without ever reporting an exit-code, bwrap
+/// failed during setup (a mount, a namespace, the exec) and the command never
+/// ran: in that case the contract is to report `125` regardless of bwrap's own
+/// exit status, so the caller can distinguish "setup failed" from "the command
+/// ran and its exit code happened to be 1". When an exit-code is present it is
+/// the authoritative result and is returned directly.
 pub fn wait_for_bwrap_with_signal_forwarding(
     monitor_pid: libc::pid_t,
     stage_pid: libc::pid_t,
+    status_fd: Option<libc::c_int>,
 ) -> i32 {
+    let mut stdout_buf = Vec::new();
+    let mut chunk = [0u8; 128];
+    let mut exit_code: Option<i32> = None;
+    if let Some(fd) = status_fd {
+        // Read without blocking so signals can still be forwarded while a
+        // long-running agent works.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    }
     loop {
+        if let Some(fd) = status_fd {
+            loop {
+                let n =
+                    unsafe { libc::read(fd, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len()) };
+                if n > 0 {
+                    stdout_buf.extend_from_slice(&chunk[..n as usize]);
+                    if exit_code.is_none() {
+                        exit_code = super::backend_gvisor::parse_status_exit_code(
+                            &String::from_utf8_lossy(&stdout_buf),
+                        );
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
         let mut status: libc::c_int = 0;
         let reaped = unsafe { libc::waitpid(monitor_pid, &mut status, libc::WNOHANG) };
         if reaped > 0 {
-            return status_to_exit_code(status);
+            // bwrap reported an exit-code: the command really ran, use it.
+            if let Some(code) = exit_code {
+                return code;
+            }
+            // No exit-code ever appeared: bwrap failed during setup. A final
+            // non-blocking drain may still hold the exit-code.
+            if let Some(fd) = status_fd {
+                let n =
+                    unsafe { libc::read(fd, chunk.as_mut_ptr() as *mut libc::c_void, chunk.len()) };
+                if n > 0 {
+                    stdout_buf.extend_from_slice(&chunk[..n as usize]);
+                    if let Some(code) = super::backend_gvisor::parse_status_exit_code(
+                        &String::from_utf8_lossy(&stdout_buf),
+                    ) {
+                        return code;
+                    }
+                }
+            }
+            return 125;
         }
         if reaped < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-            return 1;
+            return 125;
         }
         let received = wait_for_shim_signal();
         if FORWARDED.contains(&received) {
@@ -674,6 +726,67 @@ mod tests {
         // Signaled by SIGKILL (9) -> 128 + 9 = 137
         let status_sig_9 = libc::SIGKILL;
         assert_eq!(status_to_exit_code(status_sig_9), 137);
+    }
+
+    /// Forks a fake bwrap monitor that writes `json` to the write end of a pipe
+    /// and exits with `child_exit`, then runs the real
+    /// `wait_for_bwrap_with_signal_forwarding` on that monitor. Returns what
+    /// the launcher would return. The pipe write end is held only by the child
+    /// (the parent closes it after the fork), so the parent sees EOF once the
+    /// child exits.
+    fn wait_against_stub_bwrap(json: &str, child_exit: i32) -> i32 {
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe");
+        let (read_end, write_end) = (fds[0], fds[1]);
+        let monitor = unsafe { libc::fork() };
+        assert!(monitor >= 0, "fork stub bwrap");
+        if monitor == 0 {
+            // Child: write the json status, then exit.
+            unsafe { libc::close(read_end) };
+            let bytes = json.as_bytes();
+            let mut off = 0usize;
+            while off < bytes.len() {
+                let n = unsafe {
+                    libc::write(
+                        write_end,
+                        bytes[off..].as_ptr() as *const libc::c_void,
+                        bytes.len() - off,
+                    )
+                };
+                if n <= 0 {
+                    break;
+                }
+                off += n as usize;
+            }
+            unsafe { libc::close(write_end) };
+            unsafe { libc::_exit(child_exit) };
+        }
+        // Parent: close the write end so the child is the only writer, then wait.
+        unsafe { libc::close(write_end) };
+        let code = wait_for_bwrap_with_signal_forwarding(monitor, monitor, Some(read_end));
+        unsafe { libc::close(read_end) };
+        code
+    }
+
+    #[test]
+    fn test_wait_bwrap_start_failure_returns_125() {
+        // A stub that reports a child-pid (setup reached the fork) but then
+        // exits without an exit-code: bwrap failed during setup, the command
+        // never ran, so the contract says 125.
+        let code = wait_against_stub_bwrap(r#"{"child-pid": 42}"#, 1);
+        assert_eq!(code, 125);
+    }
+
+    #[test]
+    fn test_wait_bwrap_real_run_returns_exit_code() {
+        // A stub that runs the program to completion and reports its exit-code
+        // on the json-status fd: the launcher must return that code, not 125.
+        let code = wait_against_stub_bwrap(
+            r#"{"child-pid": 42}
+{"exit-code": 7}"#,
+            7,
+        );
+        assert_eq!(code, 7);
     }
 
     /// Runs launcher, shim and program (three forks, no namespaces) in a

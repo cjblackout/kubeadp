@@ -244,15 +244,17 @@ pub fn execute_gvisor(
     stage_argv.push(cmd.to_string());
     stage_argv.extend(args.iter().cloned());
 
-    // An `--info-fd` pipe: bwrap's monitor writes `{"child-pid": N}` right after
-    // the sandbox child is created, so the launcher learns the stage pid for
-    // signal forwarding.
-    let mut info_pipe = [0 as libc::c_int; 2];
-    if unsafe { libc::pipe2(info_pipe.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+    // A `--json-status-fd` pipe: bwrap's monitor writes `{"child-pid": N}` as
+    // soon as the sandbox child is created (so the launcher learns the stage pid
+    // for signal forwarding) and later a `{"exit-code": M}` only if the command
+    // really started. The read end stays open across the wait so the launcher can
+    // see whether an exit-code ever appeared.
+    let mut status_pipe = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe2(status_pipe.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
         let err = std::io::Error::last_os_error();
-        return Err(format!("gvisor pipe2(info-fd) failed: {err}"));
+        return Err(format!("gvisor pipe2(json-status-fd) failed: {err}"));
     }
-    let (info_read, info_write) = (info_pipe[0], info_pipe[1]);
+    let (status_read, status_write) = (status_pipe[0], status_pipe[1]);
 
     // Block the shim signals in the launcher so the wait loop can receive them
     // via sigtimedwait (the bwrap child inherits the mask; the stage re-arms
@@ -263,8 +265,8 @@ pub fn execute_gvisor(
     if monitor_pid < 0 {
         let err = std::io::Error::last_os_error();
         unsafe {
-            libc::close(info_read);
-            libc::close(info_write);
+            libc::close(status_read);
+            libc::close(status_write);
         }
         return Err(format!("gvisor fork bubblewrap failed: {err}"));
     }
@@ -274,12 +276,12 @@ pub fn execute_gvisor(
         // The parent owns the outer proxy; never stop it from here.
         std::mem::forget(_relay_scope);
         unsafe {
-            libc::close(info_read);
-            // The policy temp fd, the info write end and the secret fd must
-            // survive bwrap's execve so `--file` and `--info-fd` can use them
-            // inside bwrap.
+            libc::close(status_read);
+            // The policy temp fd, the status write end and the secret fd must
+            // survive bwrap's execve so `--file` and `--json-status-fd` can use
+            // them inside bwrap.
             libc::fcntl(policy_fd, libc::F_SETFD, 0);
-            libc::fcntl(info_write, libc::F_SETFD, 0);
+            libc::fcntl(status_write, libc::F_SETFD, 0);
             if let Some(fd) = opts.secret_fd {
                 libc::fcntl(fd, libc::F_SETFD, 0);
             }
@@ -287,11 +289,11 @@ pub fn execute_gvisor(
         // Give bwrap (and so the stage) EXACTLY the final agent environment,
         // never the launcher's raw env.
         clear_and_set_environ(&final_env);
-        // Build: bwrap-argv + --info-fd N + -- + program + stage-argv.
+        // Build: bwrap-argv + --json-status-fd N + -- + program + stage-argv.
         let mut cmd_argv: Vec<String> = vec![bwrap_path.to_string_lossy().into_owned()];
         cmd_argv.extend(bwrap_args);
-        cmd_argv.push("--info-fd".to_string());
-        cmd_argv.push(info_write.to_string());
+        cmd_argv.push("--json-status-fd".to_string());
+        cmd_argv.push(status_write.to_string());
         cmd_argv.push("--".to_string());
         cmd_argv.push(launcher_exe.to_string_lossy().into_owned());
         cmd_argv.extend(stage_argv);
@@ -299,11 +301,11 @@ pub fn execute_gvisor(
     }
 
     // --- PARENT (the launcher) ---
-    let stage_pid = read_bwrap_child_pid(info_read)?;
+    let stage_pid = read_bwrap_child_pid(status_read)?;
+    let code = wait_for_bwrap_with_signal_forwarding(monitor_pid, stage_pid, Some(status_read));
     unsafe {
-        libc::close(info_read);
+        libc::close(status_read);
     }
-    let code = wait_for_bwrap_with_signal_forwarding(monitor_pid, stage_pid);
     // Clean up the private tmp dir (a plain directory in the shared /tmp now
     // that the sandbox has gone; the relay scope drops below, stopping the
     // outer proxy and removing its socket dir).
@@ -315,9 +317,9 @@ pub fn execute_gvisor(
     Ok(code)
 }
 
-/// Pure: extracts the `child-pid` value from the JSON the bwrap monitor writes
-/// to `--info-fd` (e.g. `{"child-pid": 42, ...}`). Returns `None` when the
-/// value is not present or still partial.
+/// Pure: extracts the `child-pid` value from a bubblewrap `--json-status-fd`
+/// object (e.g. `{"child-pid": 42, ...}`). Returns `None` when the value is not
+/// present or still partial.
 fn parse_child_pid(json: &str) -> Option<i32> {
     const KEY: &str = "\"child-pid\"";
     let after = json.find(KEY)? + KEY.len();
@@ -331,8 +333,25 @@ fn parse_child_pid(json: &str) -> Option<i32> {
     digits.parse::<i32>().ok()
 }
 
-/// Reads bwrap's `--info-fd` output (searching for the `child-pid` value) from
-/// the launcher's read end of the pipe. Fails closed on EOF or timeout.
+/// Pure: extracts the `exit-code` value from a bubblewrap `--json-status-fd`
+/// object (e.g. `{"exit-code": 42}`). bubblewrap only emits this once the command
+/// really started (after setup succeeded), so its absence after the monitor exits
+/// means bwrap failed during setup. Returns `None` when not present or partial.
+pub(crate) fn parse_status_exit_code(json: &str) -> Option<i32> {
+    const KEY: &str = "\"exit-code\"";
+    let after = json.find(KEY)? + KEY.len();
+    let rest = &json[after..];
+    let colon = rest.find(':')?;
+    let digits = rest[colon + 1..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>();
+    digits.parse::<i32>().ok()
+}
+
+/// Reads bwrap's `--json-status-fd` output (searching for the `child-pid` value)
+/// from the launcher's read end of the pipe. Fails closed on EOF or timeout.
 fn read_bwrap_child_pid(fd: i32) -> Result<i32, String> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 128];
@@ -348,11 +367,11 @@ fn read_bwrap_child_pid(fd: i32) -> Result<i32, String> {
         if n > 0 {
             buf.extend_from_slice(&chunk[..n as usize]);
         } else if n == 0 {
-            return Err("bubblewrap closed the info pipe without a child-pid".to_string());
+            return Err("bubblewrap closed the status pipe without a child-pid".to_string());
         } else {
             let e = std::io::Error::last_os_error();
             if e.kind() != std::io::ErrorKind::Interrupted {
-                return Err(format!("read bubblewrap info pipe: {e}"));
+                return Err(format!("read bubblewrap status pipe: {e}"));
             }
         }
     }
