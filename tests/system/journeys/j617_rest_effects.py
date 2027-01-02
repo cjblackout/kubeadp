@@ -685,6 +685,51 @@ def _case_project_lifecycle(ctx, engine):
                       "the Project is gone from the cluster")
 
 
+def _case_agent_lifecycle(ctx, engine):
+    """POST and PUT the Agent by its full manifest: the project it belongs to is
+    stored, and an update replaces it, read from the Agent CR (the independent
+    source)."""
+    if not _guard(ctx, "j617.agent"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    name = "j617-alc-%s" % engine
+    base = "/api/v1/namespaces/%s/agents" % ns
+    with CleanupStack() as cleanup:
+        proj1 = _project(ctx, ns, cleanup, engine)
+        proj2 = "j617-proj2-%s" % engine
+        if ctx.env.cluster.get("project", proj2, ns) is None:
+            ctx.env.cluster.create_project(proj2, ns, {"displayName": proj2})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("project", proj2, ns), "project2")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", name, ns), "agent")
+
+        def _projects():
+            return ((ctx.env.cluster.get("agent", name, ns) or {}).get("spec") or {}).get("projects") or []
+
+        with ctx.part("POST .../agents/ stores the agent's project"):
+            code, _body = ctx.env.rest.post_json(base + "/", {
+                "metadata": {"name": name},
+                "spec": {"engine": engine, "projects": [{"name": proj1}]}})
+            ctx.assert_eq("agent.create.status", code, 201)
+            got1 = _projects()
+            ctx.prove_in("rest", "POST /api/v1/namespaces/{namespace}/agents/", proj1,
+                         [p.get("name") for p in got1],
+                         "the agent is stored belonging to the project it named")
+
+        with ctx.part("PUT .../agents/{name} replaces the agent's project"):
+            code, _h, _d = ctx.env.rest.put(base + "/" + name, {
+                "metadata": {"name": name},
+                "spec": {"engine": engine, "projects": [{"name": proj2}]}})
+            ctx.assert_eq("agent.update.status", code, 200)
+            got2 = _projects()
+            ctx.prove_in("rest", "PUT /api/v1/namespaces/{namespace}/agents/{name}", proj2,
+                         [p.get("name") for p in got2],
+                         "the update replaces the agent's project")
+            ctx.assert_true("agent.update.replaced",
+                            proj1 not in [p.get("name") for p in got2],
+                            "the project the agent left is still attached after the replace")
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -717,4 +762,7 @@ CASES = [
     CaseSpec("J617-09", "the Project lifecycle is read back and observed", "J617",
              "create, update, patch and delete a Project: the stored displayName, the changed one, the field a patch adds, and its disappearance",
              _case_project_lifecycle, engines=("opencode",)),
+    CaseSpec("J617-10", "the Agent lifecycle is read back and observed", "J617",
+             "create and update an Agent by manifest: the stored project, and the project an update replaces it with",
+             _case_agent_lifecycle, engines=("opencode",)),
 ]
