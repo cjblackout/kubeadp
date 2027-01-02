@@ -5808,13 +5808,15 @@ mod tests {
         let _g = crate::core::git::GIT_ENV_LOCK
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        std::env::set_var("GIT_CONFIG_COUNT", "3");
         std::env::set_var("GIT_CONFIG_KEY_0", "user.name");
         std::env::set_var("GIT_CONFIG_VALUE_0", "Blackbox Tree");
         std::env::set_var("GIT_CONFIG_KEY_1", "user.email");
         std::env::set_var("GIT_CONFIG_VALUE_1", "tree@example.com");
         std::env::set_var("GIT_CONFIG_KEY_2", "http.extraheader");
         std::env::set_var("GIT_CONFIG_VALUE_2", TOKEN);
+        // The count comes last and goes first: git of a test that runs at the same
+        // time fails on a count without its keys.
+        std::env::set_var("GIT_CONFIG_COUNT", "3");
         std::env::set_var(
             "KUBEADP_SANDBOX_LAUNCHER",
             super::test_support::agent_binary_for_tests(),
