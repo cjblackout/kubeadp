@@ -769,10 +769,15 @@ def cluster_volume_workspace_full(w, engine="opencode"):
         total = _df_size(cl, ns, pod, "/workspace")
         if total >= (2 << 30):
             raise c.NotClaimed(
-                "the workspace volume has no fillable limit (df shows %d "
-                "bytes: a local-path node folder), and the product mounts the "
-                "workspace on a controller-managed PVC that a case cannot "
-                "replace with a size-limited volume" % total)
+                "the workspace volume is a controller-managed PVC mounted at "
+                "/workspace (server_builder WorkspaceVolumeName); on this "
+                "cluster a PVC is a local-path node folder with no fillable "
+                "limit (df shows %d bytes), and podSpec.extraVolumeMounts are "
+                "appended alongside the controller mounts (server_builder.go "
+                "append) so a size-limited emptyDir cannot be mounted over "
+                "/workspace (two mounts at one path is rejected) — the product "
+                "gives no knob to make the workspace a bounded volume"
+                % total)
         def pct():
             return _df_pct(cl, ns, pod, "/workspace")
         def make():
@@ -807,10 +812,14 @@ def cluster_volume_db_full(w, engine="opencode"):
         total = _df_size(cl, ns, pod, "/data/sessions")
         if total >= (2 << 30):
             raise c.NotClaimed(
-                "the database volume has no fillable limit (df shows %d bytes: "
-                "a local-path node folder), and the product mounts the sessions "
-                "on a controller-managed PVC that a case cannot replace with a "
-                "size-limited volume" % total)
+                "the database volume is a controller-managed PVC mounted at "
+                "/data/sessions (ServerSessionMountPath); on this cluster a "
+                "PVC is a local-path node folder with no fillable limit (df "
+                "shows %d bytes), and podSpec.extraVolumeMounts are appended "
+                "alongside the controller mounts so a size-limited emptyDir "
+                "cannot be mounted over /data/sessions (two mounts at one "
+                "path is rejected) — the product gives no knob to make the "
+                "database a bounded volume" % total)
         def pct():
             return _df_pct(cl, ns, pod, "/data/sessions")
         def make():
