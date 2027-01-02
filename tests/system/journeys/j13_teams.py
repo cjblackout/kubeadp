@@ -132,15 +132,29 @@ _A2A_ACTIONS = ("send", "reply", "read-task", "list", "interrupt",
                 "jobs:start", "jobs:control")
 
 
+def _mesh_token_of(ctx, agent: str) -> str:
+    pods = ctx.env.cluster.list_labeled("pod", ctx.env.namespace,
+                                        "kubeadp.io/agent", agent)
+    if not pods:
+        return ""
+    pod = (pods[0].get("metadata") or {}).get("name") or ""
+    if not pod:
+        return ""
+    return (ctx.env.cluster.exec_in_pod(
+        pod, ctx.env.namespace,
+        ["sh", "-c", 'cat "$KUBEADP_A2A_SA_TOKEN_FILE"']) or "").strip()
+
+
 def run_a2a_canmessage(ctx, engine) -> None:
     """The operator asks the mesh "can A act on B?" for every policy action
     and both effects: the answers come from the same policy bundle the real
     message path uses (a2a_canmessage_handler.go calls a2a.Decide)."""
     ns = _ns(ctx)
     team = "j13-can-%s" % engine
+    proj = "j13-can-proj-%s" % engine
     base = "/api/v1/namespaces/%s/a2a/can-message" % ns
-    policies = "/api/v1/namespaces/%s/a2apolicies" % ns
     from_a, to_b = ("j13-can-%s" % n for n in ("from", "to"))
+    sjob, rjob = "j13-can-sjob-%s" % engine, "j13-can-rjob-%s" % engine
 
     def _can(action, **params):
         query = "from=%s&to=%s&action=%s" % (params.get("from", from_a),
@@ -155,11 +169,18 @@ def run_a2a_canmessage(ctx, engine) -> None:
             "/api/v1/namespaces/%s/teams/%s" % (ns, team)), "delete team")
         cleanup.add(lambda: ctx.env.cluster.delete_agent(to_b, ns), "delete agent b")
         cleanup.add(lambda: ctx.env.cluster.delete_agent(from_a, ns), "delete agent a")
+        if ctx.env.mode == "real":
+            cleanup.add(lambda: ctx.env.cluster.delete_kind("job", rjob, ns), "delete rjob")
+            cleanup.add(lambda: ctx.env.cluster.delete_kind("job", sjob, ns), "delete sjob")
+            cleanup.add(lambda: ctx.env.cluster.delete_project(proj, ns), "delete project")
+            ctx.env.cluster.create_project(proj, ns, {"displayName": "j13 can-message"})
         _create_team(ctx, team, a2a={"enabled": True})
+        ag_extra = ({"hosts": ["jobs", "sessions"], "workspaceDir": "/workspace",
+                     "projects": [{"name": proj}]} if ctx.env.mode == "real" else {})
         ctx.env.cluster.create_agent(from_a, ns,
-                                     {"engine": engine, "teamRef": {"name": team}})
+                                     {"engine": engine, "teamRef": {"name": team}, **ag_extra})
         ctx.env.cluster.create_agent(to_b, ns,
-                                     {"engine": engine, "teamRef": {"name": team}})
+                                     {"engine": engine, "teamRef": {"name": team}, **ag_extra})
         ctx.assert_eq("can.members", _wait_members(ctx, team, [from_a, to_b]),
                       [from_a, to_b])
 
@@ -222,19 +243,63 @@ def run_a2a_canmessage(ctx, engine) -> None:
             ctx.assert_eq("can.deny.%s.rule" % action,
                           (body or {}).get("rule"), "can-deny")
 
-        # Without any matching rule the answer is the default denial.
-        ctx.env.cluster.delete_kind("a2apolicy", "j13-can-deny", ns)
-        ctx.env.cluster.delete_kind("a2apolicy", "j13-can-extra", ns)
-        code, body = _can("interrupt")
-        ctx.assert_eq("can.default.status", code, 200)
-        ctx.assert_eq("can.default.decision",
-                      (body or {}).get("decision"), "denied_by_default")
-        # The send path refuses for the same reason (a2a_messages_handler).
-        code, body = ctx.env.rest.post_json(
-            "/api/v1/namespaces/%s/a2a/v1/messages" % ns,
-            {"to": {"name": to_b, "kind": "agent"},
-             "data": {"text": "hello"}})
-        ctx.assert_in("can.send.refused", code, (403, 404, 501))
+        # Real-cluster delivery proof with a real job's mesh token: refused
+        # by the Deny rule (403 policy_denied), then delivered (200) once the
+        # Deny rule is removed and the Allow policy applies again.
+        if ctx.env.mode == "real":
+            for jm, aname in ((sjob, from_a), (rjob, to_b)):
+                ctx.env.cluster.create_job(
+                    jm, ns, {"agentRef": {"name": aname}, "project": proj,
+                             "model": "mock-model-a",
+                             "description": "RUN: sleep 60"},
+                    "noop", engine, "j13 policy delivery run",
+                    max_runtime=240, wait_terminal=False)
+            tok = [""]
+            try:
+                poll_until(lambda: tok.__setitem__(0, _mesh_token_of(ctx, from_a)) or bool(tok[0]),
+                           timeout=240.0, interval=5.0,
+                           desc="mesh token of %s" % from_a)
+            except TimeoutError:
+                ctx.fail("can.send.token", "sending agent published no mesh token within 240s")
+                return
+            hdrs = {"Authorization": "Bearer " + tok[0]}
+            # Under Deny: refused by policy (403, policy_denied).
+            dcode, dbody = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"messageId": "j13-can-deny-1", "text": "denied", "hop": 0,
+                 "from": {"kind": "job", "name": sjob},
+                 "to": {"namespace": ns, "agent": to_b,
+                        "kind": "job", "name": rjob}},
+                headers=hdrs)
+            ctx.assert_eq("can.send.denied.code", dcode, 403)
+            ctx.assert_in("can.send.denied.reason", "policy_denied", str(dbody))
+            # Remove Deny (Allow remains): the same message is delivered (200).
+            ctx.env.cluster.delete_kind("a2apolicy", "j13-can-deny", ns)
+            poll_until(lambda: _can("send")[1].get("decision") == "allowed",
+                       timeout=30.0, interval=1.0, desc="send allowed again")
+            acode, abody = ctx.env.rest.post_json(
+                "/api/v1/a2a/v1/messages",
+                {"messageId": "j13-can-allow-1", "text": "allowed", "hop": 0,
+                 "from": {"kind": "job", "name": sjob},
+                 "to": {"namespace": ns, "agent": to_b,
+                        "kind": "job", "name": rjob}},
+                headers=hdrs)
+            ctx.assert_eq("can.send.allowed.code", acode, 200)
+            ctx.assert_eq("can.send.allowed.delivered",
+                          (abody or {}).get("delivered"), True)
+            ctx.env.cluster.delete_kind("a2apolicy", "j13-can-extra", ns)
+            code, body = _can("interrupt")
+            ctx.assert_eq("can.default.status", code, 200)
+            ctx.assert_eq("can.default.decision",
+                          (body or {}).get("decision"), "denied_by_default")
+        else:
+            # Without any matching rule the answer is the default denial.
+            ctx.env.cluster.delete_kind("a2apolicy", "j13-can-deny", ns)
+            ctx.env.cluster.delete_kind("a2apolicy", "j13-can-extra", ns)
+            code, body = _can("interrupt")
+            ctx.assert_eq("can.default.status", code, 200)
+            ctx.assert_eq("can.default.decision",
+                          (body or {}).get("decision"), "denied_by_default")
 
 
 CASES = [

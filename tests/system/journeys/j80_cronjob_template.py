@@ -195,19 +195,19 @@ def _case_jobtemplate_metadata_and_spec(ctx, engine: str) -> None:
                       ((reloaded1.get("metadata") or {}).get("labels") or {}).get(
                           "app.example.org/team"))
 
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate", "template-desc-v2",
-                  spec2.get("description"), "jobTemplate materializes child Jobs")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.metadata", "second-run",
-                  anns2.get("example.org/run-note"),
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate", spec2.get("description"),
+                  "template-desc-v2", "jobTemplate materializes child Jobs")
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.metadata", anns2.get("example.org/run-note"),
+                  "second-run",
                   "jobTemplate.metadata propagates to child Job metadata")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.metadata.labels", "security",
-                  labels2.get("app.example.org/team"),
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.metadata.labels", labels2.get("app.example.org/team"),
+                  "security",
                   "labels copied (with kubeadp.io/cronjob override) and reflect updates")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.metadata.annotations", "second-run",
-                  anns2.get("example.org/run-note"),
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.metadata.annotations", anns2.get("example.org/run-note"),
+                  "second-run",
                   "annotations copied verbatim and reflect updates")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec", "template-desc-v2",
-                  spec2.get("description"),
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec", spec2.get("description"),
+                  "template-desc-v2",
                   "jobTemplate.spec deep-copied onto child Job spec and reflects updates")
 
 
@@ -282,15 +282,15 @@ def _case_jobtemplate_access_roles(ctx, engine: str) -> None:
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access",
                   sa_name, (sa.get("metadata") or {}).get("name"),
                   "jobTemplate.spec.access provisions child ServiceAccount and RBAC")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles", "config-reader",
-                  rb_ref.get("name"),
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles", rb_ref.get("name"),
+                  "config-reader",
                   "roles list drives RoleBinding and ClusterRoleBinding creation")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles[]", "view",
-                  crb_ref.get("name"), "each role entry yields its own binding")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles[].kind", "ClusterRole",
-                  crb_ref.get("kind"), "kind selects RoleBinding vs ClusterRoleBinding")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles[].name", "config-reader",
-                  rb_ref.get("name"), "name sets roleRef.name on the created binding")
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles[]", crb_ref.get("name"),
+                  "view", "each role entry yields its own binding")
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles[].kind", crb_ref.get("kind"),
+                  "ClusterRole", "kind selects RoleBinding vs ClusterRoleBinding")
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles[].name", rb_ref.get("name"),
+                  "config-reader", "name sets roleRef.name on the created binding")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.roles[].namespace", ns,
                   (rb.get("metadata") or {}).get("namespace"),
                   "namespace places the RoleBinding in the target namespace")
@@ -386,17 +386,17 @@ def _case_jobtemplate_access_rules(ctx, engine: str) -> None:
         ctx.assert_eq("cluster rule binding reported granted", "granted",
                       (by_kind.get("ClusterRole") or {}).get("state"))
 
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules", "configmaps",
-                  (role_rule.get("resources") or [""])[0],
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules", (role_rule.get("resources") or [""])[0],
+                  "configmaps",
                   "rules list generates Role/ClusterRole and bindings")
-        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[]", "projects",
-                  (cr_rule.get("resources") or [""])[0],
+        ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[]", (cr_rule.get("resources") or [""])[0],
+                  "projects",
                   "each rule entry creates its own role and binding")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[].apiGroups",
                   ["kubeadp.io"], cr_rule.get("apiGroups"),
                   "apiGroups list copied onto the generated RBAC PolicyRule")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[].apiGroups[]",
-                  "kubeadp.io", (cr_rule.get("apiGroups") or [""])[0],
+                  (cr_rule.get("apiGroups") or [""])[0], "kubeadp.io",
                   "each apiGroups entry appears in PolicyRule.apiGroups")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[].namespace",
                   ns, (role.get("metadata") or {}).get("namespace"),
@@ -405,19 +405,19 @@ def _case_jobtemplate_access_rules(ctx, engine: str) -> None:
                   ["app-cfg"], role_rule.get("resourceNames"),
                   "resourceNames list copied onto the generated RBAC PolicyRule")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[].resourceNames[]",
-                  "app-cfg", (role_rule.get("resourceNames") or [""])[0],
+                  (role_rule.get("resourceNames") or [""])[0], "app-cfg",
                   "each resourceNames entry appears in PolicyRule.resourceNames")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[].resources",
                   ["configmaps"], role_rule.get("resources"),
                   "resources list copied onto the generated RBAC PolicyRule")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[].resources[]",
-                  "configmaps", (role_rule.get("resources") or [""])[0],
+                  (role_rule.get("resources") or [""])[0], "configmaps",
                   "each resources entry appears in PolicyRule.resources")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[].verbs",
                   ["get", "list"], role_rule.get("verbs"),
                   "verbs list copied onto the generated RBAC PolicyRule")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.access.rules[].verbs[]",
-                  "list", (role_rule.get("verbs") or ["", ""])[1],
+                  (role_rule.get("verbs") or ["", ""])[1], "list",
                   "each verbs entry appears in PolicyRule.verbs")
 
 
@@ -464,17 +464,17 @@ def _case_jobtemplate_action_requests(ctx, engine: str) -> None:
                       last_action.get("by"))
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests",
-                  "req-1", act.get("id"),
+                  act.get("id"), "req-1",
                   "actionRequests executed into status.actions")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[]",
-                  "message", act.get("type"),
+                  act.get("type"), "message",
                   "each actionRequest entry is recorded in status.actions")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].id",
-                  "req-1", act.get("id"), "id uniquely tracks execution in status.actions")
+                  act.get("id"), "req-1", "id uniquely tracks execution in status.actions")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].type",
-                  "message", act.get("type"), "type dispatches to the matching worker action")
+                  act.get("type"), "message", "type dispatches to the matching worker action")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].by",
-                  "alice@example.org", act.get("by"),
+                  act.get("by"), "alice@example.org",
                   "by is copied onto status.actions and status.worker.lastAction")
 
 
@@ -550,16 +550,16 @@ def _case_jobtemplate_contexts_git_secret_refused(ctx, engine: str) -> None:
         ctx.assert_eq("unknown secretRef sets ContextError", "ContextError", reason)
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts",
-                  "ContextError", reason, "contexts are evaluated at child Job submit")
+                  reason, "ContextError", "contexts are evaluated at child Job submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[]",
-                  "ContextError", reason, "each context entry is validated at submit")
+                  reason, "ContextError", "each context entry is validated at submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].git",
-                  "ContextError", reason, "git context is checked at child Job submit")
+                  reason, "ContextError", "git context is checked at child Job submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].git.secretRef",
-                  "ContextError", reason,
+                  reason, "ContextError",
                   "git.secretRef is checked against the Agent's Git credentials")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].git.secretRef.name",
-                  "ContextError", reason,
+                  reason, "ContextError",
                   "git.secretRef.name must match an Agent Git credential for the host")
 
 
@@ -620,7 +620,7 @@ def _case_jobtemplate_contexts_skill_refused(ctx, engine: str) -> None:
             "CronJob.spec.jobTemplate.spec.contexts[].skill.secretRef",
             "CronJob.spec.jobTemplate.spec.contexts[].skill.secretRef.name",
         ):
-            ctx.prove("crd_field", field, "ContextError", ready.get("reason"),
+            ctx.prove("crd_field", field, ready.get("reason"), "ContextError",
                       "accepted by CRD but Skill context is refused on Jobs "
                       "(job_contexts.go:228-230)")
 
@@ -679,12 +679,12 @@ def _case_jobtemplate_credentials(ctx, engine: str) -> None:
         ctx.assert_eq("credential state is delivered", "delivered", cs0.get("state"))
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.credentials",
-                  "svc-key", cs0.get("name"), "credentials resolved for child Job")
+                  cs0.get("name"), "svc-key", "credentials resolved for child Job")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.credentials[]",
-                  "delivered", cs0.get("state"),
+                  cs0.get("state"), "delivered",
                   "each credential entry is reconciled into status.credentials")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.credentials[].name",
-                  "svc-key", cs0.get("name"), "name identifies the credential in status")
+                  cs0.get("name"), "svc-key", "name identifies the credential in status")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.credentials[].secretRef",
                   sec_name, cs0.get("secretName"),
                   "secretRef resolves Secret into status.credentials.secretName")
@@ -807,16 +807,16 @@ def _case_jobtemplate_project_repo_model_sandbox(ctx, engine: str) -> None:
                       "MountPathUnsupported", sb_reason)
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.project",
-                  "ProjectNotAttached", np_reason,
+                  np_reason, "ProjectNotAttached",
                   "project is checked against Agent.spec.projects at child Job submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.repository",
-                  "RepositoryRequired", nr_reason,
+                  nr_reason, "RepositoryRequired",
                   "repository is required for multi-repo Projects at child Job submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.model",
-                  "mock/custom-model", worker_model,
+                  worker_model, "mock/custom-model",
                   "model propagates to child Job status.worker.model")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.sandbox",
-                  "MountPathUnsupported", sb_reason,
+                  sb_reason, "MountPathUnsupported",
                   "sandbox=false refuses mountPath credentials (run_creds.go:702-706)")
 
 
@@ -860,7 +860,7 @@ def _case_cronjob_spec_scheduling_fields(ctx, engine: str) -> None:
             "startingDeadlineSeconds": 60,
         })
         ctx.assert_eq("CronJob create returns 201", 201, code)
-        ctx.prove("rest", "POST %s/" % base, "0 0 1 1 *", (created or {}).get("schedule"),
+        ctx.prove("rest", "POST %s/" % base, (created or {}).get("schedule"), "0 0 1 1 *",
                   "created CronJob response carries schedule")
         ctx.assert_eq("created suspend echoed", True, (created or {}).get("suspend"))
         ctx.assert_eq("created maxRetainedJobs echoed", 1, (created or {}).get("maxRetainedJobs"))
@@ -875,7 +875,7 @@ def _case_cronjob_spec_scheduling_fields(ctx, engine: str) -> None:
                      "invalid schedule update refusal mentions schedule")
         gcode, got = ctx.env.rest.get_json(url)
         ctx.assert_eq("get CronJob returns 200", 200, gcode)
-        ctx.prove("rest", "GET %s" % url, "0 0 1 1 *", (got or {}).get("schedule"),
+        ctx.prove("rest", "GET %s" % url, (got or {}).get("schedule"), "0 0 1 1 *",
                   "schedule unchanged after refused update")
 
         # 4. Trigger while suspended -> 409 and zero child Jobs.
@@ -889,7 +889,7 @@ def _case_cronjob_spec_scheduling_fields(ctx, engine: str) -> None:
         # 5. Resume -> first trigger succeeds (1 child).
         rcode, rbody = ctx.env.rest.post_json(url + "/resume", {})
         ctx.assert_eq("resume CronJob returns 200", 200, rcode)
-        ctx.prove("rest", "POST %s/resume" % url, False, (rbody or {}).get("suspend"),
+        ctx.prove("rest", "POST %s/resume" % url, (rbody or {}).get("suspend"), False,
                   "suspend cleared after resume")
         child1 = _trigger_and_get_child(ctx, cron_name)
         cleanup.add(lambda: ctx.env.cluster.delete_kind(
@@ -1030,16 +1030,16 @@ def _case_jobtemplate_contexts_refusals(ctx, engine: str) -> None:
         ctx.assert_eq("non-HTTPS git.repository sets ContextError", "ContextError", r4)
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].configMap",
-                  "ContextError", r1, "missing ConfigMap fails child Job at submit")
+                  r1, "ContextError", "missing ConfigMap fails child Job at submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].configMap.name",
-                  "ContextError", r1, "configMap.name is looked up at child Job submit")
+                  r1, "ContextError", "configMap.name is looked up at child Job submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].configMap.key",
-                  "ContextError", r2, "configMap.key must exist when optional is false")
+                  r2, "ContextError", "configMap.key must exist when optional is false")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].configMap.optional",
-                  "Running", st3.get("phase"),
+                  st3.get("phase"), "Running",
                   "configMap.optional=true lets child Job proceed when ConfigMap is missing")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].git.repository",
-                  "ContextError", r4,
+                  r4, "ContextError",
                   "git.repository must be an https URL (job_contexts.go:168-170)")
 
 
@@ -1129,16 +1129,16 @@ def _case_jobtemplate_contexts_validation_refusals(ctx, engine: str) -> None:
                      "alpha-ctx", str(r_dup.get("message") or ""),
                      "context name appears in duplicate-path ContextError")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].mountPath",
-                  "ContextError", r_esc.get("reason"),
+                  r_esc.get("reason"), "ContextError",
                   "mountPath outside worktree is refused (job_contexts.go:234-243)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].type",
-                  "ContextError", r_url.get("reason"),
+                  r_url.get("reason"), "ContextError",
                   "type dispatches URL validation at child Job submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].url",
-                  "ContextError", r_url.get("reason"),
+                  r_url.get("reason"), "ContextError",
                   "url context is validated against Agent credentials at submit")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].url.secretRef",
-                  "ContextError", r_url.get("reason"),
+                  r_url.get("reason"), "ContextError",
                   "url.secretRef requires a matching Agent credential Secret")
         ctx.prove_in("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].url.secretRef.name",
                      "missing-agent-secret", str(r_url.get("message") or ""),
@@ -1211,10 +1211,10 @@ def _case_jobtemplate_credentials_refusals(ctx, engine: str) -> None:
                       "MountPathUnsupported", mp_reason)
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.credentials[].secretRef.key",
-                  "missing", cs0.get("state"),
+                  cs0.get("state"), "missing",
                   "missing secretRef.key reports state=missing (run_creds.go:328-334)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.credentials[].mountPath",
-                  "MountPathUnsupported", mp_reason,
+                  mp_reason, "MountPathUnsupported",
                   "mountPath with sandbox=false is refused (run_creds.go:702-706)")
 
 
@@ -1299,25 +1299,25 @@ def _case_jobtemplate_action_request_options(ctx, engine: str) -> None:
                       (by_id.get("j80-clean-1") or {}).get("type"))
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].commit",
-                  "revert", (by_id.get("j80-revert-1") or {}).get("type"),
+                  (by_id.get("j80-revert-1") or {}).get("type"), "revert",
                   "revert actionRequest with commit dispatched to worker (job_actions.go:520-525)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].compact",
-                  "retry", (by_id.get("j80-retry-1") or {}).get("type"),
+                  (by_id.get("j80-retry-1") or {}).get("type"), "retry",
                   "retry actionRequest with compact dispatched to worker (job_actions.go:491)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].exclude",
-                  "commit", (by_id.get("j80-commit-1") or {}).get("type"),
+                  (by_id.get("j80-commit-1") or {}).get("type"), "commit",
                   "commit actionRequest with exclude dispatched to worker (job_actions.go:530)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].exclude[]",
-                  "j80-user", (by_id.get("j80-commit-1") or {}).get("by"),
+                  (by_id.get("j80-commit-1") or {}).get("by"), "j80-user",
                   "commit actionRequest entry with exclude[] executed (job_actions.go:530)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].files",
-                  "discard", (by_id.get("j80-discard-1") or {}).get("type"),
+                  (by_id.get("j80-discard-1") or {}).get("type"), "discard",
                   "discard actionRequest with files dispatched to worker (job_actions.go:532)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].files[]",
-                  "j80-user", (by_id.get("j80-discard-1") or {}).get("by"),
+                  (by_id.get("j80-discard-1") or {}).get("by"), "j80-user",
                   "discard actionRequest entry with files[] executed (job_actions.go:532)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].force",
-                  "clean", (by_id.get("j80-clean-1") or {}).get("type"),
+                  (by_id.get("j80-clean-1") or {}).get("type"), "clean",
                   "clean actionRequest with force dispatched to worker (job_actions.go:538)")
 
 
@@ -1388,28 +1388,28 @@ def _case_jobtemplate_action_more_options(ctx, engine: str) -> None:
         ctx.assert_eq("clean action recorded", "clean", clean_act.get("type"))
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].hindsight",
-                  "retry", retry_act.get("type"),
+                  retry_act.get("type"), "retry",
                   "retry actionRequest with hindsight dispatched (job_actions.go:488)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].hindsightQuery",
-                  "retry", retry_act.get("type"),
+                  retry_act.get("type"), "retry",
                   "retry actionRequest with hindsightQuery dispatched (job_actions.go:489)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].hindsightTurnSync",
-                  "retry", retry_act.get("type"),
+                  retry_act.get("type"), "retry",
                   "retry actionRequest with hindsightTurnSync dispatched (job_actions.go:490)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].model",
-                  "retry", retry_act.get("type"),
+                  retry_act.get("type"), "retry",
                   "retry actionRequest with model dispatched (job_actions.go:487)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].prompt",
-                  "retry", retry_act.get("type"),
+                  retry_act.get("type"), "retry",
                   "retry actionRequest with prompt dispatched (job_actions.go:486)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].only",
-                  "commit", commit_act.get("type"),
+                  commit_act.get("type"), "commit",
                   "commit actionRequest with only dispatched (job_actions.go:530)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].only[]",
-                  "j80-user", commit_act.get("by"),
+                  commit_act.get("by"), "j80-user",
                   "commit actionRequest entry with only[] executed (job_actions.go:530)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.actionRequests[].purgeLog",
-                  "clean", clean_act.get("type"),
+                  clean_act.get("type"), "clean",
                   "clean actionRequest with purgeLog dispatched (job_actions.go:538)")
 
 
@@ -1474,27 +1474,27 @@ def _case_jobtemplate_submit_and_git_options(ctx, engine: str) -> None:
                   ["/tmp"], spec.get("addDirs"),
                   "addDirs propagated to child Job spec (job_direct_submit.go:167)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.addDirs[]",
-                  "/tmp", (spec.get("addDirs") or [""])[0],
+                  (spec.get("addDirs") or [""])[0], "/tmp",
                   "addDirs entry propagated to child Job spec")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.compaction",
-                  True, (spec.get("compaction") or {}).get("beforeRetry"),
+                  (spec.get("compaction") or {}).get("beforeRetry"), True,
                   "compaction propagated to child Job spec (job_direct_submit.go:210-211)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.compaction.beforeRetry",
-                  True, (spec.get("compaction") or {}).get("beforeRetry"),
+                  (spec.get("compaction") or {}).get("beforeRetry"), True,
                   "compaction.beforeRetry propagated to child Job spec")
         ctxs = {c.get("name"): c for c in (spec.get("contexts") or [])}
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].fileMode",
-                  420, (ctxs.get("mode-note") or {}).get("fileMode"),
+                  (ctxs.get("mode-note") or {}).get("fileMode"), 420,
                   "fileMode propagated to child Job context (job_contexts.go:211)")
         g = (ctxs.get("docs-git") or {}).get("git") or {}
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].git.path",
-                  "guides", g.get("path"),
+                  g.get("path"), "guides",
                   "git.path propagated to child Job context (job_contexts.go:175)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].git.recurseSubmodules",
-                  True, g.get("recurseSubmodules"),
+                  g.get("recurseSubmodules"), True,
                   "git.recurseSubmodules propagated to child Job context (job_contexts.go:176)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].git.ref",
-                  "main", g.get("ref"),
+                  g.get("ref"), "main",
                   "git.ref propagated to child Job context (job_contexts.go:175)")
 
 
@@ -1569,28 +1569,28 @@ def _case_jobtemplate_runtime_text_url_creds(ctx, engine: str) -> None:
 
         ctx.assert_eq("credential status name recorded", "api-tok", cstatus.get("name"))
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].runtime",
-                  "Runtime", (ctxs.get("rt-info") or {}).get("type"),
+                  (ctxs.get("rt-info") or {}).get("type"), "Runtime",
                   "runtime context propagated to child Job (job_contexts.go:216)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].text",
-                  "keep it concise", (ctxs.get("inline-txt") or {}).get("text"),
+                  (ctxs.get("inline-txt") or {}).get("text"), "keep it concise",
                   "text context propagated to child Job (job_contexts.go:215-225)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].url.source",
-                  "https://docs.example.org/data.json", u.get("source"),
+                  u.get("source"), "https://docs.example.org/data.json",
                   "url.source propagated to child Job (job_contexts.go:191)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].url.headers",
                   {"X-Trace": "j80"}, u.get("headers"),
                   "url.headers propagated to child Job (job_contexts.go:260-264)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].url.insecureSkipTLSVerify",
-                  True, u.get("insecureSkipTLSVerify"),
+                  u.get("insecureSkipTLSVerify"), True,
                   "url.insecureSkipTLSVerify propagated to child Job (job_contexts.go:192)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.contexts[].url.timeout",
-                  30, u.get("timeout"),
+                  u.get("timeout"), 30,
                   "url.timeout propagated to child Job (job_contexts.go:192)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.credentials[].env",
-                  "J80_API_TOKEN", cred0.get("env"),
+                  cred0.get("env"), "J80_API_TOKEN",
                   "credentials[].env propagated to child Job (run_creds.go:322)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.credentials[].fileMode",
-                  384, cred0.get("fileMode"),
+                  cred0.get("fileMode"), 384,
                   "credentials[].fileMode propagated to child Job (run_creds.go:324)")
 
 
@@ -1655,25 +1655,25 @@ def _case_jobtemplate_display_patch_scalars(ctx, engine: str) -> None:
         spec_b = c_b.get("spec") or {}
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.displayName",
-                  "Nightly Audit", spec_a.get("displayName"),
+                  spec_a.get("displayName"), "Nightly Audit",
                   "displayName propagated to child Job (job_handler.go:617)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.effort",
-                  "high", spec_a.get("effort"),
+                  spec_a.get("effort"), "high",
                   "effort propagated to child Job (job_direct_submit.go:166)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.gitRef",
-                  "main", spec_a.get("gitRef"),
+                  spec_a.get("gitRef"), "main",
                   "gitRef propagated to child Job (job_direct_submit.go:164)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.fromWorktree",
-                  "parent-job-1", spec_a.get("fromWorktree"),
+                  spec_a.get("fromWorktree"), "parent-job-1",
                   "fromWorktree propagated to child Job (job_direct_submit.go:169)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.maxRuntime",
-                  "15m", spec_a.get("maxRuntime"),
+                  spec_a.get("maxRuntime"), "15m",
                   "maxRuntime propagated to child Job (job_direct_submit.go:190-191)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.fromPatch",
-                  "diff --git a/a b/a\n", (spec_a.get("fromPatch") or {}).get("text"),
+                  (spec_a.get("fromPatch") or {}).get("text"), "diff --git a/a b/a\n",
                   "fromPatch propagated to child Job (job_direct_submit.go:175-177)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.fromPatch.text",
-                  "diff --git a/a b/a\n", (spec_a.get("fromPatch") or {}).get("text"),
+                  (spec_a.get("fromPatch") or {}).get("text"), "diff --git a/a b/a\n",
                   "fromPatch.text propagated to child Job")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.fromPatch.configMapKeyRef",
                   cm_name, ((spec_b.get("fromPatch") or {}).get("configMapKeyRef") or {}).get("name"),
@@ -1742,36 +1742,36 @@ def _case_jobtemplate_grants_hindsight_instr_mcp(ctx, engine: str) -> None:
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.grants.env",
                   ["API_TOKEN"], grants.get("env"), "grants.env propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.grants.env[]",
-                  "API_TOKEN", (grants.get("env") or [""])[0], "grants.env[] propagated")
+                  (grants.get("env") or [""])[0], "API_TOKEN", "grants.env[] propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.grants.roPaths",
                   ["/data/ro"], grants.get("roPaths"), "grants.roPaths propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.grants.roPaths[]",
-                  "/data/ro", (grants.get("roPaths") or [""])[0], "grants.roPaths[] propagated")
+                  (grants.get("roPaths") or [""])[0], "/data/ro", "grants.roPaths[] propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.grants.rwPaths",
                   ["/data/rw"], grants.get("rwPaths"), "grants.rwPaths propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.grants.rwPaths[]",
-                  "/data/rw", (grants.get("rwPaths") or [""])[0], "grants.rwPaths[] propagated")
+                  (grants.get("rwPaths") or [""])[0], "/data/rw", "grants.rwPaths[] propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.hindsight",
-                  True, hs.get("enabled"),
+                  hs.get("enabled"), True,
                   "hindsight propagated to child Job (job_direct_submit.go:195-205)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.hindsight.enabled",
-                  True, hs.get("enabled"), "hindsight.enabled propagated")
+                  hs.get("enabled"), True, "hindsight.enabled propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.hindsight.query",
-                  "prior cron runs", hs.get("query"), "hindsight.query propagated")
+                  hs.get("query"), "prior cron runs", "hindsight.query propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.hindsight.turnSync",
-                  True, hs.get("turnSync"), "hindsight.turnSync propagated")
+                  hs.get("turnSync"), True, "hindsight.turnSync propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.instructions",
                   cm_name, (spec.get("instructions") or {}).get("name"),
                   "instructions propagated to child Job (run_creds.go:459)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.mcpServers",
-                  "tools", mcp0.get("name"),
+                  mcp0.get("name"), "tools",
                   "mcpServers propagated to child Job (run_creds.go:458)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.mcpServers[]",
-                  "tools", mcp0.get("name"), "mcpServers[] propagated")
+                  mcp0.get("name"), "tools", "mcpServers[] propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.mcpServers[].args",
                   ["--mode", "read"], mcp0.get("args"), "mcpServers[].args propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.mcpServers[].args[]",
-                  "read", (mcp0.get("args") or ["", ""])[1], "mcpServers[].args[] propagated")
+                  (mcp0.get("args") or ["", ""])[1], "read", "mcpServers[].args[] propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.mcpServers[].env",
                   {"MCP_LOG": "info"}, mcp0.get("env"), "mcpServers[].env propagated")
 
@@ -1834,40 +1834,40 @@ def _case_jobtemplate_mcp_plan_proxy_skills(ctx, engine: str) -> None:
         skg = sk0.get("git") or {}
 
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.mcpServers[].name",
-                  "tools", mcp0.get("name"), "mcpServers[].name propagated")
+                  mcp0.get("name"), "tools", "mcpServers[].name propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.mcpServers[].package",
-                  "mcp-tools", mcp0.get("package"), "mcpServers[].package propagated")
+                  mcp0.get("package"), "mcp-tools", "mcpServers[].package propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.plan",
-                  True, spec.get("plan"), "plan propagated (job_direct_submit.go:183)")
+                  spec.get("plan"), True, "plan propagated (job_direct_submit.go:183)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.printTimeout",
-                  "5m", spec.get("printTimeout"),
+                  spec.get("printTimeout"), "5m",
                   "printTimeout propagated (job_direct_submit.go:186)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.proxy",
-                  "http://proxy.example.org:8080", spec.get("proxy"),
+                  spec.get("proxy"), "http://proxy.example.org:8080",
                   "proxy propagated (job_direct_submit.go:168)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills",
-                  "team-skills", sk0.get("name"), "skills propagated (run_creds.go:457)")
+                  sk0.get("name"), "team-skills", "skills propagated (run_creds.go:457)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[]",
-                  "team-skills", sk0.get("name"), "skills[] propagated")
+                  sk0.get("name"), "team-skills", "skills[] propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].name",
-                  "team-skills", sk0.get("name"), "skills[].name propagated")
+                  sk0.get("name"), "team-skills", "skills[].name propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git",
-                  "https://git.example.org/org/skills.git", skg.get("repository"),
+                  skg.get("repository"), "https://git.example.org/org/skills.git",
                   "skills[].git propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git.depth",
-                  1, skg.get("depth"), "skills[].git.depth propagated")
+                  skg.get("depth"), 1, "skills[].git.depth propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git.names",
                   ["lint"], skg.get("names"), "skills[].git.names propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git.names[]",
-                  "lint", (skg.get("names") or [""])[0], "skills[].git.names[] propagated")
+                  (skg.get("names") or [""])[0], "lint", "skills[].git.names[] propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git.path",
-                  "skills/", skg.get("path"), "skills[].git.path propagated")
+                  skg.get("path"), "skills/", "skills[].git.path propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git.recurseSubmodules",
-                  True, skg.get("recurseSubmodules"), "skills[].git.recurseSubmodules propagated")
+                  skg.get("recurseSubmodules"), True, "skills[].git.recurseSubmodules propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git.ref",
-                  "main", skg.get("ref"), "skills[].git.ref propagated")
+                  skg.get("ref"), "main", "skills[].git.ref propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git.repository",
-                  "https://git.example.org/org/skills.git", skg.get("repository"),
+                  skg.get("repository"), "https://git.example.org/org/skills.git",
                   "skills[].git.repository propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.skills[].git.secretRef",
                   sec_name, (skg.get("secretRef") or {}).get("name"),
@@ -1924,24 +1924,24 @@ def _case_cronjob_stall_timeout_skip(ctx, engine: str) -> None:
         cron_obj = ctx.env.cluster.get("cronjob", cron_name, ns) or {}
 
         ctx.prove("crd_field", "CronJob.spec.skipOnFailure",
-                  True, (cron_obj.get("spec") or {}).get("skipOnFailure"),
+                  (cron_obj.get("spec") or {}).get("skipOnFailure"), True,
                   "skipOnFailure accepted for quota webhook (quota_webhook.go:82-90)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.timeout",
-                  "10m", spec.get("timeout"),
+                  spec.get("timeout"), "10m",
                   "timeout propagated to child Job (job_controller.go:118-129)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.stallPolicy",
-                  True, sp.get("enabled"),
+                  sp.get("enabled"), True,
                   "stallPolicy propagated to child Job (job_sync.go:601-607)")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.stallPolicy.enabled",
-                  True, sp.get("enabled"), "stallPolicy.enabled propagated")
+                  sp.get("enabled"), True, "stallPolicy.enabled propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.stallPolicy.threshold",
-                  "2m", sp.get("threshold"), "stallPolicy.threshold propagated")
+                  sp.get("threshold"), "2m", "stallPolicy.threshold propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.stallPolicy.maxRetries",
-                  1, sp.get("maxRetries"), "stallPolicy.maxRetries propagated")
+                  sp.get("maxRetries"), 1, "stallPolicy.maxRetries propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.stallPolicy.backoff",
-                  "30s", sp.get("backoff"), "stallPolicy.backoff propagated")
+                  sp.get("backoff"), "30s", "stallPolicy.backoff propagated")
         ctx.prove("crd_field", "CronJob.spec.jobTemplate.spec.stallPolicy.backoffMax",
-                  "2m", sp.get("backoffMax"), "stallPolicy.backoffMax propagated")
+                  sp.get("backoffMax"), "2m", "stallPolicy.backoffMax propagated")
 
 
 CASES = [

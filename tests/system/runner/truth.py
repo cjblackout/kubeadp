@@ -739,7 +739,17 @@ class Cluster:
         for key, value in spec.items():
             if key in ("podSpec",):
                 merged = dict(agent["spec"].get("podSpec") or {})
-                merged.update(value or {})
+                for pk, pv in (value or {}).items():
+                    if pk in ("extraEnv", "extraVolumes") and isinstance(pv, list):
+                        base = list(merged.get(pk) or [])
+                        names = {x.get("name") for x in pv if isinstance(x, dict)}
+                        merged[pk] = [x for x in base if not (isinstance(x, dict) and x.get("name") in names)] + list(pv)
+                    elif pk == "extraVolumeMounts" and isinstance(pv, list):
+                        base = list(merged.get(pk) or [])
+                        paths = {x.get("mountPath") for x in pv if isinstance(x, dict)}
+                        merged[pk] = [x for x in base if not (isinstance(x, dict) and x.get("mountPath") in paths)] + list(pv)
+                    else:
+                        merged[pk] = pv
                 agent["spec"][key] = merged
             else:
                 agent["spec"][key] = value
@@ -1199,21 +1209,24 @@ class Cluster:
 
     def agent_metrics_text(self, agent: str, namespace: str,
                            engine: str = "") -> str:
-        """The agent daemon's own /metrics, read through the API server's
-        pod proxy (no exec, nothing needed inside the image)."""
+        """The agent daemon's own /metrics, read with the Agent's bearer token
+        (obs.rs:166-170 puts /metrics behind BearerAuthLayer)."""
         name = real_agent_name(agent, engine) if engine else agent
         pods = self.list_labeled("pod", namespace, "kubeadp.io/agent", name)
         if not pods:
-            raise ClusterError("no agent pod for %s" % name)
-        obj = self.get("agent", name, namespace) or {}
-        port = (obj.get("spec") or {}).get("port") or 4096
-        out = self._run("kubectl", "get", "--raw",
-                        "/api/v1/namespaces/%s/pods/%s:%d/proxy/metrics"
-                        % (namespace, pods[0], int(port)),
-                        allow_fail=True)
-        if not out:
-            raise ClusterError("agent %s metrics not readable through the pod proxy" % name)
-        return out
+            return ""
+        pod = ((pods[0].get("metadata") or {}).get("name", "")
+               if isinstance(pods[0], dict) else str(pods[0]))
+        if not pod:
+            return ""
+        # the token is read in the pod, so that it never stands in a command
+        out = self.exec_in_pod(
+            pod, namespace,
+            ["sh", "-c",
+             'curl -sf -m 10 -H "Authorization: Bearer $(cat /etc/kubeadp/api-token)" '
+             '"http://127.0.0.1:${AGENT_RUN_API_LISTEN##*:}/metrics"'],
+            "kubeadp-agent")
+        return out or ""
 
     def metrics_text(self, pod: str, namespace: str, port: int) -> str:
         """A pod's own /metrics (e.g. the controller's), read through the

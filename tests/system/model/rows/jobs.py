@@ -946,8 +946,9 @@ def schedule_suspend_continue(world, engine=None, **_):
 
 @c.scenario("schedule: keeps its jobs when it is deleted or as the policy says")
 def schedule_keeps_jobs_on_delete(world, engine=None, **_):
-    """Deleting a CronJob removes the schedule but not the Jobs it already
-    made: the child Job survives the parent cron's deletion."""
+    """Deleting a CronJob removes its child Jobs via controller ownerRef
+    (website/docs/user-guide/cron-jobs.md: 'Deleting a Cron Job also deletes
+    its Jobs. To keep them, suspend the Cron Job instead.')."""
     ctx = world.ctx
     ns = ctx.env.namespace
     cname, agent = _cron_seed(world, _engine(world, engine), "keep", policy="Forbid")
@@ -963,8 +964,9 @@ def schedule_keeps_jobs_on_delete(world, engine=None, **_):
         ctx.assert_true("schedule-keep.cron.gone",
                         _wait(world, lambda: not _clu(world).get("cronjob", cname, ns), 60.0),
                         "the cron was deleted")
-        ctx.assert_true("schedule-keep.job.kept", bool(_clu(world).get("job", jn, ns)),
-                        "the job the cron made is kept after the cron is deleted")
+        ctx.assert_true("schedule-keep.job.gone",
+                        _wait(world, lambda: not _clu(world).get("job", jn, ns), 60.0),
+                        "the job the cron made is deleted with the cron")
     finally:
         _clu(world).delete_kind("cronjob", cname, ns)
         if child:

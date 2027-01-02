@@ -173,31 +173,37 @@ def run_context_options(ctx, engine) -> None:
     cond = _condition(ctx, "ConfigValid")
     ctx.assert_eq("config.valid", (cond or {}).get("status"), "True")
 
-    # Effect 2: the Runtime context injected the kubeadp runtime system prompt
-    #   into the instructions the engine reads -- independent of what we wrote.
-    instr = _wait_status(ctx, "lastAppliedInstructions")
-    ctx.assert_in("runtime.prompt", "## kubeadp Runtime Context", instr or "")
-
-    # Effect 3: descriptions are documentation only -- they must NOT leak into
-    #   the merged instructions or appear as a file the engine loads.
-    ctx.assert_not_in("description.no.effect", "best effort note", instr or "")
-    ctx.assert_not_in("description.no.effect.mounted", "mounted cm", instr or "")
-
-    # ---- start -> Running so the mounted file is materialised in the pod.
+    # ---- start -> Running so the context prompt and mounted file are materialised.
     s_code, _ = _retry_transient(ctx.env.rest.post_json, _path(ctx, NAME, "start"))
     ctx.assert_eq("start.code", s_code, 200)
     ctx.prove("cluster", "POST %s/%s/start" % (_base(ctx), NAME),
               _wait_status(ctx, "phase"), "Running", "start.phase.running")
     _wait_status(ctx, "workDir")
 
-    # Effect 4: the mounted ConfigurationMap file lands with the requested
-    #   mode (fileMode 0o755) -- read the file's mode from the running session
-    #   workspace (context_processor.go fileMount.fileMode; default 0644).
+    # Effect 2 & 3: the Runtime context prompt is materialized in the session's
+    # per-run settings (status.lastAppliedInstructions only records the
+    # spec.instructions selector). Descriptions must NOT leak into it.
     runner = ctx.env.cluster.exec_in_pod
     pod, container = ("", "")
     pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", AGENT)
     if pods:
         pod = (pods[0].get("metadata") or {}).get("name") or ""
+    sid = (_status(ctx).get("sessionId") or "")
+    instr = ""
+    if pod and sid:
+        instr = runner(
+            pod, ns,
+            ["sh", "-c",
+             "root=\"${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}\"; "
+             "if [ -d \"$root/sessions/%s/creds/settings\" ]; then "
+             "grep -rh '' \"$root/sessions/%s/creds/settings\"; fi" % (sid, sid)])
+    ctx.assert_in("runtime.prompt", "## kubeadp Runtime Context", instr or "")
+    ctx.assert_not_in("description.no.effect", "best effort note", instr or "")
+    ctx.assert_not_in("description.no.effect.mounted", "mounted cm", instr or "")
+
+    # Effect 4: the mounted ConfigurationMap file lands with the requested
+    #   mode (fileMode 0o755) -- read the file's mode from the running session
+    #   workspace (context_processor.go fileMount.fileMode; default 0644).
     if pod:
         mode = runner(pod, ns, ["stat", "-c", "%a", "conf/data"])
         ctx.assert_eq("fileMode.applied", mode.strip(), "755")

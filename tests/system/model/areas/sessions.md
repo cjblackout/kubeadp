@@ -597,22 +597,27 @@ sign-in reported (**OPEN-5** posture), backoff after instant engine end
 (**OPEN-18**), subagents started and shown (**OPEN-19**).
 
 `life of a run` (run=session): starts/answers across console+CLI+REST
-(J380-01, J365-03, J601-01), message accepted and in the log (J7-04,
-J32-01, J380-01), stop on request (J7-05), exact model/effort
-(J161-01, J601-01), unknown model reason (J601-01 create refusal; run-side
-reason **OPEN-21**), key refused / quota used up (**OPEN-21**, OPEN-6),
-compaction continues (**OPEN-22**; J36-04 is the job side), instructions
-order agent>project>run (**OPEN-23**; J32-01 proves the session's own),
-changed instruction (J601-04), conversation/files over pod restart (J601-02),
-conversation over agent image update (**OPEN-24**), memory saved and found by
-another run of the project (J162-01), skill loaded and used (J164-01, J59-01),
-MCP tool called (J162-01), same name after deletion starts empty (J601-07),
-disappears after deletion (J601-07), no secret in log/event/status/export
-(J601-03/06 never print; the security area's row), and in **OPEN-20** the
-message-timing and volume rows (three messages in order, 100 KB + umlauts,
-message while the model answers, message while a tool runs, stop twice
-without an error, stop while it starts) — only single-message acceptance is
-proven today.
+(life_of_a_run.py session branches: the same answer reaches the console
+websocket, `kubeadp-cli session attach` and the REST log's turn events),
+message accepted and in the log, stop on request (no process left, daemon
+paused), message timing driven for real (while the model answers, while a
+tool runs, three in order each once, stop while starting, stop twice,
+volume incl. the 413 refusal above 8 KiB), exact model (a→b via the mock's
+invocation log; effort does not exist for sessions — AgentSessionSpec has
+no effort field), run-side reasons (key refused / unknown model / quota:
+the mock engine exits with the error, maxCrashes=1 fails the session and
+the terminal classification names the provider status or the usage limit
+in the log and last_exit_reason), compaction (claude-code: window env +
+compact_boundary in the transcript; opencode/antigravity:
+CompactionPartlySupported with the unsupported labels, session still runs),
+instructions order agent>run, changed instruction, conversation/files over
+pod restart, conversation over agent image update, memory saved and found
+by another run of the project (in-pod hindsight stub), skill loaded and
+used (in-cluster gitea repository, engine-side materialization), MCP tool
+called (fake package + marker file, engine-side config surface), same name
+after deletion starts empty, disappears after deletion, no secret in
+log/event/status (the credentials env value arrives in the run and prints
+nowhere; sessions have no export route).
 
 `real model` (run=session): the real-model rounds need the real-model
 posture; the mock-equivalent assertions live in the journeys above
@@ -634,7 +639,10 @@ Shared scenarios (`messages between agents`, `upgrade: with running sessions
 keeps their conversations`, `load: 30 viewers follow one session`,
 `fault of the cluster: a node is drained while jobs and sessions run`) are
 owned by their areas (j34, upgrade suite, load suite, resilience); the
-session-side hooks they need are the sessions journeys above.
+messages lines drive their session dimensions themselves since the
+round-10 work (a session is a mesh principal of its own, `organisation.py`
+builds pairs of sessions and jobs), and the session-side hooks of the
+others are the sessions journeys above.
 
 ## Scenario rows and probes (`model/scenario_lines.py`, my groups)
 
@@ -671,36 +679,38 @@ names them; the detailed notes are in the function table further down.
 
 ### `life of a run` session rows (x engine)
 
-The job variants of this group live in `model/rows/life_of_a_run.py` (14
-lines, run=job); the session variants are the sessions area's. Eleven
-session-side scenarios run in `model/rows/life.py`; six message-timing
-lines have no session scenario yet.
+Every line of this group runs for run=session as its own case: the job
+variants live in `model/rows/life_of_a_run.py` and `life_of_a_run_state.py`,
+and the same functions drive the session run in a `run == "session"`
+branch (the workflow walker runs each line x run as a case of its own).
+The session branches use the sessions-area helpers of `rows/support.py`
+(scenario agents, in-pod daemon reads, the websocket client).
 
 | line (run=session) | state | asserter |
 |------|-------|----------|
-| `starts, answers and shows the answer in console, command line and REST alike` | proven (REST+log) | J601-01 + the scenario legs over REST; console side = console suites |
+| `starts, answers and shows the answer in console, command line and REST alike` | proven | `life_of_a_run.py`: the same answer reaches the console websocket, `kubeadp-cli session attach` and the REST log (turn events) |
 | `keeps its conversation over a restart of the agent pod` | proven | `life_of_a_run_state.py` (pod delete, transcript + follow-up message) |
 | `keeps its files over a restart of the agent pod` | proven | `life_of_a_run_state.py` (files byte-exact after the roll) |
 | `keeps its conversation over an update of the agent image` | proven | `life_of_a_run_state.py` (digest-reference PATCH → pod roll → conversation continues) |
-| `stops on request and leaves no process behind` | proven | J7-05 (phase Stopped, no engine child in the workdir) |
-| `can be stopped while it starts` | open (OPEN-20) | session scenario still to write (drive exists: the mock session loops run `RUN:` commands and `delay_s` since the repair round); job variant in `life_of_a_run.py` |
-| `can be stopped twice without an error` | open (OPEN-20) | session scenario still to write; job variant in `life_of_a_run.py` |
-| `takes a message while the model answers` | open (OPEN-20) | session scenario still to write (`j17_slow`, delay 12s, is the drive); job variant in `life_of_a_run.py` |
-| `takes a message while a tool runs` | open (OPEN-20) | session scenario still to write (`RUN: sleep 20` is the drive); job variant in `life_of_a_run.py` |
-| `takes three messages in a row, in their order, each once` | open (OPEN-20) | session scenario still to write; job variant in `life_of_a_run.py` |
-| `takes a message of 100 KB and one with umlauts, quotes and line breaks` | open (OPEN-20) | session scenario still to write; note the daemon route caps message text at 8192 bytes (`MESSAGE_MAX_BYTES`, `server/sessions.rs:1331/:1645`), so a 100 KB message is refused with 413 today - the session-side proof will name the doc gap (docs are silent on any limit); job variant in `life_of_a_run.py` |
-| `continues after the context limit by compaction and still knows an early fact` | open (OPEN-22) | held by `life_of_a_run_state.py` with `unproven=`: no session-side compaction drive exists in the mocks (compaction is exercised on the job side, J36-04) |
-| `reports the reason when the model refuses the key` | open (OPEN-21) | the mock's only auth surface is the sign-in file (proven as the expired-sign-in scenario); a key-refusal drive needs a mock that refuses keys |
-| `reports the reason when the model is unknown` | create refusal proven | J601-01 (400 `model_required`); the run-side reason needs a mock that rejects models (the mock accepts any `--model`) |
-| `reports the reason when the quota is used up` | open (OPEN-6) | 429ing provider posture, QuotaKindSession (`QuotaDenied=True/ProviderQuotaDenied`) - fault posture |
-| `uses exactly the model that its spec names` | proven | J601-01/J161-01 (model echoed, run uses it) |
-| `uses the effort that its spec names` | proven | J161-01 |
+| `stops on request and leaves no process behind` | proven | `life_of_a_run.py`: stop → phase Stopped, daemon paused, no /proc entry in the session workdir |
+| `can be stopped while it starts` | proven | `life_of_a_run.py`: stopped before Running (phase read before the stop), Stopped + no process + message refused 409 `not_running` |
+| `can be stopped twice without an error` | proven | `life_of_a_run.py`: second stop answers 2xx, the object is unchanged |
+| `takes a message while the model answers` | proven | `life_of_a_run.py`: `RUN: sleep 15` seen in /proc, the message arrives, both markers land once and in order |
+| `takes a message while a tool runs` | proven | `life_of_a_run.py`: `RUN: sleep 20` process seen first, message arrives while it runs |
+| `takes three messages in a row, in their order, each once` | proven | `life_of_a_run.py`: order file reads `m1\nm2\nm3` exactly |
+| `takes a message of 100 KB and one with umlauts, quotes and line breaks` | proven (with a doc gap) | `life_of_a_run.py`: the umlauts/quotes/linebreaks message lands byte-exact; the daemon route caps message text at 8192 bytes (`MESSAGE_MAX_BYTES`, `server/sessions.rs:1331/:1645`), so a 100 KB message is refused with 413 `too_large` and the session survives — the docs are silent on any limit (defect reported) |
+| `continues after the context limit by compaction and still knows an early fact` | proven | `life_of_a_run_state.py` session leg: claude-code compacts for real (mock reads `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, writes the `compact_boundary`, keeps the first line as summary — fact survives, conv id kept, `compaction` logged); opencode/antigravity report `CompactionPartlySupported` with the unsupported labels and still take messages |
+| `reports the reason when the model refuses the key` | proven | `life_of_a_run.py`: the mock engine exits with the error, maxCrashes=1 fails the session, the terminal classification names the provider status in the log and `last_exit_reason` |
+| `reports the reason when the model is unknown` | proven | `life_of_a_run.py`: same flow, the refusal names the model (404) |
+| `reports the reason when the quota is used up` | proven | `life_of_a_run.py`: the rate-limit error classifies as `usage limit reached (from terminal)` |
+| `uses exactly the model that its spec names` | proven | `life_of_a_run.py`: the mock's invocation log carries model a, then model b after the PATCH |
+| `uses the effort that its spec names` | open (stated reason) | the session spec names no effort — `AgentSessionSpec` has no effort field and the docs name the model only, so the engine receives none (`NotClaimed` with this reason); the job side proves the line |
 | `sees the instructions of agent, project and run in the documented order` | proven (session side) | `life_of_a_run_state.py`: agent-global and session instruction in the engine witness, agent line before the run line (`unproven=` names the missing project source - sessions have none) |
 | `sees a changed instruction as documented` | proven | `life_of_a_run_state.py` (key change → pod roll → witness rewritten) + `session_changed_fields` (the pod-roll leg) |
-| `calls a tool of an MCP server and uses its answer` | open (mock gap) | held by `life_of_a_run_state.py` with `unproven=`: the mock engines never spawn MCP servers; the config-level surface is proven by the mcpServer rows |
-| `loads a skill and uses it` | open (mock gap) | held by `life_of_a_run_state.py` with `unproven=`: the mocks have no skill surface |
-| `saves a fact to the memory and another run of the project finds it` | open (mock gap) | held by `life_of_a_run_state.py` with `unproven=`: the mocks record no memory write |
-| `writes no secret into log, event, status or export` | proven | J601-03/J601-06 (token never printed); the security area's row |
+| `calls a tool of an MCP server and uses its answer` | proven | `life_of_a_run_state.py` session leg: the fake MCP package's bin writes the marker file (the daemon spawns it), the engine-side config surface (env config, `--mcp-config`, `mcp_config.json`) carries the server |
+| `loads a skill and uses it` | proven | `life_of_a_run_state.py` session leg: the skill repository is seeded on the in-cluster Git server, the daemon clones it and the SKILL.md content is readable at the engine's skills root |
+| `saves a fact to the memory and another run of the project finds it` | proven | `life_of_a_run_state.py` session leg: an in-pod memory stub records the session's retained turns (Memory condition True), a later job of the same project recalls the fact |
+| `writes no secret into log, event, status or export` | proven | `life_of_a_run.py`: the credentials env value arrives in the run (the mock writes it to a private file) and prints nowhere in log, events or object (sessions have no export route) |
 | `disappears after deletion with folder, branch, account, Secrets and memory rows of its own` | proven (session side) | `life_of_a_run_state.py` (folder, share Secret, transcript, daemon entry gone; branch/account/memory named `unproven=` - job-variant surfaces) |
 | `with the same name after a deletion starts empty` | proven (session side) | `life_of_a_run_state.py` (fresh sessionId, empty folder, no old marker in the log) |
 
@@ -764,8 +774,8 @@ needs list until a real-model lane exists in the runner:
 | line | what a proof needs |
 |------|--------------------|
 | `signs in, answers, uses a tool, changes a file and commits` | a real engine with credentials and a git remote the engine itself drives (the mocks never run git) |
-| `compacts and continues` | a real model against a context limit (the mocks have no compaction; the session-side hold is `life_of_a_run_state.py`) |
-| `takes a message in the middle of a turn` | a real engine whose turn is long enough to steer (mock turns end at once) |
+| `compacts and continues` | a real model against a context limit (the session-side mock drive now exists: the taught claude-code mock compacts through a taught window; the real-model lane would drive a real provider's limit) |
+| `takes a message in the middle of a turn` | a real engine whose turn is long enough to steer (the mocks hold turns on demand through `delay_s`/`RUN: sleep`, so the timing surface is proven; what only a real model shows is steering a genuinely long generation) |
 | `reports its usage and quota` | a real provider's usage accounting (mock usage is scripted) |
 | `resumes after a restart of the pod` | real engine state recovered across a pod roll (the mock restarts stateless) |
 
@@ -793,15 +803,15 @@ daemon entry).
 | OPEN-17 | renewed sign-in without a restart | **done**: `session_signin_renewed` - credentials file present→present, no restart for the whole window (pid stays), no `signed_out` event | J606 session case |
 | OPEN-18 | backoff after instant engine end | **done**: `session_backoff_recovery` - `f_stream_cut` ends the engine, backoff, fresh pid, Running, follow-up message | J606 session case |
 | OPEN-19 | subagents started and shown | engine stub starts a subagent; session lists it | J32 or J601 leg |
-| OPEN-20 | message timing rows (while answering/while a tool runs, 100 KB+umlauts, stop twice, stop while starting) | the mock drive exists since the repair round (session loops run `RUN:` commands and `delay_s`); the six session-side scenario functions are still to write; the job variants live in `life_of_a_run.py` | J606 session cases |
-| OPEN-21 | run-side reasons: unknown model, refused key | mock gap: the mock's only auth surface is the sign-in file (proven as the expired-sign-in scenario); an unknown model is a create refusal (J601-01); the run-side reasons need a mock that refuses models/keys | J606 or mock extension |
-| OPEN-22 | compaction continues (session side) | **held**: `life_of_a_run_state.py` holds the precondition with `unproven=` - no session-side compaction drive exists in the mocks (compaction is exercised on the job side, J36-04) | J606 session case |
+| OPEN-20 | message timing rows (while answering/while a tool runs, 100 KB+umlauts, stop twice, stop while starting) | **done**: the six session branches live in `life_of_a_run.py` (marker files in the workdir, /proc process checks, order compare; the 100 KB leg names the 8192-byte cap refusal) | J606 session cases |
+| OPEN-21 | run-side reasons: unknown model, refused key | **done**: the mock engines exit with the provider error and `life_of_a_run.py` fails the session (maxCrashes=1); the terminal classification names the provider status / the usage limit in the log and `last_exit_reason` | J606 session cases |
+| OPEN-22 | compaction continues (session side) | **done**: `life_of_a_run_state.py` session leg - claude-code compacts for real through the taught mock (window env + `compact_boundary` + kept summary), the other engines report `CompactionPartlySupported` and still take messages | J606 session case |
 | OPEN-23 | instructions order agent > project > run | **done (session side)**: `life_of_a_run_state.py` asserts the agent-global line before the session line in the engine witness (`unproven=` names the missing project source - sessions have none) | J606 session case |
 | OPEN-24 | conversation over agent image update | **done (session side)**: `life_of_a_run_state.py` - digest-reference PATCH → pod roll → transcript kept, follow-up message answered | J606 session case |
 | OPEN-25 | clean-up rows for sessions | KubeadpConfig cleanup driver with aged sessions | cleanup area + J601-07 artifacts |
 | OPEN-26 | 500-object list/paging; two-writer conflict (REST) | load posture; PUT /access generation conflict leg | load area + J57-01 |
 | OPEN-27 | job started from a session (grantAny=true) | **noted, not written**: the cluster runs `controller.access.grantAny=false`, so the job-start leg cannot be granted here; J601-06 proves the refused-own-rule side | J601-06 |
-| OPEN-28 | `session attach` (interactive CLI terminal) | scripted terminal stream: attach read-only, keys, detach (Ctrl-]); the REST/CLI terminal surfaces are proven by J502-02 | J365-04 or J502 extension |
+| OPEN-28 | `session attach` (interactive CLI terminal) | **done**: the write leg runs `kubeadp-cli session attach --write` from the runner (`session_terminal_keys`): a `RUN:` line pasted through the attached CLI lands its file in the workdir; the refused leg (unknown session) answers the CLI's refusal; the console-WS side of the same stream is the `session_two_viewers`/`session_share_links` legs | J502 extension / J606 session case |
 
 ## Quirks and defects found while mapping (report, not test changes)
 

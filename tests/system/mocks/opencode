@@ -347,6 +347,17 @@ def _serve_work(text, workdir):
     shell = sc.get("shell")
 
     def run():
+        if sc.get("status") in ("error", "quota"):
+            # An engine that ends on the error its scenario carries (the job
+            # path mirrors this): the line lands on the terminal and the
+            # process exits non-zero, so the supervisor counts the crash and
+            # classifies the reason from the terminal line. A quota status is
+            # the same shape here - a provider rate limit ends the turn with
+            # its text on the terminal.
+            err = sc.get("error") or "engine error"
+            sys.stdout.write("%s\n" % err)
+            sys.stdout.flush()
+            os._exit(1)
         if delay_s > 0:
             time.sleep(delay_s)
         for entry in files:
