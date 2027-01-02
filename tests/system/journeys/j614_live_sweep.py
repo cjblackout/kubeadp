@@ -122,11 +122,68 @@ def _live_rows(c):
             and r.kind in _LIVE_KINDS]
 
 
+def _conflicts(path_a, path_b):
+    for left, right in _EXCLUSIVE_PAIRS:
+        if (left in path_a and right in path_b) or (right in path_a and left in path_b):
+            return True
+    return False
+
+
+def _named_group(row):
+    """Assign each row to a small compatible group label (at most 12 fields),
+    never placing mutually exclusive alternatives (configMapRef vs secretRef,
+    config vs configRef) in the same group."""
+    rel = row.path[len("spec."):] if row.path.startswith("spec.") else row.path
+    if rel.startswith("caBundle.configMapRef"):
+        return "cabundle-cm"
+    if rel.startswith("caBundle.secretRef"):
+        return "cabundle-sec"
+    if rel.startswith("configRef.configMapRef"):
+        return "configref-cm"
+    if rel.startswith("configRef.secretRef"):
+        return "configref-sec"
+    if rel.startswith("persistence"):
+        return "persistence"
+    if rel == "port":
+        return "port"
+    if rel == "workspaceDir":
+        return "workspace"
+    if rel.startswith("podSpec."):
+        return "podspec"
+    if rel.startswith("orchestrator.supervisor"):
+        return "supervisor"
+    if rel.startswith("proxy"):
+        return "proxy"
+    if rel.startswith("credentials"):
+        return "credentials"
+    return rel.split(".", 1)[0].rstrip("[]")
+
+
 def _groups(c):
-    groups = {}
+    """Partition live rows into compatible groups of at most _MAX_GROUP_SIZE."""
+    buckets = {}
     for r in _live_rows(c):
-        groups.setdefault((r.kind, r.effect), []).append(r)
-    return groups
+        gname = _named_group(r)
+        buckets.setdefault((r.kind, r.effect, gname), []).append(r)
+    out = {}
+    for (kind, effect, gname), rows in sorted(buckets.items()):
+        rows = sorted(rows, key=lambda x: x.path)
+        chunks = []
+        for r in rows:
+            placed = False
+            for ch in chunks:
+                if len(ch) < _MAX_GROUP_SIZE and not any(_conflicts(r.path, x.path) for x in ch):
+                    ch.append(r)
+                    placed = True
+                    break
+            if not placed:
+                chunks.append([r])
+        if len(chunks) == 1:
+            out[(kind, effect, gname)] = chunks[0]
+        else:
+            for i, ch in enumerate(chunks, 1):
+                out[(kind, effect, "%s-%d" % (gname, i))] = ch
+    return out
 
 
 def _place_value(spec, path, value):
@@ -153,13 +210,89 @@ def _place_value(spec, path, value):
             node = node[name]
 
 
+_MAX_GROUP_SIZE = 12
+
+# Hand-crafted valid pairs (value 0, value 1) that exist on the cluster or are
+# created by _reference_objects. No generated nonsense ("one", port 2, /a).
+_VALID_PAIRS = {
+    "port": (8002, 8012),
+    "workspaceDir": ("/workspace", "/workspace-alt"),
+    "hosts": (["jobs"], ["jobs", "sessions"]),
+    "hosts[]": (["jobs"], ["jobs", "sessions"]),
+    "proxy.http": ("http://proxy-a.invalid:3128", "http://proxy-b.invalid:3128"),
+    "proxy.https": ("http://proxy-a.invalid:3128", "http://proxy-b.invalid:3128"),
+    "proxy.noProxy": ("localhost,127.0.0.1", "localhost,127.0.0.1,.svc"),
+    "podSpec.runtimeClassName": ("gvisor", "crun"),
+    "podSpec.resources": (
+        {"requests": {"cpu": "50m", "memory": "128Mi"}},
+        {"requests": {"cpu": "100m", "memory": "256Mi"}},
+    ),
+    "podSpec.securityContext": (
+        {"runAsUser": 1000, "fsGroup": 1000},
+        {"runAsUser": 1000, "fsGroup": 2000},
+    ),
+    "persistence.sessions.size": ("1Gi", "2Gi"),
+    "persistence.workspace.size": ("1Gi", "2Gi"),
+    "caBundle.configMapRef": (
+        {"name": "j614-ca-a", "key": "ca-bundle.crt"},
+        {"name": "j614-ca-b", "key": "ca-bundle.crt"},
+    ),
+    "caBundle.configMapRef.name": ("j614-ca-a", "j614-ca-b"),
+    "caBundle.configMapRef.key": ("ca-bundle.crt", "ca-bundle.crt"),
+    "caBundle.secretRef": (
+        {"name": "j614-ca-sec-a", "key": "ca-bundle.crt"},
+        {"name": "j614-ca-sec-b", "key": "ca-bundle.crt"},
+    ),
+    "caBundle.secretRef.name": ("j614-ca-sec-a", "j614-ca-sec-b"),
+    "caBundle.secretRef.key": ("ca-bundle.crt", "ca-bundle.crt"),
+    "configRef.configMapRef": (
+        {"name": "j614-cfg-a", "key": "config.json"},
+        {"name": "j614-cfg-b", "key": "config.json"},
+    ),
+    "configRef.configMapRef.name": ("j614-cfg-a", "j614-cfg-b"),
+    "configRef.configMapRef.key": ("config.json", "config.json"),
+    "configRef.secretRef": (
+        {"name": "j614-cfg-sec-a", "key": "config.json"},
+        {"name": "j614-cfg-sec-b", "key": "config.json"},
+    ),
+    "configRef.secretRef.name": ("j614-cfg-sec-a", "j614-cfg-sec-b"),
+    "configRef.secretRef.key": ("config.json", "config.json"),
+    "credentials": (
+        [{"name": "j614-cred-a", "secretRef": {"name": "j614-sec-a", "key": "token"}}],
+        [{"name": "j614-cred-b", "secretRef": {"name": "j614-sec-b", "key": "token"}}],
+    ),
+    "orchestrator.supervisor.heartbeatIntervalSecs": (10, 15),
+    "orchestrator.supervisor.staleHeartbeatSecs": (30, 45),
+    "orchestrator.supervisor.shutdownGraceSecs": (15, 30),
+    "orchestrator.supervisor.defaultSandbox": (True, False),
+    "engineTerms.dataSharing": (False, True),
+    "model": ("mock-model-a", "mock-model-b"),
+    "effort": ("low", "high"),
+    "addDirs": (["/tmp"], ["/var/tmp"]),
+}
+
+# Mutually exclusive path fragments: never place both sides in one group.
+_EXCLUSIVE_PAIRS = (
+    ("caBundle.configMapRef", "caBundle.secretRef"),
+    ("configRef.configMapRef", "configRef.secretRef"),
+    ("spec.config", "spec.configRef"),
+)
+
+
+def _pair_for(row, index):
+    rel = row.path[len("spec."):] if row.path.startswith("spec.") else row.path
+    if rel in _VALID_PAIRS:
+        return _VALID_PAIRS[rel][index]
+    return row.good[index]
+
+
 def _group_spec(rows, index):
     """The one apply for a group: every field of the group at its index-th
-    value, merged under spec."""
+    valid value, merged under spec."""
     spec = {}
     for r in rows:
         rel = r.path[len("spec."):] if r.path.startswith("spec.") else r.path
-        _place_value(spec, rel, r.good[index])
+        _place_value(spec, rel, _pair_for(r, index))
     return spec
 
 
@@ -258,6 +391,8 @@ def _setup(ctx, kind, engine, names, ns):
                       KubeadpConfig=names["KubeadpConfig"])
     elif kind == "Project":
         wnames["Agent"] = names["Agent"]
+    elif kind == "Job":
+        wnames["Agent"] = names["Agent"]
     elif kind == "AgentSession":
         wnames.update(Agent=names["Agent"],
                       AgentSession=names["AgentSession"])
@@ -335,7 +470,7 @@ def _report(ctx, w, rows, values, tag):
 
 
 def _values(rows, index):
-    return {r.point: r.good[index] for r in rows}
+    return {r.point: _pair_for(r, index) for r in rows}
 
 
 def _apply(ctx, w, kind, index, rows, engine, names, ns, fake):
@@ -411,11 +546,35 @@ def _restore_cluster(ctx, original, ns):
         cl.delete_kind("kubeadpconfig", "cluster", ns)
 
 
-def _walk(ctx, engine, kind, effect, rows):
+def _wait_agent_ready(ctx, ns, agent, min_gen, timeout):
+    """Wait until the Agent reports Ready=True at observedGeneration >= min_gen.
+    Returns (ok, condition_message)."""
+    cl = ctx.env.cluster
+    last_msg = ""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        obj = cl.get("agent", agent, ns) or {}
+        st = obj.get("status") or {}
+        obs = int(st.get("observedGeneration") or 0)
+        conds = st.get("conditions") or []
+        ready_cond = next((x for x in conds if x.get("type") == "Ready"), {})
+        if ready_cond:
+            last_msg = "status=%s reason=%s message=%s observedGen=%d/%d" % (
+                ready_cond.get("status"), ready_cond.get("reason"),
+                ready_cond.get("message"), obs, min_gen)
+        if ready_cond.get("status") == "True" and obs >= min_gen:
+            return True, last_msg
+        time.sleep(2.0)
+    return False, last_msg or "Ready condition not observed (min_gen=%d)" % min_gen
+
+
+def _walk(ctx, engine, kind, effect, group_name, rows):
     c = _c()
     ns = ctx.env.namespace
     fake = ctx.env.mode != "real"
-    names = {k: "j614-%s-%s-%s" % (kind.lower(), effect.replace(" ", "-"), sfx)
+    # Truncate group slug cleanly so Kubernetes object names stay <= 63 chars.
+    slug = ("%s-%s" % (kind.lower()[:8], group_name.replace("_", "-").lower()[:16])).strip("-")
+    names = {k: "j614-%s-%s" % (slug, sfx)
              for k, sfx in (("Project", "p"), ("Agent", "a"),
                             ("AgentTemplate", "t"), ("KubeadpConfig", "k"),
                             ("Job", "j"), ("AgentSession", "s"),
@@ -423,8 +582,6 @@ def _walk(ctx, engine, kind, effect, rows):
                             ("A2APolicy", "ap"))}
     if kind == "KubeadpConfig":
         names["KubeadpConfig"] = "cluster"  # the one fixed name on a cluster
-    # the cluster config is a shared singleton: save it to restore after the
-    # sweep (the case must not leave it changed for the other cases)
     cluster_original = None
     if kind == "KubeadpConfig":
         try:
@@ -467,45 +624,48 @@ def _walk(ctx, engine, kind, effect, rows):
         _reference_objects(ctx, kind, ns, rows)
         timeout = _budget(effect, ctx.env.mode)
         for index in (0, 1):
+            before_gen = 0
+            if kind == "Agent" and not fake:
+                cur = ctx.env.cluster.get("agent", names["Agent"], ns) or {}
+                before_gen = int((cur.get("metadata") or {}).get("generation") or 0)
             _apply(ctx, w, kind, index, rows, engine, names, ns, fake)
+            if kind == "Agent" and not fake:
+                ok, msg = _wait_agent_ready(ctx, ns, names["Agent"], before_gen + 1, timeout)
+                if not ok:
+                    ctx.fail("%s %s value %d: agent not Ready" % (kind, group_name, index), msg)
+                    return
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline and not \
                     _all_match(w, rows, _values(rows, index)):
                 time.sleep(0.5 if fake else 2.0)
             _report(ctx, w, rows, _values(rows, index),
-                    "%s value %d" % (kind, index))
+                    "%s %s value %d" % (kind, group_name, index))
         _way_back(ctx, w, kind, rows, timeout, engine, names, ns, fake)
-        ctx.summary = ("%s fields, two values and the way back, effect=%s"
-                       % (kind, effect))
+        ctx.summary = ("%s/%s fields, two valid values and the way back, effect=%s"
+                       % (kind, group_name, effect))
 
 
-def _make(kind, effect, rows):
+def _make(kind, effect, group_name, rows):
     def _run(ctx, engine):
-        _walk(ctx, engine, kind, effect, rows)
+        _walk(ctx, engine, kind, effect, group_name, rows)
     return _run
 
 
 def _cases():
     c = _c()
-    desc = ("The live area's field rows of one object and effect, without the "
-            "whole planner: all the fields of the group changed in one apply, "
-            "one wait for the effect (the pod for a restart, one more run for "
-            "a next run, the object for a now), then every probe of the group "
-            "asked with two values, and the way back proving a removed field "
-            "is gone at its place. Each field is named by its point.")
+    desc = ("Small compatible group (<= 12 fields) of one object and effect "
+            "using valid cluster values, waiting for Agent Ready at the new "
+            "observedGeneration before asking the probes.")
     out = []
-    # Job is the kind the sweep is written around, so it goes first; the other
-    # kinds follow one after the other (alphabetical, effects nested in kind).
-    for (kind, effect), rows in sorted(_groups(c).items(),
-                                       key=lambda item: (item[0][0] != "Job",
-                                                         item[0][0], item[0][1])):
+    for (kind, effect, group_name), rows in sorted(
+            _groups(c).items(),
+            key=lambda item: (item[0][0] != "Job", item[0][0], item[0][1], item[0][2])):
         out.append(CaseSpec(
-            case_id="J614-%s-%s" % (kind, effect.replace(" ", "-")),
-            title="%s fields, %s effect (%d fields)" % (kind, effect,
-                                                         len(rows)),
+            case_id="J614-%s-%s-%s" % (kind, effect.replace(" ", "-"), group_name),
+            title="%s/%s fields, %s effect (%d fields)" % (kind, group_name, effect, len(rows)),
             journey="J614",
             description=desc,
-            run=_make(kind, effect, rows),
+            run=_make(kind, effect, group_name, rows),
             engines=("opencode", "claude-code", "antigravity"),
             shared=(kind == "KubeadpConfig")))
     return out

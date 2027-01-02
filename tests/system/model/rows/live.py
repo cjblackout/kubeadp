@@ -54,6 +54,8 @@ for _crd in surfaces.load_crds():
     for _point in _crd["spec_field_paths"]:
         if _point == "spec":
             continue  # the whole spec object, not a field
+        if _point.endswith(".contexts[].runtime"):
+            continue  # empty object {}: only one value exists (set vs removed)
         if not la.with_place(_kind, _point):
             continue  # behaviour: proven by the area's scenarios
         _g1, _g2, _bad, _exc = lv.values_for(_kind, _point)

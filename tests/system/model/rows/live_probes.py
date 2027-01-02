@@ -60,9 +60,31 @@ def _job(world) -> str:
     return world.names.get("Job", "")
 
 
+def _resolve_agent(world) -> str:
+    ag = _agent(world)
+    if ag:
+        return ag
+    jname = _job(world)
+    if jname:
+        job = _get(world, "Job", jname)
+        ref = ((job.get("spec") or {}).get("agentRef") or {}).get("name") or ""
+        if ref:
+            return ref
+    sname = world.names.get("AgentSession", "")
+    if sname:
+        sess = _get(world, "AgentSession", sname)
+        ref = ((sess.get("spec") or {}).get("agentRef") or {}).get("name") or ""
+        if ref:
+            return ref
+    return ""
+
+
 def _exec(world, sh: str) -> str:
     """Run ``sh`` in the agent's server pod; the empty answer on no pod."""
-    pod, container = _clu(world).agent_server_pod(_agent(world) or _job(world), _ns(world))
+    ag = _resolve_agent(world)
+    if not ag:
+        return ""
+    pod, container = _clu(world).agent_server_pod(ag, _ns(world))
     if not pod:
         return ""
     return (_clu(world).exec_in_pod(pod, _ns(world), ["sh", "-c", sh], container=container) or "").strip()
@@ -190,39 +212,55 @@ def live_secret(world, row, value):
     return seen, value
 
 
+def _invocations_models(world, modes) -> list:
+    """Read the models the mock engine actually launched with from
+    $HOME/.kubeadp-mock/invocations.jsonl (never from REST spec read-back)."""
+    raw = _exec(world, 'tail -n 120 "$HOME/.kubeadp-mock/invocations.jsonl" 2>&-')
+    out = []
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if rec.get("mode") not in modes:
+            continue
+        m = rec.get("model")
+        if not m:
+            argv = rec.get("argv") or []
+            for i, a in enumerate(argv):
+                if a in ("--model", "-m") and i + 1 < len(argv):
+                    m = argv[i + 1]
+                    break
+        if m:
+            out.append(str(m))
+    return out
+
+
 @c.probe("live_daemon_answer")
 def live_daemon_answer(world, row, value):
-    """A field of the operator/agent REST answer (a Job's run model, a Team's
-    displayName/a2a.enabled, an AgentSession's displayName/model, an A2APolicy
-    rule): read from the REST surface or daemon, never from the raw CR."""
+    """Read a field where it actually acts (engine invocations, compiled A2A
+    policy bundle, or Team A2AReady status condition) -- never from a REST
+    response that merely repeats spec."""
     _pk, place, _conv = la.place_for(row.kind, row.path)
     rest = world.ctx.env.rest
     ns = _ns(world)
-    if row.kind == "Team":
-        team = world.names.get("Team", "")
-        code, body = rest.get_json("/api/v1/namespaces/%s/teams/%s" % (ns, team)) if team else (0, {})
-        if code != 200 or not isinstance(body, dict):
-            return None, value
-        if row.path.endswith("displayName"):
-            return body.get("displayName"), value
-        if row.path.endswith("a2a.enabled"):
-            return _walk(body, "a2a.enabled"), value
-    if row.kind == "AgentSession":
-        sess = world.names.get("AgentSession", "")
-        code, body = rest.get_json("/api/v1/namespaces/%s/agentsessions/%s" % (ns, sess)) if sess else (0, {})
-        if code != 200 or not isinstance(body, dict):
-            return None, value
-        if row.path.endswith("displayName"):
-            return body.get("displayName"), value
-        if row.path.endswith("model"):
-            return body.get("model"), value
-    if row.kind == "CronJob":
-        job = _job(world)
-        code, body = rest.get_json("/api/v1/namespaces/%s/jobs/%s" % (ns, job)) if job else (0, {})
-        if code != 200 or not isinstance(body, dict):
-            return None, value
-        if row.path.endswith("model"):
-            return body.get("model"), value
+    if row.kind == "AgentSession" and row.path.endswith("model"):
+        models = _invocations_models(world, ("session", "serve"))
+        want = str(value)
+        return (want if want in models else (models[-1] if models else "")), want
+    if row.kind in ("Job", "CronJob") and row.path.endswith("model"):
+        models = _invocations_models(world, ("job", "resume"))
+        want = str(value)
+        return (want if want in models else (models[-1] if models else "")), want
+    if row.kind == "Team" and row.path.endswith("a2a.enabled"):
+        obj = _get(world, "Team", world.names.get("Team", ""))
+        for cond in ((obj.get("status") or {}).get("conditions") or []):
+            if cond.get("type") == "A2AReady":
+                return (cond.get("status") == "True"), bool(value)
+        return None, bool(value)
     if row.kind == "A2APolicy":
         pol = world.names.get("A2APolicy", "")
         code, body = rest.get_json("/api/v1/a2a/v1/policy")
@@ -271,6 +309,32 @@ def live_add_dir(world, row, value):
     psargs = _exec(world, "ps -o args=")
     present = [d for d in dirs if ("--add-dir %s" % d) in psargs]
     return (",".join(present) if present else ""), (",".join(str(d) for d in dirs))
+
+
+@c.probe("live_binding")
+def live_binding(world, row, value):
+    """A RoleBinding the controller created for spec.access.roles; read from
+    the RoleBinding object itself, never from the Agent/Job/Session CR."""
+    name = _agent(world) or _job(world) or world.names.get("AgentSession", "")
+    rb = _get(world, "RoleBinding", name) or _get(world, "RoleBinding", "kubeadp-agent-%s" % name)
+    if not rb:
+        return None, value
+    return rb.get("roleRef"), value
+
+
+@c.probe("live_externalsecret")
+def live_externalsecret(world, row, value):
+    """An ExternalSecret the controller created for spec.externalSecrets
+    (project_external.go:34); read from the ExternalSecret object itself."""
+    proj = world.names.get("Project", "")
+    es = _get(world, "ExternalSecret", proj) if proj else {}
+    if not es and isinstance(value, list) and value and isinstance(value[0], dict):
+        ename = value[0].get("name", "")
+        if proj and ename:
+            es = _get(world, "ExternalSecret", "%s-%s" % (proj, ename))
+    if not es:
+        return None, value
+    return es.get("spec"), value
 
 
 @c.probe("live_mcp")
