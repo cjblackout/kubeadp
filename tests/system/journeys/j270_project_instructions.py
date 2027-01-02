@@ -68,10 +68,21 @@ def run_project_instructions(ctx, engine) -> None:
         spec = {
             "agentRef": {"name": ag}, "project": proj,
             "model": "mock-model-a",
-            "description":
-                "RUN: grep -rl '%s' /etc/kubeadp-run 2>/dev/null "
-                "| grep -E '%s' | head -1 > .instpath; echo ok > .done"
-                % (_MARKER, _INSTR_FILE),
+            # The worker materialises engine instructions into creds_dir/settings/
+            # (run_settings.rs:362, 407, 571) and passes the opencode path via
+            # OPENCODE_CONFIG_CONTENT instructions[].
+            "description": (
+                "RUN: P=$(python3 -c 'import json,os; "
+                "c=json.loads(os.environ.get(\"OPENCODE_CONFIG_CONTENT\",\"{}\")); "
+                "ps=c.get(\"instructions\") or []; "
+                "print(next((p for p in ps if \"%s\" in open(p).read()), \"\"))' "
+                "2>/dev/null); "
+                "if [ -z \"$P\" ]; then "
+                "P=$(grep -rl '%s' / \"$HOME\" /tmp /var 2>/dev/null "
+                "| grep -E '%s' | head -1); fi; "
+                "echo \"$P\" > .instpath; echo ok > .done"
+                % (_MARKER, _MARKER, _INSTR_FILE)
+            ),
         }
         j = c.create_job(job, ns, spec, "noop", engine,
                          "read the project instructions",

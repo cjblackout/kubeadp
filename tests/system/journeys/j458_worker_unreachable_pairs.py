@@ -75,7 +75,7 @@ def run_ready_degrades(ctx, engine):
             def _degraded():
                 obj = cluster.get("agent", agent, ns) or {}
                 deg[0] = obj
-                c = _cond(obj, "Ready")
+                c = _cond(obj, "WorkerReachable")
                 return obj if (c.get("status") == "False"
                                and c.get("reason") == "WorkerUnreachable") else None
 
@@ -84,7 +84,7 @@ def run_ready_degrades(ctx, engine):
                            desc="j458 agent degraded")
             except TimeoutError:
                 deg[0] = cluster.get("agent", agent, ns) or {}
-            c = _cond(deg[0], "Ready")
+            c = _cond(deg[0], "WorkerReachable")
             ctx.assert_eq("j458.degraded", c.get("reason"), "WorkerUnreachable",
                           detail="the agent never degraded: %s" % str(c)[-200:])
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",
