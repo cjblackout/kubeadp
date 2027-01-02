@@ -54,7 +54,9 @@ from rows.shared import (gone as _gone, mesh_token, probe_job as _run_job,
                          within as _within)
 from rest import RestClient
 from rows.support import (_ensure_configmap, _ensure_secret, _in_cluster,
-                          _open_ws, _term_ws, _ws_read)
+                          _log_events, _make_session, _open_ws, _phase_of,
+                          _session_log, _session_url, _start_session,
+                          _term_ws, _wait_running, _ws_read)
 
 _PREFIX = "cov-org"
 _MESH_TEAM = _PREFIX + "-mesh"
@@ -2548,11 +2550,12 @@ def rights_token_bound(world, role=None, sign_in=None, **_):
 # The remaining "messages between agents" lines (engine x from x to)
 # ---------------------------------------------------------------------------
 # The a2a route is outside the /api/v1 auth chain: the calling agent's mesh
-# token is the identity (the loop_limits precedent). A "session" run belongs
-# to the sessions area, so those dimensions say NotClaimed. The interrupt
-# framing of the last line is daemon-side (no /api/v1 field); the line
-# claims the boundary truth: while a turn runs, further messages are
-# accepted and wait (the durable inbox).
+# token is the identity (the loop_limits precedent). The session dimensions
+# are driven by the same pair pattern (_session_pair below): a session is a
+# mesh principal of its own (team_controller.go), and its run is resolved
+# like a job's. The interrupt framing of the last line is daemon-side (no
+# /api/v1 field); the line claims the boundary truth: while a turn runs,
+# further messages are accepted and wait (the durable inbox).
 
 
 def _mesh_pair(world, engine):
@@ -2602,10 +2605,278 @@ def _msg(p, mid, src_agent, src, dst_agent, dst):
             "to": {"namespace": p.ns, "agent": dst_agent, "kind": "job", "name": dst}}
 
 
+def _reply(body):
+    """The delivery answer as a dict (an error reply carries the cause)."""
+    return body if isinstance(body, dict) else {}
+
+
+def _run_msg(p, mid, src_agent, src_kind, src, dst_agent, dst_kind, dst):
+    """One a2a message between runs of the asked kinds (a session is a mesh
+    principal of its own, team_controller.go; its run resolves like a
+    job's)."""
+    return {"messageId": mid, "text": "org", "hop": 0,
+            "from": {"kind": src_kind, "name": src},
+            "to": {"namespace": p.ns, "agent": dst_agent, "kind": dst_kind, "name": dst}}
+
+
+def _session_pair(world, engine, from_kind, to_kind):
+    """The pair of _mesh_pair with a session as sender and/or receiver: the
+    same team and project, one live run of the asked kind on each side (plus
+    the holding jobs the pair always carries), and the per-agent mesh
+    tokens; the caller cleans p.extra up."""
+    ctx = world.ctx
+    ns, cluster = ctx.env.namespace, ctx.env.cluster
+    tag = _tag()
+    team, proj = "org-msg-team-%s" % tag, "org-msg-proj-%s" % tag
+    a, b = "org-msg-a-%s" % tag, "org-msg-b-%s" % tag
+    sa, sb = a + "-sa", b + "-sb"
+    ja, jb = "org-msg-ja-%s" % tag, "org-msg-jb-%s" % tag
+
+    class P:
+        pass
+    p = P()
+    p.ns, p.team, p.proj, p.a, p.b, p.ja, p.jb = ns, team, proj, a, b, ja, jb
+    p.sa, p.sb = sa, sb
+    p.extra = [("team", team), ("project", proj), ("agent", a), ("agent", b),
+               ("job", ja), ("job", jb),
+               ("agentsession", sa), ("agentsession", sb)]
+    p.src = sa if from_kind == "session" else ja
+    p.dst = sb if to_kind == "session" else jb
+    try:
+        cluster.apply(_cr("Team", team, ns, {}))
+        cluster.create_project(proj, ns, {})
+        for agent in (a, b):
+            cluster.create_agent(agent, ns, {"engine": engine, "workspaceDir": "/workspace",
+                                             "projects": [{"name": proj}],
+                                             "teamRef": {"name": team}})
+        for sess, agent in ((sa, a), (sb, b)):
+            _make_session(world, sess, agent, project=proj)
+            _start_session(world, sess)
+        for job, agent in ((ja, a), (jb, b)):
+            cluster.create_job(job, ns, {"agentRef": {"name": agent}, "project": proj,
+                                         "model": "mock-model-a"},
+                               "j5_stall", engine, "org msg", wait_terminal=False)
+
+        def ready():
+            ok = bool(mesh_token(world, a)) and bool(mesh_token(world, b))
+            if from_kind == "session":
+                ok = ok and _phase_of(world, sa) == "Running"
+            if to_kind == "session":
+                ok = ok and _phase_of(world, sb) == "Running"
+            return ok
+        if not _within(world, ready, timeout=300.0):
+            ctx.assert_eq("org.messages.session-pair", True, False)
+    except BaseException:
+        _cleanup(ctx, p.extra)
+        raise
+    p.token = lambda agent: mesh_token(world, agent)
+    p.cleanup = lambda: _cleanup(ctx, p.extra)
+    return p
+
+
+def _msg_session_arrives_once(world, engine, from_kind, to_kind):
+    rest = world.ctx.env.rest
+    p = _session_pair(world, engine, from_kind, to_kind)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        mid = "org-once-s-%s" % _tag()
+        msg = _run_msg(p, mid, p.a, from_kind, p.src, p.b, to_kind, p.dst)
+        code, b = rest.post_json(url, msg, headers=head)
+        ctx = world.ctx
+        ctx.assert_eq("messages the session send is delivered", code, 200)
+        ctx.assert_eq("messages the session delivery is documented",
+                      _reply(b).get("delivered"), True)
+        ctx.assert_eq("messages the session delivery state is documented",
+                      _reply(b).get("delivery") in ("queued", "injected"), True)
+        # the same id is not a second message: the duplicate is refused
+        code, b = rest.post_json(url, msg, headers=head)
+        ctx.assert_eq("messages the session duplicate is refused", code, 409)
+        ctx.assert_eq("messages the session duplicate code",
+                      _reply(b).get("error"), "duplicate")
+        # the sender is the token, never the body: b's token cannot claim a's run
+        code, b = rest.post_json(
+            url, _run_msg(p, mid + "-forge", p.a, from_kind, p.src, p.b, to_kind, p.dst),
+            headers={"Authorization": "Bearer " + p.token(p.b)})
+        ctx.assert_eq("messages the session forged sender is refused", code, 404)
+        ctx.assert_eq("messages the session forged-sender code",
+                      _reply(b).get("error"), "unknown_target")
+    finally:
+        p.cleanup()
+
+
+def _msg_session_answer(world, engine, from_kind, to_kind):
+    ctx = world.ctx
+    p = _session_pair(world, engine, from_kind, to_kind)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, "org-q-s-%s" % _tag(), p.a, from_kind, p.src,
+                          p.b, to_kind, p.dst),
+            headers={"Authorization": "Bearer " + p.token(p.a)})
+        ctx.assert_eq("messages the session question is delivered", code, 200)
+        # the answer goes back from the receiver's run with its token
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, "org-a-s-%s" % _tag(), p.b, to_kind, p.dst,
+                          p.a, from_kind, p.src),
+            headers={"Authorization": "Bearer " + p.token(p.b)})
+        ctx.assert_eq("messages the session answer finds the sender", code, 200)
+        ctx.assert_eq("messages the session answer is delivered",
+                      _reply(b).get("delivered"), True)
+        # a forged answer (b's token claiming a's run) cannot find its way back
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, "org-forge-s-%s" % _tag(), p.a, from_kind, p.src,
+                          p.a, from_kind, p.src),
+            headers={"Authorization": "Bearer " + p.token(p.b)})
+        ctx.assert_eq("messages the session forged answer is refused", code, 404)
+        ctx.assert_eq("messages the session forged-answer code",
+                      _reply(b).get("error"), "unknown_target")
+    finally:
+        p.cleanup()
+
+
+def _msg_session_gone(world, engine, from_kind, to_kind):
+    ctx = world.ctx
+    p = _session_pair(world, engine, from_kind, to_kind)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        # the receiver's run is deleted; until the index drops it the send
+        # still answers 200 (each try carries a fresh id), after it the
+        # documented answer is the unknown_target refusal
+        kind = "agentsession" if to_kind == "session" else "job"
+        ctx.env.cluster.delete_kind(kind, p.dst, p.ns, wait=False)
+
+        def gone_send():
+            code = ctx.env.rest.post_json(
+                url, _run_msg(p, "org-gone-%s" % _tag(), p.a, from_kind, p.src,
+                              p.b, to_kind, p.dst), headers=head)[0]
+            return code == 404
+        if not _within(world, gone_send, timeout=120.0):
+            ctx.assert_eq("messages the session send to a gone run is refused",
+                          True, False)
+    finally:
+        p.cleanup()
+
+
+def _msg_session_policy(world, engine, from_kind, to_kind):
+    ctx = world.ctx
+    p = _session_pair(world, engine, from_kind, to_kind)
+    pol = "org-msg-pol-%s" % _tag()
+    try:
+        p.extra.append(("a2apolicy", pol))
+        url = "/api/v1/a2a/v1/messages"
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        rule = {"name": "org-forbid-s", "effect": "Deny",
+                "from": {"agent": p.a}, "to": {"agent": p.b}}
+        ctx.env.cluster.apply(_cr("A2APolicy", pol, p.ns, {"rules": [rule]}))
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, "org-deny-s-%s" % _tag(), p.a, from_kind, p.src,
+                          p.b, to_kind, p.dst), headers=head)
+        ctx.assert_eq("messages the policy refuses the session send", code, 403)
+        ctx.assert_eq("messages the session refusal code",
+                      _reply(b).get("error"), "policy_denied")
+        ctx.prove_in("rest", "the policy refusal", "org-forbid-s", _text(b),
+                     "messages names-the-rule")
+        # the kind selector names the session run kind itself
+        ctx.env.cluster.apply(_cr("A2APolicy", pol, p.ns,
+                                  {"rules": [{"name": "org-forbid-kind",
+                                              "effect": "Deny",
+                                              "from": {"principalKind": from_kind}}]}))
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, "org-kind-s-%s" % _tag(), p.a, from_kind, p.src,
+                          p.b, to_kind, p.dst), headers=head)
+        ctx.assert_eq("messages the kind-named rule refuses the session", code, 403)
+        # the same send passes when the policy allows it
+        ctx.env.cluster.apply(_cr("A2APolicy", pol, p.ns,
+                                  {"rules": [dict(rule, effect="Allow")]}))
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, "org-allow-s-%s" % _tag(), p.a, from_kind, p.src,
+                          p.b, to_kind, p.dst), headers=head)
+        ctx.assert_eq("messages the session send passes under allow", code, 200)
+    finally:
+        p.cleanup()
+
+
+def _msg_session_waits(world, engine, from_kind, to_kind):
+    ctx = world.ctx
+    p = _session_pair(world, engine, from_kind, to_kind)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+
+        def b_pod():
+            pods = ctx.env.cluster.list_labeled("pod", p.ns, "kubeadp.io/agent", p.b) or []
+            return pods[0]["metadata"]["name"] if pods else None
+        ctx.env.cluster.delete_pod(b_pod(), p.ns)
+        if not _within(world, lambda: b_pod() is None, timeout=120.0):
+            ctx.assert_eq("org.messages.session-receiver-down", True, False)
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        mid = "org-wait-s-%s" % _tag()
+        # the pod is gone: the endpoint is dark, so the documented answer is
+        # the unreachable refusal
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, mid, p.a, from_kind, p.src, p.b, to_kind, p.dst),
+            headers=head)
+        ctx.assert_eq("messages the session receiver with the pod gone is refused",
+                      code, 503)
+        ctx.assert_eq("messages the session pod-gone refusal names the cause",
+                      _reply(b).get("error"), "target_unreachable")
+        if not _within(world, lambda: b_pod() is not None,
+                       timeout=120.0, interval=0.5):
+            ctx.assert_eq("org.messages.session-receiver-pod-back", True, False)
+        # the restarted receiver re-adopts its run: a session is adopted and
+        # brought back to Running by the daemon, a job by the controller
+        if to_kind == "session":
+            _wait_running(world, p.dst, 300.0)
+        if not _within(world, lambda: p.token(p.b), timeout=300.0):
+            ctx.assert_eq("org.messages.session-receiver-back", True, False)
+        # the failed deliveries freed their ids, so the waited id is taken
+        # once the receiver is back (the inbox TTL is its expiry time)
+        if not _within(world, lambda: ctx.env.rest.post_json(
+                url, _run_msg(p, mid, p.a, from_kind, p.src, p.b, to_kind, p.dst),
+                headers=head)[0] == 200, timeout=120.0):
+            ctx.assert_eq("messages the restarted session takes the waited id",
+                          True, False)
+    finally:
+        p.cleanup()
+
+
+def _msg_session_interrupt(world, engine, from_kind, to_kind):
+    ctx = world.ctx
+    p = _session_pair(world, engine, from_kind, to_kind)
+    try:
+        url = "/api/v1/a2a/v1/messages"
+        head = {"Authorization": "Bearer " + p.token(p.a)}
+        if to_kind == "session":
+            # the receiver's turn is live: a RUN command the mock holds open
+            ctx.env.rest.post_json(_session_url(world, p.dst) + "/message",
+                                   {"text": "RUN: sleep 20"})
+            if not _within(world, lambda: "turn_started" in _log_events(
+                    _session_log(world, p.dst)), timeout=60.0):
+                ctx.assert_eq("messages the session turn is live", True, False)
+        # while the turn runs, both messages are accepted with a documented
+        # delivery state (the durable inbox holds them for the turn's end)
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, "org-int-1-%s" % _tag(), p.a, from_kind, p.src,
+                          p.b, to_kind, p.dst), headers=head)
+        ctx.assert_eq("messages the session first message is accepted", code, 200)
+        ctx.assert_eq("messages the session first delivery state is documented",
+                      _reply(b).get("delivery") in ("queued", "injected"), True)
+        code, b = ctx.env.rest.post_json(
+            url, _run_msg(p, "org-int-2-%s" % _tag(), p.a, from_kind, p.src,
+                          p.b, to_kind, p.dst), headers=head)
+        ctx.assert_eq("messages the session waiting message is accepted too", code, 200)
+        ctx.assert_eq("messages the session waiting delivery state is documented",
+                      _reply(b).get("delivery") in ("queued", "injected"), True)
+    finally:
+        p.cleanup()
+
+
 @c.scenario("messages between agents: a message arrives once with the true sender")
 def msg_arrives_once(world, engine=None, from_=None, to_=None, **_):
     if "session" in (from_, to_):
-        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+        _msg_session_arrives_once(world, engine, from_, to_)
+        return
     rest = world.ctx.env.rest
     p = _mesh_pair(world, engine)
     try:
@@ -2637,7 +2908,8 @@ def msg_arrives_once(world, engine=None, from_=None, to_=None, **_):
 @c.scenario("messages between agents: a question is answered and the answer finds the sender")
 def msg_answer(world, engine=None, from_=None, to_=None, **_):
     if "session" in (from_, to_):
-        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+        _msg_session_answer(world, engine, from_, to_)
+        return
     ctx = world.ctx
     p = _mesh_pair(world, engine)
     try:
@@ -2666,7 +2938,8 @@ def msg_answer(world, engine=None, from_=None, to_=None, **_):
 @c.scenario("messages between agents: a message to a run that is gone, ended, killed or not yet started ends with an answer")
 def msg_gone_run(world, engine=None, from_=None, to_=None, **_):
     if "session" in (from_, to_):
-        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+        _msg_session_gone(world, engine, from_, to_)
+        return
     ctx = world.ctx
     p = _mesh_pair(world, engine)
     try:
@@ -2706,7 +2979,8 @@ def msg_gone_run(world, engine=None, from_=None, to_=None, **_):
 @c.scenario("messages between agents: a message is refused when the policy forbids it")
 def msg_policy_refused(world, engine=None, from_=None, to_=None, **_):
     if "session" in (from_, to_):
-        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+        _msg_session_policy(world, engine, from_, to_)
+        return
     ctx = world.ctx
     p = _mesh_pair(world, engine)
     pol = "org-msg-pol-%s" % _tag()
@@ -2736,7 +3010,8 @@ def msg_policy_refused(world, engine=None, from_=None, to_=None, **_):
 @c.scenario("messages between agents: a message waits over a restart of the receiver and expires at its time")
 def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
     if "session" in (from_, to_):
-        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+        _msg_session_waits(world, engine, from_, to_)
+        return
     ctx = world.ctx
     p = _mesh_pair(world, engine)
     try:
@@ -2788,7 +3063,8 @@ def msg_waits_restart(world, engine=None, from_=None, to_=None, **_):
 @c.scenario("messages between agents: an interrupting message stops the turn, others wait for its end")
 def msg_interrupt_wait(world, engine=None, from_=None, to_=None, **_):
     if "session" in (from_, to_):
-        raise c.NotClaimed("the session run of the messages lines is the sessions area's")
+        _msg_session_interrupt(world, engine, from_, to_)
+        return
     ctx = world.ctx
     p = _mesh_pair(world, engine)
     try:
