@@ -256,6 +256,30 @@ def _case_writes(ctx, engine):
     ctx.summary = "J617-04: create, update and delete write routes change the stored object"
 
 
+def _case_worker_gets(ctx, engine):
+    """The ready agent's worker answers its own read routes with structured data."""
+    if not _guard(ctx, "j617.worker"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-wk-%s" % engine
+    with CleanupStack() as cleanup:
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        _agent_ready(ctx, agent)
+        for leaf in ("auth/methods", "auth/status", "capabilities"):
+            surface = "GET /api/v1/namespaces/{namespace}/agents/{name}/worker/" + leaf
+            url = "/api/v1/namespaces/%s/agents/%s/worker/%s" % (ns, agent, leaf)
+            with ctx.part(surface):
+                code, body = ctx.env.rest.get(url)
+                ctx.assert_eq(surface + ".status", code, 200)
+                ctx.assert_true(surface + ".structured", isinstance(body, (list, dict)) and body,
+                                "worker %s returned %r" % (leaf, type(body).__name__))
+                ctx.prove("rest", surface, bool(body), True,
+                          "the ready worker answers /worker/%s" % leaf)
+    ctx.summary = "J617-03: the ready worker answers its own read routes"
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -263,6 +287,10 @@ CASES = [
     CaseSpec("J617-02", "operator REST read routes return the stored object", "J617",
              "single-object and cluster read routes return the stored object",
              _case_reads, engines=("opencode",)),
+    CaseSpec("J617-03", "operator REST: the ready worker answers its read routes", "J617",
+             "the live agent's worker answers /worker/auth/methods, /worker/auth/status "
+             "and /worker/capabilities with structured data",
+             _case_worker_gets, engines=("opencode",)),
     CaseSpec("J617-04", "operator REST write routes change the stored object", "J617",
              "create, update and delete routes change the stored object, proven by read-back",
              _case_writes, engines=("opencode",)),
