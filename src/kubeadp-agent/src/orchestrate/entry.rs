@@ -645,58 +645,8 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
         crate::daemon::prepare_jobs(&core_config);
     }
 
-    // Periodic engine-home log sweep: without jobs there is no per-job data
-    // (with jobs their own cleanup does this too), so this only removes
-    // the stale engine logs the engines write into the shared HOME (for example
-    // the Antigravity CLI logs). It runs shortly after start (a random delay of
-    // up to 10 minutes), then every 6 hours, on its own thread (off any async
-    // runtime). It never touches sign-in files, settings or session data.
-    // Set `gc_max_age_days: 0` to switch the timer off.
     if core_config.gc_max_age_days > 0 && !hosts.jobs {
-        let sweep_config = core_config.clone();
-        let sweep_max_age_days = core_config.gc_max_age_days;
-        thread::Builder::new()
-            .name("gc-log-sweep".to_string())
-            .spawn(move || {
-                thread::sleep(Duration::from_secs(rand::random::<u64>() % 600));
-                loop {
-                    if SHUTDOWN.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let cutoff = chrono::Utc::now()
-                        - chrono::Duration::days(sweep_max_age_days as i64);
-                    let removed = crate::core::commands::gc::sweep_engine_home_logs(
-                        &sweep_config,
-                        cutoff,
-                        false,
-                        &mut |_stderr, _line| {},
-                    );
-                    match removed {
-                        Ok(n) if n > 0 => {
-                            log_event(
-                                "supervisor",
-                                &format!(
-                                    "Periodic engine log sweep removed {n} stale log file(s) (gc_max_age_days = {}d)",
-                                    sweep_max_age_days
-                                ),
-                            );
-                        }
-                        Err(e) => {
-                            log_error("supervisor", "retry", &e.to_string(), "engine log sweep failed");
-                        }
-                        _ => {}
-                    }
-                    // Sleep in small steps so the sweep thread notices shutdown
-                    // promptly instead of blocking for a full 6 hours.
-                    for _ in 0..(6 * 3600) {
-                        if SHUTDOWN.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        thread::sleep(Duration::from_secs(1));
-                    }
-                }
-            })
-            .ok();
+        spawn_engine_log_sweep(core_config.clone());
     }
 
     // Initialize session states. There is no per-session engine and no silent
@@ -928,54 +878,8 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
         }
     }
 
-    // New commits of the Git server reach the copies of the sessions here.
-    {
-        let controls = controls.clone();
-        let config = core_config.clone();
-        thread::Builder::new()
-            .name("session-pass-on".to_string())
-            .spawn(move || {
-                let mut passed = std::collections::HashMap::new();
-                loop {
-                    thread::sleep(crate::orchestrate::session_repo::PASS_ON_INTERVAL);
-                    if SHUTDOWN.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let sessions: Vec<_> =
-                        controls.all().iter().map(|c| c.config.clone()).collect();
-                    crate::orchestrate::session_repo::pass_on(&config, &sessions, &mut passed);
-                }
-            })
-            .ok();
-    }
-
-    // Periodic per-session access-credential sweep: the token directory of a
-    // session the supervisor no longer knows (deleted while the API was down,
-    // or left behind by a crashed run) is dropped at most a minute later.
-    {
-        let sweep_controls = controls.clone();
-        thread::Builder::new()
-            .name("access-token-sweep".to_string())
-            .spawn(move || loop {
-                thread::sleep(Duration::from_secs(60));
-                if SHUTDOWN.load(Ordering::SeqCst) {
-                    break;
-                }
-                let active: std::collections::HashSet<String> = sweep_controls
-                    .all()
-                    .into_iter()
-                    .map(|c| c.config.name.clone())
-                    .collect();
-                let removed = crate::core::access_token::sweep_sessions(&active);
-                if removed > 0 {
-                    log_event(
-                        "supervisor",
-                        &format!("Dropped access credentials of {removed} unknown session(s)"),
-                    );
-                }
-            })
-            .ok();
-    }
+    spawn_repo_sync_loop(controls.clone(), core_config.clone());
+    spawn_creds_sweep_loop(controls.clone());
 
     let dynamic_manager: Arc<dyn crate::server::sessions::DynamicSessionManager> =
         Arc::new(SupervisorDynamicManager {
@@ -1248,6 +1152,86 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
 
     log_event("supervisor", "Shutdown complete. Clean exit.");
     std::process::exit(0);
+}
+
+fn spawn_engine_log_sweep(sweep_config: crate::core::config::Config) {
+    let max_age_days = sweep_config.gc_max_age_days;
+    thread::Builder::new()
+        .name("gc-log-sweep".to_string())
+        .spawn(move || {
+            thread::sleep(Duration::from_secs(rand::random::<u64>() % 600));
+            while !SHUTDOWN.load(Ordering::SeqCst) {
+                let cutoff = chrono::Utc::now() - chrono::Duration::days(max_age_days as i64);
+                match crate::core::commands::gc::sweep_engine_home_logs(
+                    &sweep_config,
+                    cutoff,
+                    false,
+                    &mut |_, _| {},
+                ) {
+                    Ok(n) if n > 0 => log_event(
+                        "supervisor",
+                        &format!(
+                            "Periodic engine log sweep removed {n} stale log file(s) (gc_max_age_days = {max_age_days}d)"
+                        ),
+                    ),
+                    Err(e) => log_error("supervisor", "retry", &e.to_string(), "engine log sweep failed"),
+                    _ => {}
+                }
+                for _ in 0..(6 * 3600) {
+                    if SHUTDOWN.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_secs(1));
+                }
+            }
+        })
+        .ok();
+}
+
+fn spawn_repo_sync_loop(
+    controls: Arc<crate::orchestrate::session_control::SessionControlRegistry>,
+    config: crate::core::config::Config,
+) {
+    thread::Builder::new()
+        .name("session-pass-on".to_string())
+        .spawn(move || {
+            let mut passed = std::collections::HashMap::new();
+            loop {
+                thread::sleep(crate::orchestrate::session_repo::PASS_ON_INTERVAL);
+                if SHUTDOWN.load(Ordering::SeqCst) {
+                    break;
+                }
+                let sessions: Vec<_> = controls.all().iter().map(|c| c.config.clone()).collect();
+                crate::orchestrate::session_repo::pass_on(&config, &sessions, &mut passed);
+            }
+        })
+        .ok();
+}
+
+fn spawn_creds_sweep_loop(
+    controls: Arc<crate::orchestrate::session_control::SessionControlRegistry>,
+) {
+    thread::Builder::new()
+        .name("access-token-sweep".to_string())
+        .spawn(move || loop {
+            thread::sleep(Duration::from_secs(60));
+            if SHUTDOWN.load(Ordering::SeqCst) {
+                break;
+            }
+            let active: std::collections::HashSet<String> = controls
+                .all()
+                .into_iter()
+                .map(|c| c.config.name.clone())
+                .collect();
+            let removed = crate::core::access_token::sweep_sessions(&active);
+            if removed > 0 {
+                log_event(
+                    "supervisor",
+                    &format!("Dropped access credentials of {removed} unknown session(s)"),
+                );
+            }
+        })
+        .ok();
 }
 
 #[cfg(test)]
