@@ -201,19 +201,19 @@ def _case_volumes_retained(ctx, engine):
     pvc_last = [{}]
 
     def _bound():
-        pvc = cluster.get("pvc", "%s-sessions" % name, ns) or {}
+        pvc = cluster.get("pvc", "%s-server-sessions" % name, ns) or {}
         pvc_last[0] = pvc
         return pvc if ((pvc.get("status") or {}).get("phase") == "Bound") else None
 
     try:
         sess_pvc = poll_until(_bound, timeout=WAIT_TIMEOUT, interval=2.0,
-                              desc="PVC %s-sessions Bound" % name)
+                              desc="PVC %s-server-sessions Bound" % name)
     except TimeoutError:
         sess_pvc = pvc_last[0]
     ctx.assert_eq("j76.volumes_retained.pvc.phase",
                   (sess_pvc.get("status") or {}).get("phase"), "Bound")
-    cluster.delete_kind("pvc", "%s-sessions" % name, ns)
-    cluster.delete_kind("pvc", "%s-workspace" % name, ns)
+    cluster.delete_kind("pvc", "%s-server-sessions" % name, ns)
+    cluster.delete_kind("pvc", "%s-server-workspace" % name, ns)
     cluster.delete_kind("team", team, ns)
     cluster.delete_kind("project", proj, ns)
 
