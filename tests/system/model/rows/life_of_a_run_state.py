@@ -898,14 +898,14 @@ def life_memory_shared_across_project(world, engine=None, run=None, **_):
     # session that saves and the job that recalls) live on the same pod.
     mem_url = "http://127.0.0.1:18888"
     state = "/tmp/hind-%s.jsonl" % t
+    _make_project(world, proj, {"hindsight": {
+        "enabled": True, "bank": bank, "autoRecall": True,
+        "autoRetain": True, "turnSync": True}})
     agent = _scen_agent(world, engine, "mem", {
         "projects": [{"name": proj}],
         "worker": {"hindsight": {"enabled": True, "url": mem_url,
                                  "autoRecall": True, "autoRetain": True}},
     })
-    _make_project(world, proj, {"hindsight": {
-        "enabled": True, "bank": bank, "autoRecall": True,
-        "autoRetain": True, "turnSync": True}})
     _start_hindsight_stub(world, agent, 18888, state)
     j2 = _slug(world, "memr", engine)
     if run == "session":
