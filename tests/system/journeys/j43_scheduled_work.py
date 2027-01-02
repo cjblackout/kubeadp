@@ -199,6 +199,12 @@ def _case_suspend_resume(ctx, engine):
         cleanup.add(lambda: ctx.env.cluster.delete_kind("cronjob", name, _ns(ctx)),
                     "delete cronjob %s" % name)
         _create_cron(ctx, name, agent, concurrencyPolicy="Forbid", maxRetainedJobs=3)
+        if ctx.env.mode == "real":
+            def _has_next():
+                _c, b = _get_cron(ctx, name)
+                return bool((b or {}).get("nextScheduleTime"))
+            ctx.assert_true("created CronJob sets nextScheduleTime",
+                            _wait(ctx, _has_next))
 
         code, body = ctx.env.rest.post_json(_cron_sub(ctx, name, "suspend"), {})
         ctx.prove("rest", "POST %s" % _cron_sub(ctx, name, "suspend"), code, 200,
@@ -224,6 +230,12 @@ def _case_suspend_resume(ctx, engine):
         code, body = _get_cron(ctx, name)
         ctx.assert_eq("resumed CronJob reads suspend=false", False,
                       (body or {}).get("suspend"))
+        if ctx.env.mode == "real":
+            def _restored_next():
+                _c, b = _get_cron(ctx, name)
+                return bool((b or {}).get("nextScheduleTime"))
+            ctx.assert_true("resumed CronJob restores nextScheduleTime",
+                            _wait(ctx, _restored_next))
         code, body = _trigger(ctx, name)
         ctx.prove("rest", "POST %s" % _cron_sub(ctx, name, "trigger"), code, 200,
                   "trigger after resume")
