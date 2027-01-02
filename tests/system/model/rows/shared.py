@@ -15,17 +15,27 @@ from truth import resource
 def gone(ctx, kind, name, ns):
     """The deletion of a 'finally' (RULES.md rule 4): 'not found' is
     gone; every other failure is reported. Offline, the world's store
-    keeps it. One copy for all areas."""
+    keeps it. One copy for all areas.
+
+    The delete is idempotent and the API server may answer a transient
+    failure (for example 'Couldn't get current server API group list'
+    mid discovery), so a non-NotFound answer is retried in a bound
+    before it is reported."""
     cluster = ctx.env.cluster
     if getattr(ctx.env, "mode", "real") != "real":
         cluster.delete_kind(kind, name, ns)
         return
-    try:
-        cluster._run("kubectl", "delete", resource(kind), name, "-n", ns,
-                     "--wait=false")
-    except Exception as e:
-        if "NotFound" not in str(e):
-            raise
+    for attempt in range(3):
+        try:
+            cluster._run("kubectl", "delete", resource(kind), name, "-n", ns,
+                         "--wait=false")
+            return
+        except Exception as e:
+            if "NotFound" in str(e):
+                return
+            if attempt == 2:
+                raise
+            time.sleep(2.0)
 
 
 def probe_timeout(world) -> float:

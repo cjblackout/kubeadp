@@ -56,6 +56,7 @@ from rows.support import (
     _start_session,
     _term_ws,
     _wait_running,
+    _ws_connect_retry,
     _ws_read,
 )
 from truth import job_spec_agent
@@ -756,21 +757,6 @@ def _sess_models_seen(world, agent) -> list:
     return models
 
 
-def _term_ws_ready(world, name, mode="rw", timeout_s=120.0):
-    """A terminal websocket whose handshake is retried while the daemon
-    answers its documented, retryable 503 (a server-backed engine that is
-    still warming up); any other refused handshake is raised at once."""
-    from ws import WsError
-    deadline = time.monotonic() + timeout_s
-    while True:
-        try:
-            return _term_ws(world, name, mode=mode)
-        except WsError as e:
-            if "503" not in str(e) or time.monotonic() >= deadline:
-                raise
-            time.sleep(2.0)
-
-
 def _session_answer_alike(world, engine):
     """The session run of the answer line: the same turn's answer reaches the
     console (the terminal websocket the console tab reads), the command line
@@ -782,7 +768,7 @@ def _session_answer_alike(world, engine):
     try:
         _sess_up(world, agent, name)
         marker = "alike-%s" % tag()
-        term = _term_ws_ready(world, name, mode="rw")
+        term = _ws_connect_retry(lambda: _term_ws(world, name, mode="rw"))
         try:
             _ws_read(term, 4.0)  # the engine's start screen, drained
             _sess_send(world, name, "RUN: echo %s > alike.txt" % marker)

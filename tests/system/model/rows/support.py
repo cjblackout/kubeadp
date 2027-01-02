@@ -466,6 +466,35 @@ def _open_ws(connect_fn):
         return None
 
 
+def _ws_connect_retry(connect_fn, timeout_s=120.0):
+    """A websocket handshake retried while the server answers its
+    documented, retryable 503 (the agent not ready yet, or the daemon's
+    engine still warming up: share_handler.go errShareWaiting, sessions.rs
+    not_ready); any other refused handshake is raised at once. The one
+    helper for every terminal and share connection of the rows."""
+    from ws import WsError
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            return connect_fn()
+        except WsError as e:
+            if "503" not in str(e) or time.monotonic() >= deadline:
+                raise
+            time.sleep(2.0)
+
+
+def _rest_get_retry(rest, path, timeout_s=120.0):
+    """A REST GET retried while the server answers the documented
+    retryable 503 (errShareWaiting); returns (code, body) for every other
+    answer, a 503 after the deadline included."""
+    deadline = time.monotonic() + timeout_s
+    code, body = rest.get_json(path)
+    while code == 503 and time.monotonic() < deadline:
+        time.sleep(2.0)
+        code, body = rest.get_json(path)
+    return code, body
+
+
 
 # --- session scenario helpers --------------------------------------------------
 #
