@@ -14,9 +14,20 @@ proven by their effect, never by reading them back.
 
 from __future__ import annotations
 
+import pathlib
+import sys
+
+_SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
+if _SYSTEM_DIR not in sys.path:
+    sys.path.insert(0, _SYSTEM_DIR)
+_MODEL_DIR = str(pathlib.Path(__file__).resolve().parents[1] / "model")
+if _MODEL_DIR not in sys.path:
+    sys.path.insert(0, _MODEL_DIR)
+
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
+from rows.support import _ws_connect_retry  # noqa: E402
 
 ENGINES = ["opencode"]
 _BASE = "kubeadp.io/"
@@ -247,8 +258,8 @@ def run_connection_heartbeat(ctx, engine):
         # (agent_terminal_handler.go:158: /agents/{agent}/terminal), not the
         # session terminal route.
         term = "%s/agents/%s/terminal" % (base, agent)
-        conn = ws.connect(term, base=ctx.env.rest.base, token="",
-                          timeout_s=10.0)
+        conn = _ws_connect_retry(lambda: ws.connect(term, base=ctx.env.rest.base,
+                                                    token="", timeout_s=10.0))
         try:
             beat = {}
             try:
