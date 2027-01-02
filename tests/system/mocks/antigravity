@@ -241,19 +241,7 @@ def cmd_session(flags, positional, argv_orig):
             if not line:
                 continue
             common.emit_raw("user: " + line)
-            text = line
-            try:
-                msg = json.loads(line)
-                if isinstance(msg, dict):
-                    content = msg.get("content") or msg.get("text") or ""
-                    if isinstance(content, list):
-                        text = " ".join(
-                            p.get("text", "") for p in content if isinstance(p, dict)
-                        )
-                    else:
-                        text = str(content)
-            except Exception:
-                pass
+            text = common.user_text_from_frame(line)
             scen_name = common.scenario_from(text) or os.environ.get("MOCK_ENGINE_SCENARIO")
             sc = scenarios.get(scen_name)
             if sc.get("status") in ("error", "quota"):
@@ -347,7 +335,10 @@ def main():
     if "--print" in flags and not prompt:
         first = common.read_first_stdin_line()
         if first:
-            prompt = first
+            # The daemon delivers the prompt as one framed NDJSON user
+            # envelope (engine/antigravity.rs StdinMode::Pipe); the raw line
+            # would corrupt a "RUN:" command with the envelope's tail.
+            prompt = common.user_text_from_frame(first)
     if prompt == "/usage":
         common.invocation_log("antigravity", argv_orig, "quota-usage", None, 0)
         usage_text = (
