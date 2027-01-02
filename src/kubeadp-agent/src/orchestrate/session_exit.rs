@@ -302,7 +302,7 @@ pub fn handle_failed_cooldown_custom<F>(
     if let Some(tracker) = child_start_tracker {
         tracker.store(0, Ordering::SeqCst);
     }
-    crash_tracker.reset();
+    crash_tracker.clear();
     let _ = restart_count;
 }
 
