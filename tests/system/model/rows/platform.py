@@ -2334,10 +2334,12 @@ def iso_grants(w, engine, runtime):
         pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
 
         def _policy():
+            # core/git.rs:728-742 writes session policies to
+            # <state_root>/logs/session-policy-<key>.policy.json (/data/sessions/logs).
             return ctx.env.cluster.exec_in_pod(
                 pod, ns, ["sh", "-c",
-                          "grep -rl \"iso-grants-ro\" /data/sessions/logs /workspace/.agent-run "
-                          "2>/dev/null | head -1 | xargs -r cat"],
+                          "grep -rl \"iso-grants-ro\" /data/sessions/logs "
+                          "/workspace/.agent-run 2>/dev/null | head -1 | xargs -r cat"],
                 container=container) or ""
         raw = None
         try:
