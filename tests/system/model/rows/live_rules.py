@@ -135,10 +135,10 @@ _CEL_VIOLATE = {
     "only one of configMapRef or secretRef can be specified":
         {"configMapRef": {"name": "x"}, "secretRef": {"name": "x"}},
     "keepTokens must be smaller than thresholdTokens":
-        {"keepTokens": 100, "thresholdTokens": 50},
+        {"keepTokens": 2000, "thresholdTokens": 1000},
     "env can only be set when secretRef.key is specified":
         {"name": "cov-cred", "secretRef": {"name": "cov-sec"},
-         "env": [{"name": "X", "value": "1"}]},
+         "env": "COV_TOKEN"},
     "portEnd must be >= portStart": {"portStart": 8000, "portEnd": 7000},
     "at most 100 preview ports": {"portStart": 1000, "portEnd": 9999},
     "size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set":
@@ -152,18 +152,20 @@ _CEL_VIOLATE = {
     "grants require sandbox=true": {"grants": {"roPaths": ["/a"]}, "sandbox": False},
     "text is required when type is Text": {"type": "Text"},
     "configMap is required when type is ConfigMap": {"type": "ConfigMap"},
-    "git is required when type is Git": {"type": "Git"},
+    "git is required when type is Git": {"type": "Git", "mountPath": "/g"},
     "url is required when type is URL": {"type": "URL"},
     "skill is required when type is Skill": {"type": "Skill"},
-    "mountPath is required for Git context type": {"type": "Git"},
-    "git source is required": {},
+    "mountPath is required for Git context type":
+        {"type": "Git", "git": {"repository": "https://a/repo.git"}},
+    "git source is required": {"name": "cov-skill"},
     "paths must be absolute and must not be /, /proc, /dev or contain ..":
         ["rel/path"],
     "exactly one of configMapKeyRef or non-empty text must be specified":
         {"text": "x", "configMapKeyRef": {"name": "x", "key": "k"}},
     "endpoint is required when enabled is true": {"enabled": True},
     "either a non-empty value or valueFrom.secretKeyRef must be specified": {},
-    "at least one of data or dataFrom is required": {},
+    "at least one of data or dataFrom is required":
+        {"name": "cov-es", "storeRef": {"name": "cov-store"}},
     # a rule on the spec object itself: the value is the patch merged into the
     # spec (the field stays present, so no 'Required value'), and an empty
     # model breaks the size half the mirror does not see
@@ -411,9 +413,20 @@ def _remove_at(spec, parts):
 
 def _base(kind, ns, schema):
     cr = copy.deepcopy(lv._golden(kind, schema))
-    cr["metadata"]["name"] = "sys-r615-" + _SLUGS[kind]
+    cr["metadata"]["name"] = ("cluster" if kind == "KubeadpConfig"
+                              else "sys-r615-" + _SLUGS[kind])
     if kind not in _CLUSTER_SCOPED:
         cr["metadata"]["namespace"] = ns
+    lv._apply_pairs(kind, cr)
+    for spec in (cr.get("spec"), (cr.get("spec") or {}).get("jobTemplate", {}).get("spec")):
+        if not isinstance(spec, dict):
+            continue
+        acc = spec.get("access")
+        if isinstance(acc, dict) and isinstance(acc.get("roles"), list):
+            for r in acc["roles"]:
+                if isinstance(r, dict) and r.get("kind") == "Role" \
+                        and r.get("namespace") in (None, "", "default"):
+                    r["namespace"] = ns
     return cr
 
 
@@ -663,13 +676,14 @@ def _value_at(spec, parts):
 
 def _typed_element(step_name, next_step, item_schema):
     """A list element that carries the parent a nested default needs: a
-    Git-type context or Git-source skill when the next step is the git object
-    (whose depth is the nested default), else a filled element."""
+    Git-type context when the step is contexts and the next step is git, a
+    named git item for skills or repos, else a filled element."""
     if next_step == "git":
-        if step_name == "skills":
+        if step_name == "contexts":
+            return {"type": "Git", "mountPath": "/g",
+                    "git": {"repository": "https://g/x", "ref": "main"}}
+        if step_name in ("skills", "repos"):
             return {"name": "one", "git": {"repository": "https://g/x", "ref": "main"}}
-        return {"type": "Git", "mountPath": "/g",
-                "git": {"repository": "https://g/x", "ref": "main"}}
     return lv._fill(item_schema, 0)
 
 
@@ -697,6 +711,18 @@ def _ensure_parent_present(spec, parts, schema):
         node_schema = child
 
 
+def default_of_rule(kind, rule, schema):
+    """When a `required` rule targets a field that carries a schema default,
+    return (True, default_value); the API server fills the default before
+    checking `required`, so removing the field has no violation."""
+    if keyword_of(rule) != "required":
+        return (False, None)
+    node = lv._node_for(schema, path_of(rule))
+    if isinstance(node, dict) and "default" in node:
+        return (True, node["default"])
+    return (False, None)
+
+
 def default_base(kind, ns, schema, path):
     """The golden object with the default's field removed, so the server is
     asked to fill it: the object must still be valid without the field (a
@@ -705,5 +731,7 @@ def default_base(kind, ns, schema, path):
     cr = _base(kind, ns, schema)
     parts = lv._parts(path)
     _ensure_parent_present(cr["spec"], parts, schema)
+    lv._repair(cr["spec"], schema)
+    lv._apply_pairs(kind, cr)
     _remove_at(cr["spec"], parts)
     return cr
