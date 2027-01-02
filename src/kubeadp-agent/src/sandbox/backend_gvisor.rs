@@ -502,24 +502,6 @@ fn env_dir_name(var: &str, fallback: &str) -> PathBuf {
     workspace_root().join(name)
 }
 
-/// Decides, at apply time, how a `hide` target is to be hidden. Returns
-/// `true` when `target` exists on the current mount tree and is NOT a
-/// directory (a regular file or a symlink to a regular file, such as the operator token
-/// file behind `KUBEADP_API_TOKEN_FILE`): a mountpoint must be a directory, so such a
-/// target cannot be overmounted with an empty tmpfs and is instead hidden by
-/// bind-mounting `/dev/null` over it. `false` for a directory or a target that
-/// does not exist (the current empty-tmpfs behaviour applies).
-fn hide_is_file(target: &Path) -> bool {
-    // If metadata follows symlinks and succeeds:
-    if let Ok(m) = std::fs::metadata(target) {
-        return !m.is_dir();
-    }
-    // If metadata failed (e.g. broken symlink or special file), check symlink_metadata
-    match std::fs::symlink_metadata(target) {
-        Ok(m) => !m.is_dir(),
-        Err(_) => false,
-    }
-}
 /// Writes the secret (already read from its fd) into the private tmp as a
 /// 0400 file, after the private tmp has been mounted. Fails closed if no
 /// private tmp is configured, if the destination already exists, or if the
@@ -577,14 +559,11 @@ fn execute_target(cmd: &str, args: &[String], env: &[(String, String)]) -> ! {
 mod tests {
     use super::super::init_shim::close_fds_above_2;
     use super::super::policy::SandboxPolicy;
-    use super::{
-        apply_grants, build_agent_env, execute_gvisor, hide_is_file, parse_child_pid, MountSpec,
-    };
+    use super::{apply_grants, build_agent_env, execute_gvisor, parse_child_pid, MountSpec};
     use std::collections::BTreeMap;
     use std::env;
     use std::fs;
     use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -775,28 +754,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_hide_is_file_classifier() {
-        // The apply path branches on `hide_is_file`: true for a regular file
-        // (the /dev/null bind), false for a directory and for a missing target
-        // (the empty-tmpfs path). Hermetic, no mount involved.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let f = dir.path().join("token");
-        fs::write(&f, b"secret").expect("write token file");
-        assert!(
-            hide_is_file(&f),
-            "a regular file must be classified as a file target"
-        );
-        assert!(
-            !hide_is_file(dir.path()),
-            "a directory must not be classified as a file target"
-        );
-        let missing = dir.path().join("does-not-exist");
-        assert!(
-            !hide_is_file(&missing),
-            "a missing target must take the directory (tmpfs) path"
-        );
-    }
     #[test]
     fn test_gvisor_refuses_unknown_net_value() {
         // An unknown net value fails closed before any namespace is unshared.
