@@ -210,10 +210,13 @@ _P = (  # Project: repos/skills/contexts/secrets/plugins/grants/hindsight delive
     ("instructions",      CONFIGMAP, "instructions configMap", None),
     ("grants",            ENV, "KUBEADP_SANDBOX_RO_PATHS", "roPaths"),
     ("hindsight",         ENV, "AGENT_RUN_HINDSIGHT_*", None),
+    ("description",       CONFIGMAP, "project description", None),
+    ("displayName",       CONFIGMAP, "project displayName", None),
 )
 
 _T = (  # A2APolicy: the daemon enforces the rules
     ("rules", DAEMON, "a2a policy rules", None),
+    ("rules[]", DAEMON, "a2a policy rules", None),
 )
 
 _S = (  # AgentSession: run settings delivered to orchestrator config/mounts/env
@@ -256,7 +259,8 @@ _S = (  # AgentSession: run settings delivered to orchestrator config/mounts/env
 
 _TEAM = (  # Team: metadata and A2A toggle reflected on the team REST surface
     ("displayName", DAEMON, "team displayName", "now"),
-    ("a2a.enabled", DAEMON, "team a2a.enabled", "now"),
+    ("description", DAEMON, "team description", "now"),
+    ("a2a", DAEMON, "team a2a.enabled", "now"),
 )
 
 _TABLES = {
@@ -268,7 +272,16 @@ _TABLES = {
     "A2APolicy": _T,
     "AgentSession": _S,
     "Team": _TEAM,
-    "CronJob": (("jobTemplate.spec", DAEMON, "CronJob jobTemplate", "becomes a Job"),),
+    "CronJob": (
+        ("concurrencyPolicy",       CONFIG_FILE, "config.json#cronjob.concurrencyPolicy", None),
+        ("jobTemplate",             DAEMON, "CronJob jobTemplate", "becomes a Job"),
+        ("maxRetainedJobs",         CONFIG_FILE, "config.json#cronjob.maxRetainedJobs", None),
+        ("schedule",                CONFIG_FILE, "config.json#cronjob.schedule", None),
+        ("skipOnFailure",           CONFIG_FILE, "config.json#cronjob.skipOnFailure", None),
+        ("startingDeadlineSeconds", CONFIG_FILE, "config.json#cronjob.startingDeadlineSeconds", None),
+        ("suspend",                 CONFIG_FILE, "config.json#cronjob.suspend", None),
+        ("timeZone",                CONFIG_FILE, "config.json#cronjob.timeZone", None),
+    ),
 }
 
 
@@ -290,13 +303,11 @@ def place_for(kind, point):
     body = _prefix_of(point)
     # a CronJob jobTemplate point behaves like a Job point below it, and a
     # KubeadpConfig agentDefaults point like the matching Agent point
-    if kind == "CronJob" and body.startswith("jobTemplate"):
-        body = body[len("jobTemplate"):].lstrip(".")
-        if body.startswith("spec"):
-            body = body[len("spec"):].lstrip(".")
+    if kind == "CronJob" and body.startswith("jobTemplate.spec."):
+        body = body[len("jobTemplate.spec."):]
         kind, tables = "Job", _J
-    elif kind == "KubeadpConfig" and body.startswith("agentDefaults"):
-        body = body[len("agentDefaults"):].lstrip(".")
+    elif kind == "KubeadpConfig" and body.startswith("agentDefaults."):
+        body = body[len("agentDefaults."):]
         kind, tables = "Agent", _A
     best = None
     for prefix, kind_p, name, conv in tables:
