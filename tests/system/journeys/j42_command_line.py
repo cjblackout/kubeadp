@@ -220,9 +220,11 @@ def _real_session_apply_delete(ctx, engine):
         _seed_agent_real(ctx, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_agent(CLI_AGENT, _ns(ctx)),
                     "delete CLI agent")
+        proj = (((ctx.env.cluster.get("agent", CLI_AGENT, _ns(ctx)) or {})
+                 .get("spec") or {}).get("projects") or [{}])[0].get("name") or "default"
         ctx.prove_cli("session apply",
                       ["session", "apply", CLI_SESSION, "--agent", CLI_AGENT,
-                       "--project", "default", "--model", "test-model"]
+                       "--project", proj, "--model", "mock-model-a"]
                       + _server_flags(ctx),
                       CLI_SESSION, 0)
         obj = ctx.env.cluster.get("agentsession", CLI_SESSION, _ns(ctx)) or {}
@@ -257,10 +259,12 @@ def _real_job_start_roles(ctx, engine):
         _seed_agent_real(ctx, engine)
         cleanup.add(lambda: ctx.env.cluster.delete_agent(CLI_AGENT, _ns(ctx)),
                     "delete CLI agent")
+        proj = (((ctx.env.cluster.get("agent", CLI_AGENT, _ns(ctx)) or {})
+                 .get("spec") or {}).get("projects") or [{}])[0].get("name") or "default"
         ctx.prove_cli("job start",
                       ["--agent", CLI_AGENT,
-                       "job", "start", "default", "J42 CLI job start probe",
-                       "--model", "mock-model"]
+                       "job", "start", proj, "J42 CLI job start probe",
+                       "--model", "mock-model-a"]
                       + _server_flags(ctx),
                       CLI_AGENT, 0)
         jobs = ctx.env.cluster.list("job", _ns(ctx)) or []
