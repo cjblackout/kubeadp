@@ -123,7 +123,7 @@ def run_project_repos_and_skills(ctx, engine) -> None:
                 "project": proj,
                 "model": "mock-model-a",
                 "description": ("RUN: cat /skills/j560-skill/README.md > .sk; "
-                                "find /workspace/%s/contexts/j560-repo -maxdepth 1 "
+                                "find /workspace/%s/contexts/j560-repo/ -maxdepth 1 "
                                 "-name README.md > .rp; echo ok > .done" % proj),
             },
             "noop", engine, "probe the project repo and skill",

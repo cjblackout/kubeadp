@@ -455,7 +455,9 @@ def _run03(ctx, engine: str) -> None:
         listed = doc[c]
         for o in sorted(have - listed):
             diffs.append("%s: the product has %s, the doc does not list it" % (c, o))
-        for o in sorted(listed - have):
+        # A positional of the same name takes the place of a global option.
+        taken = {"--" + a.lower().replace("_", "-") for a in tree[c]["req"] + tree[c]["opt"]}
+        for o in sorted(listed - have - taken):
             diffs.append("%s: the doc lists %s, the product does not have it" % (c, o))
     if diffs:
         ctx.fail("j613.doc.diff", "\n".join(diffs))
