@@ -293,7 +293,6 @@ PRESENCE = {
     "j611_route_roles.py:_prove_job_action": 1,
     "j611_route_roles.py:_prove_worker": 2,
     "j617_rest_effects.py:_case_lists": 1,
-    "j617_rest_effects.py:_case_worker_gets": 1,
     "j74_kubeadpconfig_real.py:_case_worker_defaults_stall_policy": 1,
     "j74_kubeadpconfig_real.py:_case_worker_defaults_stall_policy_controls": 1,
     "j75_agenttemplate_effects.py:_case_config_cleanup": 3,

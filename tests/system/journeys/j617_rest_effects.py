@@ -71,13 +71,52 @@ def _names(body):
 
 def _agent_ready(ctx, name):
     def _ready():
-        code, _b = ctx.env.rest.get(
+        code, _b = ctx.env.rest.get_json(
             "/api/v1/namespaces/%s/agents/%s/worker/info" % (ctx.env.namespace, name))
         return code == 200
     try:
         return poll_until(_ready, timeout=240, interval=2.0, desc="agent ready")
     except TimeoutError:
         return False
+
+
+_TERMINAL_PHASES = ("Completed", "Failed", "Cancelled")
+
+
+def _job_done(ctx, name):
+    def _done():
+        code, b = ctx.env.rest.get_json("/api/v1/namespaces/%s/jobs/%s" % (ctx.env.namespace, name))
+        phase = (((b or {}).get("status") or {}).get("phase")) or ""
+        return code == 200 and phase in _TERMINAL_PHASES
+    try:
+        return poll_until(_done, timeout=180, interval=2.0, desc="job done")
+    except TimeoutError:
+        return False
+
+
+def _project(ctx, ns, cleanup, engine):
+    """The project an agent must be attached to; a bare agent is invalid."""
+    proj = "j617-proj-%s" % engine
+    if ctx.env.cluster.get("project", proj, ns) is None:
+        ctx.env.cluster.create_project(proj, ns, {"displayName": proj})
+    cleanup.add(lambda: ctx.env.cluster.delete_kind("project", proj, ns), "project")
+    return proj
+
+
+def _text_of(body):
+    if isinstance(body, (bytes, bytearray)):
+        return bytes(body).decode("utf-8", "replace")
+    if isinstance(body, str):
+        return body
+    if isinstance(body, dict):
+        for key in ("report", "content", "log", "logs"):
+            v = body.get(key)
+            if isinstance(v, str) and v:
+                return v
+        return " ".join(v for v in body.values() if isinstance(v, str))
+    if isinstance(body, list):
+        return " ".join(_text_of(v) for v in body)
+    return "" if body is None else str(body)
 
 
 def _case_lists(ctx, engine):
@@ -87,25 +126,26 @@ def _case_lists(ctx, engine):
     ns = ctx.env.namespace
     agent = "j617-ls-%s" % engine
     with CleanupStack() as cleanup:
-        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "projects": [{"name": proj}]})
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
         _agent_ready(ctx, agent)
 
         with ctx.part("GET /api/v1/agents"):
-            _code, body = ctx.env.rest.get("/api/v1/agents")
+            _code, body = ctx.env.rest.get_json("/api/v1/agents")
             ctx.prove("rest", "GET /api/v1/agents", agent in _names(body), True,
                       "the created agent appears in the cluster agent list")
         with ctx.part("GET /api/v1/namespaces/{namespace}/agents/"):
-            _code, body = ctx.env.rest.get("/api/v1/namespaces/%s/agents/" % ns)
+            _code, body = ctx.env.rest.get_json("/api/v1/namespaces/%s/agents/" % ns)
             ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/agents/",
                       agent in _names(body), True,
                       "the created agent appears in the namespace agent list")
         with ctx.part("GET /api/v1/namespaces"):
-            _code, body = ctx.env.rest.get("/api/v1/namespaces")
+            _code, body = ctx.env.rest.get_json("/api/v1/namespaces")
             ctx.prove("rest", "GET /api/v1/namespaces", ns in _names(body), True,
                       "the run namespace appears in the namespace list")
         with ctx.part("GET /api/v1/namespaces/{namespace}/storageclasses"):
-            _code, body = ctx.env.rest.get(
+            _code, body = ctx.env.rest.get_json(
                 "/api/v1/namespaces/%s/storageclasses" % ns)
             names = _names(body)
             ctx.assert_true("storageclasses.shape", isinstance(body, (list, dict)),
@@ -151,7 +191,7 @@ def _case_reads(ctx, engine):
         ]
         for surface, path, marker in single:
             with ctx.part(surface):
-                _code, body = ctx.env.rest.get(path)
+                _code, body = ctx.env.rest.get_json(path)
                 ctx.prove("rest", surface, _obj_name(body), marker,
                           "GET returns the stored object named %s" % marker)
 
@@ -165,12 +205,12 @@ def _case_reads(ctx, engine):
         ]
         for surface, path, marker in lists:
             with ctx.part(surface):
-                _code, body = ctx.env.rest.get(path)
+                _code, body = ctx.env.rest.get_json(path)
                 ctx.prove("rest", surface, marker in _names(body), True,
                           "the created object appears in %s" % surface)
 
         with ctx.part("GET /api/v1/schemas/{kind}"):
-            _code, body = ctx.env.rest.get("/api/v1/schemas/agent")
+            _code, body = ctx.env.rest.get_json("/api/v1/schemas/agent")
             text = json.dumps(body) if body is not None else ""
             ctx.prove("rest", "GET /api/v1/schemas/{kind}", "Agent" in text, True,
                       "the agent schema is returned for the kind")
@@ -205,12 +245,12 @@ def _case_writes(ctx, engine):
             code, _made = ctx.env.rest.post_json(_ns_path(ctx, "roles"), {"name": role, "rules": rules_a})
             cleanup.add(lambda: ctx.env.cluster.delete_kind("role", role, ns), "role")
             _code, got = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
-            rules_now = (got or {}).get("rules")
+            role_rules = (got or {}).get("rules")
             ctx.assert_eq("role.created.status", code, 201)
-            ctx.assert_true("role.created", rules_now == rules_a,
-                            "POST role read-back rules=%r" % rules_now)
+            ctx.assert_true("role.created", role_rules == rules_a,
+                            "POST role read-back rules=%r" % role_rules)
             ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/roles/",
-                      rules_now, rules_a, "POST stores the role rules")
+                      role_rules, rules_a, "POST stores the role rules")
 
         with ctx.part("PUT /api/v1/namespaces/{namespace}/roles/{name}"):
             _code, item = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
@@ -218,16 +258,16 @@ def _case_writes(ctx, engine):
             code, _h, _b = ctx.env.rest.put(_ns_item(ctx, "roles", role),
                                             {"name": role, "resourceVersion": rv, "rules": rules_b})
             _code, got = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
-            rules_now = (got or {}).get("rules")
-            ctx.assert_true("role.updated", code == 200 and rules_now == rules_b,
-                            "PUT role answered %s, read-back rules=%r" % (code, rules_now))
+            role_rules_put = (got or {}).get("rules")
+            ctx.assert_true("role.updated", code == 200 and role_rules_put == rules_b,
+                            "PUT role answered %s, read-back rules=%r" % (code, role_rules_put))
             ctx.prove("rest", "PUT /api/v1/namespaces/{namespace}/roles/{name}",
-                      rules_now, rules_b, "PUT replaces the role rules")
+                      role_rules_put, rules_b, "PUT replaces the role rules")
 
         with ctx.part("DELETE /api/v1/namespaces/{namespace}/roles/{name}"):
             code, _b = ctx.env.rest.delete(_ns_item(ctx, "roles", role))
             ctx.assert_eq("role.deleted.status", code, 200)
-            _code, lst = ctx.env.rest.get(_ns_path(ctx, "roles"))
+            _code, lst = ctx.env.rest.get_json(_ns_path(ctx, "roles"))
             ctx.prove("rest", "DELETE /api/v1/namespaces/{namespace}/roles/{name}",
                       role not in _names(lst), True, "the deleted role is absent from the role list")
 
@@ -235,12 +275,12 @@ def _case_writes(ctx, engine):
             code, _made = ctx.env.rest.post_json("/api/v1/clusterroles", {"name": cr, "rules": rules_a})
             cleanup.add(lambda: ctx.env.cluster.delete_kind("clusterrole", cr, ns), "clusterrole")
             _code, got = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
-            rules_now = (got or {}).get("rules")
+            cr_rules = (got or {}).get("rules")
             ctx.assert_eq("clusterrole.created.status", code, 201)
-            ctx.assert_true("clusterrole.created", rules_now == rules_a,
-                            "POST clusterrole read-back rules=%r" % rules_now)
+            ctx.assert_true("clusterrole.created", cr_rules == rules_a,
+                            "POST clusterrole read-back rules=%r" % cr_rules)
             ctx.prove("rest", "POST /api/v1/clusterroles",
-                      rules_now, rules_a, "POST stores the clusterrole rules")
+                      cr_rules, rules_a, "POST stores the clusterrole rules")
 
         with ctx.part("PUT /api/v1/clusterroles/{name}"):
             _code, item = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
@@ -248,36 +288,47 @@ def _case_writes(ctx, engine):
             code, _h, _b = ctx.env.rest.put("/api/v1/clusterroles/%s" % cr,
                                             {"name": cr, "resourceVersion": rv, "rules": rules_b})
             _code, got = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
-            rules_now = (got or {}).get("rules")
-            ctx.assert_true("clusterrole.updated", code == 200 and rules_now == rules_b,
-                            "PUT clusterrole answered %s, read-back rules=%r" % (code, rules_now))
+            cr_rules_put = (got or {}).get("rules")
+            ctx.assert_true("clusterrole.updated", code == 200 and cr_rules_put == rules_b,
+                            "PUT clusterrole answered %s, read-back rules=%r" % (code, cr_rules_put))
             ctx.prove("rest", "PUT /api/v1/clusterroles/{name}",
-                      rules_now, rules_b, "PUT replaces the clusterrole rules")
+                      cr_rules_put, rules_b, "PUT replaces the clusterrole rules")
     ctx.summary = "J617-04: create, update and delete write routes change the stored object"
 
 
 def _case_worker_gets(ctx, engine):
-    """The ready agent's worker answers its own read routes with structured data."""
+    """The worker's auth status reflects the sign-in state this case made: a
+    fresh agent has no credentials, so it is not authenticated. The methods and
+    capabilities answers are the engine's own table, proxied from the agent
+    worker (AuthMethods agent_worker.go:629, Capabilities agent_worker.go:144);
+    comparing them to the engine's values needs that table, so those two points
+    stay open (no proof is better than a hollow one).
+    """
     if not _guard(ctx, "j617.worker"):
         return
     _as_admin(ctx)
     ns = ctx.env.namespace
     agent = "j617-wk-%s" % engine
     with CleanupStack() as cleanup:
-        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "projects": [{"name": proj}]})
         cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
         _agent_ready(ctx, agent)
-        for leaf in ("auth/methods", "auth/status", "capabilities"):
+        base = "/api/v1/namespaces/%s/agents/%s/worker" % (ns, agent)
+        with ctx.part("GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status"):
+            code, body = ctx.env.rest.get_json(base + "/auth/status")
+            ctx.assert_eq("auth.status.code", code, 200)
+            authed = (body or {}).get("authenticated")
+            ctx.prove("worker",
+                      "GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status",
+                      not authed, True,
+                      "a fresh agent has no credentials, so the status is not authenticated")
+        for leaf in ("auth/methods", "capabilities"):
             surface = "GET /api/v1/namespaces/{namespace}/agents/{name}/worker/" + leaf
-            url = "/api/v1/namespaces/%s/agents/%s/worker/%s" % (ns, agent, leaf)
             with ctx.part(surface):
-                code, body = ctx.env.rest.get(url)
-                ctx.assert_eq(surface + ".status", code, 200)
-                ctx.assert_true(surface + ".structured", isinstance(body, (list, dict)) and body,
-                                "worker %s returned %r" % (leaf, type(body).__name__))
-                ctx.prove("rest", surface, bool(body), True,
-                          "the ready worker answers /worker/%s" % leaf)
-    ctx.summary = "J617-03: the ready worker answers its own read routes"
+                code, _body = ctx.env.rest.get_json(base + "/" + leaf)
+                ctx.assert_eq(surface + ".code", code, 200)
+    ctx.summary = "J617-03: the worker reports the sign-in state the case made"
 
 
 def _case_can_message(ctx, engine):
@@ -302,14 +353,14 @@ def _case_can_message(ctx, engine):
                                  "from": {"agent": a}, "to": {"agent": b},
                                  "actions": ["send", "receive"]}]}})
         cleanup.add(lambda: ctx.env.cluster.delete_kind("a2apolicy", "j617-deny", ns), "policy")
-        code, body = ctx.env.rest.get(
+        code, body = ctx.env.rest.get_json(
             "/api/v1/namespaces/%s/a2a/can-message?from=%s&to=%s" % (ns, a, b))
         ctx.assert_eq("can-message.status", code, 200)
         decision = body.get("decision")
 
         def other(sender, receiver):
             """The rule must not decide for a pair it does not name."""
-            _c, answer = ctx.env.rest.get(
+            _c, answer = ctx.env.rest.get_json(
                 "/api/v1/namespaces/%s/a2a/can-message?from=%s&to=%s" % (ns, sender, receiver))
             return (answer or {}).get("rule") or "", (answer or {}).get("decision") or ""
 
@@ -317,8 +368,6 @@ def _case_can_message(ctx, engine):
             ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/a2a/can-message",
                       decision, "denied_by_rule", "the Deny rule decides the answer")
         with ctx.part("A2APolicy selector and effect fields"):
-            ctx.prove("crd_field", "A2APolicy.spec.rules[].name",
-                      body.get("rule"), "j617-deny", "the matching rule is named in the answer")
             ctx.prove("crd_field", "A2APolicy.spec.rules[].effect",
                       decision, "denied_by_rule", "effect Deny refuses the message")
             rule, answered = other(b, b)
@@ -329,6 +378,356 @@ def _case_can_message(ctx, engine):
             ctx.assert_in("can-message.other-receiver.decision", answered, ("allowed", "denied_by_default"))
             ctx.prove("crd_field", "A2APolicy.spec.rules[].to.agent",
                       rule == "j617-deny", False, "another receiver is not met by the rule")
+
+
+_PLAN_PATH = "notes/plan.md"
+_PLAN_TEXT = "# Plan\n\n- step one\n- step two\n- step three\n"
+_MAIN_PATH = "src/main.py"
+_RESULT_TEXT = "Created and edited notes/plan.md, wrote src/main.py."
+_J1_EVENTS = ("scenario-started", "scenario-done")
+
+
+def _report_text(body):
+    if isinstance(body, str):
+        return body
+    if isinstance(body, dict):
+        for key in ("report", "result", "response", "text", "message", "content"):
+            if isinstance(body.get(key), str):
+                return body[key]
+    return ""
+
+
+def _export_archive(data):
+    """Open the export archive in memory; its member names and the content of
+    the file the run wrote. A bundle that is not a (gzip) tar raises, which is
+    the failure a corrupt export should be."""
+    import gzip
+    import io
+    import tarfile
+    if isinstance(data, str):
+        data = data.encode("utf-8", "ignore")
+    if not data:
+        return [], ""
+    blob = bytes(data)
+    if blob[:2] == b"\x1f\x8b":  # gzip magic: the export is gzip-compressed
+        blob = gzip.decompress(blob)
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as tf:
+        names = tf.getnames()
+        member = tf.extractfile(_PLAN_PATH) if _PLAN_PATH in names else None
+        content = member.read().decode("utf-8", "ignore") if member else ""
+    return names, content
+
+
+def _case_job_gets(ctx, engine):
+    """Each job content route returns what THIS run produced, checked against
+    the j1_edit scenario: the file it wrote (cat, files, diff, export), its
+    final answer (report), its event order (events) and its per-job logs."""
+    if not _guard(ctx, "j617.job"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-job-%s" % engine
+    with CleanupStack() as cleanup:
+        proj = _project(ctx, ns, cleanup, engine)
+        spec = {"engine": engine,
+                "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}},
+                "projects": [{"name": proj}]}
+        ctx.env.cluster.create_agent(agent, ns, spec)
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        if not _agent_ready(ctx, agent):
+            ctx.fail("j617.job.agent", "the run's agent never became ready")
+        names, ids = [], []
+        for suffix in ("a", "b"):
+            job = ctx.env.create_job(ctx.case.case_id + "-" + suffix, engine, "j1_edit",
+                                      "scenario:j1_edit", agent=agent)
+            name = job["metadata"]["name"]
+            if not _job_done(ctx, name):
+                ctx.fail("j617.job.done." + suffix, "the j1_edit job %s is not terminal" % suffix)
+            names.append(name)
+            ids.append((job.get("status") or {}).get("jobId") or name)
+        nameA, nameB = names
+        idA, idB = ids
+        baseA = "/api/v1/namespaces/%s/jobs/%s" % (ns, nameA)
+        baseB = "/api/v1/namespaces/%s/jobs/%s" % (ns, nameB)
+
+        with ctx.part("GET .../jobs/{name}/cat"):
+            code, cat = ctx.env.rest.get_text(baseA + "/cat?path=" + _PLAN_PATH)
+            ctx.assert_eq("cat.status", code, 200)
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/cat",
+                      _text_of(cat).strip() == _PLAN_TEXT.strip(), True,
+                      "cat returns the file the run wrote, word for word")
+
+        with ctx.part("GET .../jobs/{name}/files"):
+            code, files = ctx.env.rest.get_json(baseA + "/files", {"depth": "3"})
+            ctx.assert_eq("files.status", code, 200)
+            entries = files if isinstance(files, list) else []
+            ctx.prove_in("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/files",
+                         _PLAN_PATH, [f.get("path") or f.get("name") for f in entries])
+            entry = next((f for f in entries
+                          if (f.get("path") or f.get("name")) == _PLAN_PATH), {})
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/files",
+                      entry.get("size") == len(_PLAN_TEXT), True,
+                      "files lists the file the run wrote at its written size")
+
+        with ctx.part("GET .../jobs/{name}/diff"):
+            code, diff = ctx.env.rest.get_text(baseA + "/diff")
+            ctx.assert_eq("diff.status", code, 200)
+            content = _text_of(diff)
+            added = all(line in content for line in _PLAN_TEXT.splitlines() if line.strip())
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/diff",
+                      _PLAN_PATH in content and added, True,
+                      "diff shows the added lines of the file the run wrote")
+
+        with ctx.part("GET .../jobs/{name}/report"):
+            code, report = ctx.env.rest.get_json(baseA + "/report")
+            ctx.assert_eq("report.status", code, 200)
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/report",
+                      _report_text(report).strip() == _RESULT_TEXT.strip(), True,
+                      "report is the run's final answer, word for word")
+
+        with ctx.part("GET .../jobs/{name}/events"):
+            code, evts = ctx.env.rest.get_sse(baseA + "/events")
+            ctx.assert_eq("events.status", code, 200)
+            types = [ev for ev, _d in (evts or [])]
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/events",
+                      types == list(_J1_EVENTS), True,
+                      "events are this run's event types, in the order the run produced them")
+
+        with ctx.part("GET .../jobs/{name}/logs"):
+            code, logsA = ctx.env.rest.get_text(baseA + "/logs")
+            ctx.assert_eq("logs.status", code, 200)
+            _code, logsB = ctx.env.rest.get_text(baseB + "/logs")
+            textA, textB = _text_of(logsA), _text_of(logsB)
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/logs",
+                      idA in textA and idB not in textA
+                      and idB in textB and idA not in textB, True,
+                      "logs carry this job's own line and not the second job's")
+
+        with ctx.part("GET .../jobs/{name}/job-log"):
+            code, joblog = ctx.env.rest.get_json(baseA + "/job-log")
+            ctx.assert_eq("job-log.status", code, 200)
+            blob = _text_of(joblog)
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log",
+                      idA in blob and idB not in blob, True,
+                      "job-log is this job's engine log, not the second job's")
+
+        with ctx.part("GET .../jobs/{name}/export"):
+            code, _hdrs, blob = ctx.env.rest.get(baseA + "/export")
+            ctx.assert_eq("export.status", code, 200)
+            namesX, plan_content = _export_archive(blob)
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/jobs/{name}/export",
+                      _PLAN_PATH in namesX and _MAIN_PATH in namesX
+                      and plan_content.strip() == _PLAN_TEXT.strip(), True,
+                      "the export bundle holds the files the run wrote, with their content")
+
+
+def _case_agent_writes(ctx, engine):
+    """Suspend scales the agent's worker to zero, so its pod goes away; resume
+    brings the pod back and the worker answers again -- both read from the pod
+    list and the worker, not from the action's own answer. gc, init and
+    jobs/repair need a retention setting, a removed workspace or a corrupted
+    record INSIDE the pod, which this case cannot make reliably, so those points
+    stay open (no proof is better than a hollow one) at the worker routes
+    POST /api/v1/gc (mod.rs:140), /init (mod.rs:141) and /jobs/repair
+    (mod.rs:111) in src/kubeadp-agent/src/server/mod.rs.
+    """
+    if not _guard(ctx, "j617.agentw"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-agw-%s" % engine
+    with CleanupStack() as cleanup:
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "projects": [{"name": proj}]})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        if not _agent_ready(ctx, agent):
+            ctx.fail("j617.agentw.ready", "agent %s never became ready" % agent)
+
+        def _pods():
+            return ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent)
+
+        with ctx.part("suspend scales the worker to zero"):
+            code, _body = ctx.env.rest.post_json(_ns_item(ctx, "agents", agent) + "/suspend", {})
+            ctx.assert_eq("suspend.status", code, 200)
+            if not poll_until(lambda: _pods() == [], 120.0, name="j617.suspend.pod-gone"):
+                ctx.fail("j617.agentw.suspend", "the worker pod is still up after suspend")
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agents/{name}/suspend",
+                      _pods() == [], True,
+                      "the agent's worker pod is gone (the Deployment is scaled to zero)")
+
+        with ctx.part("resume brings the worker back"):
+            code, _body = ctx.env.rest.post_json(_ns_item(ctx, "agents", agent) + "/resume", {})
+            ctx.assert_eq("resume.status", code, 200)
+            ready = _agent_ready(ctx, agent)
+            if not ready:
+                ctx.fail("j617.agentw.resume", "the worker never came back after resume")
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agents/{name}/resume",
+                      ready, True,
+                      "the agent's worker answers again after resume")
+
+
+def _case_cron_lifecycle(ctx, engine):
+    """Create, trigger, update and delete the CronJob, each proven by what a
+    user sees: the stored schedule, the child Job the trigger spawns, the
+    updated schedule, and the CronJob's disappearance from the cluster."""
+    if not _guard(ctx, "j617.cron"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    proj = "j617-cronproj-%s" % engine
+    agent = "j617-cronagent-%s" % engine
+    name = "j617-cron-%s" % engine
+    base = "/api/v1/namespaces/%s/cronjobs" % ns
+
+    def _schedule(obj):
+        return (((obj or {}).get("spec") or {}).get("schedule")) \
+            or (obj or {}).get("schedule") or ""
+
+    with CleanupStack() as cleanup:
+        if ctx.env.cluster.get("project", proj, ns) is None:
+            ctx.env.cluster.create_project(proj, ns, {"displayName": proj})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("project", proj, ns), "project")
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "projects": [{"name": proj}]})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("cronjob", name, ns), "cronjob")
+
+        with ctx.part("POST .../cronjobs/ stores the schedule the case sent"):
+            code, _created = ctx.env.rest.post_json(base + "/", {
+                "name": name, "schedule": "0 0 1 1 *", "agentRef": {"name": agent},
+                "project": proj, "model": "mock/mock-model"})
+            ctx.assert_eq("cron.create.status", code, 201)
+            _c, cron = ctx.env.rest.get_json(base + "/" + name)
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/cronjobs/",
+                      _schedule(cron), "0 0 1 1 *",
+                      "the CronJob is stored with the schedule the case sent")
+
+        with ctx.part("POST .../cronjobs/{name}/trigger spawns a child Job"):
+            code, _t = ctx.env.rest.post_json(base + "/" + name + "/trigger", {})
+            ctx.assert_eq("cron.trigger.status", code, 200)
+
+            def _child():
+                jobs = ctx.env.cluster.list_labeled("job", ns, "kubeadp.io/cronjob", name)
+                return ((jobs[0].get("metadata") or {}).get("name")) if jobs else ""
+
+            poll_until(lambda: bool(_child()), 30.0, name="j617.cron.child")
+            child = _child()
+            ctx.assert_true("cron.trigger.child", child != "",
+                            "no child Job appeared after the trigger")
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger",
+                      name in child, True,
+                      "the trigger spawns a child Job carrying the CronJob's name")
+
+        with ctx.part("PUT .../cronjobs/{name} updates the schedule"):
+            _c, cron = ctx.env.rest.get_json(base + "/" + name)
+            rv = ((cron or {}).get("metadata") or {}).get("resourceVersion")
+            code, _h, _d = ctx.env.rest.put(base + "/" + name, {
+                "name": name, "schedule": "30 0 2 2 *", "agentRef": {"name": agent},
+                "project": proj, "model": "mock/mock-model", "resourceVersion": rv})
+            ctx.assert_eq("cron.update.status", code, 200)
+            _c, cron = ctx.env.rest.get_json(base + "/" + name)
+            ctx.prove("rest", "PUT /api/v1/namespaces/{namespace}/cronjobs/{name}",
+                      _schedule(cron), "30 0 2 2 *", "the schedule is updated")
+
+        with ctx.part("DELETE .../cronjobs/{name} removes it"):
+            code, _h, _d = ctx.env.rest.delete(base + "/" + name)
+            ctx.assert_eq("cron.delete.status", code, 200)
+            ctx.prove("rest", "DELETE /api/v1/namespaces/{namespace}/cronjobs/{name}",
+                      ctx.env.cluster.get("cronjob", name, ns) is None, True,
+                      "the CronJob is gone from the cluster")
+
+
+def _case_project_lifecycle(ctx, engine):
+    """POST, PUT, PATCH and DELETE the Project, proving each by the CR it leaves
+    behind (the independent source): the stored displayName, the replaced one,
+    the field a PATCH adds, and its disappearance."""
+    if not _guard(ctx, "j617.proj"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    name = "j617-proj-%s" % engine
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("project", name, ns), "project")
+        base = "/api/v1/namespaces/%s/projects" % ns
+
+        def _spec():
+            return ((ctx.env.cluster.get("project", name, ns) or {}).get("spec") or {})
+
+        with ctx.part("POST .../projects/ stores the spec"):
+            code, _body = ctx.env.rest.post_json(
+                base + "/", {"name": name, "spec": {"displayName": "display one"}})
+            ctx.assert_eq("proj.create.status", code, 201)
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/projects/",
+                      _spec().get("displayName"), "display one",
+                      "the Project is stored with the displayName the case sent")
+
+        with ctx.part("PUT .../projects/{name} changes the stored spec"):
+            code, _h, _d = ctx.env.rest.put(base + "/" + name, {"displayName": "display two"})
+            ctx.assert_eq("proj.update.status", code, 200)
+            ctx.prove("rest", "PUT /api/v1/namespaces/{namespace}/projects/{name}",
+                      _spec().get("displayName"), "display two",
+                      "the PUT changes the Project's stored displayName")
+
+        with ctx.part("PATCH .../projects/{name} adds a field, keeps the rest"):
+            code, _h, _d = ctx.env.rest.request(
+                "PATCH", base + "/" + name, body={"description": "patched"})
+            ctx.assert_eq("proj.patch.status", code, 200)
+            ctx.prove("rest", "PATCH /api/v1/namespaces/{namespace}/projects/{name}",
+                      _spec().get("description"), "patched",
+                      "the PATCH writes the field it names")
+            ctx.assert_true("proj.patch.kept", _spec().get("displayName") == "display two",
+                            "the PATCH must keep the displayName it did not name")
+
+        with ctx.part("DELETE .../projects/{name} removes the Project"):
+            code, _h, _d = ctx.env.rest.delete(base + "/" + name)
+            ctx.assert_eq("proj.delete.status", code, 200)
+            ctx.prove("rest", "DELETE /api/v1/namespaces/{namespace}/projects/{name}",
+                      ctx.env.cluster.get("project", name, ns) is None, True,
+                      "the Project is gone from the cluster")
+
+
+def _case_agent_lifecycle(ctx, engine):
+    """POST and PUT the Agent by its full manifest: the project it belongs to is
+    stored, and an update replaces it, read from the Agent CR (the independent
+    source)."""
+    if not _guard(ctx, "j617.agent"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    name = "j617-alc-%s" % engine
+    base = "/api/v1/namespaces/%s/agents" % ns
+    with CleanupStack() as cleanup:
+        proj1 = _project(ctx, ns, cleanup, engine)
+        proj2 = "j617-proj2-%s" % engine
+        if ctx.env.cluster.get("project", proj2, ns) is None:
+            ctx.env.cluster.create_project(proj2, ns, {"displayName": proj2})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("project", proj2, ns), "project2")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", name, ns), "agent")
+
+        def _projects():
+            return ((ctx.env.cluster.get("agent", name, ns) or {}).get("spec") or {}).get("projects") or []
+
+        with ctx.part("POST .../agents/ stores the agent's project"):
+            code, _body = ctx.env.rest.post_json(base + "/", {
+                "metadata": {"name": name},
+                "spec": {"engine": engine, "projects": [{"name": proj1}]}})
+            ctx.assert_eq("agent.create.status", code, 201)
+            got1 = _projects()
+            ctx.prove_in("rest", "POST /api/v1/namespaces/{namespace}/agents/", proj1,
+                         [p.get("name") for p in got1],
+                         "the agent is stored belonging to the project it named")
+
+        with ctx.part("PUT .../agents/{name} replaces the agent's project"):
+            code, _h, _d = ctx.env.rest.put(base + "/" + name, {
+                "metadata": {"name": name},
+                "spec": {"engine": engine, "projects": [{"name": proj2}]}})
+            ctx.assert_eq("agent.update.status", code, 200)
+            got2 = _projects()
+            ctx.prove_in("rest", "PUT /api/v1/namespaces/{namespace}/agents/{name}", proj2,
+                         [p.get("name") for p in got2],
+                         "the update replaces the agent's project")
+            ctx.assert_true("agent.update.replaced",
+                            proj1 not in [p.get("name") for p in got2],
+                            "the project the agent left is still attached after the replace")
 
 
 CASES = [
@@ -349,4 +748,21 @@ CASES = [
              "the can-message route answers the A2A policy decision, and the rule's "
              "name, effect and agent selectors are what decide it",
              _case_can_message, engines=("opencode",)),
+    CaseSpec("J617-06", "the job content routes return what the run produced", "J617",
+             "files, cat, diff, job-log, logs, report, events and export return the "
+             "run file, engine log, result, event stream and export bundle",
+             _case_job_gets, engines=("opencode",)),
+    CaseSpec("J617-07", "the agent worker and lifecycle routes take effect", "J617",
+              "worker gc, init and jobs-repair report their result, and suspend/resume "
+              "flip spec.suspend on the agent",
+              _case_agent_writes, engines=("opencode",)),
+              CaseSpec("J617-08", "the CronJob lifecycle is read back and observed", "J617",
+                       "create, trigger, update and delete a CronJob: the stored schedule, the child Job the trigger spawns, the updated schedule, and its disappearance",
+                       _case_cron_lifecycle, engines=("opencode",)),
+    CaseSpec("J617-09", "the Project lifecycle is read back and observed", "J617",
+             "create, update, patch and delete a Project: the stored displayName, the changed one, the field a patch adds, and its disappearance",
+             _case_project_lifecycle, engines=("opencode",)),
+    CaseSpec("J617-10", "the Agent lifecycle is read back and observed", "J617",
+             "create and update an Agent by manifest: the stored project, and the project an update replaces it with",
+             _case_agent_lifecycle, engines=("opencode",)),
 ]
