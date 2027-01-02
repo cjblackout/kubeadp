@@ -22,8 +22,15 @@ SKIP = re.compile(
     r"(^|/)(vendor|node_modules|dist|testdata|tests?|__tests__|mocks?|e2e|fake|website|docs|hack)(/|$)"
     r"|_test\.go$|_tests?\.rs$|\.test\.tsx?$|\.spec\.ts$|zz_generated|\.gen\.ts|generated|openapi.*\.ts$")
 CODE = re.compile(r"\.(go|rs|tsx?)$")
-TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|`[^`]*`|\w+|[^\w\s]')
-COMMENT = re.compile(r'("(?:\\.|[^"\\\n])*"|`[^`]*`)|//[^\n]*|/\*.*?\*/', re.S)
+CHAR = r"'(?:\\[^\n]{1,10}?|[^'\\\n])'"
+STRINGS = {
+    "rs": r'b?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|' + CHAR,
+    "go": r'()`[^`]*`|"(?:\\.|[^"\\\n])*"|' + CHAR,
+    "ts": r"""()`(?:\\[\s\S]|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""",
+}
+STRINGS["tsx"] = STRINGS["ts"]
+LEXERS = {kind: re.compile(r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|(?P<token>" + text.replace("\\1", "\\3") + r"|\w+|[^\w\s])")
+          for kind, text in STRINGS.items()}
 RUST_TESTS = re.compile(
     r"(?m)^( *)#\[cfg\((?:test|all\(test[^\n]*)\)\]\n(?: *#\[[^\n]*\n)* *(?:pub(?:\([a-z]+\))? )?mod \w+ \{\n")
 LONG_LINE = 140
@@ -49,8 +56,9 @@ def product_code(path, text):
     return "".join(out) + text[at:]
 
 
-def tokens(text):
-    return len(TOKEN.findall(COMMENT.sub(lambda m: m[1] or " ", text)))
+def tokens(path, text):
+    """A string counts as one token, whatever its length."""
+    return sum(1 for m in LEXERS[path.rsplit(".", 1)[1]].finditer(text) if m["token"])
 
 
 def read(commit, path):
@@ -65,7 +73,7 @@ def totals(commit):
         for member in tar:
             if member.isfile() and CODE.search(member.name) and not SKIP.search(member.name):
                 text = tar.extractfile(member).read().decode("utf-8", "replace")
-                sizes[area(member.name)] += tokens(product_code(member.name, text))
+                sizes[area(member.name)] += tokens(member.name, product_code(member.name, text))
     print(commit, *(f"{name} {n}" for name, n in sorted(sizes.items())), f"sum {sum(sizes.values())}", sep=" | ")
 
 
@@ -87,7 +95,7 @@ def files(base, commit, paths):
         if not CODE.search(path) or SKIP.search(path):
             continue
         old, new = read(base, path), read(commit, path)
-        was, now = tokens(old), tokens(new)
+        was, now = tokens(path, old), tokens(path, new)
         old_sum, new_sum = old_sum + was, new_sum + now
         before = [a + b for a, b in zip(before, reading(old))]
         after = [a + b for a, b in zip(after, reading(new))]
