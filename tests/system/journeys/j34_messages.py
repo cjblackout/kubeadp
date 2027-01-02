@@ -432,7 +432,7 @@ def run_same_agent(ctx, engine) -> None:
                  "to": {"kind": "agent", "name": agent},
                  "id": "j34-same-1", "text": "self", "sender": "self"},
                 headers=hdrs)
-            ctx.assert_eq("sameagent.self.code (defect: A2A self-message returned 401)", code, 200)
+            ctx.assert_eq("sameagent.self.code", code, 200)
             ctx.assert_true("sameagent.self.delivered",
                             (resp or {}).get("delivered") is True,
                             "resp=%r" % resp)

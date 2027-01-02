@@ -161,7 +161,7 @@ def run_git_skills(ctx, engine) -> None:
     s_code, _ = _retry_transient(ctx.env.rest.post_json, _path(ctx, NAME, "start"))
     ctx.assert_eq("start.code", s_code, 200)
     ctx.prove("cluster", "start effect", _wait_status(ctx, "phase"), "Running",
-              "start.phase.running (defect: session stayed Pending after start)")
+              "start.phase.running")
 
     # The git context materialises the requested ref's tree under the mount
     # path. Read it back through the worker's /files surface (the effect).

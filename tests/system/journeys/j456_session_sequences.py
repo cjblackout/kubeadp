@@ -263,7 +263,7 @@ def run_session_pod_roll(ctx, engine):
                                    desc="Applied=False/RequiresPodRoll")
         except TimeoutError:
             roll_cond = None
-        ctx.assert_eq("j456.roll.requires-pod-roll (defect: controller never surfaced Applied=False/RequiresPodRoll)",
+        ctx.assert_eq("j456.roll.requires-pod-roll",
                       (roll_cond or {}).get("reason"), "RequiresPodRoll",
                       detail="the controller never surfaced the pending "
                              "roll: %r" % (roll_cond,))

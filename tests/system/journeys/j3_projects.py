@@ -279,7 +279,7 @@ def run_private_repo_creds(ctx, engine):
                     "body=%r" % (br_body,))
     ctx.prove("rest", "GET " + br_path,
               (br_body or {}).get("default"), "main",
-              "branches.default (defect: default branch omitted/empty in branches response)")
+              "branches.default")
 
 
 # ---------------------------------------------------------------------------

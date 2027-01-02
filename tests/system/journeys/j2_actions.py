@@ -335,7 +335,7 @@ def run_interrupt(ctx, engine):
                              and job_worker(j).get("status") == "incomplete")
     conds = (fresh.get("status") or {}).get("conditions")
     sc = _cond_obj(conds, "Succeeded")
-    ctx.assert_true("crd.cond.Succeeded.False.Incomplete (defect: internal/controller/job_sync.go:1118)",
+    ctx.assert_true("crd.cond.Succeeded.False.Incomplete",
                     (sc or {}).get("status") == "False" and (sc or {}).get("reason") == "Incomplete",
                     "conds=%r" % conds)
     ctx.assert_eq("crd.worker.status.incomplete", job_worker(fresh).get("status"), "incomplete")

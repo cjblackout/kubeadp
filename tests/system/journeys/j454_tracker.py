@@ -274,7 +274,7 @@ def run_tracker_bridge(ctx, engine):
         })
         _wait_pod(ctx, sender, ns)
         out = cluster.exec_in_pod(sender, ns, ["python3", "-c", _POST])
-        ctx.assert_eq("j454.webhook.sent (env: tracker-bridge DNS unavailable)", out.strip()[-3:], "200",
+        ctx.assert_eq("j454.webhook.sent", out.strip()[-3:], "200",
                       detail="the webhook POST failed: %s" % out.strip()[-300:])
 
         # The tracked run the bridge created.

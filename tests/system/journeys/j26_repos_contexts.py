@@ -183,7 +183,6 @@ def run_from_patch(ctx, engine):
             code, text = -1, ""
         ctx.prove("rest", "GET /jobs/{name}/cat (running)",
                   code, 200, "cat.from_patch.code")
-        # Product note: /cat returned 409 Conflict while job was Running.
         ctx.prove_in("rest", "GET " + _job_path(ctx, name) + "/cat",
                      "patched", text or "", "cat.from_patch.content")
     else:
@@ -216,7 +215,6 @@ def run_context_refused_and_second(ctx, engine):
                                agent=AGENT, spec={"project": PROJ, "repository": REPO})
     first_name = first["metadata"]["name"]
     first_job_id = ((_fresh(ctx, first_name).get("status") or {}).get("jobId")) or ""
-    # Product defect: completed job must record status.jobId (seen empty).
     ctx.prove("crd", "job.status.jobId", bool(first_job_id), True,
               "first.jobId.present")
     if ctx.env.mode == "real":

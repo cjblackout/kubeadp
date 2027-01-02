@@ -70,7 +70,7 @@ def run_failed_retry_queue(ctx, engine):
             wait_terminal=True)["metadata"]["name"]
         cleanup.add(lambda n=stopped: ctx.env.cluster.delete_job(n, ctx.env.namespace),
                     "delete job " + stopped)
-        ctx.assert_eq("j463.stopped.failed (defect: j5_model_error ended Completed instead of Failed)", _phase(ctx, stopped), "Failed",
+        ctx.assert_eq("j463.stopped.failed", _phase(ctx, stopped), "Failed",
                       detail="the fault run did not fail")
         _retry_queued(ctx, stopped, "stop")
         code, status = _post_action(ctx, stopped, "/stop", {}, "stop")

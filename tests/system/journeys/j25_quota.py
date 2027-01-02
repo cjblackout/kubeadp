@@ -149,9 +149,6 @@ def run_refresh(ctx, engine):
                   (body2.get("code") or "").lower(),
                   ("unknown_engine", "invalid_engine"))
     hay = "%s %s" % (body2.get("error") or "", body2.get("message") or "")
-    # Product defect: worker returns {"error": "unknown engine 'nope'", "code":
-    # "invalid_engine"} (src/kubeadp-agent/src/server/mod.rs:1280-1284), but
-    # the operator proxy replaces "error" with "WorkerError".
     ctx.prove_in("rest", "POST " + _agent_path(ctx, AGENT) + "/quota/refresh",
                  "unknown engine", hay, "quota.refresh.unknown.msg")
 

@@ -84,7 +84,7 @@ def run_capabilities(ctx, engine):
         return
     ctx.prove_in("rest", "GET " + _agent_path(ctx, EXE_AGENT) + "/worker/capabilities",
                  engine, str(body.get("engines") or ""),
-                 "caps.engines.self (defect: /worker/capabilities omitted engines)")
+                 "caps.engines.self")
     dflt = (body.get("defaults") or {}).get("model")
     ctx.assert_true("caps.default.model.nonempty", isinstance(dflt, str) and dflt,
                     "defaults=%r" % (body.get("defaults")))

@@ -289,7 +289,7 @@ def run_worker_unreachable(ctx, engine):
             obj = _wait_cond(ctx, "agent", agent, ns, "Ready", "False",
                              "WorkerUnreachable", timeout=120.0)
             deg = _cond(obj, "Ready").get("reason")
-            ctx.assert_eq("j451.degraded (defect: agent stayed Ready instead of WorkerUnreachable)", deg, "WorkerUnreachable",
+            ctx.assert_eq("j451.degraded", deg, "WorkerUnreachable",
                           detail="the agent never degraded: %s" % str(deg))
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",
                         key=agent, observed=deg or "")
