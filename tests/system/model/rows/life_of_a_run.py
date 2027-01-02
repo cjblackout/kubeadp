@@ -315,7 +315,8 @@ def life_stop_twice(world, engine=None, run=None, **_):
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     code1, _ = ctx.env.rest.post_json(_job_path(world, name) + "/stop", {})
     ctx.assert_true("lor.stop2.first", 200 <= code1 < 300, "the first stop answered 2xx")
-    _wait(world, lambda: (_phase(world, name)) == "Completed", 180.0)
+    _wait(world, lambda: (_phase(world, name)) == "Completed"
+          and (_worker(world, name).get("status") or "") not in ("", "running", "starting"), 180.0)
     def _snap(obj):
         data = dict(obj or {})
         meta = dict(data.get("metadata") or {})
@@ -364,11 +365,12 @@ def life_message_while_tool_runs(world, engine=None, run=None, **_):
         raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
     ctx = world.ctx
     engine = _engine(world, engine)
-    name = _make(world, engine, "j1_edit", "scenario:j1_edit write a plan then run a tool",
+    name = _make(world, engine, "j4_busy", "scenario:j4_busy write a plan then run a tool",
                  wait_terminal=False)
     _wait(world, lambda: (_worker(world, name).get("status")) == "running", 180.0)
     worktree = _worktree(world, name)
     # The tool is SEEN running first: a process whose cwd is the worktree.
+    _wait(world, lambda: bool(_procs_by_worktree(world, name, worktree) or []), 60.0)
     ctx.assert_true("lor.msg.tool.running", bool(_procs_by_worktree(world, name, worktree) or []),
                     "the run's tool process is in /proc while it runs")
     msg = "ping while the tool runs #6"
