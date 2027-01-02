@@ -27,8 +27,8 @@ use crate::core::args::ProjectsArgs;
 use crate::core::config::Config;
 use crate::core::job::{compute_status, list_jobs, JobStatus};
 use crate::core::output::CommandOutput;
+use crate::core::source::place_taken_reasons;
 use crate::core::workspace_layout::{is_valid_key, project_checkout, project_source, repositories};
-
 /// Hard cap for one `git` lookup. The commands issue only local operations
 /// (`rev-parse`, `log -1`), so a few seconds is a wide margin over any
 /// healthy run while still bounding a hung git (network remote, NFS stall).
@@ -169,6 +169,8 @@ struct ProjectRow {
     checked_out_at: String,
     jobs_running: u64,
     jobs_total: u64,
+    /// Reason a repository has no checkout yet; empty when it is present.
+    note: String,
 }
 
 /// `(running, total)` job counts per project from the jobs database.
@@ -267,6 +269,32 @@ pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
             checked_out_at: checked_out_at(&dir),
             jobs_running,
             jobs_total,
+            note: String::new(),
+        });
+    }
+    // A repository whose checkout could not be made yet is reported too, with
+    // the reason the marker holds, so the control plane can name it.
+    let mut seen: std::collections::HashSet<String> = rows.iter().map(|r| r.name.clone()).collect();
+    for (name, reason) in place_taken_reasons(&config.workspace_root) {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let checkout = project_checkout(&config.workspace_root, &name)
+            .display()
+            .to_string();
+        rows.push(ProjectRow {
+            name,
+            path: checkout,
+            source: String::new(),
+            branch: String::new(),
+            head: String::new(),
+            head_date: String::new(),
+            head_subject: String::new(),
+            shallow: false,
+            checked_out_at: String::new(),
+            jobs_running: 0,
+            jobs_total: 0,
+            note: reason,
         });
     }
     rows.sort_by(|a, b| a.name.cmp(&b.name));
@@ -347,6 +375,7 @@ pub fn run(config: &Config, _args: &ProjectsArgs) -> Result<CommandOutput> {
                 "checked_out_at": r.checked_out_at,
                 "jobs_running": r.jobs_running,
                 "jobs_total": r.jobs_total,
+                "note": r.note,
             })
         })
         .collect();

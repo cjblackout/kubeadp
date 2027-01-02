@@ -471,7 +471,7 @@ fn reposync_failed_fetch_starts_with_the_existing_checkout() {
 }
 
 #[test]
-fn reposync_once_syncs_the_others_and_fails_for_a_missing_checkout() {
+fn reposync_once_syncs_the_others_and_leaves_a_marker_for_a_missing_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let remote = make_remote(dir.path(), "good", 1);
     let gone = dir.path().join("gone.git");
@@ -496,12 +496,24 @@ fn reposync_once_syncs_the_others_and_fails_for_a_missing_checkout() {
 
     let out = run_bin(&["--once"], &cfg, &[]);
     assert!(
-        !out.status.success(),
-        "a missing checkout must stop the start"
+        out.status.success(),
+        "a missing checkout must not stop the start: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
     assert!(
         linked_dir(&links.join("good")).join("file.txt").exists(),
         "the other repository must be there"
+    );
+    // The repository without a checkout leaves a marker beside its source with
+    // a one-line reason, so the worker refuses its jobs until it can be cloned.
+    let marker =
+        kubeadp_agent::core::source::place_taken_marker(&dir.path().join("roots").join("gone"))
+            .unwrap();
+    let reason = std::fs::read_to_string(&marker).expect("marker written");
+    assert!(!reason.trim().is_empty(), "the marker must hold the reason");
+    assert!(
+        !reason.lines().nth(1).is_some(),
+        "the marker must be one line"
     );
 }
 
@@ -869,11 +881,12 @@ fn reposync_loop_default_never_exits_and_a_broken_repo_does_not_block_the_good_o
     let _ = child.wait();
 }
 
-/// A positive `max_failures` still aborts: with `max_failures = 1` a single
-/// failing repository makes the loop exit non-zero (the first cycle is
-/// immediate, so this happens at startup).
+/// A positive `max_failures` must not take the sidecar down for a repository
+/// that never had a checkout: it is expected to keep retrying until the
+/// credential works. The loop keeps running and leaves a marker with the
+/// reason.
 #[test]
-fn reposync_loop_aborts_when_a_positive_max_failures_is_reached() {
+fn reposync_loop_never_aborts_for_a_repository_that_never_worked() {
     let dir = tempfile::tempdir().unwrap();
     let broken_url = dir
         .path()
@@ -894,10 +907,61 @@ fn reposync_loop_aborts_when_a_positive_max_failures_is_reached() {
     write_config(&cfg, &toml);
 
     let mut child = spawn_loop(&["--loop"], &cfg, &log);
-    // The loop must exit on the first consecutive failure.
+    // The loop must keep running: the missing checkout is never counted toward
+    // the abort.
+    assert!(
+        poll(30, 200, || child.try_wait().ok().flatten().is_none()),
+        "repo-sync --loop must not abort for a repository that never worked"
+    );
+    // ...and it leaves the marker with a reason beside the source.
+    let marker =
+        kubeadp_agent::core::source::place_taken_marker(&root.join("roots").join("broken"))
+            .unwrap();
+    assert!(
+        poll(30, 200, || marker.exists()),
+        "a repository without a checkout must leave a marker"
+    );
+    let reason = std::fs::read_to_string(&marker).unwrap();
+    assert!(!reason.trim().is_empty(), "the marker must hold the reason");
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// A positive `max_failures` still aborts for a repository that worked and
+/// then broke: that is a regression, not an initial failure, so it is counted.
+#[test]
+fn reposync_loop_aborts_when_a_checked_out_repository_breaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 1);
+    let root = dir.path().join("data");
+    let link = dir.path().join("workspace").join("proj");
+    let cfg = dir.path().join("cfg.toml");
+    let log = dir.path().join("loop.log");
+    let toml = format!(
+        "[repo_sync]\nmax_failures = 1\nrepos = [\n  \
+         {{ name = \"proj\", url = \"{}\", root = \"{}\", link = \"{}\", period_secs = 30 }},\n]\n",
+        remote.bare.to_str().unwrap(),
+        root.join("roots").join("proj").display(),
+        link.display(),
+    );
+    write_config(&cfg, &toml);
+
+    // First clone succeeds, so the repository has a checkout.
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Break the remote: now every fetch fails, and the repository that once
+    // worked aborts the loop once max_failures is reached.
+    std::fs::remove_dir_all(&remote.bare).unwrap();
+    let mut child = spawn_loop(&["--loop"], &cfg, &log);
     assert!(
         poll(30, 200, || child.try_wait().ok().flatten().is_some()),
-        "repo-sync --loop must exit once max_failures (1) is reached"
+        "repo-sync --loop must exit since a checked-out repository broke"
     );
     let status = child.wait().unwrap();
     assert!(
@@ -2166,12 +2230,23 @@ fn reposync_recurse_submodules_rejects_unsafe_gitmodules() {
         );
         let out = run_bin(&["--once"], &cfg, &[]);
         assert!(
-            !out.status.success(),
-            "case {name}: unsafe .gitmodules must be rejected"
+            out.status.success(),
+            "case {name}: the Agent must start even when a repository is refused"
         );
         assert!(
             !link.exists(),
             "case {name}: rejected checkout must not be linked"
+        );
+        let marker = marker_of(&cfg);
+        assert!(
+            marker.exists(),
+            "case {name}: a refused repository leaves a marker with the reason"
+        );
+        let reason = std::fs::read_to_string(&marker).unwrap();
+        let line = reason.trim();
+        assert!(
+            !line.is_empty() && !line.contains('\n'),
+            "case {name}: marker holds a one-line reason, got {reason:?}"
         );
     }
 }
