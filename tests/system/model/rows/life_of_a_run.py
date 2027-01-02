@@ -493,14 +493,14 @@ def life_uses_model(world, engine=None, run=None, **_):
     b = _make(world, engine, "j1_edit", "scenario:j1_edit two",
               spec={"model": "mock-model-b"})
     _wait(world, lambda: _worker(world, b).get("status") == "done", 240.0)
-    extras = _job_extras(world, b)
-    models = [e.get("model") or "" for e in extras]
-    ctx.assert_true("lor.model.a", "mock-model-a" in models,
+    models_a = [e.get("model") or "" for e in _job_extras(world, a)]
+    models_b = [e.get("model") or "" for e in _job_extras(world, b)]
+    ctx.assert_true("lor.model.a", "mock-model-a" in models_a,
                     "the engine received the spec's first model")
-    ctx.assert_true("lor.model.b", "mock-model-b" in models,
+    ctx.assert_true("lor.model.b", "mock-model-b" in models_b,
                     "the engine received the spec's second model")
     # the two distinct values followed one another
-    ctx.assert_true("lor.model.distinct", len(set(models)) >= 2,
+    ctx.assert_true("lor.model.distinct", len(set(models_a + models_b)) >= 2,
                     "the engine received two different models")
 
 
