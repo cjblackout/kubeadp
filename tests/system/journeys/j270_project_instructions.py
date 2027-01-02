@@ -23,6 +23,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec  # noqa: E402
+from probes import find_instructions_file_sh  # noqa: E402
 
 _MARKER = "j270-project-instr-marker"
 # The per-engine instructions file the project's text lands in
@@ -69,19 +70,11 @@ def run_project_instructions(ctx, engine) -> None:
             "agentRef": {"name": ag}, "project": proj,
             "model": "mock-model-a",
             # The worker materialises engine instructions into creds_dir/settings/
-            # (run_settings.rs:362, 407, 571) and passes the opencode path via
-            # OPENCODE_CONFIG_CONTENT instructions[].
+            # (run_settings.rs:362, 407, 571); locate via runner/probes.py (node).
             "description": (
-                "RUN: P=$(python3 -c 'import json,os; "
-                "c=json.loads(os.environ.get(\"OPENCODE_CONFIG_CONTENT\",\"{}\")); "
-                "ps=c.get(\"instructions\") or []; "
-                "print(next((p for p in ps if \"%s\" in open(p).read()), \"\"))' "
-                "2>/dev/null); "
-                "if [ -z \"$P\" ]; then "
-                "P=$(grep -rl '%s' / \"$HOME\" /tmp /var 2>/dev/null "
-                "| grep -E '%s' | head -1); fi; "
+                "RUN: %s; "
                 "echo \"$P\" > .instpath; echo ok > .done"
-                % (_MARKER, _MARKER, _INSTR_FILE)
+                % find_instructions_file_sh(_MARKER, engine)
             ),
         }
         j = c.create_job(job, ns, spec, "noop", engine,
