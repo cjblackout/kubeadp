@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import uuid
 
 _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
@@ -108,7 +109,8 @@ def _contexts(ctx, engine) -> None:
              "model": "mock-model-a",
              "spec": {
                  "acceptTerms": True, "sandbox": True,
-                 "sessionId": "COOL-conv-%s" % engine,
+                 "sessionId": str(uuid.uuid5(uuid.NAMESPACE_DNS,
+                                             "j524-" + engine)),
                  "contexts": [{
                      "name": "note", "type": "text",
                      "text": marker,
