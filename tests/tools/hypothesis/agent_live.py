@@ -565,23 +565,19 @@ def build_agent_machine(
     batch_size: int = 6,
 ) -> type[RuleBasedStateMachine]:
     selectable = sorted(field_strategies.keys())
-    rr_idx = [0]
     metrics: Dict[str, Any] = {
         "fields_reached": set(),
         "fields_attempted": set(),
         "step_times": [],
         "failure_steps": [],
+        "errors": [],
         "fresh_checks": 0,
     }
 
-    def _next_fields() -> List[str]:
-        if not selectable:
-            return []
+    def _batch(start: int) -> List[str]:
+        """The batch_size fields from ``start`` on: an example counts for itself, so that its replay draws the same."""
         count = min(max(1, batch_size), len(selectable))
-        start = rr_idx[0]
-        picked = [selectable[(start + i) % len(selectable)] for i in range(count)]
-        rr_idx[0] = (start + count) % len(selectable)
-        return picked
+        return [selectable[(start + i) % len(selectable)] for i in range(count)]
 
     class AgentLiveMachine(RuleBasedStateMachine):
         def __init__(self) -> None:
@@ -592,6 +588,7 @@ def build_agent_machine(
             self.refused_active = False
             self.last_changed: List[str] = []
             self.example_failed = False
+            self.next_field: Optional[int] = None
             ok, err = adapter.apply_agent(adapter.agent_name, self.spec)
             if not ok:
                 raise ClusterError(f"failed to apply base Agent spec: {err}")
@@ -634,6 +631,7 @@ def build_agent_machine(
                 steps_txt = "\n".join(
                     f"  {i + 1}. {s}" for i, s in enumerate(self.steps)
                 )
+                metrics["errors"].append({"errors": errs, "steps": list(self.steps)})
                 raise AssertionError("; ".join(errs) + "\nSteps:\n" + steps_txt)
 
         def teardown(self) -> None:
@@ -652,7 +650,10 @@ def build_agent_machine(
         @rule(data=st.data())
         def change_fields(self, data: st.DataObject) -> None:
             self._guard()
-            fields = _next_fields()
+            if self.next_field is None:
+                self.next_field = data.draw(st.integers(0, max(0, len(selectable) - 1)), label="first field")
+            fields = _batch(self.next_field) if selectable else []
+            self.next_field += len(fields)
             prev_spec = copy.deepcopy(self.spec)
             prev_norm = normalize_objects(
                 adapter.managed_objects(adapter.agent_name),
@@ -812,6 +813,7 @@ def run_live(
         out["status"] = "failed"
         out["error"] = str(exc)
         out["failure_steps"] = list(cls.metrics.get("failure_steps") or [])
+        out["errors"] = list(cls.metrics.get("errors") or [])
     m = cls.metrics
     avg_s = sum(m["step_times"]) / len(m["step_times"]) if m["step_times"] else 0.0
     reached = len(m["fields_reached"])

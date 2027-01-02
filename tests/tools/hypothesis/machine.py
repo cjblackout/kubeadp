@@ -410,14 +410,14 @@ def build_machine_class(
 
             obj, errs = _eval()
             want_phase = self.model.expected_phase()
-            # Pending between resume and Stopped/Running is a passing transition state; wait up to 90 s.
+            # A start or a stop takes effect later, with Pending or the old phase until then; wait up to 90 s.
             if (
                 errs
                 and self.model.exists
                 and not self.model.deleting
                 and want_phase in ("Running", "Stopped")
                 and obj is not None
-                and ((obj.get("status") or {}).get("phase") == "Pending")
+                and ((obj.get("status") or {}).get("phase") != want_phase)
             ):
                 t0 = time.monotonic()
                 deadline = t0 + adapter.transient_timeout
@@ -425,12 +425,12 @@ def build_machine_class(
                     time.sleep(min(adapter.poll_interval, max(0.01, deadline - time.monotonic())))
                     obj, errs = _eval()
                     cur_phase = ((obj or {}).get("status") or {}).get("phase")
-                    if cur_phase != "Pending":
+                    if cur_phase == want_phase and not errs:
                         break
                 waited = round(time.monotonic() - t0, 3)
                 transient_pending_s.append(waited)
                 if errs:
-                    errs.append(f"stayed in transient Pending/mismatch for {waited}s (limit {adapter.transient_timeout}s)")
+                    errs.append(f"did not reach {want_phase} for {waited}s (limit {adapter.transient_timeout}s)")
 
             if errs:
                 if not failure_trace or len(self.steps) <= len(failure_trace[0]):

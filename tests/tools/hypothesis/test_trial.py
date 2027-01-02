@@ -320,7 +320,7 @@ class StateMachineAndDefectTests(unittest.TestCase):
         m.resume_agent()
         with self.assertRaises(AssertionError) as ctx:
             m.state_matches_model()
-        self.assertIn("stayed in transient Pending/mismatch", str(ctx.exception))
+        self.assertIn("did not reach", str(ctx.exception))
 
     def test_missing_agent_raises_instead_of_skipping(self) -> None:
         cluster = FakeCluster()

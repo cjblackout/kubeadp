@@ -487,7 +487,7 @@ class AgentLiveTests(unittest.TestCase):
             )
         self.assertEqual(res["status"], "passed", res)
         self.assertGreaterEqual(res["fields_reached"], 20, res)
-        self.assertEqual(res["fields_attempted"], 30, res)
+        self.assertGreaterEqual(res["fields_attempted"], 20, res)
         self.assertLess(res["fresh_checks"], 10, res)
 
     def test_insufficient_coverage_fails_nonzero(self) -> None:
