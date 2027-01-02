@@ -102,14 +102,14 @@ def _case_team_not_found(ctx, engine):
     cluster.apply(_base_agent(name, ns, proj, {"teamRef": {"name": missing_team}}))
     fresh = _wait_agent(
         cluster, name, ns,
-        lambda o: (o.get("status") or {}).get("ready") is False
+        lambda o: not (o.get("status") or {}).get("ready")
         and _has_cond(o, "TeamValid", "False", "TeamNotFound")
         and "TeamNotFound" in cluster.events_for("Agent", name, ns),
         "Agent %s TeamNotFound" % name,
     )
     st = fresh.get("status") or {}
 
-    ctx.prove("crd", "Agent.status.ready", st.get("ready"), False,
+    ctx.prove("crd", "Agent.status.ready", bool(st.get("ready")), False,
               "j76.team_not_found.ready")
     prove_outcome(
         ctx, "Agent", name,
@@ -139,7 +139,7 @@ def _case_user_suspended(ctx, engine):
     fresh = _wait_agent(
         cluster, name, ns,
         lambda o: (o.get("status") or {}).get("suspended") is True
-        and (o.get("status") or {}).get("ready") is False
+        and not (o.get("status") or {}).get("ready")
         and _has_cond(o, "Suspended", "True", "UserRequested")
         and "UserSuspended" in cluster.events_for("Agent", name, ns),
         "Agent %s UserSuspended" % name,
@@ -147,7 +147,7 @@ def _case_user_suspended(ctx, engine):
     st = fresh.get("status") or {}
     ctx.prove("crd", "Agent.status.suspended", st.get("suspended"), True,
               "j76.user_suspended.flag")
-    ctx.prove("crd", "Agent.status.ready", st.get("ready"), False,
+    ctx.prove("crd", "Agent.status.ready", bool(st.get("ready")), False,
               "j76.user_suspended.ready")
     # The Suspended CONDITION reason is UserRequested (agent_controller.go
     # setAgentCondition Suspended/True/UserRequested); the emitted EVENT name
