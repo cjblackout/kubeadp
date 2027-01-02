@@ -601,3 +601,32 @@ func TestSetQuotaOKCondition(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncRepositoriesCondition(t *testing.T) {
+	r := &AgentReconciler{}
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+	}
+	// A stale condition from an earlier state is cleared, then set again.
+	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+		Type:    AgentConditionRepositoriesReady,
+		Status:  metav1.ConditionFalse,
+		Reason:  ReasonRepositoryUnavailable,
+		Message: "old/ctx: old reason",
+	})
+	r.syncRepositoriesCondition(agent, []string{"bad/ctx: cannot clone: authentication failed."})
+	cond := meta.FindStatusCondition(agent.Status.Conditions, AgentConditionRepositoriesReady)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != ReasonRepositoryUnavailable {
+		t.Fatalf("want RepositoriesReady=False/%s, got %+v", ReasonRepositoryUnavailable, cond)
+	}
+	want := "bad/ctx: cannot clone: authentication failed."
+	if cond.Message != want {
+		t.Fatalf("message: want %q, got %q", want, cond.Message)
+	}
+
+	// Once every repository is checked out the condition is removed.
+	r.syncRepositoriesCondition(agent, nil)
+	if meta.FindStatusCondition(agent.Status.Conditions, AgentConditionRepositoriesReady) != nil {
+		t.Fatalf("expected RepositoriesReady to be removed once every repo is checked out")
+	}
+}

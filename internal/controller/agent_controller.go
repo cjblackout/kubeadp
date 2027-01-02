@@ -75,6 +75,17 @@ const (
 	// claim capacity reaches the wanted size and no filesystem resize is pending.
 	AgentConditionStorageExpansion = "StorageExpansion"
 
+	// AgentConditionRepositoriesReady is False (reason RepositoryUnavailable)
+	// while one of the Agent's repositories has no checkout yet. Ready stays
+	// True: the Agent runs, that Project is refused until its repository can be
+	// cloned. It is removed once every repository is checked out.
+	AgentConditionRepositoriesReady = "RepositoriesReady"
+
+	// RepositoryUnavailable is the reason for AgentConditionRepositoriesReady
+	// while a repository of the Agent has no checkout yet; the message is
+	// "<project>/<repository>: <reason>".
+	ReasonRepositoryUnavailable = "RepositoryUnavailable"
+
 	// pvcExpansionRetryInterval is how long the controller waits before retrying
 	// a refused PVC expansion (quota, admission policy, Forbidden on StorageClass)
 	// so it does not loop tightly against the API server.

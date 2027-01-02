@@ -134,6 +134,8 @@ type ProjectEntry struct {
 	Shallow      bool   `json:"shallow"`
 	CheckoutTime string `json:"checkout_time,omitempty"`
 	JobsCount    int    `json:"jobs_count,omitempty"`
+	// Note is the reason a repository has no checkout yet (empty when checked out).
+	Note string `json:"note,omitempty"`
 }
 
 // ProjectsResponse represents GET /api/v1/projects.
