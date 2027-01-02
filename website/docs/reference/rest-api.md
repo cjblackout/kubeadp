@@ -1,7 +1,51 @@
 # REST API
 
-Reference for every route of the kubeadp server REST API, generated from the route authorization table in `internal/server/authz.go`. Every route requires the listed permission on `kubeadp.io` resources (checked with a SubjectAccessReview; the server acts as the caller).
+Reference for every route of the kubeadp server REST API, generated from the route table in `internal/server/routes.go`. Every route requires the listed permission on `kubeadp.io` resources (checked with a SubjectAccessReview; the server acts as the caller).
 
+## agents
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/api/v1/a2a/v1/audit` | `get` on `agents` (subresource `a2a/audit`) |
+| GET | `/api/v1/a2a/v1/directory` | `list` on `agents` |
+| GET | `/api/v1/agents` | `list` on `agents` |
+| GET | `/api/v1/namespaces/{namespace}/agents/` | `list` on `agents` |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}` | `get` on `agents` |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/pods` | `get` on `agents` (subresource `pods`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` | `get` on `agents` (subresource `pods/log`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/quota` | `get` on `agents` (subresource `quota`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/terminal` | `create` on `agents` (subresource `terminal`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods` | `get` on `agents` (subresource `worker/auth`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `get` on `agents` (subresource `worker/auth`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities` | `get` on `agents` (subresource `worker/capabilities`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/info` | `get` on `agents` (subresource `worker/info`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `get` on `agents` (subresource `worker/jobs`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `get` on `agents` (subresource `worker/models`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/projects` | `get` on `agents` (subresource `worker/projects`) |
+| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/quota` | `get` on `agents` (subresource `worker/quota`) |
+| GET | `/api/v1/namespaces/{namespace}/references/{kind}` | `list` on `agents` |
+| GET | `/api/v1/namespaces/{namespace}/references/{kind}/{name}/keys` | `list` on `agents` |
+| GET | `/api/v1/namespaces/{namespace}/storageclasses` | `create` on `agents` |
+| GET | `/api/v1/namespaces/{namespace}/teams/` | `list` on `agents` (subresource `teams`) |
+| GET | `/api/v1/namespaces/{namespace}/teams/{group}` | `get` on `agents` (subresource `teams`) |
+| GET | `/api/v1/schemas/{kind}` | `list` on `agents` |
+| POST | `/api/v1/namespaces/{namespace}/agents/` | `create` on `agents` |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/quota/refresh` | `update` on `agents` (subresource `quota`) |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/resume` | `update` on `agents` |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/suspend` | `update` on `agents` |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/update-now` | `update` on `agents` |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel` | `update` on `agents` (subresource `worker/auth`) |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code` | `update` on `agents` (subresource `worker/auth`) |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start` | `update` on `agents` (subresource `worker/auth`) |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/gc` | `update` on `agents` (subresource `worker/maintenance`) |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/init` | `update` on `agents` (subresource `worker/maintenance`) |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `update` on `agents` (subresource `worker/jobs`) |
+| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair` | `update` on `agents` (subresource `worker/jobs`) |
+| PUT | `/api/v1/namespaces/{namespace}/agents/{name}` | `update` on `agents` |
+| PUT | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials` | `update` on `agents` (subresource `worker/auth`) |
+| PATCH | `/api/v1/namespaces/{namespace}/agents/{name}` | `update` on `agents` |
+| DELETE | `/api/v1/namespaces/{namespace}/agents/{name}` | `delete` on `agents` |
+| DELETE | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}` | `update` on `agents` (subresource `worker/auth`) |
 ## jobs
 
 | Method | Path | Permission |
@@ -93,50 +137,24 @@ Reference for every route of the kubeadp server REST API, generated from the rou
 | PATCH | `/api/v1/namespaces/{namespace}/agentsessions/{name}` | `update` on `agentsessions` |
 | DELETE | `/api/v1/namespaces/{namespace}/agentsessions/{name}` | `delete` on `agentsessions` |
 | DELETE | `/api/v1/namespaces/{namespace}/agentsessions/{name}/share` | `update` on `agentsessions` (subresource `share`) |
-## agents
+## teams
 
 | Method | Path | Permission |
 |---|---|---|
-| GET | `/api/v1/a2a/v1/audit` | `get` on `agents` (subresource `a2a/audit`) |
-| GET | `/api/v1/a2a/v1/directory` | `list` on `agents` |
-| GET | `/api/v1/agents` | `list` on `agents` |
-| GET | `/api/v1/namespaces/{namespace}/agents/` | `list` on `agents` |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}` | `get` on `agents` |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/pods` | `get` on `agents` (subresource `pods`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` | `get` on `agents` (subresource `pods/log`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/quota` | `get` on `agents` (subresource `quota`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/terminal` | `create` on `agents` (subresource `terminal`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods` | `get` on `agents` (subresource `worker/auth`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `get` on `agents` (subresource `worker/auth`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities` | `get` on `agents` (subresource `worker/capabilities`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/info` | `get` on `agents` (subresource `worker/info`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `get` on `agents` (subresource `worker/jobs`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `get` on `agents` (subresource `worker/models`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/projects` | `get` on `agents` (subresource `worker/projects`) |
-| GET | `/api/v1/namespaces/{namespace}/agents/{name}/worker/quota` | `get` on `agents` (subresource `worker/quota`) |
-| GET | `/api/v1/namespaces/{namespace}/references/{kind}` | `list` on `agents` |
-| GET | `/api/v1/namespaces/{namespace}/references/{kind}/{name}/keys` | `list` on `agents` |
-| GET | `/api/v1/namespaces/{namespace}/storageclasses` | `create` on `agents` |
-| GET | `/api/v1/namespaces/{namespace}/teams/` | `list` on `agents` (subresource `teams`) |
-| GET | `/api/v1/namespaces/{namespace}/teams/{group}` | `get` on `agents` (subresource `teams`) |
-| GET | `/api/v1/schemas/{kind}` | `list` on `agents` |
-| POST | `/api/v1/namespaces/{namespace}/agents/` | `create` on `agents` |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/quota/refresh` | `update` on `agents` (subresource `quota`) |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/resume` | `update` on `agents` |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/suspend` | `update` on `agents` |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/update-now` | `update` on `agents` |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel` | `update` on `agents` (subresource `worker/auth`) |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code` | `update` on `agents` (subresource `worker/auth`) |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start` | `update` on `agents` (subresource `worker/auth`) |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/gc` | `update` on `agents` (subresource `worker/maintenance`) |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/init` | `update` on `agents` (subresource `worker/maintenance`) |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `update` on `agents` (subresource `worker/jobs`) |
-| POST | `/api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair` | `update` on `agents` (subresource `worker/jobs`) |
-| PUT | `/api/v1/namespaces/{namespace}/agents/{name}` | `update` on `agents` |
-| PUT | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials` | `update` on `agents` (subresource `worker/auth`) |
-| PATCH | `/api/v1/namespaces/{namespace}/agents/{name}` | `update` on `agents` |
-| DELETE | `/api/v1/namespaces/{namespace}/agents/{name}` | `delete` on `agents` |
-| DELETE | `/api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}` | `update` on `agents` (subresource `worker/auth`) |
+| POST | `/api/v1/namespaces/{namespace}/teams` | `create` on `teams` |
+| POST | `/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move` | `update` on `teams` |
+| PUT | `/api/v1/namespaces/{namespace}/teams/{group}` | `update` on `teams` |
+| DELETE | `/api/v1/namespaces/{namespace}/teams/{group}` | `delete` on `teams` |
+## a2apolicies
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/api/v1/namespaces/{namespace}/a2a/can-message` | `get` on `a2apolicies` |
+| GET | `/api/v1/namespaces/{namespace}/a2apolicies/` | `list` on `a2apolicies` |
+| GET | `/api/v1/namespaces/{namespace}/a2apolicies/{name}` | `get` on `a2apolicies` |
+| POST | `/api/v1/namespaces/{namespace}/a2apolicies` | `create` on `a2apolicies` |
+| PUT | `/api/v1/namespaces/{namespace}/a2apolicies/{name}` | `update` on `a2apolicies` |
+| DELETE | `/api/v1/namespaces/{namespace}/a2apolicies/{name}` | `delete` on `a2apolicies` |
 ## kubeadpconfigs
 
 | Method | Path | Permission |
@@ -158,24 +176,6 @@ Reference for every route of the kubeadp server REST API, generated from the rou
 | PUT | `/api/v1/namespaces/{namespace}/projects/{name}` | `update` on `projects` |
 | PATCH | `/api/v1/namespaces/{namespace}/projects/{name}` | `update` on `projects` |
 | DELETE | `/api/v1/namespaces/{namespace}/projects/{name}` | `delete` on `projects` |
-## teams
-
-| Method | Path | Permission |
-|---|---|---|
-| POST | `/api/v1/namespaces/{namespace}/teams` | `create` on `teams` |
-| POST | `/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move` | `update` on `teams` |
-| PUT | `/api/v1/namespaces/{namespace}/teams/{group}` | `update` on `teams` |
-| DELETE | `/api/v1/namespaces/{namespace}/teams/{group}` | `delete` on `teams` |
-## a2apolicies
-
-| Method | Path | Permission |
-|---|---|---|
-| GET | `/api/v1/namespaces/{namespace}/a2a/can-message` | `get` on `a2apolicies` |
-| GET | `/api/v1/namespaces/{namespace}/a2apolicies/` | `list` on `a2apolicies` |
-| GET | `/api/v1/namespaces/{namespace}/a2apolicies/{name}` | `get` on `a2apolicies` |
-| POST | `/api/v1/namespaces/{namespace}/a2apolicies` | `create` on `a2apolicies` |
-| PUT | `/api/v1/namespaces/{namespace}/a2apolicies/{name}` | `update` on `a2apolicies` |
-| DELETE | `/api/v1/namespaces/{namespace}/a2apolicies/{name}` | `delete` on `a2apolicies` |
 ## access
 
 | Method | Path | Permission |
