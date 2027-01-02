@@ -30,18 +30,60 @@ import (
 // deleted and created again.
 const workerTokenRefusedReason = "WorkerTokenRefused"
 
-// syncAgentWorker reads info, capabilities, models, quota, projects, auth status,
-// and auth status from the worker via the internal/kubeadp client and mirrors
-// them into agent.Status.Worker.
-// Sync interval is 30s (5s until first success).
+// syncEvent describes one event to emit for the Agent.
+type syncEvent struct{ typ, reason, action, msg string }
+
+// emitIf records the events for an Agent on the recorder when one is present.
+func emitIf(r *AgentReconciler, a *kubeadpv1alpha1.Agent, evs []syncEvent) {
+	if r == nil || r.Recorder == nil {
+		return
+	}
+	for _, e := range evs {
+		r.Recorder.Eventf(a, nil, e.typ, e.reason, e.action, "%s", e.msg)
+	}
+}
+
+// convertJSON converts between types that share identical JSON tags, so a
+// worker response can be mirrored into the matching API status type without
+// copying every field by hand.
+func convertJSON[T any](in any) (T, error) {
+	var out T
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
+type agentWorkerRead struct {
+	now           time.Time
+	info          *kubeadp.ServerInfo
+	infoErr       error
+	caps          *kubeadp.CapabilitiesResponse
+	capsRevision  string
+	models        []kubeadp.ModelEntry
+	quota         *kubeadp.QuotaResponse
+	quotaErr      error
+	quotaProvider *kubeadpv1alpha1.QuotaProvider
+	projects      []kubeadp.ProjectEntry
+	auth          *kubeadp.AuthStatusResponse
+	mountFindings []string
+	mountErr      error
+	pvcActual     map[string]int64
+	pvcReadErr    map[string]bool
+}
+
+// syncAgentWorker reads the worker (info, capabilities, models, quota,
+// projects, auth), decides the next status purely, and emits events. The sync
+// runs every 30s (5s until the first success), and each read carries its own
+// bounded deadline so one slow endpoint never stalls the whole loop.
 func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1alpha1.Agent) (time.Duration, error) {
 	logger := log.FromContext(ctx)
-
 	if agent.Status.URL == "" {
 		return 5 * time.Second, nil
 	}
 
-	// Read Secret token with bounded deadline
+	// Read the Secret token with a bounded deadline.
 	secret := &corev1.Secret{}
 	secretKey := types.NamespacedName{Name: KubeadpSecretNameFor(agent), Namespace: agent.Namespace}
 	secCtx, cancelSec := context.WithTimeout(ctx, workerCallTimeout)
@@ -55,419 +97,399 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		}
 		return 0, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
 	}
-	token := strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey]))
 
-	wclient, err := kubeadp.New(agent.Status.URL, token)
+	wclient, err := kubeadp.New(agent.Status.URL, strings.TrimSpace(string(secret.Data[KubeadpAPITokenKey])))
 	if err != nil {
 		logging.Fail(logger, logging.LevelError, "agent-worker-client:"+agent.Namespace+"/"+agent.Name, "build the worker client", err,
-			logging.Object("Agent", agent.Namespace, agent.Name), logging.Str("url", agent.Status.URL), logging.Action("retry"), logging.NextRetry(30*time.Second),
+			logging.Object("Agent", agent.Namespace, agent.Name), logging.Str("url", agent.Status.URL),
+			logging.Action("retry"), logging.NextRetry(30*time.Second),
 			logging.Hint("check the worker URL the agent reports in status"))
 		return 30 * time.Second, nil
 	}
 
-	// 1. Info with bounded deadline
-	infoCtx, cancelInfo := context.WithTimeout(ctx, workerCallTimeout)
-	info, err := wclient.Info(infoCtx)
-	cancelInfo()
-	nowTime := r.now()
-	var observedBootID string
-	var lastSync *time.Time
-	var unreachableSince *time.Time
-	if agent.Status.Worker != nil {
-		observedBootID = agent.Status.Worker.BootID
-		if agent.Status.Worker.LastSyncTime != nil {
-			t := agent.Status.Worker.LastSyncTime.Time
-			lastSync = &t
-		}
-	}
-	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
-		t := cond.LastTransitionTime.Time
-		unreachableSince = &t
-	}
-
-	if err != nil {
-		// Worker is unreachable
-		dec := decideAgentState(AgentStateInput{
-			Now:              nowTime,
-			Suspended:        agent.Spec.Suspend,
-			Deleting:         !agent.DeletionTimestamp.IsZero(),
-			DeploymentReady:  agent.Status.Ready,
-			WorkerReachable:  false,
-			LastSyncTime:     lastSync,
-			UnreachableSince: unreachableSince,
-		})
-		logging.Fail(logger, logging.LevelWarn, "agent-worker-unreachable:"+agent.Namespace+"/"+agent.Name, "read the worker info", err,
-			logging.Object("Agent", agent.Namespace, agent.Name), logging.Target(agent.Status.URL, 0), logging.Action("retry"), logging.NextRetry(dec.RequeueAfter))
-		reason, message := "WorkerUnreachable", err.Error()
-		if kubeadp.IsUnauthorized(err) {
-			reason = workerTokenRefusedReason
-			message = "The agent refuses the token of its Secret; it restarts with the current one"
-		}
-		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
-			Status:  metav1.ConditionFalse,
-			Reason:  reason,
-			Message: message,
-		})
-		if dec.SyncStale {
-			meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-				Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
-				Status:  metav1.ConditionTrue,
-				Reason:  kubeadpv1alpha1.ReasonWorkerSyncStale,
-				Message: "Status is stale while the agent is unreachable",
-			})
-		}
-		if agent.Status.Worker == nil {
-			agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
-		}
-		agent.Status.Worker.Ready = false
+	rd := r.readAgentWorker(ctx, agent, wclient)
+	if rd.infoErr != nil {
+		// The worker is unreachable: decide the next requeue from the Agent
+		// state and mark the reachable/stale conditions before returning.
+		dec := decideAgentWorkerUnreachable(agent, rd)
+		logging.Fail(logger, logging.LevelWarn, "agent-worker-unreachable:"+agent.Namespace+"/"+agent.Name, "read the worker info", rd.infoErr,
+			logging.Object("Agent", agent.Namespace, agent.Name), logging.Target(agent.Status.URL, 0),
+			logging.Action("retry"), logging.NextRetry(dec.RequeueAfter))
 		return dec.RequeueAfter, nil
 	}
 
-	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-		Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
-		Status:  metav1.ConditionTrue,
-		Reason:  "WorkerReachable",
-		Message: "The agent responded to /api/v1/info",
-	})
-	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-		Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
-		Status:  metav1.ConditionFalse,
-		Reason:  kubeadpv1alpha1.ReasonWorkerSyncFresh,
-		Message: "Status is fresh",
-	})
-
-	// Clean up worker jobs whose Job objects were deleted while this Agent was unreachable.
+	// Clean up worker jobs whose Job objects were deleted while this Agent was
+	// unreachable, before mirroring status so a fresh view is never overwritten
+	// by the pending cleanup answers.
 	drainPendingJobCleanups(ctx, r.Client, r.Recorder, agent, wclient)
+	if rd.mountErr != nil {
+		logReconcileFailure(logger, rd.mountErr, "resolve the agent config for the mount visibility check", agent, logging.Action("retry"))
+	}
 
+	evs := decideAgentWorker(agent, rd)
+	for _, e := range evs {
+		if e.reason == "WorkerBootIDChanged" {
+			logger.Info("worker boot_id changed", "agent", agent.Name, "message", e.msg)
+		}
+	}
+	emitIf(r, agent, evs)
+	return 30 * time.Second, nil
+}
+
+// readAgentWorker performs the worker reads with bounded deadlines and caches
+// the answers in one agentWorkerRead for the decide step.
+func (r *AgentReconciler) readAgentWorker(ctx context.Context, agent *kubeadpv1alpha1.Agent, wclient *kubeadp.Client) agentWorkerRead {
+	rd := agentWorkerRead{now: r.now(), pvcActual: map[string]int64{}, pvcReadErr: map[string]bool{}}
+	infoCtx, cancelInfo := context.WithTimeout(ctx, workerCallTimeout)
+	rd.info, rd.infoErr = wclient.Info(infoCtx)
+	cancelInfo()
+	if rd.infoErr != nil {
+		return rd
+	}
+	if rd.info != nil && len(rd.info.Storage) > 0 {
+		// Measure the real claim size of the volumes reported on, so storage
+		// is compared against the claim, not the Agent spec.
+		for _, vol := range []string{"sessions", "workspace"} {
+			if storageVolumeFromInfo(rd.info.Storage, vol) != nil {
+				if n, ok := r.pvcActualBytes(ctx, agent, vol); ok {
+					rd.pvcActual[vol] = n
+				} else {
+					rd.pvcReadErr[vol] = true
+				}
+			}
+		}
+	}
+	if cfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, agent); err != nil {
+		rd.mountErr = err
+	} else {
+		rd.mountFindings = detectMountVisibility(cfg)
+		if cfg.quota != nil {
+			rd.quotaProvider = cfg.quota.Provider
+		}
+	}
+	if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
+		rd.quotaProvider = agent.Spec.Quota.Provider
+	}
+	syncCtx, cancelSync := context.WithTimeout(ctx, workerCallTimeout)
+	defer cancelSync()
+	bootID, cachedRev := "", ""
+	if rd.info != nil {
+		bootID = rd.info.BootID
+	}
+	if agent.Status.Worker != nil {
+		cachedRev = agent.Status.Worker.CapabilitiesRevision
+		if bootID == "" {
+			bootID = agent.Status.Worker.BootID
+		}
+	}
+	// Capabilities are only refetched when the revision changed (boot id or
+	// Deployment pod template); a failed fetch leaves the revision unset so
+	// the next sync retries.
+	rd.capsRevision = workerCapabilitiesRevision(bootID, r.agentPodTemplate(ctx, agent))
+	if shouldFetchCapabilities(cachedRev, rd.capsRevision) {
+		rd.caps, _ = wclient.Capabilities(syncCtx)
+	}
+	rd.models, _ = wclient.Models(syncCtx)
+	rd.quota, rd.quotaErr = wclient.Quota(syncCtx, false)
+	rd.projects, _ = wclient.Projects(syncCtx)
+	rd.auth, _ = wclient.AuthStatus(syncCtx)
+	return rd
+}
+
+// decideAgentWorkerUnreachable marks the worker unreachable and decides the
+// requeue from the Agent state so a stuck or deleted deployment back offs.
+func decideAgentWorkerUnreachable(agent *kubeadpv1alpha1.Agent, rd agentWorkerRead) AgentStateDecision {
+	var lastSync, unreachableSince *time.Time
+	if agent.Status.Worker != nil && agent.Status.Worker.LastSyncTime != nil {
+		t := agent.Status.Worker.LastSyncTime.Time
+		lastSync = &t
+	}
+	if c := meta.FindStatusCondition(agent.Status.Conditions,
+		kubeadpv1alpha1.ConditionTypeWorkerReachable); c != nil && c.Status == metav1.ConditionFalse {
+		t := c.LastTransitionTime.Time
+		unreachableSince = &t
+	}
+	dec := decideAgentState(AgentStateInput{
+		Now: rd.now, Suspended: agent.Spec.Suspend, Deleting: !agent.DeletionTimestamp.IsZero(),
+		DeploymentReady: agent.Status.Ready, LastSyncTime: lastSync, UnreachableSince: unreachableSince,
+	})
+	reason, msg := "WorkerUnreachable", rd.infoErr.Error()
+	if kubeadp.IsUnauthorized(rd.infoErr) {
+		// The worker runs a token different from its Secret so it is really a
+		// misconfigured credential, not a dead worker.
+		reason, msg = workerTokenRefusedReason, "The agent refuses the token of its Secret; it restarts with the current one"
+	}
+	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+		Type: kubeadpv1alpha1.ConditionTypeWorkerReachable, Status: metav1.ConditionFalse, Reason: reason, Message: msg,
+	})
+	if dec.SyncStale {
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type: kubeadpv1alpha1.ConditionTypeWorkerSyncStale, Status: metav1.ConditionTrue,
+			Reason: kubeadpv1alpha1.ReasonWorkerSyncStale, Message: "Status is stale while the agent is unreachable",
+		})
+	}
+	ensureAgentWorker(agent).Ready = false
+	return dec
+}
+
+// ensureAgentWorker returns the worker status, creating it on first use.
+func ensureAgentWorker(agent *kubeadpv1alpha1.Agent) *kubeadpv1alpha1.WorkerStatus {
 	if agent.Status.Worker == nil {
 		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
 	}
+	return agent.Status.Worker
+}
 
-	now := metav1.NewTime(nowTime)
-	agent.Status.Worker.LastSyncTime = &now
-	agent.Status.Worker.Ready = true
+// ensureCapacity returns the worker's capacity status, creating it on demand.
+func ensureCapacity(w *kubeadpv1alpha1.WorkerStatus) *kubeadpv1alpha1.WorkerCapacityStatus {
+	if w.Capacity == nil {
+		w.Capacity = &kubeadpv1alpha1.WorkerCapacityStatus{}
+	}
+	return w.Capacity
+}
 
-	// Parse server info snapshot
-	if info != nil {
+// decideAgentWorker mirrors the read worker state into agent.Status.Worker,
+// reports the reachable/sync-stale conditions, and returns the events to emit.
+func decideAgentWorker(agent *kubeadpv1alpha1.Agent, rd agentWorkerRead) []syncEvent {
+	var evs []syncEvent
+	w := ensureAgentWorker(agent)
+	observedBootID, nowMeta := w.BootID, metav1.NewTime(rd.now)
+	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+		Type: kubeadpv1alpha1.ConditionTypeWorkerReachable, Status: metav1.ConditionTrue,
+		Reason: "WorkerReachable", Message: "The agent responded to /api/v1/info",
+	})
+	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+		Type: kubeadpv1alpha1.ConditionTypeWorkerSyncStale, Status: metav1.ConditionFalse,
+		Reason: kubeadpv1alpha1.ReasonWorkerSyncFresh, Message: "Status is fresh",
+	})
+	w.LastSyncTime, w.Ready = &nowMeta, true
+
+	if info := rd.info; info != nil {
 		if info.BootID != "" {
-			agent.Status.Worker.BootID = info.BootID
+			w.BootID = info.BootID
 		}
 		if srv, ok := info.Server["version"].(string); ok {
-			agent.Status.Worker.Version = srv
+			w.Version = srv
 		}
-		if capMap, ok := info.Capacity["max_parallel"].(float64); ok {
-			if agent.Status.Worker.Capacity == nil {
-				agent.Status.Worker.Capacity = &kubeadpv1alpha1.WorkerCapacityStatus{}
-			}
-			agent.Status.Worker.Capacity.MaxParallel = int32(capMap)
+		capacity := ensureCapacity(w)
+		if mp, ok := info.Capacity["max_parallel"].(float64); ok {
+			capacity.MaxParallel = int32(mp)
 		}
-		if runMap, ok := info.Capacity["running"].(float64); ok {
-			if agent.Status.Worker.Capacity == nil {
-				agent.Status.Worker.Capacity = &kubeadpv1alpha1.WorkerCapacityStatus{}
-			}
-			agent.Status.Worker.Capacity.Running = int32(runMap)
+		if run, ok := info.Capacity["running"].(float64); ok {
+			capacity.Running = int32(run)
 		}
 		if disk := workspaceDisk(info.Disk); disk != nil {
-			agent.Status.Worker.Disk = disk
+			w.Disk = disk
 		}
-		agent.Status.Worker.Instructions = instructionsStatusFromInfo(info.Instructions)
-
-		// Report the global-instructions state on the Agent as a condition.
-		syncInstructionsCondition(r, agent, info.Instructions)
-		syncSandboxCondition(r, agent, info.Sandbox)
-		syncEngineSetupCondition(r, agent, info.EngineSetup)
-
-		// Report the measured volume use on the Agent as a condition and mirror
-		// it into status.worker.storage.
-		r.syncStorageCondition(ctx, agent, info.Storage)
-
-		// Mirror the worker's Hindsight memory save status and report it as a
-		// condition (MemoryReady).
+		w.Instructions = instructionsStatusFromInfo(info.Instructions)
+		// Report the worker's instructions, sandbox, engine-setup and storage
+		// states as conditions; each returns events on a new failure only.
+		evs = append(evs, decideInstructionsCondition(agent, info.Instructions)...)
+		evs = append(evs, decideSandboxCondition(agent, info.Sandbox)...)
+		evs = append(evs, decideEngineSetupCondition(agent, info.EngineSetup)...)
+		evs = append(evs, decideStorageCondition(agent, info.Storage, rd.pvcActual, rd.pvcReadErr)...)
 		agent.Status.HindsightMemory = hindsightMemoryStatus(info.HindsightMemory)
-		syncMemoryCondition(r, agent, info.HindsightMemory)
+		syncMemoryCondition(nil, agent, info.HindsightMemory)
+	}
+	// Report mounts and environment variables a job sandbox cannot see.
+	if rd.mountErr == nil {
+		evs = append(evs, decideMountVisibilityCondition(agent, rd.mountFindings)...)
 	}
 
-	// Report mounts and environment variables that a job sandbox cannot see.
-	r.syncMountVisibilityCondition(ctx, agent)
+	if rd.caps != nil {
+		// Mirror the capability matrix; convertJSON shares the JSON tags, so a
+		// new matrix field is mirrored without a per-field copy.
+		if caps, err := convertJSON[[]kubeadpv1alpha1.WorkerCapability](rd.caps.Capabilities); err == nil {
+			w.Capabilities = caps
+		}
+		w.Features, w.CapabilitiesRevision = rd.caps.Features, rd.capsRevision
+	}
 
-	// 2. Capabilities, cached per Agent revision. The revision is the worker
-	// boot id plus the hash of the server Deployment's Pod template; while
-	// neither part changes the cached matrix and features are reused and the
-	// capabilities endpoint is not refetched. A failed fetch leaves the
-	// revision unset, so the next sync retries.
-	syncCtx, cancelSync := context.WithTimeout(ctx, workerCallTimeout)
-	defer cancelSync()
-	revision := workerCapabilitiesRevision(agent.Status.Worker.BootID, r.agentPodTemplate(ctx, agent))
-	if shouldFetchCapabilities(agent.Status.Worker.CapabilitiesRevision, revision) {
-		if caps, err := wclient.Capabilities(syncCtx); err == nil && caps != nil {
-			var list []kubeadpv1alpha1.WorkerCapability
-			for _, c := range caps.Capabilities {
-				list = append(list, kubeadpv1alpha1.WorkerCapability{
-					Engine:    c.Engine,
-					Transport: c.Transport,
-					Endpoints: c.Endpoints,
-				})
-			}
-			agent.Status.Worker.Capabilities = list
-			agent.Status.Worker.Features = caps.Features
-			agent.Status.Worker.CapabilitiesRevision = revision
+	// Report a2a.mesh support; older daemons that do not advertise it are not
+	// mesh-ready and need an image upgrade.
+	a2a := metav1.Condition{Type: "A2AReady", Status: metav1.ConditionFalse, Reason: "DaemonTooOld",
+		Message: "The agent does not advertise a2a.mesh; upgrade the agent image"}
+	if slices.Contains(w.Features, "a2a.mesh") || (rd.info != nil && slices.Contains(rd.info.Features, "a2a.mesh")) {
+		a2a.Status, a2a.Reason, a2a.Message = metav1.ConditionTrue, "MeshReady", "The agent advertises a2a.mesh"
+	}
+	meta.SetStatusCondition(&agent.Status.Conditions, a2a)
+
+	// Models are mirrored IDs, capped at 200.
+	if rd.models != nil {
+		w.Models = make([]string, 0, min(len(rd.models), 200))
+		for i := 0; i < len(rd.models) && i < 200; i++ {
+			w.Models = append(w.Models, rd.models[i].ID)
 		}
 	}
-
-	if slices.Contains(agent.Status.Worker.Features, "a2a.mesh") || (info != nil && slices.Contains(info.Features, "a2a.mesh")) {
-		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    "A2AReady",
-			Status:  metav1.ConditionTrue,
-			Reason:  "MeshReady",
-			Message: "The agent advertises a2a.mesh",
-		})
-	} else {
-		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    "A2AReady",
-			Status:  metav1.ConditionFalse,
-			Reason:  "DaemonTooOld",
-			Message: "The agent does not advertise a2a.mesh; upgrade the agent image",
-		})
-	}
-
-	// 3. Models (capped at 200)
-	if mods, err := wclient.Models(syncCtx); err == nil && mods != nil {
-		var modelNames []string
-		for i, m := range mods {
-			if i >= 200 {
-				break
-			}
-			modelNames = append(modelNames, m.ID)
-		}
-		agent.Status.Worker.Models = modelNames
-	}
-
-	// 4. Quota
-	var quotaProvider *kubeadpv1alpha1.QuotaProvider
-	if agent.Spec.Quota != nil && agent.Spec.Quota.Provider != nil {
-		quotaProvider = agent.Spec.Quota.Provider
-	} else if agent.Spec.TemplateRef != nil {
-		if cfg, cfgErr := ResolveAgentConfigFromTemplate(ctx, r.Client, agent); cfgErr == nil && cfg.quota != nil {
-			quotaProvider = cfg.quota.Provider
+	decideAgentQuota(agent, rd.quota, rd.quotaErr, rd.quotaProvider, rd.now)
+	if rd.projects != nil {
+		w.Projects = make([]kubeadpv1alpha1.WorkerProjectStatus, 0, len(rd.projects))
+		for _, p := range rd.projects {
+			w.Projects = append(w.Projects, kubeadpv1alpha1.WorkerProjectStatus{
+				Name: p.Name, Branch: p.Branch, Head: p.Head, Jobs: int32(p.JobsCount),
+			})
 		}
 	}
-	if q, err := wclient.Quota(syncCtx, false); err == nil && q != nil {
-		// Mirror the worker's quota view into agent.status.worker.quota. Older
-		// workers report plain buckets; current workers report normalised
-		// provider snapshots (their buckets field is always empty), so derive
-		// the entries from the snapshot windows when there are no buckets.
-		// Each entry carries the window's reset time and whether it is stale
-		// (reset time already passed), so consumers never present a finished
-		// period as current.
+	if rd.auth != nil {
+		if w.Auth == nil {
+			w.Auth = &kubeadpv1alpha1.WorkerAuthStatus{}
+		}
+		w.Auth.State = map[bool]string{true: "authenticated", false: "unauthenticated"}[rd.auth.Authenticated]
+	}
+	if rd.info != nil {
+		applyModelsProbeStatus(w, rd.info.Auth)
+		// A changed boot id means the worker restarted between syncs.
+		if rd.info.BootID != "" && observedBootID != "" && rd.info.BootID != observedBootID {
+			evs = append(evs, syncEvent{corev1.EventTypeWarning, "WorkerBootIDChanged", "WorkerSync",
+				fmt.Sprintf("Worker boot_id changed from %s to %s", observedBootID, rd.info.BootID)})
+		}
+	}
+	return evs
+}
+
+// decideAgentQuota mirrors the worker's quota view into status.worker.quota
+// and, when a provider quota is configured, into status.quota with the
+// decision counters carried over.
+func decideAgentQuota(agent *kubeadpv1alpha1.Agent, q *kubeadp.QuotaResponse, err error,
+	provider *kubeadpv1alpha1.QuotaProvider, now time.Time) {
+	w := agent.Status.Worker
+	switch {
+	case err == nil && q != nil:
+		// Older workers report plain buckets; current workers report normalised
+		// provider snapshots (buckets always empty), so derive the entries from
+		// the snapshot windows when there are no buckets.
 		if len(q.Buckets) > 0 {
-			buckets := make([]kubeadpv1alpha1.WorkerQuotaStatus, 0, len(q.Buckets))
+			w.Quota = make([]kubeadpv1alpha1.WorkerQuotaStatus, 0, len(q.Buckets))
 			for _, b := range q.Buckets {
-				buckets = append(buckets, kubeadpv1alpha1.WorkerQuotaStatus{
-					Group:            b.Name,
-					RemainingPercent: int32(b.Percent),
-				})
+				w.Quota = append(w.Quota, kubeadpv1alpha1.WorkerQuotaStatus{Group: b.Name, RemainingPercent: int32(b.Percent)})
 			}
-			agent.Status.Worker.Quota = buckets
 		} else if len(q.Snapshots) > 0 {
-			agent.Status.Worker.Quota = workerQuotaFromSnapshots(q.Snapshots, quotaProvider, nowTime)
+			w.Quota = workerQuotaFromSnapshots(q.Snapshots, provider, now)
 		} else {
-			agent.Status.Worker.Quota = nil
+			w.Quota = nil
 		}
-
-		// Mirror the provider quota snapshot (buckets plus windows/decision) into
-		// agent.status.quota when the Agent (or its template) has a provider quota configured.
-		// The dashboard and REST API read this cached copy; nothing ever refreshes it.
-		// The blocked fact and message are derived here from the Agent's own
-		// snapshot, so they stay current as time passes (pace grows daily,
-		// windows reset) without any extra provider request.
-		if quotaProvider != nil {
-			prev := agent.Status.Quota
-			agent.Status.Quota = mirrorQuotaStatus(q, quotaProvider, agentEngineString(agent), agent.Name, nowTime)
-			accountKey := quotaProvider.AccountKey
-			if accountKey == "" {
-				accountKey = "default"
-			}
-			engine := agentEngineString(agent)
-			snap := selectQuotaSnapshot(q.Snapshots, engine, accountKey)
+		if provider != nil {
 			// Carry the decision counters maintained by the Job controller over
-			// the mirror update so they are not reset on every sync.
+			// the mirror update so they are not reset on every sync, and the
+			// failed-read record too unless this reading is fresh.
+			prev, engine := agent.Status.Quota, agentEngineString(agent)
+			agent.Status.Quota = mirrorQuotaStatus(q, provider, engine, agent.Name, now)
+			snap := selectQuotaSnapshot(q.Snapshots, engine, defaultString(provider.AccountKey, "default"))
 			if agent.Status.Quota != nil && prev != nil {
-				agent.Status.Quota.DenyCount = prev.DenyCount
-				agent.Status.Quota.HoldCount = prev.HoldCount
-				agent.Status.Quota.AuditWouldDenyCount = prev.AuditWouldDenyCount
-				agent.Status.Quota.OverrideCount = prev.OverrideCount
-				// Carry the failed-read record over too, unless this reading is
-				// fresh: a fresh reading clears it.
-				if snap == nil || snapshotFetchedStale(snap, quotaStaleAfter(quotaProvider), nowTime) ||
-					anyWindowResetPassed(snap, nowTime) {
-					agent.Status.Quota.LastReadError = prev.LastReadError
-					agent.Status.Quota.LastFailedReadAt = prev.LastFailedReadAt
+				agent.Status.Quota.DenyCount, agent.Status.Quota.HoldCount = prev.DenyCount, prev.HoldCount
+				agent.Status.Quota.AuditWouldDenyCount, agent.Status.Quota.OverrideCount = prev.AuditWouldDenyCount, prev.OverrideCount
+				if snap == nil || snapshotFetchedStale(snap, quotaStaleAfter(provider), now) || anyWindowResetPassed(snap, now) {
+					agent.Status.Quota.LastReadError, agent.Status.Quota.LastFailedReadAt = prev.LastReadError, prev.LastFailedReadAt
 				}
 			}
-			setQuotaOKCondition(agent, snap, engine, quotaStaleAfter(quotaProvider), nowTime)
+			setQuotaOKCondition(agent, snap, engine, quotaStaleAfter(provider), now)
 		}
-	} else if quotaProvider != nil && err != nil {
+	case provider != nil && err != nil:
 		// The provider quota cannot be read: record the error and when it
 		// happened so the console and held Jobs can show it.
 		if agent.Status.Quota == nil {
 			agent.Status.Quota = &kubeadpv1alpha1.QuotaStatus{}
 		}
-		agent.Status.Quota.LastReadError = err.Error()
-		agent.Status.Quota.LastFailedReadAt = &metav1.Time{Time: nowTime}
+		agent.Status.Quota.LastReadError, agent.Status.Quota.LastFailedReadAt = err.Error(), &metav1.Time{Time: now}
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeQuotaOK,
-			Status:  metav1.ConditionFalse,
-			Reason:  "ProviderQuotaUnreadable",
-			Message: quotaUnreadableReason(agent.Name, err, nil),
+			Type: kubeadpv1alpha1.ConditionTypeQuotaOK, Status: metav1.ConditionFalse,
+			Reason: "ProviderQuotaUnreadable", Message: quotaUnreadableReason(agent.Name, err, nil),
 		})
-	} else if quotaProvider == nil {
+	case provider == nil:
 		meta.RemoveStatusCondition(&agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeQuotaOK)
 	}
-
-	// 5. Projects
-	if projs, err := wclient.Projects(syncCtx); err == nil && projs != nil {
-		var list []kubeadpv1alpha1.WorkerProjectStatus
-		for _, p := range projs {
-			list = append(list, kubeadpv1alpha1.WorkerProjectStatus{
-				Name:   p.Name,
-				Branch: p.Branch,
-				Head:   p.Head,
-				Jobs:   int32(p.JobsCount),
-			})
-		}
-		agent.Status.Worker.Projects = list
-	}
-
-	// 6. Auth status
-	if auth, err := wclient.AuthStatus(syncCtx); err == nil && auth != nil {
-		if agent.Status.Worker.Auth == nil {
-			agent.Status.Worker.Auth = &kubeadpv1alpha1.WorkerAuthStatus{}
-		}
-		if auth.Authenticated {
-			agent.Status.Worker.Auth.State = "authenticated"
-		} else {
-			agent.Status.Worker.Auth.State = "unauthenticated"
-		}
-	}
-	if info != nil {
-		applyModelsProbeStatus(agent.Status.Worker, info.Auth)
-	}
-
-	if info != nil && info.BootID != "" && observedBootID != "" && info.BootID != observedBootID {
-		logger.Info("worker boot_id changed", "agent", agent.Name, "oldBootId", observedBootID, "newBootId", info.BootID)
-		if r.Recorder != nil {
-			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "WorkerBootIDChanged", "WorkerSync",
-				"Worker boot_id changed from %s to %s", observedBootID, info.BootID)
-		}
-	}
-
-	return 30 * time.Second, nil
 }
 
-// agentPodTemplate returns the server Deployment's Pod template spec for the
-// Agent. It is read from the cache (the Deployment is reconciled before the
-// worker sync) and an empty template when it cannot be read yet.
+// agentPodTemplate returns the server Deployment's Pod template for the Agent,
+// used to build the capabilities revision. It is read from the cache (the
+// Deployment is reconciled before the worker sync) and empty when unreadable.
 func (r *AgentReconciler) agentPodTemplate(ctx context.Context, agent *kubeadpv1alpha1.Agent) corev1.PodTemplateSpec {
-	deployment := &appsv1.Deployment{}
-	if err := r.Get(ctx, types.NamespacedName{Name: ServerDeploymentName(agent.Name), Namespace: agent.Namespace}, deployment); err != nil {
+	var dep appsv1.Deployment
+	if err := r.Get(ctx, types.NamespacedName{Name: ServerDeploymentName(agent.Name), Namespace: agent.Namespace}, &dep); err != nil {
 		return corev1.PodTemplateSpec{}
 	}
-	return deployment.Spec.Template
+	return dep.Spec.Template
 }
 
 // workerCapabilitiesRevision combines the worker boot id and the hash of the
-// server Deployment's Pod template into the revision the capabilities matrix
-// and features were fetched for.
+// server Deployment's Pod template into the revision the capability matrix and
+// features were fetched for.
 func workerCapabilitiesRevision(bootID string, template corev1.PodTemplateSpec) string {
-	raw, err := json.Marshal(template)
-	if err != nil {
-		raw = []byte{}
-	}
-	sum := sha256.Sum256(raw)
-	return fmt.Sprintf("%s|%x", bootID, sum)
+	raw, _ := json.Marshal(template)
+	return fmt.Sprintf("%s|%x", bootID, sha256.Sum256(raw))
 }
 
 // shouldFetchCapabilities reports whether the capabilities endpoint must be
-// fetched: there is no cached revision yet or the cached revision differs
-// from the current one.
-func shouldFetchCapabilities(cachedRevision, currentRevision string) bool {
-	return cachedRevision == "" || cachedRevision != currentRevision
-}
+// fetched: there is no cached revision yet or it differs from the current one.
+func shouldFetchCapabilities(cached, current string) bool { return cached == "" || cached != current }
 
 // workspaceDisk reads the workspace volume usage from the worker's info
-// snapshot, which reports one entry per sampled path
-// ({"workspace_root": {"total_bytes", "available_bytes", ...}, ...}).
+// snapshot, which reports one entry per sampled path.
 func workspaceDisk(disk map[string]any) *kubeadpv1alpha1.WorkerDiskStatus {
-	root, ok := disk["workspace_root"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	total, totalOK := root["total_bytes"].(float64)
-	free, freeOK := root["available_bytes"].(float64)
-	if !totalOK || !freeOK {
+	root, _ := disk["workspace_root"].(map[string]any)
+	total, tOK := root["total_bytes"].(float64)
+	free, fOK := root["available_bytes"].(float64)
+	if !tOK || !fOK {
 		return nil
 	}
 	return &kubeadpv1alpha1.WorkerDiskStatus{TotalBytes: int64(total), FreeBytes: int64(free)}
 }
 
-// pvcRequestedBytes resolves the size requested on the Agent's persistent
-// volume claim for one volume (sessions or workspace), mirroring exactly how
-// the controller builds the claim (agent.Spec.Persistence size or the default).
+// pvcVolumeSpecs maps a volume name to its default size, PVC name builder, and
+// the size from the Agent's persistence spec (mirroring how the controller
+// builds the claims).
+var pvcVolumeSpecs = map[string]struct {
+	defaultSize string
+	nameFn      func(string) string
+	specSize    func(*kubeadpv1alpha1.PersistenceConfig) string
+}{
+	"sessions": {DefaultSessionPVCSize, ServerSessionPVCName, func(p *kubeadpv1alpha1.PersistenceConfig) string {
+		if p.Sessions != nil {
+			return p.Sessions.Size
+		}
+		return ""
+	}},
+	"workspace": {DefaultWorkspacePVCSize, ServerWorkspacePVCName, func(p *kubeadpv1alpha1.PersistenceConfig) string {
+		if p.Workspace != nil {
+			return p.Workspace.Size
+		}
+		return ""
+	}},
+}
+
+// pvcRequestedBytes resolves the size requested on the Agent's claim for one
+// volume, mirroring exactly how the controller builds the claim.
 func pvcRequestedBytes(agent *kubeadpv1alpha1.Agent, volume string) int64 {
-	size := ""
+	spec, ok := pvcVolumeSpecs[volume]
+	if !ok {
+		spec = pvcVolumeSpecs["workspace"]
+	}
+	size := spec.defaultSize
 	if agent.Spec.Persistence != nil {
-		switch volume {
-		case "sessions":
-			if agent.Spec.Persistence.Sessions != nil {
-				size = agent.Spec.Persistence.Sessions.Size
-			}
-		case "workspace":
-			if agent.Spec.Persistence.Workspace != nil {
-				size = agent.Spec.Persistence.Workspace.Size
-			}
-		}
+		size = defaultString(spec.specSize(agent.Spec.Persistence), size)
 	}
-	if size == "" {
-		switch volume {
-		case "sessions":
-			size = DefaultSessionPVCSize
-		default:
-			size = DefaultWorkspacePVCSize
-		}
-	}
-	quantity, err := resource.ParseQuantity(size)
+	q, err := resource.ParseQuantity(size)
 	if err != nil {
 		return 0
 	}
-	return quantity.Value()
+	return q.Value()
 }
 
 // storageVolumeFromInfo reads one volume's measured use ({"used_bytes": N})
 // from the worker's info storage snapshot.
 func storageVolumeFromInfo(storage map[string]any, volume string) *kubeadpv1alpha1.WorkerVolumeStorage {
-	volumes, ok := storage["volumes"].(map[string]any)
-	if !ok {
-		return nil
+	volumes, _ := storage["volumes"].(map[string]any)
+	vol, _ := volumes[volume].(map[string]any)
+	if used, ok := numericValue(vol["used_bytes"]); ok {
+		return &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: used}
 	}
-	vol, ok := volumes[volume].(map[string]any)
-	if !ok {
-		return nil
-	}
-	used, ok := numericValue(vol["used_bytes"])
-	if !ok {
-		return nil
-	}
-	return &kubeadpv1alpha1.WorkerVolumeStorage{UsedBytes: used}
+	return nil
 }
 
-// storageMapFromInfo reads the byte count of every engine from
-// the worker's info storage snapshot.
+// storageMapFromInfo reads the byte count of every engine from the worker's
+// info storage snapshot.
 func storageMapFromInfo(storage map[string]any, key string) map[string]int64 {
-	raw, ok := storage[key].(map[string]any)
-	if !ok {
-		return nil
-	}
+	raw, _ := storage[key].(map[string]any)
 	out := make(map[string]int64, len(raw))
 	for name, val := range raw {
 		if n, ok := numericValue(val); ok {
@@ -480,175 +502,124 @@ func storageMapFromInfo(storage map[string]any, key string) map[string]int64 {
 	return out
 }
 
-func gibibytes(n int64) string {
-	return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
-}
+// gibibytes renders a byte count as GiB for messages.
+func gibibytes(n int64) string { return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30)) }
 
-// claimSizeBytes returns the real size of a PVC: status.capacity[storage] when
-// positive, otherwise spec.resources.requests[storage].
-func claimSizeBytes(pvc *corev1.PersistentVolumeClaim) int64 {
-	if pvc == nil {
-		return 0
-	}
-	if qty, ok := pvc.Status.Capacity[corev1.ResourceStorage]; ok && qty.Value() > 0 {
-		return qty.Value()
-	}
-	if qty, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok && qty.Value() > 0 {
-		return qty.Value()
-	}
-	return 0
-}
-
-// pvcActualBytes resolves the real size of the Agent's persistent volume claim
-// for one volume (sessions or workspace): status.capacity[storage] if set,
-// otherwise spec.resources.requests[storage]. When the claim does not exist yet
-// or no client is configured, it falls back to pvcRequestedBytes. It returns
-// ok=false when reading the claim fails with any error other than NotFound so
-// the caller keeps the last known size and condition unchanged.
+// pvcActualBytes returns the real size of the Agent's claim for one volume:
+// status.capacity[storage] when positive, else spec.resources.requests. When
+// the claim is missing or no client is configured it falls back to
+// pvcRequestedBytes. It returns ok=false when reading fails with an error other
+// than NotFound so the caller keeps the last known size and condition.
 func (r *AgentReconciler) pvcActualBytes(ctx context.Context, agent *kubeadpv1alpha1.Agent, volume string) (int64, bool) {
-	if r.Client != nil {
-		var pvcName string
-		switch volume {
-		case "sessions":
-			pvcName = ServerSessionPVCName(agent.Name)
-		case "workspace":
-			pvcName = ServerWorkspacePVCName(agent.Name)
-		}
-		if pvcName != "" {
-			var pvc corev1.PersistentVolumeClaim
-			if err := r.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: pvcName}, &pvc); err == nil {
-				if size := claimSizeBytes(&pvc); size > 0 {
-					return size, true
+	if spec, ok := pvcVolumeSpecs[volume]; r.Client != nil && ok {
+		var pvc corev1.PersistentVolumeClaim
+		if err := r.Get(ctx, types.NamespacedName{Namespace: agent.Namespace, Name: spec.nameFn(agent.Name)}, &pvc); err == nil {
+			for _, m := range []corev1.ResourceList{pvc.Status.Capacity, pvc.Spec.Resources.Requests} {
+				if qty, ok := m[corev1.ResourceStorage]; ok && qty.Value() > 0 {
+					return qty.Value(), true
 				}
-			} else if !apierrors.IsNotFound(err) {
-				return 0, false
 			}
+		} else if !apierrors.IsNotFound(err) {
+			return 0, false
 		}
 	}
 	return pvcRequestedBytes(agent, volume), true
 }
 
-// syncStorageCondition mirrors the worker's measured volume use into
-// agent.status.worker.storage and reflects it as the StorageBounded
-// condition. Usage is compared against the real claim size (status.capacity,
-// else spec.resources.requests), not against the Agent spec. When reading a
-// claim fails with a transient error, the last known size and StorageBounded
-// condition are kept unchanged. When the worker does not report storage usage
-// yet (an older daemon), the condition is set to Unknown without a warning.
-func (r *AgentReconciler) syncStorageCondition(ctx context.Context, agent *kubeadpv1alpha1.Agent, storage map[string]any) {
-	// An older worker that does not report storage: mark Unknown, no warning.
-	if len(storage) == 0 {
-		if agent.Status.Worker == nil {
-			agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
-		}
-		agent.Status.Worker.Storage = nil
-		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeStorageBounded,
-			Status:  metav1.ConditionUnknown,
-			Reason:  "NotReported",
-			Message: "The agent does not report volume storage usage",
-		})
-		return
-	}
-
-	if agent.Status.Worker == nil {
-		agent.Status.Worker = &kubeadpv1alpha1.WorkerStatus{}
-	}
-
-	prevStorage := agent.Status.Worker.Storage
-	current := &kubeadpv1alpha1.WorkerStorageStatus{
-		Sessions:  storageVolumeFromInfo(storage, "sessions"),
-		Workspace: storageVolumeFromInfo(storage, "workspace"),
-		Engines:   storageMapFromInfo(storage, "engines"),
-	}
-	if total, ok := numericValue(storage["total_bytes"]); ok {
-		current.TotalBytes = total
-	}
-	if measuredAt := stringValue(storage["measured_at"]); measuredAt != "" {
-		if t, err := time.Parse(time.RFC3339, measuredAt); err == nil {
-			current.MeasuredAt = &metav1.Time{Time: t}
-		}
-	}
-	readFailed := false
-	if current.Sessions != nil {
-		if actual, ok := r.pvcActualBytes(ctx, agent, "sessions"); ok {
-			current.Sessions.RequestedBytes = actual
-		} else {
-			readFailed = true
-			if prevStorage != nil && prevStorage.Sessions != nil {
-				current.Sessions.RequestedBytes = prevStorage.Sessions.RequestedBytes
-			}
-		}
-	}
-	if current.Workspace != nil {
-		if actual, ok := r.pvcActualBytes(ctx, agent, "workspace"); ok {
-			current.Workspace.RequestedBytes = actual
-		} else {
-			readFailed = true
-			if prevStorage != nil && prevStorage.Workspace != nil {
-				current.Workspace.RequestedBytes = prevStorage.Workspace.RequestedBytes
-			}
-		}
-	}
-
-	agent.Status.Worker.Storage = current
-	if readFailed {
-		// Keep the existing StorageBounded condition unchanged when a claim
-		// read failed so a transient error never reports the volume as bounded.
-		return
-	}
-
-	exceeded := false
-	var message string
-	if vol := current.Sessions; vol != nil && vol.RequestedBytes > 0 && vol.UsedBytes > vol.RequestedBytes {
-		exceeded = true
-		message = fmt.Sprintf("The sessions volume uses %s, more than the claim size %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
-	} else if vol := current.Workspace; vol != nil && vol.RequestedBytes > 0 && vol.UsedBytes > vol.RequestedBytes {
-		exceeded = true
-		message = fmt.Sprintf("The workspace volume uses %s, more than the claim size %s", gibibytes(vol.UsedBytes), gibibytes(vol.RequestedBytes))
-	} else {
-		message = "Both volumes are within their claim size"
-	}
-
-	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeStorageBounded}
-	if exceeded {
-		cond.Status = metav1.ConditionFalse
-		cond.Reason = kubeadpv1alpha1.ReasonStorageExceeded
-		cond.Message = message
-	} else {
-		cond.Status = metav1.ConditionTrue
-		cond.Reason = kubeadpv1alpha1.ReasonStorageBounded
-		cond.Message = message
-	}
-
-	prev := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeStorageBounded)
-	newlyExceeded := cond.Status == metav1.ConditionFalse && !(prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == kubeadpv1alpha1.ReasonStorageExceeded)
+// transitionCondition writes cond into the Agent's conditions and returns one
+// Warning event only when the condition just entered the target state: it was
+// not already in (wantStatus, wantReason) on the previous sync. An empty
+// wantReason matches any reason, so a caller can detect a transition into a
+// Status regardless of its reason text. This keeps each condition's Warning
+// event from firing on every sync.
+func transitionCondition(agent *kubeadpv1alpha1.Agent, cond metav1.Condition, wantStatus metav1.ConditionStatus,
+	wantReason, eventReason, action, msg string) []syncEvent {
+	prev := meta.FindStatusCondition(agent.Status.Conditions, cond.Type)
+	entering := cond.Status == wantStatus && (wantReason == "" || cond.Reason == wantReason) &&
+		(prev == nil || prev.Status != wantStatus || (wantReason != "" && prev.Reason != wantReason))
 	meta.SetStatusCondition(&agent.Status.Conditions, cond)
-	if newlyExceeded && r.Recorder != nil {
-		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, kubeadpv1alpha1.ReasonStorageExceeded, "WorkerSync",
-			"Storage exceeds the requested volume size: %s", message)
+	if !entering {
+		return nil
 	}
+	return []syncEvent{{corev1.EventTypeWarning, eventReason, action, msg}}
+}
+
+// decideStorageCondition mirrors storage use into status.worker.storage and
+// reports StorageBounded. Usage is compared against the real claim size, and
+// when a claim read fails the last known size and condition are kept. An older
+// worker that does not report storage leaves the condition Unknown, no warning.
+func decideStorageCondition(agent *kubeadpv1alpha1.Agent, storage map[string]any, actual map[string]int64,
+	readErr map[string]bool) []syncEvent {
+	w := ensureAgentWorker(agent)
+	if len(storage) == 0 {
+		w.Storage = nil
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type: kubeadpv1alpha1.ConditionTypeStorageBounded, Status: metav1.ConditionUnknown,
+			Reason: "NotReported", Message: "The agent does not report volume storage usage",
+		})
+		return nil
+	}
+	prev := w.Storage
+	if prev == nil {
+		prev = &kubeadpv1alpha1.WorkerStorageStatus{}
+	}
+	cur := &kubeadpv1alpha1.WorkerStorageStatus{
+		Sessions: storageVolumeFromInfo(storage, "sessions"), Workspace: storageVolumeFromInfo(storage, "workspace"),
+		Engines: storageMapFromInfo(storage, "engines"),
+	}
+	cur.TotalBytes, _ = numericValue(storage["total_bytes"])
+	cur.MeasuredAt = parseTimePtr(stringValue(storage["measured_at"]))
+	vols := []struct {
+		name     string
+		dst, old *kubeadpv1alpha1.WorkerVolumeStorage
+	}{{"sessions", cur.Sessions, prev.Sessions}, {"workspace", cur.Workspace, prev.Workspace}}
+	readFailed := false
+	for _, v := range vols {
+		if v.dst == nil {
+			continue
+		}
+		if readErr[v.name] {
+			// Keep the last known size when the claim read failed so a
+			// transient error never reports the volume as bounded.
+			readFailed = true
+			if v.old != nil {
+				v.dst.RequestedBytes = v.old.RequestedBytes
+			}
+		} else {
+			v.dst.RequestedBytes = actual[v.name]
+		}
+	}
+	w.Storage = cur
+	if readFailed {
+		return nil
+	}
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeStorageBounded, Status: metav1.ConditionTrue,
+		Reason: kubeadpv1alpha1.ReasonStorageBounded, Message: "Both volumes are within their claim size"}
+	for _, v := range vols {
+		if v.dst != nil && v.dst.RequestedBytes > 0 && v.dst.UsedBytes > v.dst.RequestedBytes {
+			cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonStorageExceeded
+			cond.Message = fmt.Sprintf("The %s volume uses %s, more than the claim size %s",
+				v.name, gibibytes(v.dst.UsedBytes), gibibytes(v.dst.RequestedBytes))
+			break
+		}
+	}
+	return transitionCondition(agent, cond, metav1.ConditionFalse, kubeadpv1alpha1.ReasonStorageExceeded,
+		kubeadpv1alpha1.ReasonStorageExceeded, "WorkerSync", "Storage exceeds the requested volume size: "+cond.Message)
 }
 
 // instructionsStatusFromInfo mirrors the worker's global-instructions state
-// (from its /api/v1/info "instructions" section) into the Agent status. File
-// contents are never mirrored, only state, path, reason and size.
+// (state, path, reason, sizes) into the Agent status; file contents are never
+// mirrored.
 func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInstructionsStatus {
 	if len(info) == 0 {
 		return nil
 	}
 	st := &kubeadpv1alpha1.WorkerInstructionsStatus{
-		State:  stringValue(info["state"]),
-		Path:   stringValue(info["path"]),
-		Reason: stringValue(info["reason"]),
+		State: stringValue(info["state"]), Path: stringValue(info["path"]), Reason: stringValue(info["reason"]),
 	}
-	if n, ok := numericValue(info["size_bytes"]); ok {
-		st.SizeBytes = n
-	}
-	if n, ok := numericValue(info["limit_bytes"]); ok {
-		st.LimitBytes = n
-	}
-	if st.State == "" && st.Path == "" && st.Reason == "" && st.SizeBytes == 0 && st.LimitBytes == 0 {
+	st.SizeBytes, _ = numericValue(info["size_bytes"])
+	st.LimitBytes, _ = numericValue(info["limit_bytes"])
+	if *st == (kubeadpv1alpha1.WorkerInstructionsStatus{}) {
 		return nil
 	}
 	return st
@@ -657,176 +628,110 @@ func instructionsStatusFromInfo(info map[string]any) *kubeadpv1alpha1.WorkerInst
 // hindsightMemoryStatus converts the worker's `hindsight_memory` info section
 // into an Agent/Job/Session memory status.
 func hindsightMemoryStatus(info map[string]any) *kubeadpv1alpha1.HindsightMemoryStatus {
-	if len(info) == 0 {
-		return nil
-	}
-	if stringValue(info["state"]) == "skipped" {
+	if len(info) == 0 || stringValue(info["state"]) == "skipped" {
 		return nil
 	}
 	st := &kubeadpv1alpha1.HindsightMemoryStatus{
-		Bank:               stringValue(info["bank"]),
-		LastSuccessfulSave: stringValue(info["last_success_at"]),
-		LastError:          stringValue(info["last_error"]),
+		Bank: stringValue(info["bank"]), LastSuccessfulSave: stringValue(info["last_success_at"]), LastError: stringValue(info["last_error"]),
 	}
 	if n, ok := numericValue(info["waiting"]); ok {
 		st.WaitingItems = int(n)
 	}
-	if st.Bank == "" && st.LastSuccessfulSave == "" && st.WaitingItems == 0 && st.LastError == "" {
+	if *st == (kubeadpv1alpha1.HindsightMemoryStatus{}) {
 		return nil
 	}
 	return st
 }
 
-// syncMemoryCondition reflects the worker's Hindsight memory save status as the
-// MemoryReady condition: True when saves are succeeding; False with reason
+// syncMemoryCondition reflects the worker's Hindsight memory save status as
+// the MemoryReady condition: True when saves succeed; False with reason
 // SavesFailing when a save error has persisted for more than 10 minutes.
-func syncMemoryCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, info map[string]any) {
-	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMemoryReady}
-	if len(info) == 0 {
-		cond.Status = metav1.ConditionTrue
-		cond.Reason = kubeadpv1alpha1.ReasonMemoryReady
+func syncMemoryCondition(_ *AgentReconciler, agent *kubeadpv1alpha1.Agent, info map[string]any) {
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMemoryReady, Status: metav1.ConditionTrue,
+		Reason: kubeadpv1alpha1.ReasonMemoryReady}
+	switch lastErr, lastSave := stringValue(info["last_error"]), stringValue(info["last_success_at"]); {
+	case len(info) == 0:
 		cond.Message = "No Hindsight memory activity to report"
-		meta.SetStatusCondition(&agent.Status.Conditions, cond)
-		return
-	}
-	lastErr := stringValue(info["last_error"])
-	lastSave := stringValue(info["last_success_at"])
-	if lastErr != "" && !recentMemorySave(lastSave, 10*time.Minute) {
-		cond.Status = metav1.ConditionFalse
-		cond.Reason = kubeadpv1alpha1.ReasonMemorySavesFailing
+	case lastErr != "" && !recentMemorySave(lastSave, 10*time.Minute):
+		cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonMemorySavesFailing
 		cond.Message = fmt.Sprintf("Hindsight memory saves failing for more than 10 minutes: %s", lastErr)
-		meta.SetStatusCondition(&agent.Status.Conditions, cond)
-		return
-	}
-	cond.Status = metav1.ConditionTrue
-	cond.Reason = kubeadpv1alpha1.ReasonMemoryReady
-	if lastSave != "" {
+	case lastSave != "":
 		cond.Message = fmt.Sprintf("Hindsight memory last saved at %s", lastSave)
-	} else {
+	default:
 		cond.Message = "Hindsight memory saves are succeeding"
 	}
 	meta.SetStatusCondition(&agent.Status.Conditions, cond)
 }
 
 // recentMemorySave reports whether the RFC3339 save timestamp is within the
-// given window of now (or the worker has not reported a save time yet, which is
-// treated as not recent).
-func recentMemorySave(rfc3339 string, within time.Duration) bool {
-	if rfc3339 == "" {
-		return false
-	}
-	t, err := time.Parse(time.RFC3339, rfc3339)
-	if err != nil {
-		return false
-	}
-	return time.Since(t) < within
+// given window of now; an empty or malformed timestamp is not recent.
+func recentMemorySave(s string, w time.Duration) bool {
+	t := parseTimePtr(s)
+	return t != nil && time.Since(t.Time) < w
 }
 
-// syncInstructionsCondition reflects the worker's global-instructions state as
-// the InstructionsLoaded condition: True when the worker loaded the file; False
-// with reason NotConfigured (informational, no event) when nothing is
-// configured; False with reason Missing plus a Warning event when instructions
-// were configured but are missing or unreadable.
-func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, info map[string]any) {
-	state := stringValue(info["state"])
-	path := stringValue(info["path"])
-	reason := stringValue(info["reason"])
-
+// decideInstructionsCondition reflects the worker's global-instructions state
+// as InstructionsLoaded: True when loaded; False/NotConfigured (no event) when
+// nothing is configured; False/Missing plus a Warning when configured but
+// missing or unreadable.
+func decideInstructionsCondition(agent *kubeadpv1alpha1.Agent, info map[string]any) []syncEvent {
+	state, path, reason := stringValue(info["state"]), stringValue(info["path"]), stringValue(info["reason"])
 	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeInstructionsLoaded}
 	switch state {
 	case "loaded":
-		size := int64(0)
-		if n, ok := numericValue(info["size_bytes"]); ok {
-			size = n
-		}
-		limit := int64(0)
-		if n, ok := numericValue(info["limit_bytes"]); ok {
-			limit = n
-		}
-		cond.Status = metav1.ConditionTrue
+		size, _ := numericValue(info["size_bytes"])
+		limit, _ := numericValue(info["limit_bytes"])
+		cond.Status, cond.Reason = metav1.ConditionTrue, kubeadpv1alpha1.ReasonInstructionsLoaded
+		cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes)", path, size)
 		if limit > 0 && size > limit {
 			cond.Reason = kubeadpv1alpha1.ReasonInstructionsExceedLimit
-			cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes, exceeds engine limit of %d bytes)", path, size, limit)
-		} else {
-			cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
-			cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes)", path, size)
+			cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes, exceeds engine limit of %d bytes)",
+				path, size, limit)
 		}
 	case "", "not_configured":
-		cond.Status = metav1.ConditionFalse
-		cond.Reason = kubeadpv1alpha1.ReasonInstructionsNotConfigured
+		cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonInstructionsNotConfigured
 		cond.Message = "No global instructions are configured for this worker; jobs run without a global instructions block"
 		meta.SetStatusCondition(&agent.Status.Conditions, cond)
-		return
+		return nil
 	default: // "missing" or "unreadable"
-		cond.Status = metav1.ConditionFalse
-		cond.Reason = kubeadpv1alpha1.ReasonInstructionsMissing
-		source := ""
-		if agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
-			g := agent.Spec.Instructions.Global
-			source = fmt.Sprintf(" (ConfigMap %q key %q)", g.Name, g.Key)
+		cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonInstructionsMissing
+		src := ""
+		if in := agent.Spec.Instructions; in != nil && in.Global != nil {
+			src = fmt.Sprintf(" (ConfigMap %q key %q)", in.Global.Name, in.Global.Key)
 		}
+		cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s%s", state, path, src)
 		if reason != "" {
-			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s%s (%s)", state, path, source, reason)
-		} else {
-			cond.Message = fmt.Sprintf("Global instructions are configured but %s at %s%s", state, path, source)
+			cond.Message += fmt.Sprintf(" (%s)", reason)
 		}
 	}
-
-	prev := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeInstructionsLoaded)
-	newlyMissing := !(prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == kubeadpv1alpha1.ReasonInstructionsMissing)
-	meta.SetStatusCondition(&agent.Status.Conditions, cond)
-	if cond.Status == metav1.ConditionFalse && cond.Reason == kubeadpv1alpha1.ReasonInstructionsMissing && newlyMissing {
-		if r.Recorder != nil {
-			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "InstructionsMissing", "WorkerSync",
-				"Global instructions %s: %s", state, cond.Message)
-		}
-	}
+	return transitionCondition(agent, cond, metav1.ConditionFalse, kubeadpv1alpha1.ReasonInstructionsMissing,
+		"InstructionsMissing", "WorkerSync", fmt.Sprintf("Global instructions %s: %s", state, cond.Message))
 }
 
-// syncMountVisibilityCondition inspects the resolved Agent configuration for
-// mounts and environment variables a job sandbox cannot see, and reports the
-// result as the MountsVisible condition.
-func (r *AgentReconciler) syncMountVisibilityCondition(ctx context.Context, agent *kubeadpv1alpha1.Agent) {
-	logger := log.FromContext(ctx)
-	cfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, agent)
-	if err != nil {
-		logReconcileFailure(logger, err, "resolve the agent config for the mount visibility check", agent, logging.Action("retry"))
-		return
-	}
-	findings := detectMountVisibility(cfg)
-
-	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMountsVisible}
+// decideMountVisibilityCondition inspects the resolved Agent configuration for
+// mounts and environment variables a job sandbox cannot see, reporting the
+// result as MountsVisible.
+func decideMountVisibilityCondition(agent *kubeadpv1alpha1.Agent, findings []string) []syncEvent {
 	if len(findings) == 0 {
-		cond.Status = metav1.ConditionTrue
-		cond.Reason = kubeadpv1alpha1.ReasonMountsVisible
-		cond.Message = "All mounted files and environment variables are visible to jobs"
-		meta.SetStatusCondition(&agent.Status.Conditions, cond)
-		return
+		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
+			Type: kubeadpv1alpha1.ConditionTypeMountsVisible, Status: metav1.ConditionTrue,
+			Reason: kubeadpv1alpha1.ReasonMountsVisible, Message: "All mounted files and environment variables are visible to jobs",
+		})
+		return nil
 	}
-	cond.Status = metav1.ConditionFalse
-	cond.Reason = kubeadpv1alpha1.ReasonMountsVisibleInvisible
-	cond.Message = "Some mounted files or environment variables are invisible to jobs: " + strings.Join(findings, "; ")
-
-	prev := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeMountsVisible)
-	newlyInvisible := !(prev != nil && prev.Status == metav1.ConditionFalse && prev.Reason == kubeadpv1alpha1.ReasonMountsVisibleInvisible)
-	meta.SetStatusCondition(&agent.Status.Conditions, cond)
-	if newlyInvisible {
-		if r.Recorder != nil {
-			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "MountsInvisible", "WorkerSync",
-				"%d mount(s) or env var(s) are invisible to job sandboxes", len(findings))
-		}
-	}
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeMountsVisible, Status: metav1.ConditionFalse,
+		Reason:  kubeadpv1alpha1.ReasonMountsVisibleInvisible,
+		Message: "Some mounted files or environment variables are invisible to jobs: " + strings.Join(findings, "; ")}
+	return transitionCondition(agent, cond, metav1.ConditionFalse, kubeadpv1alpha1.ReasonMountsVisibleInvisible,
+		"MountsInvisible", "WorkerSync", fmt.Sprintf("%d mount(s) or env var(s) are invisible to job sandboxes", len(findings)))
 }
 
-// applyModelsProbeStatus mirrors the worker's `/api/v1/info` `auth.models_probe`
-// snapshot (signed-out flag, last error, next try timestamp) into
-// `worker.Auth` so operators and the dashboard can inspect backoff state.
+// applyModelsProbeStatus mirrors the worker's `auth.models_probe` snapshot
+// (signed-out flag, last error, next try) into worker.Auth so operators and
+// the dashboard can inspect backoff state.
 func applyModelsProbeStatus(worker *kubeadpv1alpha1.WorkerStatus, infoAuth map[string]any) {
-	if worker == nil || len(infoAuth) == 0 {
-		return
-	}
 	rawProbe, ok := infoAuth["models_probe"].(map[string]any)
-	if !ok || rawProbe == nil {
+	if worker == nil || !ok || rawProbe == nil {
 		return
 	}
 	if worker.Auth == nil {
@@ -842,10 +747,7 @@ func applyModelsProbeStatus(worker *kubeadpv1alpha1.WorkerStatus, infoAuth map[s
 }
 
 // stringValue returns the string value of a JSON map entry without a bool ok.
-func stringValue(v any) string {
-	s, _ := v.(string)
-	return s
-}
+func stringValue(v any) string { s, _ := v.(string); return s }
 
 // numericValue returns the int64 value of a JSON map entry that may be a
 // float64 (JSON numbers) or an int.
@@ -864,101 +766,74 @@ func numericValue(v any) (int64, bool) {
 	return 0, false
 }
 
-// syncSandboxCondition reports whether the sandbox can start in the Pod of the
-// Agent. A worker that does not report it leaves no condition.
-func syncSandboxCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, sandbox map[string]any) {
+// decideSandboxCondition reports whether the sandbox can start in the Agent's
+// Pod. A worker that does not report it leaves no condition.
+func decideSandboxCondition(agent *kubeadpv1alpha1.Agent, sandbox map[string]any) []syncEvent {
 	probeError, reported := sandbox["error"]
 	if !reported {
 		meta.RemoveStatusCondition(&agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeSandboxReady)
-		return
+		return nil
 	}
-	cond := metav1.Condition{
-		Type:    kubeadpv1alpha1.ConditionTypeSandboxReady,
-		Status:  metav1.ConditionTrue,
-		Reason:  kubeadpv1alpha1.ReasonSandboxProbePassed,
-		Message: "Jobs and sessions run in a sandbox",
-	}
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeSandboxReady, Status: metav1.ConditionTrue,
+		Reason: kubeadpv1alpha1.ReasonSandboxProbePassed, Message: "Jobs and sessions run in a sandbox"}
 	if probeError != nil {
-		cond.Status = metav1.ConditionFalse
-		cond.Reason = kubeadpv1alpha1.ReasonSandboxProbeFailed
+		cond.Status, cond.Reason = metav1.ConditionFalse, kubeadpv1alpha1.ReasonSandboxProbeFailed
 		cond.Message = fmt.Sprintf("The sandbox cannot start on this node, so jobs wait: %v. "+
 			"On gVisor, set podSpec.securityContext.seccompProfile to Unconfined", probeError)
 	}
-	wasFailing := meta.IsStatusConditionFalse(agent.Status.Conditions, cond.Type)
-	meta.SetStatusCondition(&agent.Status.Conditions, sanitizeCondition(cond))
-	if cond.Status == metav1.ConditionFalse && !wasFailing && r.Recorder != nil {
-		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "SandboxNotReady", "SandboxProbe", "%s", cond.Message)
-	}
+	return transitionCondition(agent, cond, metav1.ConditionFalse, kubeadpv1alpha1.ReasonSandboxProbeFailed,
+		"SandboxNotReady", "SandboxProbe", cond.Message)
 }
 
-// syncEngineSetupCondition writes EngineSetupRequired from the optional
-// engine_setup field reported by GET /api/v1/info. Older agent programs that
-// omit the field leave no condition.
-func syncEngineSetupCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, setup *kubeadp.EngineSetupInfo) {
+// engineSetupTable maps the worker's engine setup state to the EngineSetupRequired
+// condition it should report.
+var engineSetupTable = map[string]struct {
+	status      metav1.ConditionStatus
+	reason, msg string
+}{
+	"ready": {metav1.ConditionFalse, kubeadpv1alpha1.ReasonEngineSetupReady, "Engine setup is complete"},
+	"required": {metav1.ConditionTrue, kubeadpv1alpha1.ReasonEngineSetupRequired,
+		"Engine setup is required before sessions or jobs can start"},
+	"blocked": {metav1.ConditionTrue, kubeadpv1alpha1.ReasonEngineSetupBlocked, "Engine startup is blocked on an interactive screen"},
+}
+
+// decideEngineSetupCondition writes EngineSetupRequired from the optional
+// engine_setup field reported by the worker; older agents that omit it leave
+// no condition.
+func decideEngineSetupCondition(agent *kubeadpv1alpha1.Agent, setup *kubeadp.EngineSetupInfo) []syncEvent {
 	if setup == nil || setup.State == "" {
 		meta.RemoveStatusCondition(&agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeEngineSetupRequired)
-		return
+		return nil
 	}
-	var cond metav1.Condition
-	switch setup.State {
-	case "ready":
-		cond = metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeEngineSetupRequired,
-			Status:  metav1.ConditionFalse,
-			Reason:  kubeadpv1alpha1.ReasonEngineSetupReady,
-			Message: defaultString(setup.Reason, "Engine setup is complete"),
-		}
-	case "required":
-		cond = metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeEngineSetupRequired,
-			Status:  metav1.ConditionTrue,
-			Reason:  kubeadpv1alpha1.ReasonEngineSetupRequired,
-			Message: defaultString(setup.Reason, "Engine setup is required before sessions or jobs can start"),
-		}
-	case "blocked":
-		cond = metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeEngineSetupRequired,
-			Status:  metav1.ConditionTrue,
-			Reason:  kubeadpv1alpha1.ReasonEngineSetupBlocked,
-			Message: defaultString(setup.Reason, "Engine startup is blocked on an interactive screen"),
-		}
-	default:
-		cond = metav1.Condition{
-			Type:    kubeadpv1alpha1.ConditionTypeEngineSetupRequired,
-			Status:  metav1.ConditionUnknown,
-			Reason:  kubeadpv1alpha1.ReasonEngineSetupRequired,
-			Message: fmt.Sprintf("Unknown engine setup state %q: %s", setup.State, setup.Reason),
-		}
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeEngineSetupRequired}
+	if row, ok := engineSetupTable[setup.State]; ok {
+		cond.Status, cond.Reason, cond.Message = row.status, row.reason, defaultString(setup.Reason, row.msg)
+	} else {
+		cond.Status, cond.Reason = metav1.ConditionUnknown, kubeadpv1alpha1.ReasonEngineSetupRequired
+		cond.Message = fmt.Sprintf("Unknown engine setup state %q: %s", setup.State, setup.Reason)
 	}
-	wasRequired := meta.IsStatusConditionTrue(agent.Status.Conditions, cond.Type)
-	meta.SetStatusCondition(&agent.Status.Conditions, sanitizeCondition(cond))
-	if cond.Status == metav1.ConditionTrue && !wasRequired && r != nil && r.Recorder != nil {
-		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, cond.Reason, "EngineSetup", "%s", cond.Message)
-	}
+	// sanitizeCondition keeps the condition's last-transition-time stable across
+	// equal writes so the "newly True" detection works.
+	return transitionCondition(agent, sanitizeCondition(cond), metav1.ConditionTrue, "",
+		cond.Reason, "EngineSetup", cond.Message)
 }
 
 // setQuotaOKCondition reports the provider quota of the Agent: OK only when a
 // current reading exists and no window blocks a start.
-func setQuotaOKCondition(agent *kubeadpv1alpha1.Agent, snap *kubeadp.QuotaSnapshot, engine string, staleAfter time.Duration, now time.Time) {
-	cond := metav1.Condition{
-		Type:    kubeadpv1alpha1.ConditionTypeQuotaOK,
-		Status:  metav1.ConditionFalse,
-		Reason:  "ProviderQuotaUnreadable",
-		Message: quotaUnreadableReason(agent.Name, nil, snap),
-	}
+func setQuotaOKCondition(agent *kubeadpv1alpha1.Agent, snap *kubeadp.QuotaSnapshot, engine string,
+	staleAfter time.Duration, now time.Time) {
+	cond := metav1.Condition{Type: kubeadpv1alpha1.ConditionTypeQuotaOK, Status: metav1.ConditionFalse,
+		Reason: "ProviderQuotaUnreadable", Message: quotaUnreadableReason(agent.Name, nil, snap)}
 	switch {
 	case snap == nil:
 	case len(snap.Windows) == 0:
-		cond.Reason = "NoProviderQuota"
-		cond.Message = fmt.Sprintf("Agent %s has no provider quota on engine %s: the engine has no quota source", agent.Name, engine)
+		cond.Reason, cond.Message = "NoProviderQuota",
+			fmt.Sprintf("Agent %s has no provider quota on engine %s: the engine has no quota source", agent.Name, engine)
 	case snapshotFetchedStale(snap, staleAfter, now) || anyWindowResetPassed(snap, now):
 	case agent.Status.Quota != nil && agent.Status.Quota.Blocked:
-		cond.Reason = "ProviderQuotaExceeded"
-		cond.Message = agent.Status.Quota.BlockedMessage
+		cond.Reason, cond.Message = "ProviderQuotaExceeded", agent.Status.Quota.BlockedMessage
 	default:
-		cond.Status = metav1.ConditionTrue
-		cond.Reason = "ProviderQuotaOK"
-		cond.Message = "The provider quota is within its limits"
+		cond.Status, cond.Reason, cond.Message = metav1.ConditionTrue, "ProviderQuotaOK", "The provider quota is within its limits"
 	}
 	meta.SetStatusCondition(&agent.Status.Conditions, cond)
 }

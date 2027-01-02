@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"path"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +17,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
-// WorkerConfigError represents a typed validation error for a specific worker configuration key.
+// WorkerConfigError represents a typed validation error for a worker config key.
 type WorkerConfigError struct {
 	Key     string
 	Message string
@@ -26,9 +27,7 @@ func (e WorkerConfigError) Error() string {
 	return fmt.Sprintf("invalid agent config for %s: %s", e.Key, e.Message)
 }
 
-// hasDotDotElement reports whether any element of p is exactly "..". Dots
-// inside a file or directory name (for example /srv/a..b) are not a path
-// traversal and are allowed.
+// hasDotDotElement reports whether any path segment is literally "..".
 func hasDotDotElement(p string) bool {
 	for _, elem := range strings.Split(p, "/") {
 		if elem == ".." {
@@ -38,57 +37,174 @@ func hasDotDotElement(p string) bool {
 	return false
 }
 
-// RenderedWorkerConfig contains the generated worker-config bytes and environment variables.
+// RenderedWorkerConfig contains generated TOML bytes and Secret env vars.
+// CompactionTOML stays separate so hot reloads never roll the Pod.
 type RenderedWorkerConfig struct {
 	// ConfigTOML is the worker config.toml. It deliberately does NOT include a
 	// [compaction] section: compaction lives in its own hot-reloaded ConfigMap
-	// (CompactionTOML) so a changed value reaches a running Pod without a restart.
+	// (CompactionTOML) so a changed value reaches a running Pod without a
+	// restart, and so the operator can serve it from the directory-mounted
+	// compaction ConfigMap (never the subPath-mounted config.toml, which a
+	// running Pod cannot see change and which the agent reads only at start).
 	ConfigTOML []byte
-	// CompactionTOML is the [compaction] section, rendered separately so the
-	// operator can serve it from the directory-mounted, hot-reloaded compaction
-	// ConfigMap (never the subPath-mounted config.toml, which a running Pod cannot
-	// see change and which the agent program reads only once at start).
+	// CompactionTOML is the [compaction] section rendered separately: every
+	// compaction change leaves the Pod-template hash untouched and reaches a
+	// running Pod without a restart.
 	CompactionTOML []byte
 	EnvVars        []corev1.EnvVar
 	Errors         []WorkerConfigError
 }
 
-// RenderWorkerConfig takes an Agent, optional AgentTemplate, and optional KubeadpConfig,
-// merges them (Agent > Template > Config defaults), validates the combined settings,
-// and produces the config.toml file content and Secret-derived environment variables.
+type commonConfigTOML struct {
+	HTTPProxy        string `toml:"http_proxy"`
+	HTTPSProxy       string `toml:"https_proxy"`
+	InstructionsFile string `toml:"instructions_file"`
+	NoProxy          string `toml:"no_proxy"`
+}
+
+type quotaConfigTOML struct {
+	AccountKey                string   `toml:"account_key"`
+	FiveHourCostUSD           *float64 `toml:"five_hour_cost_usd"`
+	FiveHourMinRemainingPct   *int32   `toml:"five_hour_min_remaining_percent"`
+	FiveHourReservePct        int32    `toml:"five_hour_reserve_percent"`
+	FiveHourTokens            int64    `toml:"five_hour_tokens"`
+	MinRefreshIntervalSecs    int64    `toml:"min_refresh_interval_secs"`
+	Mode                      string   `toml:"mode"`
+	StaleAfterSecs            int64    `toml:"stale_after_secs"`
+	WeeklyCostUSD             *float64 `toml:"weekly_cost_usd"`
+	WeeklyMinRemainingPercent *int32   `toml:"weekly_min_remaining_percent"`
+	WeeklyPacing              bool     `toml:"weekly_pacing"`
+	WeeklyReservePct          int32    `toml:"weekly_reserve_percent"`
+	WeeklyTokens              int64    `toml:"weekly_tokens"`
+}
+
+type engineTermsTOML struct {
+	DataSharing bool `toml:"data_sharing,always"`
+}
+
+type workerSectionTOML struct {
+	A2AAckSecs          *int32 `toml:"a2a_ack_secs"`
+	A2AEcho             *bool  `toml:"a2a_echo"`
+	A2AForceSecs        *int32 `toml:"a2a_force_secs"`
+	A2AInboxTTLSecs     *int32 `toml:"a2a_inbox_ttl_secs"`
+	A2AInterruptMinSecs *int32 `toml:"a2a_interrupt_min_secs"`
+	A2ALiveIdleSecs     *int32 `toml:"a2a_live_idle_secs"`
+	A2ALiveStdin        *bool  `toml:"a2a_live_stdin"`
+	A2AMCPEnabled       *bool  `toml:"a2a_mcp_enabled"`
+	DefaultEffort       string `toml:"default_effort"`
+	DefaultEngine       string `toml:"default_engine"`
+	GCMaxAgeDays        *int32 `toml:"gc_max_age_days"`
+	HindsightAutoRecall *bool  `toml:"hindsight_auto_recall"`
+	HindsightAutoRetain *bool  `toml:"hindsight_auto_retain"`
+	HindsightEnabled    *bool  `toml:"hindsight_enabled"`
+	HindsightProfile    string `toml:"hindsight_profile"`
+	HindsightTag        string `toml:"hindsight_tag"`
+	HindsightTurnSync   *bool  `toml:"hindsight_turn_sync"`
+	HindsightURL        string `toml:"hindsight_url"`
+	LaunchTimeoutSecs   *int32 `toml:"launch_timeout_secs"`
+	MaxParallel         *int32 `toml:"max_parallel"`
+	MaxRuntime          string `toml:"max_runtime"`
+	ShutdownGraceSecs   *int32 `toml:"shutdown_grace_secs"`
+	StallMinutes        *int32 `toml:"stall_minutes"`
+}
+
+type compactionSectionTOML struct {
+	Auto            *bool  `toml:"auto"`
+	BeforeRetry     *bool  `toml:"before_retry"`
+	Instructions    string `toml:"instructions"`
+	KeepTokens      *int64 `toml:"keep_tokens"`
+	Model           string `toml:"model"`
+	ThresholdTokens *int64 `toml:"threshold_tokens"`
+}
+
+// encodeTOMLSection emits a [section] block with sorted keys from struct toml
+// tags. Pointer fields emit when non-nil; value fields emit when non-zero
+// unless tagged ",always".
+func encodeTOMLSection(section string, v any) string {
+	rv := reflect.ValueOf(v)
+	rt := rv.Type()
+	type kv struct{ k, v string }
+	var pairs []kv
+	for i := 0; i < rt.NumField(); i++ {
+		tag := rt.Field(i).Tag.Get("toml")
+		if tag == "" || tag == "-" {
+			continue
+		}
+		name, opts, _ := strings.Cut(tag, ",")
+		always := opts == "always"
+		fv := rv.Field(i)
+		if fv.Kind() == reflect.Pointer {
+			if fv.IsNil() {
+				continue
+			}
+			fv = fv.Elem()
+			always = true
+		}
+		if !always && fv.IsZero() {
+			continue
+		}
+		var encoded string
+		switch fv.Kind() {
+		case reflect.String:
+			encoded = strconv.Quote(fv.String())
+		case reflect.Bool:
+			encoded = strconv.FormatBool(fv.Bool())
+		case reflect.Int, reflect.Int32, reflect.Int64:
+			encoded = strconv.FormatInt(fv.Int(), 10)
+		case reflect.Float64:
+			encoded = strconv.FormatFloat(fv.Float(), 'f', -1, 64)
+		default:
+			continue
+		}
+		pairs = append(pairs, kv{name, encoded})
+	}
+	if len(pairs) == 0 {
+		return ""
+	}
+	sort.Slice(pairs, func(i, j int) bool { return pairs[i].k < pairs[j].k })
+	var b strings.Builder
+	b.WriteByte('[')
+	b.WriteString(section)
+	b.WriteString("]\n")
+	for _, p := range pairs {
+		b.WriteString(p.k)
+		b.WriteString(" = ")
+		b.WriteString(p.v)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// RenderWorkerConfig merges Agent > Template > KubeadpConfig defaults,
+// validates constraints, and renders config.toml plus hot-reloaded compaction.
 func RenderWorkerConfig(
 	agent *kubeadpv1alpha1.Agent,
 	tmpl *kubeadpv1alpha1.AgentTemplate,
 	clusterCfg *kubeadpv1alpha1.KubeadpConfig,
 ) RenderedWorkerConfig {
-	var errors []WorkerConfigError
-
-	var agentWorker *kubeadpv1alpha1.WorkerConfig
-	var tmplWorker *kubeadpv1alpha1.WorkerConfig
-	var clusterWorker *kubeadpv1alpha1.WorkerConfig
-
+	var agentWorker, tmplWorker, clusterWorker *kubeadpv1alpha1.WorkerConfig
+	var agentQuota, tmplQuota *kubeadpv1alpha1.QuotaConfig
+	var agentCompaction, tmplCompaction, defaultsCompaction *kubeadpv1alpha1.CompactionConfig
 	if agent != nil {
-		agentWorker = agent.Spec.Worker
+		agentWorker, agentQuota, agentCompaction = agent.Spec.Worker, agent.Spec.Quota, agent.Spec.Compaction
 	}
 	if tmpl != nil {
-		tmplWorker = tmpl.Spec.Worker
+		tmplWorker, tmplQuota, tmplCompaction = tmpl.Spec.Worker, tmpl.Spec.Quota, tmpl.Spec.Compaction
 	}
 	if clusterCfg != nil {
 		clusterWorker = clusterCfg.Spec.WorkerDefaults
+		if clusterCfg.Spec.AgentDefaults != nil {
+			defaultsCompaction = clusterCfg.Spec.AgentDefaults.Compaction
+		}
 	}
 
 	merged := MergeWorkerConfigs(agentWorker, tmplWorker, clusterWorker)
-
-	// Ensure engine setting aligns using the shared resolution chain
-	var defaultEngine *kubeadpv1alpha1.AgentEngine
+	var defaultEngine string
 	if (agent != nil && agent.Spec.Engine != nil) ||
 		(tmpl != nil && tmpl.Spec.Engine != nil) ||
 		(clusterCfg != nil && clusterCfg.Spec.AgentDefaults != nil && clusterCfg.Spec.AgentDefaults.Engine != nil) {
-		eff := ResolveEffectiveEngine(agent, tmpl, clusterCfg)
-		defaultEngine = &eff
+		defaultEngine = string(ResolveEffectiveEngine(agent, tmpl, clusterCfg))
 	}
-
-	// Resolve max parallel jobs from spec.maxConcurrentJobs (Agent > Template).
 	var maxParallel *int32
 	if agent != nil && agent.Spec.MaxConcurrentJobs != nil && *agent.Spec.MaxConcurrentJobs > 0 {
 		maxParallel = agent.Spec.MaxConcurrentJobs
@@ -96,559 +212,242 @@ func RenderWorkerConfig(
 		maxParallel = tmpl.Spec.MaxConcurrentJobs
 	}
 
-	// Validate bounds and constraints
-	if maxParallel != nil {
-		if *maxParallel < 1 || *maxParallel > 64 {
-			errors = append(errors, WorkerConfigError{
-				Key:     "worker.max_parallel",
-				Message: fmt.Sprintf("value %d out of bounds (1-64)", *maxParallel),
-			})
-		}
-	}
-	if merged.GCMaxAgeDays != nil && *merged.GCMaxAgeDays < 1 {
-		errors = append(errors, WorkerConfigError{
-			Key:     "worker.gc_max_age_days",
-			Message: "must be at least 1",
-		})
-	}
-	if merged.StallMinutes != nil && *merged.StallMinutes < 1 {
-		errors = append(errors, WorkerConfigError{
-			Key:     "worker.stall_minutes",
-			Message: "must be at least 1",
-		})
-	}
-	if merged.LaunchTimeoutSecs != nil && *merged.LaunchTimeoutSecs < 1 {
-		errors = append(errors, WorkerConfigError{
-			Key:     "worker.launch_timeout_secs",
-			Message: "must be at least 1",
-		})
-	}
-	if merged.ShutdownGraceSecs != nil && *merged.ShutdownGraceSecs < 1 {
-		errors = append(errors, WorkerConfigError{
-			Key:     "worker.shutdown_grace_secs",
-			Message: "must be at least 1",
-		})
-	}
-	if merged.A2A != nil {
-		if merged.A2A.InboxTTLDurationSecs != nil && *merged.A2A.InboxTTLDurationSecs < 10 {
-			errors = append(errors, WorkerConfigError{
-				Key:     "worker.a2a_inbox_ttl_secs",
-				Message: "must be at least 10",
-			})
-		}
-	}
+	errs := validateWorkerBounds(maxParallel, merged)
 	var envVars []corev1.EnvVar
-	commonKeys := make(map[string]string)
-	workerKeys := make(map[string]string)
-
-	// Global instructions file: set explicitly so the agent distinguishes a
+	var common commonConfigTOML
+	// The instructions file is set explicitly so the agent distinguishes a
 	// missing ConfigMap/key from unconfigured global instructions.
 	if agent != nil && agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
-		commonKeys["instructions_file"] = quoteTOML(path.Join(InstructionsMountPath, "global.md"))
+		common.InstructionsFile = path.Join(InstructionsMountPath, "global.md")
 	}
-
-	// Proxy
 	if merged.Proxy != nil {
-		handleValueOrSecret := func(vos *kubeadpv1alpha1.ValueOrSecretRef, tomlKey, envName string) {
-			if vos == nil {
-				return
+		for _, p := range []struct {
+			vos *kubeadpv1alpha1.ValueOrSecretRef
+			dst *string
+			env string
+		}{
+			{merged.Proxy.HTTP, &common.HTTPProxy, "AGENT_RUN_HTTP_PROXY"},
+			{merged.Proxy.HTTPS, &common.HTTPSProxy, "AGENT_RUN_HTTPS_PROXY"},
+			{merged.Proxy.NoProxy, &common.NoProxy, "AGENT_RUN_NO_PROXY"},
+		} {
+			if p.vos == nil {
+				continue
 			}
-			if vos.Value != nil && *vos.Value != "" {
-				commonKeys[tomlKey] = quoteTOML(*vos.Value)
-			} else if vos.SecretKeyRef != nil {
-				envVars = append(envVars, corev1.EnvVar{
-					Name: envName,
-					ValueFrom: &corev1.EnvVarSource{
-						SecretKeyRef: vos.SecretKeyRef,
-					},
-				})
+			// A literal value goes into TOML; a secret reference becomes a
+			// Secret-derived environment variable the agent reads instead.
+			if p.vos.Value != nil && *p.vos.Value != "" {
+				*p.dst = *p.vos.Value
+			} else if p.vos.SecretKeyRef != nil {
+				envVars = append(envVars, corev1.EnvVar{Name: p.env, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: p.vos.SecretKeyRef}})
 			}
 		}
-		handleValueOrSecret(merged.Proxy.HTTP, "http_proxy", "AGENT_RUN_HTTP_PROXY")
-		handleValueOrSecret(merged.Proxy.HTTPS, "https_proxy", "AGENT_RUN_HTTPS_PROXY")
-		handleValueOrSecret(merged.Proxy.NoProxy, "no_proxy", "AGENT_RUN_NO_PROXY")
 	}
 
-	// Worker fields
-	if maxParallel != nil {
-		workerKeys["max_parallel"] = strconv.FormatInt(int64(*maxParallel), 10)
+	worker := workerSectionTOML{
+		MaxParallel: maxParallel, GCMaxAgeDays: merged.GCMaxAgeDays, StallMinutes: merged.StallMinutes,
+		LaunchTimeoutSecs: merged.LaunchTimeoutSecs, ShutdownGraceSecs: merged.ShutdownGraceSecs,
+		DefaultEffort: merged.DefaultEffort, DefaultEngine: defaultEngine, MaxRuntime: merged.MaxRuntime,
 	}
-	if merged.GCMaxAgeDays != nil {
-		workerKeys["gc_max_age_days"] = strconv.FormatInt(int64(*merged.GCMaxAgeDays), 10)
+	if h := merged.Hindsight; h != nil {
+		worker.HindsightEnabled, worker.HindsightTag, worker.HindsightURL, worker.HindsightProfile = h.Enabled, h.Tag, h.URL, h.Profile
+		worker.HindsightAutoRecall, worker.HindsightAutoRetain, worker.HindsightTurnSync = h.AutoRecall, h.AutoRetain, h.TurnSync
+		if h.APIKeySecretRef != nil {
+			envVars = append(envVars, corev1.EnvVar{Name: "AGENT_RUN_HINDSIGHT_API_KEY",
+				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: h.APIKeySecretRef}})
+		}
 	}
-	if merged.StallMinutes != nil {
-		workerKeys["stall_minutes"] = strconv.FormatInt(int64(*merged.StallMinutes), 10)
-	}
-	if merged.LaunchTimeoutSecs != nil {
-		workerKeys["launch_timeout_secs"] = strconv.FormatInt(int64(*merged.LaunchTimeoutSecs), 10)
-	}
-	if merged.ShutdownGraceSecs != nil {
-		workerKeys["shutdown_grace_secs"] = strconv.FormatInt(int64(*merged.ShutdownGraceSecs), 10)
-	}
-	if merged.DefaultEffort != "" {
-		workerKeys["default_effort"] = quoteTOML(merged.DefaultEffort)
-	}
-	if defaultEngine != nil && *defaultEngine != "" {
-		workerKeys["default_engine"] = quoteTOML(string(*defaultEngine))
-	}
-	if merged.MaxRuntime != "" {
-		workerKeys["max_runtime"] = quoteTOML(merged.MaxRuntime)
+	if a := merged.A2A; a != nil {
+		worker.A2AInterruptMinSecs, worker.A2ALiveStdin, worker.A2ALiveIdleSecs, worker.A2AMCPEnabled =
+			a.InterruptMinSecs, a.LiveStdin, a.LiveIdleSecs, a.MCPEnabled
+		worker.A2AAckSecs, worker.A2AForceSecs, worker.A2AEcho, worker.A2AInboxTTLSecs = a.AckSecs, a.ForceSecs, a.Echo, a.InboxTTLDurationSecs
 	}
 
-	// Hindsight
-	if merged.Hindsight != nil {
-		if merged.Hindsight.Enabled != nil {
-			workerKeys["hindsight_enabled"] = strconv.FormatBool(*merged.Hindsight.Enabled)
-		}
-		if merged.Hindsight.Tag != "" {
-			workerKeys["hindsight_tag"] = quoteTOML(merged.Hindsight.Tag)
-		}
-		if merged.Hindsight.URL != "" {
-			workerKeys["hindsight_url"] = quoteTOML(merged.Hindsight.URL)
-		}
-		if merged.Hindsight.Profile != "" {
-			workerKeys["hindsight_profile"] = quoteTOML(merged.Hindsight.Profile)
-		}
-		if merged.Hindsight.AutoRecall != nil {
-			workerKeys["hindsight_auto_recall"] = strconv.FormatBool(*merged.Hindsight.AutoRecall)
-		}
-		if merged.Hindsight.AutoRetain != nil {
-			workerKeys["hindsight_auto_retain"] = strconv.FormatBool(*merged.Hindsight.AutoRetain)
-		}
-		if merged.Hindsight.TurnSync != nil {
-			workerKeys["hindsight_turn_sync"] = strconv.FormatBool(*merged.Hindsight.TurnSync)
-		}
-		if merged.Hindsight.APIKeySecretRef != nil {
-			envVars = append(envVars, corev1.EnvVar{
-				Name: "AGENT_RUN_HINDSIGHT_API_KEY",
-				ValueFrom: &corev1.EnvVarSource{
-					SecretKeyRef: merged.Hindsight.APIKeySecretRef,
-				},
-			})
-		}
-	}
-
-	// A2A
-	if merged.A2A != nil {
-		if merged.A2A.InterruptMinSecs != nil {
-			workerKeys["a2a_interrupt_min_secs"] = strconv.FormatInt(int64(*merged.A2A.InterruptMinSecs), 10)
-		}
-		if merged.A2A.LiveStdin != nil {
-			workerKeys["a2a_live_stdin"] = strconv.FormatBool(*merged.A2A.LiveStdin)
-		}
-		if merged.A2A.LiveIdleSecs != nil {
-			workerKeys["a2a_live_idle_secs"] = strconv.FormatInt(int64(*merged.A2A.LiveIdleSecs), 10)
-		}
-		if merged.A2A.MCPEnabled != nil {
-			workerKeys["a2a_mcp_enabled"] = strconv.FormatBool(*merged.A2A.MCPEnabled)
-		}
-		if merged.A2A.AckSecs != nil {
-			workerKeys["a2a_ack_secs"] = strconv.FormatInt(int64(*merged.A2A.AckSecs), 10)
-		}
-		if merged.A2A.ForceSecs != nil {
-			workerKeys["a2a_force_secs"] = strconv.FormatInt(int64(*merged.A2A.ForceSecs), 10)
-		}
-		if merged.A2A.Echo != nil {
-			workerKeys["a2a_echo"] = strconv.FormatBool(*merged.A2A.Echo)
-		}
-		if merged.A2A.InboxTTLDurationSecs != nil {
-			workerKeys["a2a_inbox_ttl_secs"] = strconv.FormatInt(int64(*merged.A2A.InboxTTLDurationSecs), 10)
-		}
-	}
-
-	// Quota provider. Rendered as a [quota] TOML section so the worker enforces
-	// the same provider quota the operator gates on. Use the SAME deep-merge the
-	// gate uses (mergeQuota, via MergeAgentWithTemplate) rather than the agent's
-	// provider wholesale: an Agent that sets only e.g. enforcement and inherits
-	// its budgets from the template must still render those budgets to the
-	// worker. Changing budgets changes the rendered TOML, which changes the
-	// worker config hash and rolls the Agent.
+	// Quota is rendered as a [quota] TOML section so the worker enforces the
+	// same provider quota the operator gates on. Use the SAME deep-merge the
+	// gate uses (mergeQuota) rather than the agent's provider wholesale: an
+	// Agent that sets only enforcement and inherits its budgets from the
+	// template must still render those budgets to the worker. Changing budgets
+	// changes the rendered TOML, the worker-config hash, and rolls the Agent.
 	var effectiveProvider *kubeadpv1alpha1.QuotaProvider
-	var agentQuota, tmplQuota *kubeadpv1alpha1.QuotaConfig
-	if agent != nil {
-		agentQuota = agent.Spec.Quota
+	if mq := mergeQuota(agentQuota, tmplQuota); mq != nil {
+		effectiveProvider = mq.Provider
 	}
-	if tmpl != nil {
-		tmplQuota = tmpl.Spec.Quota
-	}
-	if mergedQuota := mergeQuota(agentQuota, tmplQuota); mergedQuota != nil {
-		effectiveProvider = mergedQuota.Provider
-	}
-	quotaKeys, quotaErrs := renderQuotaTOML(effectiveProvider)
-	errors = append(errors, quotaErrs...)
+	quota, qErrs := buildQuotaTOML(effectiveProvider)
+	errs = append(errs, qErrs...)
 
-	// Compaction. Rendered as a [compaction] TOML section the agent program can
-	// apply on all its engines. It is returned separately (CompactionTOML) and
-	// served from its own directory-mounted ConfigMap, hot-reloaded like
-	// project-banks, NOT from the subPath-mounted config.toml (which a running Pod
-	// cannot see change and which the agent program reads only once at start).
-	// Because compaction never lands in config.toml, the worker-config-hash never
-	// includes it and a compaction change never rolls the Pod.
-	var agentCompaction, tmplCompaction, defaultsCompaction *kubeadpv1alpha1.CompactionConfig
-	if agent != nil {
-		agentCompaction = agent.Spec.Compaction
-	}
-	if tmpl != nil {
-		tmplCompaction = tmpl.Spec.Compaction
-	}
-	if clusterCfg != nil && clusterCfg.Spec.AgentDefaults != nil {
-		defaultsCompaction = clusterCfg.Spec.AgentDefaults.Compaction
-	}
-	compaction := mergeCompaction(agentCompaction, tmplCompaction, defaultsCompaction)
-
-	compactionKeys := make(map[string]string)
-	if compaction != nil {
-		if compaction.Auto != nil {
-			compactionKeys["auto"] = strconv.FormatBool(*compaction.Auto)
-		}
-		if compaction.ThresholdTokens != nil {
-			compactionKeys["threshold_tokens"] = strconv.FormatInt(*compaction.ThresholdTokens, 10)
-		}
-		if compaction.KeepTokens != nil {
-			compactionKeys["keep_tokens"] = strconv.FormatInt(*compaction.KeepTokens, 10)
-		}
-		if compaction.Model != "" {
-			compactionKeys["model"] = quoteTOML(compaction.Model)
-		}
-		if compaction.Instructions != "" {
-			compactionKeys["instructions"] = quoteTOML(compaction.Instructions)
-		}
-		if compaction.BeforeRetry != nil {
-			compactionKeys["before_retry"] = strconv.FormatBool(*compaction.BeforeRetry)
-		}
-	}
-
-	// Render the main config.toml (common, quota, engine_terms, worker) with
-	// deterministic key order. Compaction is rendered into a separate buffer:
-	// it is served from the directory-mounted, hot-reloaded compaction ConfigMap,
-	// not from the subPath-mounted config.toml.
 	var buf bytes.Buffer
-	if len(commonKeys) > 0 {
-		buf.WriteString("[common]\n")
-		var sortedKeys []string
-		for k := range commonKeys {
-			sortedKeys = append(sortedKeys, k)
+	addSec := func(name string, v any, sep bool) {
+		if s := encodeTOMLSection(name, v); s != "" {
+			buf.WriteString(s)
+			if sep {
+				buf.WriteByte('\n')
+			}
 		}
-		sort.Strings(sortedKeys)
-		for _, k := range sortedKeys {
-			buf.WriteString(fmt.Sprintf("%s = %s\n", k, commonKeys[k]))
-		}
-		buf.WriteString("\n")
 	}
-
-	if len(quotaKeys) > 0 {
-		buf.WriteString("[quota]\n")
-		var sortedKeys []string
-		for k := range quotaKeys {
-			sortedKeys = append(sortedKeys, k)
-		}
-		sort.Strings(sortedKeys)
-		for _, k := range sortedKeys {
-			buf.WriteString(fmt.Sprintf("%s = %s\n", k, quotaKeys[k]))
-		}
-		buf.WriteString("\n")
+	addSec("common", common, true)
+	addSec("quota", quota, true)
+	if agent != nil && agent.Spec.EngineTerms != nil {
+		addSec("engine_terms", engineTermsTOML{DataSharing: agent.Spec.EngineTerms.DataSharing}, true)
+	} else if tmpl != nil && tmpl.Spec.EngineTerms != nil {
+		addSec("engine_terms", engineTermsTOML{DataSharing: tmpl.Spec.EngineTerms.DataSharing}, true)
 	}
+	addSec("worker", worker, false)
 
 	var compactionBuf bytes.Buffer
-	if len(compactionKeys) > 0 {
-		compactionBuf.WriteString("[compaction]\n")
-		var sortedKeys []string
-		for k := range compactionKeys {
-			sortedKeys = append(sortedKeys, k)
-		}
-		sort.Strings(sortedKeys)
-		for _, k := range sortedKeys {
-			compactionBuf.WriteString(fmt.Sprintf("%s = %s\n", k, compactionKeys[k]))
-		}
-		compactionBuf.WriteString("\n")
-	}
-
-	// Engine terms (only emitted when set on Agent or template, Agent wins).
-	var effectiveEngineTerms *kubeadpv1alpha1.EngineTermsConfig
-	if agent != nil && agent.Spec.EngineTerms != nil {
-		effectiveEngineTerms = agent.Spec.EngineTerms
-	} else if tmpl != nil && tmpl.Spec.EngineTerms != nil {
-		effectiveEngineTerms = tmpl.Spec.EngineTerms
-	}
-
-	if effectiveEngineTerms != nil {
-		buf.WriteString("[engine_terms]\n")
-		buf.WriteString(fmt.Sprintf("data_sharing = %s\n", strconv.FormatBool(effectiveEngineTerms.DataSharing)))
-		buf.WriteString("\n")
-	}
-
-	if len(workerKeys) > 0 {
-		buf.WriteString("[worker]\n")
-		var sortedKeys []string
-		for k := range workerKeys {
-			sortedKeys = append(sortedKeys, k)
-		}
-		sort.Strings(sortedKeys)
-		for _, k := range sortedKeys {
-			buf.WriteString(fmt.Sprintf("%s = %s\n", k, workerKeys[k]))
+	// Compaction is rendered separately and served from its own
+	// directory-mounted, hot-reloaded ConfigMap, NOT from the subPath-mounted
+	// config.toml (which a running Pod cannot see change and which the agent
+	// reads only once at start). Because compaction never lands in
+	// config.toml, the worker-config hash never includes it and a compaction
+	// change never rolls the Pod.
+	if c := mergeCompaction(agentCompaction, tmplCompaction, defaultsCompaction); c != nil {
+		if s := encodeTOMLSection("compaction", compactionSectionTOML{
+			Auto: c.Auto, BeforeRetry: c.BeforeRetry, Instructions: c.Instructions,
+			KeepTokens: c.KeepTokens, Model: c.Model, ThresholdTokens: c.ThresholdTokens,
+		}); s != "" {
+			compactionBuf.WriteString(s)
+			compactionBuf.WriteByte('\n')
 		}
 	}
-
-	return RenderedWorkerConfig{
-		ConfigTOML:     buf.Bytes(),
-		CompactionTOML: compactionBuf.Bytes(),
-		EnvVars:        envVars,
-		Errors:         errors,
-	}
+	return RenderedWorkerConfig{ConfigTOML: buf.Bytes(), CompactionTOML: compactionBuf.Bytes(), EnvVars: envVars, Errors: errs}
 }
 
-func quoteTOML(s string) string {
-	return strconv.Quote(s)
-}
-
-// renderQuotaTOML maps an effective QuotaProvider onto the worker's [quota]
-// TOML keys. It returns the rendered keys (nil when there is no provider) and
-// any validation errors (e.g. a cost budget that does not parse as a number).
-func renderQuotaTOML(provider *kubeadpv1alpha1.QuotaProvider) (map[string]string, []WorkerConfigError) {
-	if provider == nil {
-		return nil, nil
-	}
-	keys := make(map[string]string)
+// validateWorkerBounds validates the merged worker fields against their
+// supported ranges, returning a typed error per offending key.
+func validateWorkerBounds(maxParallel *int32, m kubeadpv1alpha1.WorkerConfig) []WorkerConfigError {
 	var errs []WorkerConfigError
-	addErr := func(key, msg string) {
-		errs = append(errs, WorkerConfigError{Key: key, Message: msg})
+	if maxParallel != nil && (*maxParallel < 1 || *maxParallel > 64) {
+		errs = append(errs, WorkerConfigError{Key: "worker.max_parallel", Message: fmt.Sprintf("value %d out of bounds (1-64)", *maxParallel)})
 	}
-
-	// mode: enforcement (Off/Audit/Warn/Strict) -> off/audit/warn/strict.
-	if provider.Enforcement != "" {
-		keys["mode"] = quoteTOML(strings.ToLower(string(provider.Enforcement)))
+	type bound struct {
+		key string
+		val *int32
+		min int32
 	}
-
-	// Window thresholds.
-	if provider.Windows != nil {
-		if w := provider.Windows.FiveHour; w != nil {
-			if w.MinRemainingPercent != nil {
-				keys["five_hour_min_remaining_percent"] = strconv.FormatFloat(float64(*w.MinRemainingPercent), 'f', -1, 64)
-			}
-			if w.ReservePercent != 0 {
-				keys["five_hour_reserve_percent"] = strconv.FormatFloat(float64(w.ReservePercent), 'f', -1, 64)
-			}
-		}
-		if w := provider.Windows.Weekly; w != nil {
-			if w.MinRemainingPercent != nil {
-				keys["weekly_min_remaining_percent"] = strconv.FormatFloat(float64(*w.MinRemainingPercent), 'f', -1, 64)
-			}
-			if w.ReservePercent != 0 {
-				keys["weekly_reserve_percent"] = strconv.FormatFloat(float64(w.ReservePercent), 'f', -1, 64)
-			}
-			// weekly_pacing is emitted only when true (default is false).
-			if w.Pacing {
-				keys["weekly_pacing"] = "true"
-			}
+	checks := []bound{
+		{"worker.gc_max_age_days", m.GCMaxAgeDays, 1},
+		{"worker.stall_minutes", m.StallMinutes, 1},
+		{"worker.launch_timeout_secs", m.LaunchTimeoutSecs, 1},
+		{"worker.shutdown_grace_secs", m.ShutdownGraceSecs, 1},
+	}
+	if m.A2A != nil {
+		checks = append(checks, bound{"worker.a2a_inbox_ttl_secs", m.A2A.InboxTTLDurationSecs, 10})
+	}
+	for _, c := range checks {
+		if c.val != nil && *c.val < c.min {
+			errs = append(errs, WorkerConfigError{Key: c.key, Message: fmt.Sprintf("must be at least %d", c.min)})
 		}
 	}
-
-	// Ledger budgets.
-	if provider.Budgets != nil {
-		if b := provider.Budgets.FiveHour; b != nil {
-			if b.Tokens != 0 {
-				keys["five_hour_tokens"] = strconv.FormatInt(b.Tokens, 10)
-			}
-			if b.CostUSD != "" {
-				if _, err := strconv.ParseFloat(b.CostUSD, 64); err != nil {
-					addErr("quota.budgets.fiveHour.costUSD", fmt.Sprintf("invalid number %q", b.CostUSD))
-				} else {
-					keys["five_hour_cost_usd"] = strconv.FormatFloat(mustParseFloat(b.CostUSD), 'f', -1, 64)
-				}
-			}
-		}
-		if b := provider.Budgets.Weekly; b != nil {
-			if b.Tokens != 0 {
-				keys["weekly_tokens"] = strconv.FormatInt(b.Tokens, 10)
-			}
-			if b.CostUSD != "" {
-				if _, err := strconv.ParseFloat(b.CostUSD, 64); err != nil {
-					addErr("quota.budgets.weekly.costUSD", fmt.Sprintf("invalid number %q", b.CostUSD))
-				} else {
-					keys["weekly_cost_usd"] = strconv.FormatFloat(mustParseFloat(b.CostUSD), 'f', -1, 64)
-				}
-			}
-		}
-		// provider.Budgets.CostUSD (top-level) is informational only; it has no
-		// worker field and is intentionally not rendered.
-	}
-
-	// Account key.
-	if provider.AccountKey != "" {
-		keys["account_key"] = quoteTOML(provider.AccountKey)
-	}
-
-	// Staleness and refresh cadence (emit when set to a non-zero duration).
-	if provider.StaleAfter.Duration > 0 {
-		keys["stale_after_secs"] = strconv.FormatInt(int64(provider.StaleAfter.Seconds()), 10)
-	}
-	if provider.MinRefreshInterval.Duration > 0 {
-		keys["min_refresh_interval_secs"] = strconv.FormatInt(int64(provider.MinRefreshInterval.Seconds()), 10)
-	}
-
-	if len(keys) == 0 {
-		return nil, errs
-	}
-	return keys, errs
+	return errs
 }
 
-// mustParseFloat parses s as a float. Callers must have validated s first.
-func mustParseFloat(s string) float64 {
-	f, _ := strconv.ParseFloat(s, 64)
-	return f
+// buildQuotaTOML maps an effective QuotaProvider onto the worker's [quota]
+// TOML section. It returns the section and any validation errors (e.g. a cost
+// budget that does not parse as a number).
+func buildQuotaTOML(p *kubeadpv1alpha1.QuotaProvider) (quotaConfigTOML, []WorkerConfigError) {
+	var q quotaConfigTOML
+	if p == nil {
+		return q, nil
+	}
+	var errs []WorkerConfigError
+	parseCost := func(key, raw string) *float64 {
+		if raw == "" {
+			return nil
+		}
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			errs = append(errs, WorkerConfigError{Key: key, Message: fmt.Sprintf("invalid number %q", raw)})
+			return nil
+		}
+		return &f
+	}
+	q.Mode, q.AccountKey = strings.ToLower(string(p.Enforcement)), p.AccountKey
+	if p.Windows != nil {
+		if w := p.Windows.FiveHour; w != nil {
+			q.FiveHourMinRemainingPct, q.FiveHourReservePct = w.MinRemainingPercent, w.ReservePercent
+		}
+		if w := p.Windows.Weekly; w != nil {
+			q.WeeklyMinRemainingPercent, q.WeeklyReservePct, q.WeeklyPacing = w.MinRemainingPercent, w.ReservePercent, w.Pacing
+		}
+	}
+	if p.Budgets != nil {
+		if b := p.Budgets.FiveHour; b != nil {
+			q.FiveHourTokens, q.FiveHourCostUSD = b.Tokens, parseCost("quota.budgets.fiveHour.costUSD", b.CostUSD)
+		}
+		if b := p.Budgets.Weekly; b != nil {
+			q.WeeklyTokens, q.WeeklyCostUSD = b.Tokens, parseCost("quota.budgets.weekly.costUSD", b.CostUSD)
+		}
+	}
+	if p.StaleAfter.Duration > 0 {
+		q.StaleAfterSecs = int64(p.StaleAfter.Seconds())
+	}
+	if p.MinRefreshInterval.Duration > 0 {
+		q.MinRefreshIntervalSecs = int64(p.MinRefreshInterval.Seconds())
+	}
+	return q, errs
 }
 
-// MergeWorkerConfigs merges Agent, Template, and Cluster WorkerConfig objects.
-// Agent takes precedence over Template, which takes precedence over Cluster.
-// Scalar fields: first non-nil / non-zero wins.
-// List fields: replace (Agent replaces Template; Template replaces Cluster).
-func MergeWorkerConfigs(
-	agent *kubeadpv1alpha1.WorkerConfig,
-	tmpl *kubeadpv1alpha1.WorkerConfig,
-	cluster *kubeadpv1alpha1.WorkerConfig,
-) kubeadpv1alpha1.WorkerConfig {
-	var merged kubeadpv1alpha1.WorkerConfig
+// mergeSkipFields lists WorkerConfig fields resolved elsewhere (StallPolicy is per Job).
+var mergeSkipFields = map[string]bool{"StallPolicy": true}
 
-	all := []*kubeadpv1alpha1.WorkerConfig{cluster, tmpl, agent}
-	for _, c := range all {
-		if c == nil {
+// nestedMergeTypes lists pointer-to-struct fields merged recursively instead of atomically.
+var nestedMergeTypes = map[reflect.Type]bool{
+	reflect.TypeFor[kubeadpv1alpha1.WorkerProxyConfig]():     true,
+	reflect.TypeFor[kubeadpv1alpha1.WorkerHindsightConfig](): true,
+	reflect.TypeFor[kubeadpv1alpha1.WorkerA2AConfig]():       true,
+}
+
+// mergeFirstSet merges struct layers highest-to-lowest; first non-nil/non-zero wins.
+func mergeFirstSet[T any](layers ...*T) *T {
+	var out *T
+	for _, layer := range layers {
+		if layer == nil {
 			continue
 		}
-		if c.GCMaxAgeDays != nil {
-			merged.GCMaxAgeDays = c.GCMaxAgeDays
+		if out == nil {
+			out = new(T)
 		}
-		if c.StallMinutes != nil {
-			merged.StallMinutes = c.StallMinutes
-		}
-		if c.LaunchTimeoutSecs != nil {
-			merged.LaunchTimeoutSecs = c.LaunchTimeoutSecs
-		}
-		if c.ShutdownGraceSecs != nil {
-			merged.ShutdownGraceSecs = c.ShutdownGraceSecs
-		}
-		if c.DefaultEffort != "" {
-			merged.DefaultEffort = c.DefaultEffort
-		}
-		if c.MaxRuntime != "" {
-			merged.MaxRuntime = c.MaxRuntime
-		}
-
-		if c.Proxy != nil {
-			if merged.Proxy == nil {
-				merged.Proxy = &kubeadpv1alpha1.WorkerProxyConfig{}
-			}
-			if c.Proxy.HTTP != nil {
-				merged.Proxy.HTTP = c.Proxy.HTTP
-			}
-			if c.Proxy.HTTPS != nil {
-				merged.Proxy.HTTPS = c.Proxy.HTTPS
-			}
-			if c.Proxy.NoProxy != nil {
-				merged.Proxy.NoProxy = c.Proxy.NoProxy
-			}
-		}
-
-		if c.Hindsight != nil {
-			if merged.Hindsight == nil {
-				merged.Hindsight = &kubeadpv1alpha1.WorkerHindsightConfig{}
-			}
-			if c.Hindsight.Enabled != nil {
-				merged.Hindsight.Enabled = c.Hindsight.Enabled
-			}
-			if c.Hindsight.Tag != "" {
-				merged.Hindsight.Tag = c.Hindsight.Tag
-			}
-			if c.Hindsight.URL != "" {
-				merged.Hindsight.URL = c.Hindsight.URL
-			}
-			if c.Hindsight.Profile != "" {
-				merged.Hindsight.Profile = c.Hindsight.Profile
-			}
-			if c.Hindsight.AutoRecall != nil {
-				merged.Hindsight.AutoRecall = c.Hindsight.AutoRecall
-			}
-			if c.Hindsight.AutoRetain != nil {
-				merged.Hindsight.AutoRetain = c.Hindsight.AutoRetain
-			}
-			if c.Hindsight.TurnSync != nil {
-				merged.Hindsight.TurnSync = c.Hindsight.TurnSync
-			}
-			if c.Hindsight.APIKeySecretRef != nil {
-				merged.Hindsight.APIKeySecretRef = c.Hindsight.APIKeySecretRef
-			}
-		}
-
-		if c.A2A != nil {
-			if merged.A2A == nil {
-				merged.A2A = &kubeadpv1alpha1.WorkerA2AConfig{}
-			}
-			if c.A2A.InterruptMinSecs != nil {
-				merged.A2A.InterruptMinSecs = c.A2A.InterruptMinSecs
-			}
-			if c.A2A.LiveStdin != nil {
-				merged.A2A.LiveStdin = c.A2A.LiveStdin
-			}
-			if c.A2A.LiveIdleSecs != nil {
-				merged.A2A.LiveIdleSecs = c.A2A.LiveIdleSecs
-			}
-			if c.A2A.MCPEnabled != nil {
-				merged.A2A.MCPEnabled = c.A2A.MCPEnabled
-			}
-			if c.A2A.AckSecs != nil {
-				merged.A2A.AckSecs = c.A2A.AckSecs
-			}
-			if c.A2A.ForceSecs != nil {
-				merged.A2A.ForceSecs = c.A2A.ForceSecs
-			}
-			if c.A2A.Echo != nil {
-				merged.A2A.Echo = c.A2A.Echo
-			}
-			if c.A2A.InboxTTLDurationSecs != nil {
-				merged.A2A.InboxTTLDurationSecs = c.A2A.InboxTTLDurationSecs
-			}
-		}
+		mergeStructValues(reflect.ValueOf(out).Elem(), reflect.ValueOf(layer).Elem())
 	}
-
-	return merged
+	return out
 }
 
-// mergeCompaction merges the compaction configuration of the Agent, its template
-// and the cluster agent defaults, field by field (Agent wins, then template, then
-// defaults). It returns nil when none of the three set any compaction field.
+func mergeStructValues(dst, src reflect.Value) {
+	rt := dst.Type()
+	for i := 0; i < rt.NumField(); i++ {
+		if mergeSkipFields[rt.Field(i).Name] {
+			continue
+		}
+		df, sf := dst.Field(i), src.Field(i)
+		if !df.CanSet() || sf.IsZero() {
+			continue
+		}
+		if sf.Kind() == reflect.Pointer && nestedMergeTypes[sf.Elem().Type()] {
+			if df.IsNil() {
+				df.Set(reflect.New(sf.Elem().Type()))
+			}
+			mergeStructValues(df.Elem(), sf.Elem())
+			continue
+		}
+		if df.IsZero() {
+			df.Set(sf)
+		}
+	}
+}
+
+// MergeWorkerConfigs merges Agent > Template > Cluster WorkerConfig objects.
+func MergeWorkerConfigs(agent, tmpl, cluster *kubeadpv1alpha1.WorkerConfig) kubeadpv1alpha1.WorkerConfig {
+	if merged := mergeFirstSet(agent, tmpl, cluster); merged != nil {
+		return *merged
+	}
+	return kubeadpv1alpha1.WorkerConfig{}
+}
+
+// mergeCompaction merges compaction config (Agent > template > defaults).
 func mergeCompaction(agent, tmpl, defaults *kubeadpv1alpha1.CompactionConfig) *kubeadpv1alpha1.CompactionConfig {
-	var merged *kubeadpv1alpha1.CompactionConfig
-	all := []*kubeadpv1alpha1.CompactionConfig{defaults, tmpl, agent}
-	for _, c := range all {
-		if c == nil {
-			continue
-		}
-		if merged == nil {
-			merged = &kubeadpv1alpha1.CompactionConfig{}
-		}
-		if c.Auto != nil {
-			merged.Auto = c.Auto
-		}
-		if c.ThresholdTokens != nil {
-			merged.ThresholdTokens = c.ThresholdTokens
-		}
-		if c.KeepTokens != nil {
-			merged.KeepTokens = c.KeepTokens
-		}
-		if c.Model != "" {
-			merged.Model = c.Model
-		}
-		if c.Instructions != "" {
-			merged.Instructions = c.Instructions
-		}
-		if c.BeforeRetry != nil {
-			merged.BeforeRetry = c.BeforeRetry
-		}
-	}
-	return merged
+	return mergeFirstSet(agent, tmpl, defaults)
 }
 
-// compactionFieldLabels maps compaction fields to user-facing labels used in
-// the CompactionPartlySupported condition message.
 var compactionFieldLabels = map[string]string{
 	"thresholdTokens": "threshold tokens",
 	"keepTokens":      "keep tokens",
@@ -656,43 +455,20 @@ var compactionFieldLabels = map[string]string{
 	"instructions":    "compaction instructions",
 }
 
-// compactionUnsupportedFields reports which compaction fields the given engine
-// does not support, among the fields actually set in the merged compaction
-// config. The matrix must agree with the "Engine Support" table in
-// website/docs/operator-guide/compaction.md (the single source of truth, checked by
-// TestCompactionSupportTableMatchesDocs): OpenCode applies auto (its
-// compaction.auto), keepTokens (compaction.keep.tokens) and model
-// (agents.compaction.model); Claude Code applies auto (automatic compaction off
-// with manual compaction kept) and thresholdTokens (its auto-compact window);
-// Antigravity applies thresholdTokens (its auto-compact override).
-// instructions reach the Claude Code and Antigravity compactions through the
-// restarted-run continuation prompt. beforeRetry is an operator-level
-// behaviour and is supported on every engine (it is not checked here).
+// compactionEngineSupport mirrors website/docs/operator-guide/compaction.md.
+var compactionEngineSupport = map[string]map[string]bool{
+	"opencode":    {"auto": true, "keepTokens": true, "model": true},
+	"claude-code": {"auto": true, "thresholdTokens": true, "instructions": true},
+	"antigravity": {"thresholdTokens": true, "instructions": true},
+}
+
+// compactionUnsupportedFields reports set compaction fields the engine ignores.
 func compactionUnsupportedFields(engine string, c *kubeadpv1alpha1.CompactionConfig) []string {
 	if c == nil {
 		return nil
 	}
-	// Field -> does the engine honor this field's values.
-	var supported map[string]bool
-	switch engine {
-	case "opencode":
-		supported = map[string]bool{
-			"auto":       true,
-			"keepTokens": true,
-			"model":      true,
-		}
-	case "claude-code":
-		supported = map[string]bool{
-			"auto":            true,
-			"thresholdTokens": true,
-			"instructions":    true,
-		}
-	case "antigravity":
-		supported = map[string]bool{
-			"thresholdTokens": true,
-			"instructions":    true,
-		}
-	default:
+	supported := compactionEngineSupport[engine]
+	if supported == nil {
 		supported = map[string]bool{"instructions": true}
 	}
 	var out []string
@@ -715,10 +491,8 @@ func compactionUnsupportedFields(engine string, c *kubeadpv1alpha1.CompactionCon
 	return out
 }
 
-// part of this config.toml at all (it lives in its own hot-reloaded ConfigMap),
-// so every compaction change leaves the Pod-template hash untouched and a new
-// value reaches a running Pod without a restart; every other worker value is
-// read at start and must roll the Pod to take effect.
+// workerConfigHashForPod hashes config.toml (excluding hot-reloaded compaction)
+// so the operator can fingerprint the config served to a Pod.
 func workerConfigHashForPod(configTOML []byte) string {
 	sum := sha256.Sum256(configTOML)
 	return fmt.Sprintf("%x", sum)
