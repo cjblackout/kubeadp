@@ -1234,11 +1234,10 @@ class Cluster:
         """The agent daemon's own /metrics, read with the Agent's bearer token
         (obs.rs:166-170 puts /metrics behind BearerAuthLayer)."""
         name = real_agent_name(agent, engine) if engine else agent
-        pods = self.list_labeled("pod", namespace, "kubeadp.io/agent", name)
-        if not pods:
+        try:
+            pod, _container = self.agent_server_pod(name, namespace)
+        except ClusterError:
             return ""
-        pod = ((pods[0].get("metadata") or {}).get("name", "")
-               if isinstance(pods[0], dict) else str(pods[0]))
         if not pod:
             return ""
         # the token is read in the pod, so that it never stands in a command
