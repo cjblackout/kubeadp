@@ -131,7 +131,8 @@ def run_submit_retry(ctx, engine):
                              % (str(_annotations(ctx, "job", job, ns))[-300:],
                                 (jobj.get("status") or {}).get("phase"),
                                 str((jobj.get("status") or {}).get("conditions") or [])[-300:]))
-        ctx.prove('kubeadp_io', _BASE + "submit-attempts", attempts != "", True,
+        ctx.prove('kubeadp_io', _BASE + "submit-attempts",
+                  attempts.isdigit() and int(attempts) >= 1, True,
                   label="j453.submit-attempts.effect")
         shape = len(nxt) == 20 and nxt[4] == "-" and nxt[10] == "T"
         ctx.assert_eq("j453.submit.next.shape", shape, True,
