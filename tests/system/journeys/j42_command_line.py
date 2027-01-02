@@ -258,8 +258,9 @@ def _real_job_start_roles(ctx, engine):
         cleanup.add(lambda: ctx.env.cluster.delete_agent(CLI_AGENT, _ns(ctx)),
                     "delete CLI agent")
         ctx.prove_cli("job start",
-                      ["job", "start", "default", "J42 CLI job start probe",
-                       "--agent", CLI_AGENT, "--model", "mock-model"]
+                      ["--agent", CLI_AGENT,
+                       "job", "start", "default", "J42 CLI job start probe",
+                       "--model", "mock-model"]
                       + _server_flags(ctx),
                       CLI_AGENT, 0)
         jobs = ctx.env.cluster.list("job", _ns(ctx)) or []

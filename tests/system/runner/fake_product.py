@@ -3350,22 +3350,18 @@ class FakeREST(RESTMixin):
             if not prov or not key:
                 return self._err("provider and api_key are required", 400)
             agent_creds[prov] = key
-            # mod.rs auth_set_credentials: CommandOutput envelope,
-            # data.authenticated + data.provider + data.engine.
+            # Operator proxy unwraps CommandOutput into AuthCredentialsResponse
+            # (internal/server/handlers/agent_worker.go:680, internal/kubeadp/auth.go:82-86).
             return self._ok({
-                "stdout_lines": [], "stderr_lines": [], "exit_code": 0,
-                "data": {"authenticated": True, "engine": engine,
-                         "provider": prov},
+                "authenticated": True, "engine": engine, "provider": prov,
             })
         if method == "DELETE":
             prov = provider or ""
             agent_creds.pop(prov, None)
-            # mod.rs auth_delete_credentials: CommandOutput envelope,
-            # data.deleted + data.provider + data.engine.
+            # Operator proxy unwraps CommandOutput into AuthDeleteResponse
+            # (internal/kubeadp/auth.go:89-93).
             return self._ok({
-                "stdout_lines": [], "stderr_lines": [], "exit_code": 0,
-                "data": {"deleted": True, "engine": engine,
-                         "provider": prov},
+                "deleted": True, "engine": engine, "provider": prov,
             })
         return self._err("method not allowed", 405)
 
