@@ -241,16 +241,14 @@ def _case_a2a_metrics(ctx, engine):
         ctx.assert_eq("j597.3.offline.skipped", ctx.env.mode, "fake")
         return
     ns = _ns(ctx)
-    s0 = _server_samples(ctx)
-    msg_before = observe.series_sum(s0, "kubeadp_a2a_messages_total") or 0.0
-    den_before = observe.series_sum(s0, "kubeadp_a2a_denied_total", namespace=ns) or 0.0
-    age_before = observe.series_sum(s0, "kubeadp_a2a_bundle_age_seconds") or 0.0
-
-    # Trigger an allowed & a denied policy event via the A2A policy/message API.
-    t1 = "j597-t1-%s" % engine
-    t2 = "j597-t2-%s" % engine
+    team = "j597-t-%s" % engine
+    team2 = "j597-t2-%s" % engine
+    src = "j597-src-%s" % engine
+    dst = "j597-dst-%s" % engine
+    other = "j597-oth-%s" % engine
+    deny_pol = "j597-deny-%s" % engine
     with CleanupStack() as cleanup:
-        for t in (t1, t2):
+        for t in (team, team2):
             ctx.env.cluster.apply({
                 "apiVersion": "kubeadp.io/v1alpha1", "kind": "Team",
                 "metadata": {"name": t, "namespace": ns},
@@ -258,26 +256,106 @@ def _case_a2a_metrics(ctx, engine):
             })
             cleanup.add(lambda n=t: ctx.env.cluster.delete_kind("team", n, ns),
                         "team " + t)
+        for ag, tm in ((src, team), (dst, team), (other, team2)):
+            ctx.env.cluster.create_agent(ag, ns, {
+                "engine": engine, "teamRef": {"name": tm}})
+            cleanup.add(lambda n=ag: ctx.env.cluster.delete_agent(n, ns),
+                        "agent " + ag)
+
+        def _members():
+            t_obj = ctx.env.cluster.get("team", team, ns) or {}
+            have = {m.get("agent")
+                    for m in (t_obj.get("status") or {}).get("members") or []}
+            t2_obj = ctx.env.cluster.get("team", team2, ns) or {}
+            have2 = {m.get("agent")
+                     for m in (t2_obj.get("status") or {}).get("members") or []}
+            return {src, dst} <= have and other in have2
+
+        poll_until(_members, timeout=90.0, interval=2.0,
+                   desc="mesh agents registered in teams")
+
+        # Snapshots with exact labels before sending messages.
+        s0 = _server_samples(ctx)
+        msg_before = observe.series_sum(
+            s0, "kubeadp_a2a_messages_total",
+            from_team=team, to_team=team, result="delivered", reason="none") or 0.0
+        den_before = observe.series_sum(
+            s0, "kubeadp_a2a_denied_total",
+            reason="policy_denied", namespace=ns) or 0.0
+        age_before = observe.series_sum(s0, "kubeadp_a2a_bundle_age_seconds") or 0.0
+
+        # Read the mesh token from the sending agent pod.
+        def _mesh_tok():
+            pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", src)
+            if not pods:
+                return ""
+            pod = (pods[0].get("metadata") or {}).get("name") or ""
+            return (ctx.env.cluster.exec_in_pod(
+                pod, ns, ["sh", "-c", 'cat "$KUBEADP_A2A_SA_TOKEN_FILE"']) or "").strip()
+
+        tok = poll_until(_mesh_tok, timeout=60.0, interval=2.0,
+                         desc="mesh SA token available in %s" % src)
+        hdrs = {"Authorization": "Bearer " + tok}
+
+        # 1. One permitted message (same team, team-mesh policy allows).
+        ok_code, _ok_h, ok_raw = ctx.env.rest.request(
+            "POST", "/api/v1/a2a/v1/messages",
+            {"from": {"kind": "agent", "name": src},
+             "to": {"kind": "agent", "name": dst},
+             "id": "j597-allow-%s" % engine, "text": "allowed probe", "sender": src},
+            headers=hdrs)
+        ctx.assert_eq("j597.a2a.allow.code", ok_code, 200,
+                      detail="permitted message failed: %r" % (ok_raw,))
+
+        # 2. One refused message (cross-team with explicit Deny:send policy).
+        ctx.env.cluster.apply({
+            "apiVersion": "kubeadp.io/v1alpha1", "kind": "A2APolicy",
+            "metadata": {"name": deny_pol, "namespace": ns},
+            "spec": {"rules": [{
+                "name": "deny-cross",
+                "effect": "Deny",
+                "action": "send",
+                "from": {"team": team},
+                "to": {"team": team2},
+            }]},
+        })
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("a2apolicy", deny_pol, ns),
+                    "policy " + deny_pol)
         time.sleep(3.0)
+        den_code, _den_h, den_raw = ctx.env.rest.request(
+            "POST", "/api/v1/a2a/v1/messages",
+            {"from": {"kind": "agent", "name": src},
+             "to": {"kind": "agent", "name": other},
+             "id": "j597-deny-%s" % engine, "text": "denied probe", "sender": src},
+            headers=hdrs)
+        ctx.assert_eq("j597.a2a.deny.code", den_code, 403,
+                      detail="refused message returned %s: %r" % (den_code, den_raw))
 
-        def _age_moved():
+        def _moved():
             s = _server_samples(ctx)
-            age = observe.series_sum(s, "kubeadp_a2a_bundle_age_seconds") or 0.0
-            return age if age > age_before else None
+            m = observe.series_sum(
+                s, "kubeadp_a2a_messages_total",
+                from_team=team, to_team=team, result="delivered", reason="none") or 0.0
+            d = observe.series_sum(
+                s, "kubeadp_a2a_denied_total",
+                reason="policy_denied", namespace=ns) or 0.0
+            a = observe.series_sum(s, "kubeadp_a2a_bundle_age_seconds") or 0.0
+            if m >= msg_before + 1.0 and d >= den_before + 1.0 and a > age_before:
+                return (m, d, a)
+            return None
 
-        age_now = poll_until(_age_moved, timeout=60.0, interval=2.0,
-                             desc="kubeadp_a2a_bundle_age_seconds advances")
+        msg_now, den_now, age_now = poll_until(
+            _moved, timeout=60.0, interval=2.0,
+            desc="a2a messages (+1), denied (+1) and bundle age advance")
+        ctx.prove("metric", "kubeadp_a2a_messages_total",
+                  msg_now >= msg_before + 1.0, True,
+                  label="j597.a2a_messages.plus_one")
+        ctx.prove("metric", "kubeadp_a2a_denied_total",
+                  den_now >= den_before + 1.0, True,
+                  label="j597.a2a_denied.plus_one")
         ctx.prove("metric", "kubeadp_a2a_bundle_age_seconds",
                   age_now > age_before, True,
                   label="j597.a2a_bundle_age.advanced")
-
-        s1 = _server_samples(ctx)
-        msg_now = observe.series_sum(s1, "kubeadp_a2a_messages_total") or 0.0
-        den_now = observe.series_sum(s1, "kubeadp_a2a_denied_total", namespace=ns) or 0.0
-        ctx.assert_eq("j597.a2a.messages.observed", msg_now >= msg_before, True,
-                      detail="before=%s after=%s" % (msg_before, msg_now))
-        ctx.assert_eq("j597.a2a.denied.observed", den_now >= den_before, True,
-                      detail="before=%s after=%s" % (den_before, den_now))
 
 
 def _case_agent_metrics(ctx, engine):
