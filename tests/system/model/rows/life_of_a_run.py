@@ -9,9 +9,13 @@ cluster process table -- never the status code of its own request.  On
 runner/idle_product.py every line must fail, because that product only stores
 and shows what a test wrote and creates nothing.
 
-Only the JOB variant of each line lives here (run='job').  The SESSION
-variant of a life-of-a-run line is the sessions area's and stays open through
-c.NotClaimed, exactly as the messages-between-agents group does.
+Only the JOB variant of each line lived here originally; the SESSION
+variant of the lines this file registers is proven in the same functions
+(the run is a dimension): the session branch provisions its own agent per
+engine (the engine lives on the Agent, never on the session) and reads the
+effect from the session's own workdir on the agent volume -- a message that
+carries 'RUN: <cmd>' makes the mock engine run the command inside its turn,
+so a marker file names what was delivered and in which order.
 
 The mocks (tests/system/mocks/*) LEARN to record what the product delivered:
 - invocation log: each job launch records extra {model, effort} (opencode and
@@ -25,9 +29,23 @@ The mocks (tests/system/mocks/*) LEARN to record what the product delivered:
 from __future__ import annotations
 
 import json
+import shlex
 
 import contract as c
 from rows.shared import within as _wait
+from rows.support import (
+    _daemon_named,
+    _exec_in,
+    _make_session,
+    _obj_named,
+    _phase_of,
+    _procs_named,
+    _scen_agent,
+    _scen_sweep,
+    _session_url,
+    _start_session,
+    _wait_running,
+)
 from truth import job_spec_agent
 
 
@@ -254,7 +272,8 @@ def life_stop_leaves_no_process(world, engine=None, run=None, **_):
 @c.scenario("life of a run: can be stopped while it starts")
 def life_stop_while_starting(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_stop_while_starting(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j5_stall", "scenario:j5_stall wait to start",
@@ -286,7 +305,8 @@ def life_stop_while_starting(world, engine=None, run=None, **_):
 @c.scenario("life of a run: can be stopped twice without an error")
 def life_stop_twice(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_stop_twice(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j2_stall", "scenario:j2_stall hold", wait_terminal=False)
@@ -320,7 +340,8 @@ def life_stop_twice(world, engine=None, run=None, **_):
 @c.scenario("life of a run: takes a message while the model answers")
 def life_message_while_model_answers(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_message_while_answers(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j4_busy", "scenario:j4_busy keep answering",
@@ -340,7 +361,8 @@ def life_message_while_model_answers(world, engine=None, run=None, **_):
 @c.scenario("life of a run: takes a message while a tool runs")
 def life_message_while_tool_runs(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_message_while_tool(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j1_edit", "scenario:j1_edit write a plan then run a tool",
@@ -364,7 +386,8 @@ def life_message_while_tool_runs(world, engine=None, run=None, **_):
 @c.scenario("life of a run: takes three messages in a row, in their order, each once")
 def life_three_messages_in_row(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_three_messages(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j4_busy", "scenario:j4_busy keep answering",
@@ -393,7 +416,8 @@ def life_three_messages_in_row(world, engine=None, run=None, **_):
 @c.scenario("life of a run: takes a message of 100 KB and one with umlauts, quotes and line breaks")
 def life_message_large_and_unicode(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_message_volume(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j4_busy", "scenario:j4_busy keep answering",
@@ -543,3 +567,275 @@ def life_no_secret(world, engine=None, run=None, **_):
             ctx.assert_not_in("lor.secret.no.%s" % surface, val, hay)
     finally:
         clu.delete_kind("Secret", secret, ns)
+
+
+# --- session variants -----------------------------------------------------------
+#
+# The session run of a life-of-a-run line. The engine lives on the Agent
+# (never on the session), so the session variant provisions one agent per
+# engine and sweeps it with the session. The observable is the session's own
+# workdir on the agent volume: a message that carries 'RUN: <cmd>' makes the
+# mock engine run the command inside its turn (mocks/scenarios.py run:), so a
+# marker file in the workdir names what was delivered and in which order --
+# read back from the pod, never from the status of the request that drove it.
+
+
+def _sess_up(world, agent, name):
+    """Create, start and wait for the session of the just-provisioned agent."""
+    _make_session(world, name, agent)
+    _start_session(world, name)
+    _wait_running(world, name)
+
+
+def _sess_wd(world, name):
+    return ((_obj_named(world, name).get("status") or {}).get("workDir")) or ""
+
+
+def _sess_send(world, name, text):
+    return world.ctx.env.rest.post_json(
+        _session_url(world, name) + "/message", {"text": text})
+
+
+def _sess_stop(world, name):
+    return world.ctx.env.rest.post_json(_session_url(world, name) + "/stop", {})
+
+
+def _sess_cat(world, agent, path):
+    return _exec_in(world, agent,
+                    ["sh", "-c", "cat %s 2>&-" % shlex.quote(path)]).strip()
+
+
+def _sess_turn(world, agent, path, marker, timeout=120.0):
+    """One turn is over when its marker stands in the workdir file (the mock
+    runs the command inside the turn); the marker is asserted present once
+    the wait is over."""
+    _wait(world, lambda: marker in _sess_cat(world, agent, path), timeout)
+    world.ctx.assert_in("lor.session.turn.%s" % marker, marker,
+                        _sess_cat(world, agent, path),
+                        "the turn's marker landed in the workdir")
+
+
+def _sess_cmdline(world, agent, quoted_needle) -> bool:
+    """A process of the agent server container whose command line carries the
+    needle. The needle is assembled inside the shell (slee"p 15"), so the
+    reader's own sh -c command line can never match it."""
+    out = _exec_in(world, agent, ["sh", "-c",
+        'nd=%s; for f in /proc/[0-9]*/cmdline; do '
+        'c=$(tr "\\0" " " < "$f" 2>&-); '
+        'case "$c" in *"$nd"*) echo hit;; esac; done' % quoted_needle])
+    return "hit" in (out or "")
+
+
+def _session_stop_while_starting(world, engine):
+    """Stopped while it starts: the stop lands before the session ever ran,
+    the phase ends Stopped, no engine process appears, and the stopped
+    session takes no message."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "s20")
+    name = "%s-s20" % agent
+    try:
+        _make_session(world, name, agent)
+        _start_session(world, name)
+        # The state before the stop is read and is not running: the phase is
+        # not Running yet (queued / pending).
+        ctx.assert_eq("lor.sstopstart.before.notrunning",
+                      _wait(world, lambda: _phase_of(world, name) != "Running", 30.0),
+                      True, "the session was not Running when it was stopped")
+        code, _b = _sess_stop(world, name)
+        ctx.assert_eq("lor.sstopstart.accepted", 200 <= code < 300, True,
+                      "the stop of the starting session answered 2xx")
+        ctx.assert_eq("lor.sstopstart.stopped",
+                      _wait(world, lambda: _phase_of(world, name) == "Stopped", 120.0),
+                      True, "the session ends Stopped, never Running")
+        ctx.assert_eq("lor.sstopstart.noproc",
+                      _wait(world, lambda: _procs_named(world, agent, name) == [], 60.0),
+                      True, "no engine process is left")
+        mcode, mbody = _sess_send(world, name, "RUN: echo late")
+        mbody = mbody or {}
+        ctx.assert_eq("lor.sstopstart.message-refused", mcode, 409)
+        ctx.assert_in("lor.sstopstart.message-refusal", "not_running",
+                      json.dumps(mbody),
+                      "the stopped session takes no message")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_stop_twice(world, engine):
+    """The second stop of a stopped session answers 2xx again (the stop is
+    the spec's suspended flag plus the daemon stop, both idempotent), the
+    object is unchanged by it, and the session stays stopped for real."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "s21")
+    name = "%s-s21" % agent
+    try:
+        _sess_up(world, agent, name)
+        code1, _b1 = _sess_stop(world, name)
+        ctx.assert_eq("lor.sstop2.first", 200 <= code1 < 300, True,
+                      "the first stop answered 2xx")
+        ctx.assert_eq("lor.sstop2.stopped",
+                      _wait(world, lambda: _phase_of(world, name) == "Stopped", 120.0),
+                      True, "the session ends Stopped")
+        ctx.assert_eq("lor.sstop2.paused",
+                      _wait(world, lambda: _daemon_named(
+                          world, agent, name).get("paused") is True, 60.0),
+                      True, "the daemon holds the session paused")
+        ctx.assert_eq("lor.sstop2.noproc",
+                      _wait(world, lambda: _procs_named(world, agent, name) == [], 60.0),
+                      True, "no engine process is left")
+
+        def _snap(obj):
+            data = dict(obj or {})
+            meta = dict(data.get("metadata") or {})
+            meta.pop("resourceVersion", None)
+            meta.pop("managedFields", None)
+            data["metadata"] = meta
+            return json.dumps(data, sort_keys=True, ensure_ascii=False)
+
+        after_first = _snap(_obj_named(world, name))
+        code2, _b2 = _sess_stop(world, name)
+        ctx.assert_eq("lor.sstop2.second", 200 <= code2 < 300, True,
+                      "the second stop answered 2xx again")
+        after_second = _snap(_obj_named(world, name))
+        ctx.assert_eq("lor.sstop2.object.unchanged", after_second, after_first)
+        mcode, mbody = _sess_send(world, name, "RUN: echo late")
+        mbody = mbody or {}
+        ctx.assert_eq("lor.sstop2.message-refused", mcode, 409)
+        ctx.assert_in("lor.sstop2.message-refusal", "not_running",
+                      json.dumps(mbody),
+                      "the stopped session still takes no message")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_message_while_answers(world, engine):
+    """The message lands while the first turn still runs: the daemon queues
+    it and the engine answers it after the running turn, in order, each
+    once."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "s22")
+    name = "%s-s22" % agent
+    try:
+        _sess_up(world, agent, name)
+        path = "%s/conv.txt" % _sess_wd(world, name)
+        code1, _b = _sess_send(world, name,
+                               "RUN: sleep 15 && echo c1 >> %s" % path)
+        ctx.assert_eq("lor.smsg.first.taken", 200 <= code1 < 300, True,
+                      "the first message is taken")
+        # Before-value, read before the act: the first turn is in flight --
+        # its command runs and its marker has not landed yet.
+        ctx.assert_eq("lor.smsg.inflight",
+                      _wait(world, lambda: _sess_cmdline(world, agent, 'slee"p 15"'), 30.0),
+                      True, "the first turn is running")
+        code2, _b = _sess_send(world, name, "RUN: echo c2 >> %s" % path)
+        ctx.assert_eq("lor.smsg.second.taken", 200 <= code2 < 300, True,
+                      "the message is taken while the model answers")
+        _sess_turn(world, agent, path, "c1")
+        _sess_turn(world, agent, path, "c2")
+        out = _sess_cat(world, agent, path)
+        ctx.assert_eq("lor.smsg.each.once.c1", out.count("c1"), 1)
+        ctx.assert_eq("lor.smsg.each.once.c2", out.count("c2"), 1)
+        ctx.assert_eq("lor.smsg.order", out.index("c1") < out.index("c2"), True,
+                      "the queued message is answered after the running turn")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_message_while_tool(world, engine):
+    """The message lands while the turn's tool runs: the tool process is
+    seen in /proc, the message is taken during it, and it is answered after
+    the tool's turn, in order."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "s23")
+    name = "%s-s23" % agent
+    try:
+        _sess_up(world, agent, name)
+        path = "%s/tool.txt" % _sess_wd(world, name)
+        code1, _b = _sess_send(world, name,
+                               "RUN: sleep 20 && echo t1 >> %s" % path)
+        ctx.assert_eq("lor.stool.first.taken", 200 <= code1 < 300, True,
+                      "the first message is taken")
+        # Before-value: the tool process of the first turn is in /proc.
+        ctx.assert_eq("lor.stool.running",
+                      _wait(world, lambda: _sess_cmdline(world, agent, 'slee"p 20"'), 30.0),
+                      True, "the tool process of the turn is in /proc")
+        code2, _b = _sess_send(world, name, "RUN: echo t2 >> %s" % path)
+        ctx.assert_eq("lor.stool.second.taken", 200 <= code2 < 300, True,
+                      "the message is taken while the tool runs")
+        _sess_turn(world, agent, path, "t1", 180.0)
+        _sess_turn(world, agent, path, "t2")
+        out = _sess_cat(world, agent, path)
+        ctx.assert_eq("lor.stool.each.once.t1", out.count("t1"), 1)
+        ctx.assert_eq("lor.stool.each.once.t2", out.count("t2"), 1)
+        ctx.assert_eq("lor.stool.order", out.index("t1") < out.index("t2"), True,
+                      "the message waited for the tool's turn to end")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_three_messages(world, engine):
+    """Three messages sent in a row land in their order, each exactly once:
+    the workdir file the three RUN commands append to reads m1, m2, m3."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "s24")
+    name = "%s-s24" % agent
+    try:
+        _sess_up(world, agent, name)
+        path = "%s/order.txt" % _sess_wd(world, name)
+        for i in (1, 2, 3):
+            code, _b = _sess_send(world, name, "RUN: echo m%d >> %s" % (i, path))
+            ctx.assert_eq("lor.smsg3.%d.taken" % i, 200 <= code < 300, True,
+                          "message %d is taken" % i)
+        _sess_turn(world, agent, path, "m3", 240.0)
+        out = _sess_cat(world, agent, path)
+        ctx.assert_eq("lor.smsg3.file", out, "m1\nm2\nm3",
+                      "the three messages were delivered in their order, "
+                      "each exactly once")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_message_volume(world, engine):
+    """A message with umlauts, quotes and line breaks arrives in full; a
+    100 KB message is refused with a clean client error that names the size,
+    and the session goes on answering afterwards."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "s25")
+    name = "%s-s25" % agent
+    try:
+        _sess_up(world, agent, name)
+        wd = _sess_wd(world, name)
+        # Umlauts and quotes, one line, byte-exact through the daemon, the
+        # engine's stdin and the shell into the workdir file.
+        upath = "%s/u.txt" % wd
+        code, _b = _sess_send(world, name,
+                              "RUN: echo grüße-'\"q\"'-äöü > %s" % upath)
+        ctx.assert_eq("lor.suni.taken", 200 <= code < 300, True,
+                      "the umlauts message is taken")
+        _wait(world, lambda: "grüße" in _sess_cat(world, agent, upath), 120.0)
+        ctx.assert_in("lor.suni.full", 'grüße-"q"-äöü',
+                      _sess_cat(world, agent, upath),
+                      "the umlauts and quotes arrived in full")
+        # Line breaks: one message of two lines becomes two turns in order.
+        npath = "%s/nl.txt" % wd
+        code, _b = _sess_send(world, name,
+                              "RUN: echo one > %s\nRUN: echo two >> %s" % (npath, npath))
+        ctx.assert_eq("lor.snl.taken", 200 <= code < 300, True,
+                      "the message with the line break is taken")
+        _wait(world, lambda: "two" in _sess_cat(world, agent, npath), 120.0)
+        ctx.assert_eq("lor.snl.full", _sess_cat(world, agent, npath), "one\ntwo",
+                      "the line break of the message kept its lines in order")
+        # 100 KB: the daemon refuses the text with a clean client error that
+        # names the size (MESSAGE_MAX_BYTES, server/sessions.rs), and the
+        # session goes on answering afterwards.
+        code, body = _sess_send(world, name, "z" * 1024 * 100)
+        body = body or {}
+        ctx.assert_eq("lor.sbig.refused", code, 413)
+        ctx.assert_in("lor.sbig.named", "too_large", json.dumps(body),
+                      "the refusal names the size")
+        fpath = "%s/after.txt" % wd
+        code, _b = _sess_send(world, name, "RUN: echo after > %s" % fpath)
+        ctx.assert_eq("lor.sbig.after.taken", 200 <= code < 300, True,
+                      "the session still takes a message after the refusal")
+        _sess_turn(world, agent, fpath, "after")
+    finally:
+        _scen_sweep(world, agent, name)
