@@ -261,7 +261,7 @@ def life_keeps_files_over_pod_restart(world, engine=None, run=None, **_):
             _make_session(world, name, agent)
             _start_session(world, name)
             _wait_running(world, name)
-            wdir = _daemon_named(world, agent, name).get("workdir") or ""
+            wdir = (_obj_named(world, name).get("status") or {}).get("workDir") or ""
             ctx.assert_true("lors.filerst.sess.wdir", bool(wdir),
                             "session workdir is known before restart")
             def _write_keep():
@@ -994,7 +994,7 @@ def life_disappears_after_deletion(world, engine=None, run=None, **_):
             obj = _obj_named(world, name)
             uid = (obj.get("metadata") or {}).get("uid") or ""
             st = obj.get("status") or {}
-            wdir = _daemon_named(world, agent, name).get("workdir") or ""
+            wdir = (st.get("workDir") or "")
             sa = (st.get("access") or {}).get("serviceAccountName") or ""
             branch = "session/%s" % (st.get("id") or "")
             secs_before = _owned_secrets(world, uid)
@@ -1071,7 +1071,9 @@ def life_same_name_starts_empty(world, engine=None, run=None, **_):
             _start_session(world, name)
             _wait_running(world, name)
             sid1 = _conv_id_of_session(world, name)
-            wdir1 = _daemon_named(world, agent, name).get("workdir") or ""
+            wdir1 = (_obj_named(world, name).get("status") or {}).get("workDir") or ""
+            ctx.assert_true("lors.recreate.sess.wdir1", bool(wdir1),
+                            "first session workdir is known")
             _exec_in(world, agent, ["sh", "-c", "printf '%s' > '%s/%s'" % (first_marker, wdir1, stale_file)])
             ctx.env.rest.post_json(_session_url(world, name) + "/message", {"text": first_marker})
             _clu(world).delete_kind("agentsession", name, ns, wait=True)
@@ -1082,7 +1084,9 @@ def life_same_name_starts_empty(world, engine=None, run=None, **_):
             _start_session(world, name)
             _wait_running(world, name)
             sid2 = _conv_id_of_session(world, name)
-            wdir2 = _daemon_named(world, agent, name).get("workdir") or ""
+            wdir2 = (_obj_named(world, name).get("status") or {}).get("workDir") or ""
+            ctx.assert_true("lors.recreate.sess.wdir2", bool(wdir2),
+                            "recreated session workdir is known")
             ctx.assert_true("lors.recreate.sess.new_sid", bool(sid2) and sid2 != sid1,
                             "recreated session received a fresh conversation id")
             stale = _exec_in(world, agent, ["sh", "-c", "cat '%s/%s' 2>&-" % (wdir2, stale_file)])
