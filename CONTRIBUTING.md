@@ -100,8 +100,8 @@ make test
 # Run integration tests (uses envtest)
 make integration-test
 
-# Run E2E tests (uses Kind cluster)
-make e2e-teardown && make e2e-setup && make e2e-test
+# Run end-to-end system tests (see tests/system/README.md)
+python3 tests/system/runner/run.py --self-proof
 
 # Run kubeadp-agent conformance tests
 cargo test --manifest-path src/kubeadp-agent/Cargo.toml --test conformance
@@ -123,7 +123,7 @@ When modifying CRD definitions:
 3. Run `make verify` to ensure everything is correct
 4. Update documentation in `website/docs/concepts/architecture.md`
 5. Update integration tests in `internal/controller/*_test.go`
-6. Update E2E tests in `e2e/`
+6. Update end-to-end system tests in `tests/system/`
 
 ## Local Development Environment
 
