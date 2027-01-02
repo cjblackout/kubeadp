@@ -1189,7 +1189,7 @@ fn spawn_engine_log_sweep(sweep_config: crate::core::config::Config) {
 }
 
 fn spawn_repo_sync_loop(
-    controls: Arc<crate::orchestrate::session_control::SessionControlRegistry>,
+    controls: crate::orchestrate::session_control::SessionControlRegistry,
     config: crate::core::config::Config,
 ) {
     thread::Builder::new()
@@ -1208,9 +1208,7 @@ fn spawn_repo_sync_loop(
         .ok();
 }
 
-fn spawn_creds_sweep_loop(
-    controls: Arc<crate::orchestrate::session_control::SessionControlRegistry>,
-) {
+fn spawn_creds_sweep_loop(controls: crate::orchestrate::session_control::SessionControlRegistry) {
     thread::Builder::new()
         .name("access-token-sweep".to_string())
         .spawn(move || loop {
