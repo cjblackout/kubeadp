@@ -422,7 +422,11 @@ def _cases():
             "asked with two values, and the way back proving a removed field "
             "is gone at its place. Each field is named by its point.")
     out = []
-    for (kind, effect), rows in sorted(_groups(c).items()):
+    # Job is the kind the sweep is written around, so it goes first; the other
+    # kinds follow one after the other (alphabetical, effects nested in kind).
+    for (kind, effect), rows in sorted(_groups(c).items(),
+                                       key=lambda item: (item[0][0] != "Job",
+                                                         item[0][0], item[0][1])):
         out.append(CaseSpec(
             case_id="J614-%s-%s" % (kind, effect.replace(" ", "-")),
             title="%s fields, %s effect (%d fields)" % (kind, effect,
