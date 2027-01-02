@@ -238,6 +238,12 @@ _S = (  # AgentSession: run settings delivered to orchestrator config/mounts/env
     ("failedCooldownSecs",  CONFIG_FILE, "config.json#sessions.failedCooldownSecs", None),
     ("hangTimeoutSecs",     CONFIG_FILE, "config.json#sessions.hangTimeoutSecs", None),
     ("killGraceSecs",       CONFIG_FILE, "config.json#sessions.killGraceSecs", None),
+    ("access",              BINDING, "RoleBinding", None),
+    ("agentRef",            ENV, "KUBEADP_AGENT_NAME", None),
+    ("displayName",         DAEMON, "session displayName", None),
+    ("project",             MOUNT, "workspace/<project>", None),
+    ("share",               CONFIG_FILE, "config.json#sessions.share", None),
+    ("suspended",           CONFIG_FILE, "config.json#sessions.suspended", None),
     ("readinessPollSecs",   CONFIG_FILE, "config.json#sessions.readinessPollSecs", None),
 )
 
