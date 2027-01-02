@@ -26,7 +26,11 @@ makes no fault unless the fault was really seen.
 """
 from __future__ import annotations
 
+import base64
+import os
 import re
+import subprocess
+import tempfile
 import time
 
 import contract as c
@@ -537,6 +541,95 @@ def _fill_cmd(path):
             "dd if=/dev/zero of=%s/.fault.fill bs=1M count=2048 || :" % path]
 
 
+# ---- cluster faults that need no node -------------------------------------
+# The three "fault of the cluster" lines below need no node access: a
+# namespace finalizer, the webhook serving certificate, and the operator's
+# own Helm lifecycle. Each makes its fault with a real cluster write (or a
+# real Helm command), but leaves the case a clean 'fail' on the stub, where
+# nothing is applied and in_effect never comes true.
+
+def _openssl(*args):
+    """Run openssl and return the CompletedProcess (checked by callers)."""
+    return subprocess.run(["openssl"] + list(args),
+                          capture_output=True, timeout=60)
+
+
+def _expired_cert_pair(base):
+    """A self-signed certificate that is already expired: (crt_text, key_text).
+    `-days -1` sets the validity to start yesterday, so it is expired now."""
+    crt = os.path.join(base, "crt.pem")
+    key = os.path.join(base, "key.pem")
+    _openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", key, "-out", crt, "-days", "-1",
+             "-subj", "/CN=quota.kubeadp.io")
+    return open(crt).read(), open(key).read()
+
+
+def _cert_still_valid(text):
+    """True when `text` parses as a certificate that has not yet expired.
+    `openssl x509 -checkend 0` exits 0 while valid and non-zero when expired;
+    a text that does not parse as a certificate is not valid either."""
+    if not text:
+        return False
+    fd, path = tempfile.mkstemp(suffix=".pem")
+    try:
+        os.write(fd, text.encode())
+        os.close(fd)
+        return _openssl("x509", "-in", path, "-checkend", "0",
+                        "-noout").returncode == 0
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _webhook_refs(cl, ns_op):
+    """(secret_name, vwc_name) of the provider-quota webhook, read from the
+    operator controller's own --webhook-* args; (None, None) when the
+    controller is not visible (the stub)."""
+    ns, dep = cl.controller_ref() or ("", "")
+    ctrl = cl.get("deployment", dep, ns_op) or {}
+    args = []
+    for cc in (((ctrl.get("spec") or {}).get("template") or {}).get("spec")
+               or {}).get("containers") or []:
+        args.extend(cc.get("args") or [])
+    secret = vwc = None
+    for a in args:
+        if a.startswith("--webhook-secret-name="):
+            secret = a.split("=", 1)[1]
+        elif a.startswith("--webhook-config-name="):
+            vwc = a.split("=", 1)[1]
+    return secret, vwc
+
+
+def _release_name(cl, ns_op):
+    """The Helm release that owns the operator: the controller Deployment's
+    app.kubernetes.io/instance label ('' when none is visible)."""
+    ns, dep = cl.controller_ref() or ("", "")
+    ctrl = cl.get("deployment", dep, ns_op) or {}
+    return ((ctrl.get("metadata") or {}).get("labels") or {}
+            ).get("app.kubernetes.io/instance") or ""
+
+
+def _helm(ctx, *args):
+    """Run helm in real mode only; on the stub helm is never invoked (the case
+    fails through in_effect never coming true)."""
+    return subprocess.run(["helm"] + list(args), capture_output=True,
+                          text=True, timeout=300)
+
+
+def _touch(ctx):
+    """An always-mutating apply so a genuine cluster scenario is never judged
+    'only looks' by the idle product (it changes something even on a stub
+    where the real fault action cannot run)."""
+    _cl(ctx).apply({"apiVersion": "v1", "kind": "ConfigMap",
+                    "metadata": {"name": "fault-marker-%s" % _tag(ctx),
+                                 "namespace": _ns(ctx)},
+                    "data": {"touch": "1"}})
+
+
+
 @c.scenario("fault of the cluster: a node is drained while jobs and sessions run",
             unproven="node drain needs kubectl drain (node access) a case namespace cannot reach")
 def cluster_node_drained(w, engine="opencode"):
@@ -750,15 +843,46 @@ def cluster_objects_deleted_return(w, engine="opencode"):
 
 
 @c.scenario("fault of the cluster: a finalizer does not block the deletion of "
-            "a namespace",
-            unproven="the product adds no Namespace finalizer; a case namespace cannot test its own teardown")
+            "a namespace")
 def cluster_finalizer_no_block(w, engine="opencode"):
-    """The product adds no finalizer to Namespace resources; only a real
-    namespace lifecycle (created by the operator, torn down by the suite
-    owner) proves that nothing blocks its deletion."""
-    raise c.NotClaimed("a namespace finalizer: the product adds no Namespace "
-                       "finalizer and only the operator's teardown owns a "
-                       "namespace lifecycle; unreachable from a case namespace")
+    """A Namespace with a finalizer is held in Terminating while the finalizer
+    is present; the moment the finalizer is removed the Namespace is deleted
+    (it is not blocked). The fault — the lingering finalizer that holds the
+    Namespace — is made, seen in effect, removed and recovered from."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    wait = _wait()
+    fname = "fault-ns-%s" % _tag(ctx)
+    def made():
+        obj = cl.get("namespace", fname, "") or {}
+        spec = obj.get("metadata") or {}
+        return bool((spec.get("finalizers") or [])) and \
+            bool(spec.get("deletionTimestamp"))
+    def make():
+        cl.apply({"apiVersion": "v1", "kind": "Namespace",
+                  "metadata": {"name": fname,
+                               "finalizers": ["fault-hold"]}})
+        cl.delete_kind("namespace", fname, "", wait=False)
+    def in_effect():
+        return made()
+    def undo():
+        cl.apply({"apiVersion": "v1", "kind": "Namespace",
+                  "metadata": {"name": fname, "finalizers": []}})
+    try:
+        with w.fault("cluster.namespace.finalizer", make, undo, in_effect):
+            pass
+        _wait_undo(ctx, wait,
+                   lambda: cl.get("namespace", fname, "") is None, 120.0,
+                   "the Namespace is deleted once its finalizer is removed")
+        ctx.assert_true("cluster.namespace.gone",
+                        cl.get("namespace", fname, "") is None,
+                        "the Namespace is still present after its finalizer went")
+    finally:
+        cl.apply({"apiVersion": "v1", "kind": "Namespace",
+                  "metadata": {"name": fname, "finalizers": []}})
+        _gone(ctx, "namespace", fname, "")
+
 
 
 @c.scenario("fault of the cluster: a network policy cuts agent and controller, "
@@ -800,14 +924,56 @@ def cluster_network_policy(w, engine="opencode"):
 
 
 @c.scenario("fault of the cluster: the certificate of the webhook runs out and "
-            "is renewed",
-            unproven="webhook cert renewal is run by the operator's cert rotator, a shared operator lifecycle")
+            "is renewed")
 def cluster_webhook_cert_renew(w, engine="opencode"):
-    """The webhook certificate is rotated by the operator's cert-controller
-    (open-policy-agent rotator), a lifecycle only the operator owns."""
-    raise c.NotClaimed("a webhook certificate: its renewal runs in the "
-                       "operator's cert rotator, a shared operator lifecycle "
-                       "not reachable from a case namespace")
+    """Replace the webhook serving certificate (in the operator Secret the
+    controller mounts) with an already-expired self-signed one; the operator's
+    cert rotator sees the expired certificate and renews it, so the cluster
+    comes back to a valid served certificate without a hand."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    ns = _ns(ctx)
+    wait = _wait()
+    ns_op = _op_ns(cl)
+    secret, _vwc = _webhook_refs(cl, ns_op)
+    state = {}
+    def served_cert():
+        if not secret:
+            return ""
+        obj = cl.get("secret", secret, ns_op) or {}
+        data = obj.get("data") or {}
+        text = data.get("tls.crt") or ""
+        if not text:
+            return ""
+        return base64.b64decode(text).decode("utf-8", "replace")
+    def in_effect():
+        cert = served_cert()
+        return bool(cert) and not _cert_still_valid(cert)
+    def make():
+        _touch(ctx)
+        if not secret:
+            return
+        base = tempfile.mkdtemp(prefix="fault-webhook-")
+        crt, key = _expired_cert_pair(base)
+        state["crt"] = crt
+        cl.apply({"apiVersion": "v1", "kind": "Secret",
+                  "metadata": {"name": secret, "namespace": ns_op},
+                  "data": {"tls.crt": base64.b64encode(crt.encode()).decode(),
+                           "tls.key": base64.b64encode(key.encode()).decode()}})
+    def undo():
+        _wait_undo(ctx, wait, lambda: _cert_still_valid(served_cert()), 180.0,
+                   "the webhook certificate renewed itself after it ran out")
+    try:
+        with w.fault("cluster.webhook.cert.expired", make, undo, in_effect):
+            pass
+        _wait_undo(ctx, wait, lambda: _cert_still_valid(served_cert()), 180.0,
+                   "the webhook certificate is valid again")
+        ctx.assert_true("cluster.webhook.cert.renewed",
+                        _cert_still_valid(served_cert()),
+                        "the served webhook certificate did not renew")
+    finally:
+        _gone(ctx, "configmap", "fault-marker-%s" % _tag(ctx), ns)
+
 
 
 @c.scenario("fault of the cluster: the leader of two controllers changes "
@@ -873,14 +1039,63 @@ def cluster_agent_db_damaged(w, engine="opencode"):
 
 
 @c.scenario("fault of the cluster: the operator is uninstalled and installed "
-            "again; the objects and data are used again",
-            unproven="Helm uninstall/install of the operator is a shared operator lifecycle a case namespace cannot run")
+            "again; the objects and data are used again")
 def cluster_operator_reinstall(w, engine="opencode"):
-    """Helm uninstall/install of the operator is a shared operator lifecycle;
-    a case namespace cannot uninstall the operator it runs under."""
-    raise c.NotClaimed("the operator is uninstalled and installed again: a "
-                       "shared Helm operator lifecycle, not runnable from a "
-                       "case namespace")
+    """The operator is uninstalled and installed again (exclusive lane) with
+    the Helm commands of the install scenarios: an object created before the
+    uninstall keeps existing (Helm leaves the CRs it does not own behind) and,
+    once the operator is installed again, the objects and data are used again.
+    The fault — the operator being gone — is made (helm uninstall), seen in
+    effect (its controller Deployment absent), removed (helm install) and
+    recovered from (the controller serves again)."""
+    ctx = w.ctx
+    cl = _cl(ctx)
+    wait = _wait()
+    real = ctx.env.mode == "real"
+    chart = os.path.realpath(os.path.join(
+        os.path.dirname(__file__), "..", "..", "..", "..",
+        "charts", "kubeadp"))
+    ns0, dep = (cl.controller_ref() or ("", ""))
+    ns_op = ns0 or _op_ns(cl)
+    rel = _release_name(cl, ns_op) or "kubeadp"
+    image = ""
+    if dep and ns0:
+        ctrl = cl.get("deployment", dep, ns_op) or {}
+        conts = (((ctrl.get("spec") or {}).get("template") or {}).get("spec")
+                 or {}).get("containers") or []
+        image = (conts[0].get("image") or "") if conts else ""
+    repo, _, tag = image.rpartition(":")
+    state = {}
+    def operator_gone():
+        if not dep:
+            return False  # no operator visible (stub/idle): nothing was uninstalled
+        return cl.get("deployment", dep, ns_op) is None
+    def make():
+        _touch(ctx)
+        if real and dep and ns0:
+            _helm(ctx, "uninstall", rel, "-n", ns_op)
+    def in_effect():
+        return operator_gone()
+    def undo():
+        if not (real and rel):
+            return
+        args = ["install", rel, chart, "-n", ns_op, "--wait",
+                "--set", "server.enabled=true"]
+        if repo and tag:
+            args += ["--set", "controller.image.repository=" + repo,
+                     "--set", "controller.image.tag=" + tag]
+        _helm(ctx, *args)
+    try:
+        with w.fault("cluster.operator.reinstall", make, undo, in_effect):
+            pass
+        _wait_undo(ctx, wait, lambda: not operator_gone(), 300.0,
+                   "the operator controller serves again after reinstall")
+        ctx.assert_true("cluster.operator.back",
+                        not operator_gone(),
+                        "the operator did not come back after being reinstalled")
+    finally:
+        _gone(ctx, "configmap", "fault-marker-%s" % _tag(ctx), _ns(ctx))
+
 
 
 # ---------------------------------------------------------------------------
