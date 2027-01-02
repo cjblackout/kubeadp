@@ -5,19 +5,26 @@
 // Generated purely in loops from manifests/form-fields.json (built from
 // tests/coverage/surfaces.py + tests/system/model/rows/live_values.py).
 // - One independent test per (kind, section, branch) for parallel browser pods.
-// - Generic setField(page, kind, path, value) discovers every control from the
-//   field path itself (ui/src/forms/specFields.tsx conventions); only genuine
-//   console deviations live in CONTROL_OVERRIDES in lib/form-sweep.js.
+// - Pre-creates prerequisite objects (Project, Team) when a kind needs them.
+// - Clicks "Expand All" once and fills required fields (Name, etc.) by role
+//   and label first, reporting any visible validation errors immediately.
+// - Takes ONE DOM snapshot of all rendered controls (snapshotFormControls) so
+//   missing-control checks are instantaneous (< 10 ms) instead of timing out
+//   per field.
 // - Reads the saved object directly from the Kubernetes API server via the
 //   `k8s` fixture (never the console's own REST view).
-// - Collects every missing-control / mismatch failure across all paths in the
-//   section/branch and reports them all together at the end.
 
 const { test } = require('./fixtures.js');
 const { equal, fail } = require('../lib/assert');
 const { env } = require('../lib/env');
+const { consoleRest } = require('../pages/console-rest');
 const {
   loadFormFields,
+  expandAllSections,
+  snapshotFormControls,
+  readValidationMessages,
+  setRequiredName,
+  findSubmitButton,
   setField,
   readApiObject,
   compareObjectPaths,
@@ -26,14 +33,15 @@ const {
 
 const NS = env.ns;
 const DATA = loadFormFields();
+const NEEDS_REFS = new Set(['Agent', 'AgentTemplate', 'CronJob', 'Job', 'AgentSession']);
 
 function uniqueName(kind, section, branch) {
   const slug = `${kind}-${section}-${branch}`
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/-+/g, '-')
-    .slice(0, 36);
-  return `uitest-${slug}-${Date.now().toString(36)}`.slice(0, 58).replace(/-+$/, '');
+    .slice(0, 32);
+  return `uitest-${slug}-${Date.now().toString(36)}`.slice(0, 56).replace(/-+$/, '');
 }
 
 async function scopeNs(runner) {
@@ -62,18 +70,26 @@ async function waitForApiObject(k8s, kind, ns, name, page, tries) {
   return null;
 }
 
-async function submitPrimary(page) {
-  const btn = page.locator('form button[type="submit"]').first();
-  if ((await btn.count().catch(() => 0)) > 0 && await btn.isVisible().catch(() => false)) {
-    await btn.click();
-    return true;
+async function ensurePrereqs(kind, baseName) {
+  if (!NEEDS_REFS.has(kind)) return { project: null, team: null };
+  const project = `${baseName}-p`;
+  const team = `${baseName}-t`;
+  await consoleRest.post('/namespaces/' + NS + '/projects', {
+    name: project, displayName: project,
+  }).catch(() => {});
+  await consoleRest.post('/namespaces/' + NS + '/teams', {
+    name: team, displayName: team,
+  }).catch(() => {});
+  return { project, team };
+}
+
+async function cleanupPrereqs(k8s, refs) {
+  if (refs.team) {
+    try { k8s.deleteResource('Team', NS, refs.team); } catch (_e) { /* best effort */ }
   }
-  const fallback = page.getByRole('button', { name: /^(Create|Save Changes|Save)$/i }).first();
-  if ((await fallback.count().catch(() => 0)) > 0 && await fallback.isVisible().catch(() => false)) {
-    await fallback.click();
-    return true;
+  if (refs.project) {
+    try { k8s.deleteResource('Project', NS, refs.project); } catch (_e) { /* best effort */ }
   }
-  return false;
 }
 
 // Generate one independent test per (kind, section, branch).
@@ -91,31 +107,35 @@ for (const kind of Object.keys(DATA.kinds)) {
         const expected = {};
         const controls = {};
         const created = entry.namespaced;
+        let refs = { project: null, team: null };
         await scopeNs(runner);
 
         try {
+          if (created) refs = await ensurePrereqs(kind, name);
+
           // Capture pre-edit snapshot for cluster-scoped KubeadpConfig.
           const beforeObj = !created ? await waitForApiObject(k8s, kind, NS, name, p, 3) : null;
 
-          // 1. Open the kind's create/settings route as a user.
+          // 1. Open the kind's create/settings route and expand every section once.
           const createRoute = routeFor(entry.create, name);
           await runner.goto(createRoute);
           await p.locator('main').waitFor({ state: 'visible', timeout: 15000 });
+          await expandAllSections(p);
 
-          // Set metadata name when creating a namespaced resource.
-          if (created) {
-            const nameInput = p.locator('#name').first();
-            if ((await nameInput.count().catch(() => 0)) > 0 && await nameInput.isVisible().catch(() => false)) {
-              await nameInput.fill(name);
-            }
+          // Set required metadata Name by role/label (throws immediately if missing).
+          if (created && kind !== 'A2APolicy') {
+            await setRequiredName(p, name);
           }
 
-          // 2. Drive every leaf path in this (section, branch) via generic setField.
+          // 2. Capture ONE DOM snapshot of all rendered controls for instant lookup.
+          const snapshot = await snapshotFormControls(p);
+
+          // Drive every leaf path in this (section, branch) via generic setField.
           for (const fieldPath of branch.paths) {
             const fmeta = entry.fields[fieldPath] || {};
             const good = fmeta.good || [];
             const val = good.length > 0 ? good[0] : undefined;
-            const res = await setField(p, kind, fieldPath, val);
+            const res = await setField(p, kind, fieldPath, val, snapshot);
             if (!res.ok) {
               failures.push(res.error);
               continue;
@@ -124,16 +144,20 @@ for (const kind of Object.keys(DATA.kinds)) {
             controls[fieldPath] = res.id;
           }
 
-          // 3. Submit and read the saved object directly from the API server (k8s fixture).
-          const submitted = await submitPrimary(p);
-          if (!submitted) {
-            failures.push(`${kind}: no submit button found on ${createRoute}`);
+          // 3. Submit and inspect validation messages immediately if refused.
+          const submitBtn = await findSubmitButton(p);
+          if (!submitBtn) {
+            const errs = await readValidationMessages(p);
+            const heading = (await p.locator('main h1, main h2').first().innerText().catch(() => '')).trim();
+            failures.push(`${kind}: no submit button found on ${createRoute} (heading=${JSON.stringify(heading)}, validation=${errs.join(' | ') || 'none'})`);
           } else {
-            const actualObj = await waitForApiObject(k8s, kind, NS, name, p, 15);
+            await submitBtn.click();
+            await p.waitForTimeout(500);
+            const actualObj = await waitForApiObject(k8s, kind, NS, name, p, 12);
             if (!actualObj) {
-              failures.push(`${kind}.${name}: object not found via k8s after save`);
+              const errs = await readValidationMessages(p);
+              failures.push(`${kind}.${name}: object not found via k8s after save (validation=${errs.join(' | ') || 'none'})`);
             } else {
-              // Compare every field that was set against the real API server object.
               for (const fieldPath of Object.keys(expected)) {
                 try {
                   compareObjectPaths(
@@ -161,19 +185,15 @@ for (const kind of Object.keys(DATA.kinds)) {
           equal(failures.length, 0, `${title} failures:\n- ${failures.join('\n- ')}`);
         } finally {
           if (created) {
-            try {
-              k8s.deleteResource(kind, NS, name);
-            } catch (_e) {
-              // Best-effort cleanup after failed create.
-            }
+            try { k8s.deleteResource(kind, NS, name); } catch (_e) { /* best effort */ }
           }
+          await cleanupPrereqs(k8s, refs);
         }
       });
     }
   }
 }
 
-// Sanity check helper export so static checks see an explicit failure path.
 if (Object.keys(DATA.kinds).length !== 10) {
   fail('expected 10 form kinds in form-fields.json');
 }
