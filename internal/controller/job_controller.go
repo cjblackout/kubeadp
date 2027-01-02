@@ -333,7 +333,8 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		return ctrl.Result{}, err
 	}
 
-	if job.Status.JobID == "" && isJobStoppedByUser(job) && !isJobFinished(job.Status.Phase) {
+	if job.Status.JobID == "" && !isJobFinished(job.Status.Phase) &&
+		(isJobStoppedByUser(job) || takeKillBeforeStart(job)) {
 		return r.handleStop(ctx, job)
 	}
 
@@ -1936,7 +1937,7 @@ func (r *JobReconciler) handleStop(ctx context.Context, job *kubeadpv1alpha1.Job
 		Type:    kubeadpv1alpha1.ConditionTypeStopped,
 		Status:  metav1.ConditionTrue,
 		Reason:  kubeadpv1alpha1.ReasonUserStopped,
-		Message: "Job stopped by user via kubeadp.io/stop annotation",
+		Message: "Job stopped by user",
 	})
 
 	r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Stopped", "Stopped", "Job stopped by user")

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -19,6 +20,22 @@ import (
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/logging"
 )
+
+// takeKillBeforeStart reports whether a kill is requested for a Job that has no
+// worker job yet, and records the request as done: there is no worker to ask, so
+// the caller ends the Job the way a stop does.
+func takeKillBeforeStart(job *kubeadpv1alpha1.Job) bool {
+	for _, req := range job.Spec.ActionRequests {
+		done := slices.ContainsFunc(job.Status.Actions, func(a kubeadpv1alpha1.JobAction) bool { return a.ID == req.ID })
+		if req.Type == "kill" && req.ID != "" && !done {
+			job.Status.Actions = append(job.Status.Actions, kubeadpv1alpha1.JobAction{
+				ID: req.ID, Type: req.Type, By: req.By, Time: metav1.Now(), Result: "killed",
+			})
+			return true
+		}
+	}
+	return false
+}
 
 // reconcileJobActions executes any pending declarative actionRequests (and the
 // kubeadp.io/retry=<nonce> shortcut annotation) that have not yet been
