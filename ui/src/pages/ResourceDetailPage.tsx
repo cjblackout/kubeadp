@@ -197,6 +197,7 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
               {detail.editPath && !detail.hideEdit?.(itemCtx) && (
                 <EditIconButton to={detail.editPath(itemCtx)} />
               )}
+              {detail.editButton?.(itemCtx)}
               {detail.deleteOne && !detail.hideDelete?.(itemCtx) && (
                 <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
               )}
@@ -249,7 +250,7 @@ export default function ResourceDetailPage<T>({ spec }: { spec: ResourceDetailKi
             )}
           </div>
         ) : (
-          <div data-testid="detail-tab-content" className={detail.tabs?.find((t) => t.id === activeTab)?.padding ?? 'px-6 py-5'}>
+          <div data-testid="detail-tab-content" className={detail.tabs?.find((t) => t.id === activeTab)?.padding}>
             {detail.tabs?.find((t) => t.id === activeTab)?.render(itemCtx)}
           </div>
         )}
