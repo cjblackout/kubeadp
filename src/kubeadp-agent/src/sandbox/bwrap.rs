@@ -132,6 +132,14 @@ impl BwrapPlan {
     }
 }
 
+/// Leaves out every path below another one of the list, which shows it
+/// already. A bind onto it could even fail: the name of a program is often a
+/// link that leads elsewhere (`bin/claude`).
+fn drop_covered<T>(items: &mut Vec<T>, path: impl Fn(&T) -> &PathBuf) {
+    let all: Vec<PathBuf> = items.iter().map(|i| path(i).clone()).collect();
+    items.retain(|i| !all.iter().any(|a| a != path(i) && path(i).starts_with(a)));
+}
+
 /// Computes the pure mount plan from the policy and the derived roots.
 ///
 /// Mirrors the invariants of the hand-built plan: a hidden path that is also a
@@ -202,6 +210,10 @@ pub fn bwrap_plan(
                 }
             }
         }
+        let (mut kept_ro, mut preserved): (Vec<_>, Vec<_>) =
+            preserved.into_iter().partition(|p: &Preserved| !p.writable);
+        drop_covered(&mut kept_ro, |p| &p.path);
+        preserved.extend(kept_ro);
         hides.push(HideSpec {
             target: hide_real.clone(),
             preserved,
@@ -237,6 +249,7 @@ pub fn bwrap_plan(
     }
     tmp_ro.sort();
     tmp_ro.retain(|p| !under_any_hide(p, &hides));
+    drop_covered(&mut tmp_ro, |p| p);
 
     // 5. ro_binds, normalized to the spec form this module emits.
     let ro_binds: Vec<RoBindSpec> = policy
@@ -971,11 +984,20 @@ mod tests {
         let area_s = area.to_string_lossy();
         let secret_s = area.join("secret").to_string_lossy().to_string();
         let probe = format!(
-            "touch {area_s}/w && [ -e {area_s}/w ] && found=0 && \
-             for f in {secret_s}/*; do [ -e \"$f\" ] && found=1; done && \
-             [ $found -eq 0 ] && echo OK || echo BAD"
+            "touch {area_s}/w && [ -d {secret_s} ] && [ -z \"$(ls -A {secret_s})\" ] && echo OK || echo BAD"
         );
         assert_inside(&policy, &root, &probe);
+    }
+
+    #[test]
+    fn exec_program_behind_a_link_in_a_shown_folder() {
+        let root = tmpdir().join("link");
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let _ = std::os::unix::fs::symlink("/bin/true", bin.join("engine"));
+        let policy = base_policy().with_program_ro_paths(&bin.join("engine"));
+        let probe = format!("{}/engine && echo OK || echo BAD", bin.display());
+        assert_inside(&policy, &root.join("absent"), &probe);
     }
 
     #[test]
