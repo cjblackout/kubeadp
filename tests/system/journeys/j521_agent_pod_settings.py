@@ -90,7 +90,7 @@ def run_agent_pod_settings(ctx, engine) -> None:
                 "httpsProxy": "http://j521-proxy.example.com:3129",
                 "noProxy": "localhost,.svc",
             },
-        })
+        }, wait_ready=False)
         # Only the Deployment pod template is read, so plugin-init never runs
         # npm install (an unreachable package cannot block readiness) and the
         # proxy needs no reachable host. A credential needs a MountPath to

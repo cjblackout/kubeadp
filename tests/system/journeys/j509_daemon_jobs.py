@@ -95,7 +95,7 @@ def run_daemon_jobs(ctx, engine) -> None:
         jo = c.env.cluster.create_job(
             job, ns, {"agentRef": {"name": ag}, "project": proj,
                       "model": "mock-model-a",
-                      "description": "RUN: echo j509-marker | tee .j509out"},
+                      "description": "RUN: echo j509-marker | tee j509out.txt"},
             "noop", engine, "probe the daemon job routes",
             max_runtime=30, wait_terminal=True)
         job_id = jo["status"]["jobId"]
@@ -106,17 +106,17 @@ def run_daemon_jobs(ctx, engine) -> None:
                    desc="the daemon answers about the job (GET /jobs/{id} -> CommandOutput)")
         files = _api(c, ag, ns, "GET", "jobs/%s/files" % job_id)
         c.prove("daemon", "GET /jobs/{id}/files lists the job's written file",
-                ".j509out" in files, True,
+                "j509out.txt" in files, True,
                 "the file the Job wrote into its worktree is listed")
         # JSON CommandOutput routes (src/kubeadp-agent/src/server/mod.rs, runs.rs).
         for route in ("", "/log?format=json", "/permissions", "/result", "/todo"):
             _prove_output(c, "GET /jobs/{id}%s" % route,
                           _api(c, ag, ns, "GET", "jobs/%s%s" % (job_id, route)))
         # /cat requires ?path= and returns the file's content.
-        cat_out = _api(c, ag, ns, "GET", "jobs/%s/cat?path=.j509out" % job_id)
+        cat_out = _api(c, ag, ns, "GET", "jobs/%s/cat?path=j509out.txt" % job_id)
         c.prove("daemon", "GET /jobs/{id}/cat returns the written marker",
                 "j509-marker" in cat_out, True,
-                "GET /jobs/{id}/cat?path=.j509out returns the file content")
+                "GET /jobs/{id}/cat?path=j509out.txt returns the file content")
         # /diff returns raw diff text, not CommandOutput (mod.rs:2176).
         diff_code, _diff_body = _api_status(c, ag, ns, "GET", "jobs/%s/diff" % job_id)
         c.prove("daemon", "GET /jobs/{id}/diff answers 200 raw diff text",
@@ -131,8 +131,8 @@ def run_daemon_jobs(ctx, engine) -> None:
         # (mod.rs:1784, 2330).
         arch_code, arch_body = _api_status(c, ag, ns, "GET", "jobs/%s/archive" % job_id)
         c.prove("daemon", "GET /jobs/{id}/archive streams the worktree tar",
-                arch_code == "200" and ".j509out" in arch_body, True,
-                "GET /jobs/{id}/archive returns a tar containing .j509out")
+                arch_code == "200" and "j509out.txt" in arch_body, True,
+                "GET /jobs/{id}/archive returns a tar containing j509out.txt")
         exp_code, _exp_body = _api_status(c, ag, ns, "GET", "jobs/%s/export" % job_id)
         c.prove("daemon", "GET /jobs/{id}/export returns raw patch/tar bytes",
                 exp_code == "200", True,
