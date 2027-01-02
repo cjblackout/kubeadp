@@ -146,14 +146,14 @@ def _todo_list(scenario):
 # real file (the model writes todos.md as it was told).
 # ---------------------------------------------------------------------------
 def run_todo(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, TODOS, "scenario:%s" % TODOS, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
@@ -208,14 +208,14 @@ def run_compact(ctx, engine):
     ctx.assert_in("compact.running.reason", "still running", refused.get("error") or "")
     ctx.env.rest.post_json(_job_path(ctx, running) + "/kill", {})
 
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
@@ -240,14 +240,14 @@ def run_compact(ctx, engine):
 # kubeadp.io/forked-from that starts from the parent's worktree.
 # ---------------------------------------------------------------------------
 def run_fork(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
@@ -290,14 +290,14 @@ def run_fork(ctx, engine):
 # cleared.
 # ---------------------------------------------------------------------------
 def run_revert_unrevert(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
@@ -396,7 +396,7 @@ def run_pause_resume(ctx, engine):
 # a second stop of the now-finished job is 400.
 # ---------------------------------------------------------------------------
 def run_stop(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
@@ -420,7 +420,7 @@ def run_stop(ctx, engine):
                           conditions=[("Stopped", "True", "UserStopped")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
     code2, _b2 = ctx.env.rest.post_json(_job_path(ctx, name) + "/stop", {})
@@ -431,7 +431,7 @@ def run_stop(ctx, engine):
 # J2-09 kill: killing a job is 200 and the worker status becomes killed.
 # ---------------------------------------------------------------------------
 def run_kill(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, STALL, "scenario:%s" % STALL, agent=AGENT,
                              wait_terminal=False)
@@ -452,7 +452,7 @@ def run_kill(ctx, engine):
                           conditions=[("Stopped", "True", "Killed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
 
@@ -462,14 +462,14 @@ def run_kill(ctx, engine):
 # scenario and the new result replaces the old one (resetForRetry).
 # ---------------------------------------------------------------------------
 def run_retry(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
@@ -494,14 +494,14 @@ def run_retry(ctx, engine):
 # J2-11 session: the job session mirrors the worker status + engine.
 # ---------------------------------------------------------------------------
 def run_session(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]
@@ -521,14 +521,14 @@ def run_session(ctx, engine):
 # J2-12 session/messages: the plain-text transcript carries the result text.
 # ---------------------------------------------------------------------------
 def run_session_messages(ctx, engine):
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=AGENT, engine=engine)
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT, agent=AGENT)
     observe.prove_outcome(ctx, "job", job["metadata"]["name"],
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=AGENT, engine=engine, label="j2.outcome")
     name = job["metadata"]["name"]

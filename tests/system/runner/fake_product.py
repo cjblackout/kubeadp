@@ -738,6 +738,10 @@ class FakeCluster:
             lines += ["# TYPE %s gauge" % name, "%s %g" % (name, val)]
         return "\n".join(lines) + "\n"
 
+    def controller_metrics_text(self) -> str:
+        """The controller's /metrics in the fake (same registry as server)."""
+        return self.server_metrics_text()
+
     def agent_metrics_text(self, agent: str, namespace: str, engine: str = "") -> str:
         """The agent daemon's own /metrics (server/obs.rs names) from the
         fake's counters."""

@@ -117,7 +117,7 @@ def run_strict_allow(ctx, engine):
     first = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
-    snap = observe.snapshot_metrics(ctx, sources=("server", "agent"),
+    snap = observe.snapshot_metrics(ctx, sources=("controller", "agent"),
                                 agent=agent_name, engine=engine)
     second = ctx.env.create_job(ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent_name)
     crd = _fresh(ctx, second["metadata"]["name"])
@@ -132,7 +132,7 @@ def run_strict_allow(ctx, engine):
                           conditions=[("Succeeded", "True", "Completed")],
                           finalizers=["kubeadp.io/worker-job"],
                           before=snap,
-                          metrics=(("server", "kubeadp_jobs_total", 1),
+                          metrics=(("controller", "kubeadp_jobs_total", 1),
                                    ("server", "kubeadp_quota_decisions_total", 1),
                                    ("agent", "agent_requests_total", 1)),
                           agent=agent_name, engine=engine, label="j9.outcome")

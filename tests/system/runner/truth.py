@@ -1239,6 +1239,20 @@ class Cluster:
             raise ClusterError("pod %s metrics not readable through the pod proxy" % pod)
         return out
 
+    def controller_metrics_text(self) -> str:
+        """The controller's /metrics (:8080, controller-runtime registry),
+        which serves kubeadp_jobs_total (internal/controller/metrics.go:14)."""
+        pod = self._run("kubectl", "get", "pods", "-n", "kubeadp-system",
+                        "-l", "app.kubernetes.io/component=controller",
+                        "-o", "jsonpath={.items[0].metadata.name}",
+                        allow_fail=True).strip()
+        if not pod:
+            return ""
+        try:
+            return self.metrics_text(pod, "kubeadp-system", 8080)
+        except ClusterError:
+            return ""
+
     def created_agents(self, namespace: str) -> List[str]:
         """Agents THIS run's cases created via create_agent (not the shared
         mock-engine Agents provision_agent provisions). The runner deletes
