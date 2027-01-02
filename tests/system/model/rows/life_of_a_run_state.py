@@ -41,7 +41,7 @@ from rows.support import (
     _use_gitea,
     _wait_running,
 )
-from truth import DEFAULT_MODEL, agent_sa_name, job_spec_agent, wait_worker_worktree
+from truth import DEFAULT_MODEL, DEFAULT_PROJECT, agent_sa_name, job_spec_agent, wait_worker_worktree
 
 
 _PERSIST = {
