@@ -592,17 +592,30 @@ def _budget(effect, mode):
     return 60.0
 
 
+_TERMINAL_PHASES = frozenset(("Completed", "Failed", "Stopped"))
+
+
 def _wait_job_terminal(ctx, ns, job, fake):
     cl = ctx.env.cluster
+    last_summary = [""]
 
     def _terminal():
         obj = cl.get("job", job, ns) or {}
-        return (((obj.get("status") or {}).get("phase")) or "") in \
-            ("Completed", "Failed", "Stopped")
+        st = obj.get("status") or {}
+        phase = st.get("phase") or ""
+        conds = "; ".join(
+            "%s=%s/%s(%s)" % (c.get("type"), c.get("status"), c.get("reason"), c.get("message", ""))
+            for c in (st.get("conditions") or [])
+        )
+        last_summary[0] = "phase=%r conditions=[%s]" % (phase, conds)
+        return phase in _TERMINAL_PHASES
 
     deadline = time.monotonic() + (5.0 if fake else 180.0)
     while time.monotonic() < deadline and not _terminal():
         time.sleep(0.5 if fake else 2.0)
+    if not fake and not _terminal():
+        return last_summary[0]
+    return ""
 
 
 def _all_match(w, rows, values):
@@ -649,22 +662,51 @@ def _values(rows, index):
     return {r.point: _pair_for(r, index) for r in rows}
 
 
+def _repo_url(ctx=None):
+    """Return a reachable repo-a git URL in real mode, placeholder offline."""
+    if ctx is not None and getattr(ctx.env, "mode", "") == "real":
+        from gitea import ensure_gitea  # noqa: E402
+        base, _creds = ensure_gitea()
+        return "%s/mock/repo-a.git" % base
+    return "https://git.example/mock/repo-a.git"
+
+
+def _rewrite_repo_urls(obj, repo_url):
+    """Replace placeholder git.example repo-a URLs with the cluster gitea URL."""
+    if isinstance(obj, dict):
+        return {k: (v.replace("https://git.example/mock/repo-a", repo_url[:-4])
+                    if isinstance(v, str) and "git.example/mock/repo-a" in v
+                    else _rewrite_repo_urls(v, repo_url))
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_rewrite_repo_urls(x, repo_url) for x in obj]
+    return obj
+
+
 def _apply(ctx, w, kind, index, rows, engine, names, ns, fake):
     """One apply of the whole group at its index-th value: a PATCH of the
     anchor for the persisted objects, a fresh run for the job (whose fields
     ride on the run)."""
+    patch_spec = _group_spec(rows, index)
+    if not fake:
+        patch_spec = _rewrite_repo_urls(patch_spec, _repo_url(ctx))
     if kind == "Job":
         job = "%s-v%d" % (names["Job"], index)
-        spec = _base("Job", engine, names)
-        for k, v in _group_spec(rows, index).items():
-            spec[k] = v
+        spec = _merge_spec(_base("Job", engine, names), patch_spec)
+        # Never overwrite Job.spec.agentRef or project with generic placeholder "one".
+        if (spec.get("agentRef") or {}).get("name") in ("", "one"):
+            spec["agentRef"] = {"name": names["Agent"]}
+        if spec.get("project") in ("", "one"):
+            spec["project"] = names["Project"]
         ctx.env.cluster.create_job(job, ns, spec, "noop", engine,
                                    "live sweep", wait_terminal=False)
         w.names["Job"] = job
-        _wait_job_terminal(ctx, ns, job, fake)
+        stuck = _wait_job_terminal(ctx, ns, job, fake)
+        if stuck:
+            ctx.fail("%s did not reach terminal phase in 180s" % job, stuck)
     else:
         code, _h, _raw = ctx.env.rest.request(
-            "PATCH", _url(w, kind), {"spec": _group_spec(rows, index)})
+            "PATCH", _url(w, kind), {"spec": patch_spec})
         # recorded, not asserted: the stub answers 501 for these routes, and
         # the proof is the probe (the value at its place), which the cluster
         # answers with the delivered value and the stub with absence.
@@ -694,7 +736,9 @@ def _way_back(ctx, w, kind, rows, timeout, engine, names, ns, fake):
         ctx.env.cluster.create_job(job, ns, spec, "noop", engine,
                                    "live sweep back", wait_terminal=False)
         w.names["Job"] = job
-        _wait_job_terminal(ctx, ns, job, fake)
+        stuck = _wait_job_terminal(ctx, ns, job, fake)
+        if stuck:
+            ctx.fail("%s did not reach terminal phase in 180s" % job, stuck)
     else:
         ctx.env.rest.request("PATCH", _url(w, kind), rep.patch(None))
     deadline = time.monotonic() + timeout
@@ -742,6 +786,44 @@ def _wait_agent_ready(ctx, ns, agent, min_gen, timeout):
             return True, last_msg
         time.sleep(2.0)
     return False, last_msg or "Ready condition not observed (min_gen=%d)" % min_gen
+
+
+_IMMUTABLE_REFUSAL = {
+    ("Job", "spec.agentRef"): "agentRef is immutable",
+    ("Job", "spec.agentRef.name"): "agentRef is immutable",
+    ("Job", "spec.project"): "project is immutable",
+    ("AgentSession", "spec.agentRef"): "agentRef is immutable",
+    ("AgentSession", "spec.agentRef.name"): "agentRef is immutable",
+    ("AgentSession", "spec.project"): "project is immutable",
+}
+
+
+def _check_immutable(ctx, kind, names, ns, rows):
+    """For CRD immutable fields, prove the API server refuses the change."""
+    cl = ctx.env.cluster
+    base = _base(kind, ctx.engine, names)
+    name = names[kind]
+    if kind == "Job":
+        name = names["Job"] + "-immut"
+    cr = _obj(kind, name, ns, base)
+    try:
+        cl.apply(cr)
+        for r in rows:
+            expected_msg = _IMMUTABLE_REFUSAL.get((kind, r.path))
+            if not expected_msg:
+                continue
+            mod = _merge_spec(base, {})
+            if "agentRef" in r.path:
+                mod["agentRef"] = {"name": names["Agent"] + "-other"}
+            elif r.path == "spec.project":
+                mod["project"] = names["Project"] + "-other"
+            rc, out = cl.check(_obj(kind, name, ns, mod))
+            ctx.prove("crd_field", "%s: refusal" % r.point,
+                      (rc != 0) and (expected_msg in out), True,
+                      "expected refusal %r (rc=%s out=%s)" % (expected_msg, rc, out[:180]))
+    finally:
+        if kind == "Job":
+            cl.delete_job(name, ns)
 
 
 def _walk(ctx, engine, kind, effect, group_name, rows):
@@ -797,6 +879,10 @@ def _walk(ctx, engine, kind, effect, group_name, rows):
             cleanup.add(deleter, label)
 
         w = _setup(ctx, kind, engine, names, ns)
+        if rows and all((kind, r.path) in _IMMUTABLE_REFUSAL for r in rows):
+            _check_immutable(ctx, kind, names, ns, rows)
+            ctx.summary = "%s/%s immutable refusal proven" % (kind, group_name)
+            return
         _reference_objects(ctx, kind, ns, rows)
         timeout = _budget(effect, ctx.env.mode)
         for index in (0, 1):
