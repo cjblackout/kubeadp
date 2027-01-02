@@ -10,15 +10,12 @@
 const { test, expect } = require('./fixtures');
 const env = require('../lib/env');
 const P = require('../lib/pagebase');
+const { equal } = require('../lib/assert');
 
 test.describe('page of the console: a session that ends', () => {
   test('a session that ends returns to the sign-in and then to the page', async ({
     page, runner, base,
   }) => {
-    if (env.selfProof) {
-      test.skip(true, 'needs the product');
-      return;
-    }
 
     // On the page, signed in.
     await runner.goto(P.jobs);
@@ -31,7 +28,7 @@ test.describe('page of the console: a session that ends', () => {
     // The sign-in is shown, and it carries the page the session was on.
     await expect(page.locator('#bearer-token')).toBeVisible();
     const returned = new URL(page.url()).searchParams.get('return');
-    expect(returned, 'the sign-in remembers the page to return to').toContain(P.jobs);
+    equal(returned, P.jobs, 'the sign-in remembers the page to return to');
 
     // Sign back in with the same token.
     await page.locator('#bearer-token').fill(env.token);

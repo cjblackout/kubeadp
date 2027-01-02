@@ -304,9 +304,11 @@ def _case_worker_gets(ctx, engine):
     """The worker's auth status reflects the sign-in state this case made: a
     fresh agent has no credentials, so it is not authenticated. The methods and
     capabilities answers are the engine's own table, proxied from the agent
-    worker (AuthMethods agent_worker.go:629, Capabilities agent_worker.go:144);
-    comparing them to the engine's values needs that table, so those two points
-    stay open (no proof is better than a hollow one).
+    worker (AuthMethods agent_worker.go:629, Capabilities agent_worker.go:144).
+    For OpenCode the docs (engines-and-models.md) list "Per provider: API key or
+    the login of the provider" for sign-in and carry a Compaction section, so
+    the methods answer must offer an API-key method and a provider-login method,
+    and the capability table must report compaction as natively supported.
     """
     if not _guard(ctx, "j617.worker"):
         return
@@ -327,12 +329,40 @@ def _case_worker_gets(ctx, engine):
                       "GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status",
                       not authed, True,
                       "a fresh agent has no credentials, so the status is not authenticated")
-        for leaf in ("auth/methods", "capabilities"):
-            surface = "GET /api/v1/namespaces/{namespace}/agents/{name}/worker/" + leaf
-            with ctx.part(surface):
-                code, _body = ctx.env.rest.get_json(base + "/" + leaf)
-                ctx.assert_eq(surface + ".code", code, 200)
-    ctx.summary = "J617-03: the worker reports the sign-in state the case made"
+        surface = "GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods"
+        with ctx.part(surface):
+            code, body = ctx.env.rest.get_json(base + "/auth/methods")
+            ctx.assert_eq("auth.methods.code", code, 200)
+            # the operator unwraps the worker's CommandEnvelope, so the body is
+            # {"engine", "providers"} (not wrapped in a "data" key).
+            providers = (body or {}).get("providers") or []
+            methods = [m for p in providers if isinstance(p, dict)
+                       for m in (p.get("methods") or []) if isinstance(m, dict)]
+            mids = [m.get("id") for m in methods if m.get("id")]
+            # engines-and-models.md: OpenCode signs in "per provider: API key or
+            # the login of the provider", so both styles must be offered.
+            ctx.prove("worker", surface, "api" in mids, True,
+                      "the methods answer offers an API-key sign-in "
+                      "(methods=%r)" % mids)
+            ctx.prove("worker", surface,
+                      any(m.get("type") == "oauth_auto" for m in methods), True,
+                      "the methods answer offers a provider-login (oauth) method "
+                      "(methods=%r)" % [(m.get("id"), m.get("type")) for m in methods])
+        surface = "GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities"
+        with ctx.part(surface):
+            code, body = ctx.env.rest.get_json(base + "/capabilities")
+            ctx.assert_eq("capabilities.code", code, 200)
+            tables = (body or {}).get("capabilities") or []
+            table = next((t for t in tables if isinstance(t, dict)
+                          and t.get("engine") == engine), None)
+            ctx.assert_true("capabilities.table", isinstance(table, dict),
+                            "no capability table for engine %r" % engine)
+            eps = (table or {}).get("endpoints") or {}
+            # engines-and-models.md carries a Compaction section; OpenCode supports it.
+            ctx.prove("worker", surface, eps.get("compact"), "native",
+                      "the capability table reports compaction as native "
+                      "(endpoints=%r)" % eps)
+    ctx.summary = "J617-03: the worker's sign-in methods and capability table match the docs"
 
 
 def _case_can_message(ctx, engine):
@@ -528,12 +558,21 @@ def _case_job_gets(ctx, engine):
 def _case_agent_writes(ctx, engine):
     """Suspend scales the agent's worker to zero, so its pod goes away; resume
     brings the pod back and the worker answers again -- both read from the pod
-    list and the worker, not from the action's own answer. gc, init and
-    jobs/repair need a retention setting, a removed workspace or a corrupted
-    record INSIDE the pod, which this case cannot make reliably, so those points
-    stay open (no proof is better than a hollow one) at the worker routes
-    POST /api/v1/gc (mod.rs:140), /init (mod.rs:141) and /jobs/repair
-    (mod.rs:111) in src/kubeadp-agent/src/server/mod.rs.
+    list and the worker, not from the action's own answer.
+
+    gc, init and jobs/repair each need a precondition INSIDE the running
+    agent's pod that this case cannot make reliably, so those points stay open
+    (no proof is better than a hollow one) at the worker routes POST /api/v1/gc,
+    /init and /jobs/repair (src/kubeadp-agent/src/server/mod.rs):
+    - gc (core/commands/gc.rs) only prunes jobs aged past its retention
+      (GC_MIN_AGE_FOR_MAX_JOBS_HOURS = 24), and a fresh agent has nothing due;
+      proving the effect means faking a job's age in the live agent's state;
+    - init (core/commands/init.rs) with no flags only re-ensures the state store
+      the running agent already has, so its 200 proves nothing unless I first
+      delete the live agent's state store;
+    - jobs/repair (core/commands/repair.rs, all=true) reports healthy on an
+      undamaged worktree, so proving the effect means damaging a worktree the
+      live agent owns.
     """
     if not _guard(ctx, "j617.agentw"):
         return

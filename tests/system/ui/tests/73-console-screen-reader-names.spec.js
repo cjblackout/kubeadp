@@ -72,10 +72,6 @@ async function addressFor(route, facts, rest) {
 
 test.describe('page of the console: names for a screen reader', () => {
   test('every page has names for a screen reader', async ({ page, runner, rest }) => {
-    if (env.selfProof) {
-      test.skip(true, 'needs the product');
-      return;
-    }
     const missing = [];
     for (const [route, facts] of Object.entries(CATALOG)) {
       const address = await addressFor(route, facts, rest);
