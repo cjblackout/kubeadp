@@ -237,7 +237,8 @@ def run_context_options(ctx, engine) -> None:
 
     poll_until(lambda: _gone(NAME), timeout=30.0, interval=2.0,
                desc="session %s gone" % NAME)
-    ctx.prove("cluster", "DELETE %s/%s" % (_base(ctx), NAME), _crd(ctx), None,
+    ctx.prove("cluster", "DELETE %s/%s" % (_base(ctx), NAME),
+              ctx.env.cluster.get("agentsession", NAME, ns), None,
               "delete.crd.absent")
     d2, _h2, _b2 = ctx.env.rest.delete(_path(ctx, bad_name))
     ctx.assert_eq("delete2.code", d2, 204)

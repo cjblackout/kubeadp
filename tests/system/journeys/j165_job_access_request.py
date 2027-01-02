@@ -195,7 +195,8 @@ def run_job_access_and_request(ctx, engine) -> None:
 
     # Clean up: free the job.
     ctx.env.cluster.delete_kind("job", NAME_JO, ns)
-    ctx.prove("cluster", "DELETE job %s" % NAME_JO, _job(ctx, NAME_JO), None,
+    ctx.prove("cluster", "DELETE job %s" % NAME_JO,
+              ctx.env.cluster.get("job", NAME_JO, ns), None,
               "access.delete.job.absent")
 
 
