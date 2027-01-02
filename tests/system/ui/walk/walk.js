@@ -198,6 +198,9 @@ class Walk {
     if (entry.kind === 'refused') {
       return this._operateRefused(entry, { route, state });
     }
+    if (entry.kind === 'delete') {
+      return this._operateDelete(entry, { route, state });
+    }
     // Record that the operator genuinely located this control on this route (a
     // visible element). The viewer-refused twin is gated on this set. A locate
     // that throws is an error (the operator must fail), not swallowed.
@@ -265,6 +268,73 @@ class Walk {
     }
     this._record(entry, { route, state });
     return true;
+  }
+
+  // Full delete contract (cancel -> confirm -> gone), for a run object the
+  // walk deletes BY NAME from its own detail page or its list row. The four
+  // things that must all be true for a real delete to have happened:
+  //   1. the control is visible (a visible opener; a missing/wrong locator is
+  //      an ERROR, not a pass),
+  //   2. the run object exists (read from REST) BEFORE deleting,
+  //   3. CANCEL: clicking Cancel sends NO DELETE request AND the object is
+  //      still there and unchanged (a direct delete, or a cancel that deletes,
+  //      is a different product and must FAIL),
+  //   4. CONFIRM: clicking Delete sends the DELETE request AND a later read
+  //      answers gone (404) — merely opening the dialog and not sending, or
+  //      sending but not actually deleting, never passes.
+  async _operateDelete(entry, { route, state }) {
+    const id = entry.id;
+    const opener = await this._locate(entry);
+    const visible = await opener.isVisible().catch(() => false);
+    if (!visible) this._fail({ route, state, control: id, expected: 'delete control visible', seen: 'not visible' });
+    if (visible) this.located.add(this._twinKey(id, route));
+
+    // (2) the object to delete exists and is a real object.
+    const before = await this._apiGet(entry.api).catch(() => null);
+    if (before === null || before === undefined || typeof before !== 'object') {
+      this._fail({ route, state, control: id, expected: 'object present (' + (entry.api && entry.api.kind) + ') to delete', seen: 'object not read' });
+    }
+
+    // (3) CANCEL. Arm the DELETE watcher before opening the dialog; opening,
+    // cancelling and re-reading must leave the object present and unchanged.
+    let cancelReq = this._waitForRequest(entry, 2500);
+    await opener.click();
+    await (await this._el({ css: '[role=dialog] button:has-text("' + (entry.cancel || 'Cancel') + '")' })).click();
+    const cancelSent = await cancelReq;
+    if (cancelSent) {
+      this._fail({ route, state, control: id, expected: 'no DELETE after Cancel', seen: cancelSent.method() + ' ' + cancelSent.url() });
+    }
+    const afterCancel = await this._apiGet(entry.api).catch(() => null);
+    if (JSON.stringify(afterCancel) !== JSON.stringify(before)) {
+      this._fail({ route, state, control: id, expected: 'object unchanged after Cancel', seen: 'object changed' });
+    }
+
+    // (4) CONFIRM. Arm the DELETE watcher again, re-open, confirm, then read
+    // the object again: it must be gone (404 / null).
+    const confirmReq = this._waitForRequest(entry, 4000);
+    await opener.click();
+    await (await this._el({ css: '[role=dialog] button:has-text("' + (entry.confirm || 'Delete') + '")' })).click();
+    const confirmSent = await confirmReq;
+    if (!confirmSent) {
+      this._fail({ route, state, control: id, expected: entry.method + ' ' + entry.path, seen: 'no matching request' });
+    }
+    const gone = await this._isGone(entry.api);
+    if (!gone) {
+      this._fail({ route, state, control: id, expected: 'object gone (404) after delete', seen: 'object still present' });
+    }
+
+    this._record(entry, { route, state });
+    return true;
+  }
+
+  // True when the object no longer reads back: null/undefined or a 404/gone.
+  async _isGone(api) {
+    try {
+      const v = await this._apiGet(api);
+      return v === null || v === undefined;
+    } catch (e) {
+      return /404|not found|gone/i.test(String((e && e.message) || e));
+    }
   }
 
   // Resolve a refused entry's mutation path: a concrete /api/v1 path built from
