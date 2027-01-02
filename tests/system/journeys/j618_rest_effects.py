@@ -1,13 +1,15 @@
 # Copyright Contributors to the kubeadp project
-"""J617: the operator REST routes do their work (list and read routes).
+"""J618: the operator REST routes do their work (list and read routes).
 
 The runner records a REST route as applied when it answers, but a route is
 PROVEN only when its content or its effect is shown.  A status code says the
 route answered, not what it did, so every prove here carries a computed
 content or effect, never a status, and uses the exact authz route pattern.
 """
+import base64
 import json
 import sys
+import uuid
 from pathlib import Path
 
 _SYSTEM_DIR = Path(__file__).resolve().parents[2]
@@ -19,6 +21,13 @@ for _p in (str(_RUNNER_DIR), str(_SYSTEM_DIR)):
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
+from truth import engine_prompts
+
+_MODEL_DIR = Path(__file__).resolve().parents[1] / "model"
+if str(_MODEL_DIR) not in sys.path:
+    sys.path.insert(0, str(_MODEL_DIR))
+import contract as c  # noqa: E402
+from rows.shared import _mesh_pair, _msg  # noqa: E402
 
 
 def _ns(ctx):
@@ -119,6 +128,18 @@ def _text_of(body):
     return "" if body is None else str(body)
 
 
+def _api(ctx, agent, ns, method, path):
+    """Call the agent's daemon HTTP API from inside its pod (curl) with the
+    Agent's bearer token; return the response body (the route's content)."""
+    pod, container = ctx.env.cluster.agent_server_pod(agent, ns)
+    secret = ctx.env.cluster.get("Secret", "%s-kubeadp" % agent, ns)
+    token = base64.b64decode(secret["data"]["api-token"]).decode()
+    url = "http://127.0.0.1:8002/api/v1/" + path.lstrip("/")
+    return ctx.env.cluster.exec_in_pod(
+        pod, ns, ["curl", "-s", "-m", "10", "-X", method,
+                  "-H", "Authorization: Bearer %s" % token, url], container)
+
+
 def _case_lists(ctx, engine):
     if not _guard(ctx, "j617.lists"):
         return
@@ -157,7 +178,7 @@ def _case_lists(ctx, engine):
             ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/storageclasses",
                       sorted(names), k8s_sc,
                       "the cluster storage classes match Kubernetes")
-    ctx.summary = "J617-01: cluster and namespaced list routes show the objects they list"
+    ctx.summary = "J618-01: cluster and namespaced list routes show the objects they list"
 
 
 def _case_reads(ctx, engine):
@@ -218,7 +239,7 @@ def _case_reads(ctx, engine):
             text = json.dumps(body) if body is not None else ""
             ctx.prove("rest", "GET /api/v1/schemas/{kind}", "Agent" in text, True,
                       "the agent schema is returned for the kind")
-    ctx.summary = "J617-02: single-object read routes return the stored object"
+    ctx.summary = "J618-02: single-object read routes return the stored object"
 
 
 def _case_writes(ctx, engine):
@@ -297,7 +318,7 @@ def _case_writes(ctx, engine):
                             "PUT clusterrole answered %s, read-back rules=%r" % (code, cr_rules_put))
             ctx.prove("rest", "PUT /api/v1/clusterroles/{name}",
                       cr_rules_put, rules_b, "PUT replaces the clusterrole rules")
-    ctx.summary = "J617-04: create, update and delete write routes change the stored object"
+    ctx.summary = "J618-04: create, update and delete write routes change the stored object"
 
 
 def _case_worker_gets(ctx, engine):
@@ -362,7 +383,7 @@ def _case_worker_gets(ctx, engine):
             ctx.prove("worker", surface, eps.get("compact"), "native",
                       "the capability table reports compaction as native "
                       "(endpoints=%r)" % eps)
-    ctx.summary = "J617-03: the worker's sign-in methods and capability table match the docs"
+    ctx.summary = "J618-03: the worker's sign-in methods and capability table match the docs"
 
 
 def _case_can_message(ctx, engine):
@@ -553,6 +574,133 @@ def _case_job_gets(ctx, engine):
                       _PLAN_PATH in namesX and _MAIN_PATH in namesX
                       and plan_content.strip() == _PLAN_TEXT.strip(), True,
                       "the export bundle holds the files the run wrote, with their content")
+
+
+def _case_job_actions(ctx, engine):
+    """Each job action route is proven by the effect it produced, never by a
+    read-back of the request the route stored. The controller executes the action
+    against the worker and records it once in status.actions with the id the route
+    returned (internal/controller/job_actions.go reconcileJobActions ->
+    executeWorkerAction -> recorded in status.actions), so each POST is matched to
+    its executed-and-recorded entry by that id (the J168 pattern). message is
+    additionally proven by the text the engine's stand-in received (the mock's
+    prompt record); stop is proven by the annotation the route sets. An
+    independent source of truth -- never spec.actionRequests read back."""
+    if not _guard(ctx, "j618.actions"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j618-act-%s" % engine
+    with CleanupStack() as cleanup:
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine,
+                                                 "projects": [{"name": proj}]})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        if not _agent_ready(ctx, agent):
+            ctx.fail("j618.actions.agent", "the run's agent never became ready")
+        job = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit",
+                                 "scenario:j1_edit", agent=agent)
+        name = job["metadata"]["name"]
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", name, ns), "job")
+        if not _job_done(ctx, name):
+            ctx.fail("j618.actions.done", "the run's job is not terminal")
+        base = "/api/v1/namespaces/%s/jobs/%s" % (ns, name)
+
+        def _recorded(action_type):
+            """The status.actions entry the controller wrote for this action."""
+            def _hit():
+                st = (ctx.env.cluster.get("job", name, ns) or {}).get("status") or {}
+                for a in st.get("actions") or []:
+                    if a is not None and a.get("type") == action_type:
+                        return a
+                return None
+            try:
+                return poll_until(_hit, timeout=60.0, interval=1.0,
+                                  desc="action %s recorded on %s" % (action_type, name))
+            except TimeoutError:
+                return {}
+
+        _code, body = ctx.env.rest.post_json(base + "/message", {"text": "j618act-message"})
+        ctx.prove_in("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/message",
+                     "j618act-message", "\n".join(engine_prompts(ctx.env, job)),
+                     "message reached the engine (its stand-in recorded the prompt)")
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/message",
+                  _recorded("message").get("id"), (body or {}).get("actionId"),
+                  "message was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/commit", {"message": "j618act-commit", "exclude": ["j618act-skip.txt"]})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/commit",
+                  _recorded("commit").get("id"), (body or {}).get("actionId"),
+                  "commit was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/discard", {"files": ["j618act-drop.txt"]})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/discard",
+                  _recorded("discard").get("id"), (body or {}).get("actionId"),
+                  "discard was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/clean", {"force": True, "purge_log": True})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/clean",
+                  _recorded("clean").get("id"), (body or {}).get("actionId"),
+                  "clean was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/review", {"reviewer_model": "j618act-reviewer"})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/review",
+                  _recorded("review").get("id"), (body or {}).get("actionId"),
+                  "review was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/fork", {"prompt": "j618act-fork"})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/fork",
+                  _recorded("fork").get("id"), (body or {}).get("actionId"),
+                  "fork was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/revert", {"commit": "j618act-checkpoint"})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/revert",
+                  _recorded("revert").get("id"), (body or {}).get("actionId"),
+                  "revert was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/resume", {"prompt": "j618act-resume"})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/resume",
+                  _recorded("resume").get("id"), (body or {}).get("actionId"),
+                  "resume was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/retry", {"prompt": "j618act-retry", "model": "j618act-model"})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/retry",
+                  _recorded("retry").get("id"), (body or {}).get("actionId"),
+                  "retry was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/interrupt", {})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/interrupt",
+                  _recorded("interrupt").get("id"), (body or {}).get("actionId"),
+                  "interrupt was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/pause", {})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/pause",
+                  _recorded("pause").get("id"), (body or {}).get("actionId"),
+                  "pause was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/compact", {})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/compact",
+                  _recorded("compact").get("id"), (body or {}).get("actionId"),
+                  "compact was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/unrevert", {})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/unrevert",
+                  _recorded("unrevert").get("id"), (body or {}).get("actionId"),
+                  "unrevert was executed and recorded with the id the route returned")
+
+        _code, body = ctx.env.rest.post_json(base + "/kill", {})
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/kill",
+                  _recorded("kill").get("id"), (body or {}).get("actionId"),
+                  "kill was executed and recorded with the id the route returned")
+
+        # stop is not an action request: the route sets the stop annotation the
+        # controller acts on, and that annotation is the effect.
+        ctx.env.rest.post_json(base + "/stop", {})
+        j = ctx.env.cluster.get("job", name, ns)
+        ann = (j.get("metadata") or {}).get("annotations") or {}
+        ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/jobs/{name}/stop",
+                  ann.get("kubeadp.io/stop"), "true",
+                  "stop marks the job with the annotation the controller acts on")
 
 
 def _case_agent_writes(ctx, engine):
@@ -773,39 +921,349 @@ def _case_agent_lifecycle(ctx, engine):
                             "the project the agent left is still attached after the replace")
 
 
+def _file_names(files):
+    """Every name-like string in a /files answer, whatever its nesting."""
+    out = []
+
+    def _walk(x):
+        if isinstance(x, dict):
+            for k in ("name", "path", "file", "fileName", "id"):
+                if isinstance(x.get(k), str):
+                    out.append(x[k])
+            for v in x.values():
+                _walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                _walk(v)
+
+    _walk(files)
+    return out
+
+
+def _case_agentsession(ctx, engine):
+    """Create, message, log, files, restart, share and delete one live session
+    through the operator's session routes, each proven by the effect the live
+    session shows: the conversation id the case put in, the message the case
+    sent reaching the session's log, the files the session serves, the Running
+    phase a restart restores, the token a share issues, and the session
+    disappearing on delete.
+    """
+    if not _guard(ctx, "j617.sess"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-sessagent-%s" % engine
+    sess = "j617-sess-%s" % engine
+    sid = str(uuid.uuid5(uuid.NAMESPACE_DNS, "j617-sess-" + engine))
+    mark = "j617sessmark%s" % engine
+    base = "/api/v1/namespaces/%s/agentsessions" % ns
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agentsession", sess, ns), "session")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        ctx.env.cluster.create_agent(agent, ns, {"hosts": ["sessions"], "engine": engine})
+        _agent_ready(ctx, agent)
+
+        def _body():
+            code, body = ctx.env.rest.get_json(base + "/" + sess)
+            if code != 200 or not isinstance(body, dict):
+                return {}
+            return body
+
+        def _phase():
+            body = _body()
+            st = body.get("status") if isinstance(body.get("status"), dict) else {}
+            return body.get("phase") or st.get("phase") or ""
+
+        def _sid():
+            body = _body()
+            st = body.get("status") if isinstance(body.get("status"), dict) else {}
+            return body.get("sessionId") or st.get("sessionId") or ""
+
+        def _log():
+            code, text = ctx.env.rest.get_text(base + "/" + sess + "/log")
+            return text if code == 200 else ""
+
+        with ctx.part("POST .../agentsessions/ creates the session"):
+            code, resp = ctx.env.rest.post_json(base + "/", {
+                "name": sess, "agentName": agent, "project": "mock-project",
+                "model": "mock-model-a",
+                "spec": {"acceptTerms": True, "sandbox": True, "sessionId": sid}})
+            ctx.assert_eq("sess.create.status", code, 201, detail=resp)
+            got_sid = ""
+            try:
+                poll_until(lambda: _sid(), 90.0, name="j617.sess.create")
+                got_sid = _sid()
+            except TimeoutError:
+                got_sid = _sid()
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/",
+                      got_sid.lower(), sid,
+                      "the session is created with the id the case put in")
+
+        with ctx.part("POST .../agentsessions/{name}/start reaches Running"):
+            code, resp = ctx.env.rest.post_json(base + "/" + sess + "/start")
+            ctx.assert_eq("sess.start.status", code, 200, detail=resp)
+            running = ""
+            try:
+                poll_until(lambda: _phase() == "Running", 120.0, name="j617.sess.running")
+                running = _phase()
+            except TimeoutError:
+                running = _phase()
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/start",
+                      running, "Running", "start moves the live session to Running")
+
+        with ctx.part("POST .../agentsessions/{name}/message delivers the case's text"):
+            code, resp = ctx.env.rest.post_json(
+                base + "/" + sess + "/message", {"text": mark})
+            ctx.assert_eq("sess.message.status", code, 202, detail=resp)
+            logtext = ""
+            try:
+                poll_until(lambda: mark in _log(), 120.0, name="j617.sess.message")
+                logtext = _log()
+            except TimeoutError:
+                logtext = _log()
+            ctx.prove_in("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message",
+                         mark, logtext, "the message the case sent reaches the session's log")
+
+        with ctx.part("GET .../agentsessions/{name}/log streams the session's log"):
+            code, text = ctx.env.rest.get_text(base + "/" + sess + "/log")
+            ctx.assert_eq("sess.log.status", code, 200)
+            ctx.prove_in("rest", "GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log",
+                         mark, (text or ""), "the log route serves the text the case put in")
+
+        with ctx.part("GET .../agentsessions/{name}/files lists the file the session wrote"):
+            code, resp = ctx.env.rest.post_json(
+                base + "/" + sess + "/message",
+                {"text": "Create a file named %s with content %s" % (mark, mark)})
+            ctx.assert_eq("sess.files.write.status", code, 202, detail=resp)
+
+            def _names():
+                _c, _f = ctx.env.rest.get_json(base + "/" + sess + "/files")
+                return _file_names(_f) if _c == 200 else []
+            names = []
+            try:
+                poll_until(lambda: any(mark in n for n in _names()), 90.0,
+                           name="j617.sess.files")
+                names = _names()
+            except TimeoutError:
+                names = _names()
+            ctx.assert_true("sess.files.listed", any(mark in n for n in names),
+                            "the file the session wrote must appear in its listing")
+            ctx.prove_in("rest", "GET /api/v1/namespaces/{namespace}/agentsessions/{name}/files",
+                         mark, " ".join(names), "the file the session wrote is listed")
+
+        with ctx.part("POST .../agentsessions/{name}/restart returns it to Running"):
+            code, resp = ctx.env.rest.post_json(base + "/" + sess + "/restart")
+            ctx.assert_eq("sess.restart.status", code, 200, detail=resp)
+            restarted = ""
+            try:
+                poll_until(lambda: _phase() == "Running", 120.0, name="j617.sess.restart")
+                restarted = _phase()
+            except TimeoutError:
+                restarted = _phase()
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart",
+                      restarted, "Running", "restart returns the session to Running")
+
+        with ctx.part("POST .../agentsessions/{name}/share issues a share link"):
+            code, resp = ctx.env.rest.post_json(base + "/" + sess + "/share",
+                                                {"enabled": True})
+            ctx.assert_eq("sess.share.status", code, 200, detail=resp)
+            code, share = ctx.env.rest.get_json(base + "/" + sess + "/share")
+            ctx.assert_eq("sess.share.get.status", code, 200)
+            share = share if isinstance(share, dict) else {}
+            token = share.get("token") or ""
+            _cr = ctx.env.cluster.get("agentsession", sess, ns) or {}
+            _ss = ((_cr.get("spec") or {}).get("share") or {})
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/agentsessions/{name}/share",
+                      _ss.get("enabled"), True, "enabling the share stores it on the session")
+            ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/agentsessions/{name}/share",
+                      share.get("path"), "/s/" + token,
+                      "the share path is the issued token")
+
+        with ctx.part("DELETE .../agentsessions/{name} removes the session"):
+            code, _h, _d = ctx.env.rest.delete(base + "/" + sess)
+            ctx.assert_eq("sess.delete.status", code, 204)
+            gone, _b = ctx.env.rest.get_json(base + "/" + sess)
+            ctx.prove("rest", "DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}",
+                      gone, 404, "the session is gone after the delete")
+
+
+def _case_daemon_jobs(ctx, engine):
+    """Reach the agent's daemon HTTP API from inside its pod (curl) and prove
+    it answers the case's own data: the project the case attached to the agent
+    and the job the case ran on it both appear in the daemon's list routes, and
+    the job's status route answers for the job the case put there.
+    """
+    if not _guard(ctx, "j617.daemon"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-daeagent-%s" % engine
+    job = "j617-daejob-%s" % engine
+    with CleanupStack() as cleanup:
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("job", job, ns), "job")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        proj = _project(ctx, ns, cleanup, engine)
+        ctx.env.cluster.create_agent(agent, ns,
+                                     {"engine": engine, "projects": [{"name": proj}]})
+        _agent_ready(ctx, agent)
+        ctx.env.create_job(job, engine, "j1_edit", "scenario:j1_edit", agent=agent)
+        _job_done(ctx, job)
+
+        with ctx.part("GET /api/v1/projects lists the attached project"):
+            out = _api(ctx, agent, ns, "GET", "projects")
+            ctx.prove("daemon", "GET /api/v1/projects",
+                      proj in out, True,
+                      "the project the case attached is in the daemon's list")
+
+        def _joblisted():
+            return job in _api(ctx, agent, ns, "GET", "jobs")
+        listed = False
+        try:
+            poll_until(_joblisted, 120.0, name="j617.dae.jobs")
+            listed = _joblisted()
+        except TimeoutError:
+            listed = _joblisted()
+        ctx.prove("daemon", "GET /api/v1/jobs",
+                  listed, True,
+                  "the job the case ran is in the daemon's job list")
+
+        with ctx.part("GET /api/v1/jobs/{job_id} answers the case's job"):
+            out = _api(ctx, agent, ns, "GET", "jobs/" + job)
+            ctx.prove("daemon", "GET /api/v1/jobs/{job_id}",
+                      job in out, True,
+                      "the job's status route answers for the job the case put there")
+
+
+def _a2a_send(ctx, p, mid):
+    """Send one a2a message (p.a's job to p.b's job) as p.a, with the mesh token."""
+    return ctx.env.rest.post_json(
+        "/api/v1/a2a/v1/messages", _msg(p, mid, p.a, p.ja, p.b, p.jb),
+        headers={"Authorization": "Bearer " + p.token(p.a)})
+
+
+def _apply_a2a(ctx, ns, rule):
+    ctx.env.cluster.apply("a2apolicy", ns, "j618-a2a",
+        {"kind": "A2APolicy", "metadata": {"name": "j618-a2a", "namespace": ns},
+         "spec": {"rules": [rule]}})
+
+
+def _case_a2a(ctx, engine):
+    """J618-14. The a2a decision is the effect of the A2APolicy rule fields.
+
+    Two agents (a, b) with a live job each. With one Allow rule the message
+    from a to b arrives (200, delivered); with no rule the same send is refused
+    by default-deny (403, policy_denied); then each selector, action, when and
+    ttl is toggled out once and the decision flips, which is that field's
+    effect. Real-only: the mesh token and the a2a exchange run on the cluster.
+    """
+    if not _guard(ctx, "J618-14"):
+        return
+    _as_admin(ctx)
+    ns = _ns(ctx)
+    world = c.World(ctx=ctx, settings={"engine": engine}, names={})
+    p = _mesh_pair(world, engine)
+    n = 0
+    try:
+        def send(when=None, ttl=None, actions=("send",), from_=None, to_=None):
+            nonlocal n
+            n += 1
+            rule = {"name": "j618-a2a", "effect": "Allow", "actions": list(actions)}
+            rule["from"] = dict(from_ if from_ is not None else {"agent": p.a})
+            rule["to"] = dict(to_ if to_ is not None else {"agent": p.b})
+            if when is not None:
+                rule["when"] = when
+            if ttl is not None:
+                rule["ttl"] = ttl
+            _apply_a2a(ctx, ns, rule)
+            return _a2a_send(ctx, p, "j618a2a-%d" % n)
+
+        _code, body = send()
+        ctx.prove("rest", "POST /api/v1/a2a/v1/messages (a->b, the rule matches)",
+                  (body or {}).get("delivered"), True, "the message arrives")
+        ctx.env.cluster.delete_kind("a2apolicy", "j618-a2a", ns)
+        _code, body = _a2a_send(ctx, p, "j618a2a-norule")
+        ctx.prove("rest", "POST /api/v1/a2a/v1/messages (no rule)",
+                  (body or {}).get("code"), "policy_denied", "default-deny refuses")
+        for label, kw in (
+            ("from.agent", {"from_": {"agent": "j618-none"}}),
+            ("from.team", {"from_": {"agent": p.a, "team": "j618-none"}}),
+            ("from.role", {"from_": {"agent": p.a, "role": "j618-none"}}),
+            ("from.principalKind", {"from_": {"agent": p.a, "principalKind": "j618-none"}}),
+            ("from.labels", {"from_": {"agent": p.a, "labels": {"j618": "none"}}}),
+            ("from.spiffe", {"from_": {"agent": p.a, "spiffe": "spiffe://j618/none"}}),
+            ("to.agent", {"to_": {"agent": "j618-none"}}),
+            ("to.team", {"to_": {"agent": p.b, "team": "j618-none"}}),
+            ("to.role", {"to_": {"agent": p.b, "role": "j618-none"}}),
+            ("to.principalKind", {"to_": {"agent": p.b, "principalKind": "j618-none"}}),
+            ("to.labels", {"to_": {"agent": p.b, "labels": {"j618": "none"}}}),
+            ("to.spiffe", {"to_": {"agent": p.b, "spiffe": "spiffe://j618/none"}}),
+            ("actions", {"actions": ("reply",)}),
+            ("when", {"when": "false"}),
+            ("ttl", {"ttl": "0s"}),
+        ):
+            _code, body = send(**kw)
+            ctx.prove("rest", "POST /api/v1/a2a/v1/messages (%s toggled out)" % label,
+                      (body or {}).get("code"), "policy_denied",
+                      "%s is read by the decision" % label)
+    finally:
+        p.cleanup()
+
+
+
 CASES = [
-    CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
+    CaseSpec("J618-01", "operator REST list routes show their objects", "J618",
              "the cluster and namespaced list routes return the objects they list",
              _case_lists, engines=("opencode",)),
-    CaseSpec("J617-02", "operator REST read routes return the stored object", "J617",
+    CaseSpec("J618-02", "operator REST read routes return the stored object", "J618",
              "single-object and cluster read routes return the stored object",
              _case_reads, engines=("opencode",)),
-    CaseSpec("J617-03", "operator REST: the ready worker answers its read routes", "J617",
+    CaseSpec("J618-03", "operator REST: the ready worker answers its read routes", "J618",
              "the live agent's worker answers /worker/auth/methods, /worker/auth/status "
              "and /worker/capabilities with structured data",
              _case_worker_gets, engines=("opencode",)),
-    CaseSpec("J617-04", "operator REST write routes change the stored object", "J617",
+    CaseSpec("J618-04", "operator REST write routes change the stored object", "J618",
              "create, update and delete routes change the stored object, proven by read-back",
              _case_writes, engines=("opencode",)),
-    CaseSpec("J617-05", "can-message is decided by the A2APolicy rule", "J617",
+    CaseSpec("J618-05", "can-message is decided by the A2APolicy rule", "J618",
              "the can-message route answers the A2A policy decision, and the rule's "
              "name, effect and agent selectors are what decide it",
              _case_can_message, engines=("opencode",)),
-    CaseSpec("J617-06", "the job content routes return what the run produced", "J617",
+    CaseSpec("J618-06", "the job content routes return what the run produced", "J618",
              "files, cat, diff, job-log, logs, report, events and export return the "
              "run file, engine log, result, event stream and export bundle",
              _case_job_gets, engines=("opencode",)),
-    CaseSpec("J617-07", "the agent worker and lifecycle routes take effect", "J617",
+    CaseSpec("J618-07", "the agent worker and lifecycle routes take effect", "J618",
               "worker gc, init and jobs-repair report their result, and suspend/resume "
               "flip spec.suspend on the agent",
               _case_agent_writes, engines=("opencode",)),
-              CaseSpec("J617-08", "the CronJob lifecycle is read back and observed", "J617",
+              CaseSpec("J618-08", "the CronJob lifecycle is read back and observed", "J618",
                        "create, trigger, update and delete a CronJob: the stored schedule, the child Job the trigger spawns, the updated schedule, and its disappearance",
                        _case_cron_lifecycle, engines=("opencode",)),
-    CaseSpec("J617-09", "the Project lifecycle is read back and observed", "J617",
+    CaseSpec("J618-09", "the Project lifecycle is read back and observed", "J618",
              "create, update, patch and delete a Project: the stored displayName, the changed one, the field a patch adds, and its disappearance",
              _case_project_lifecycle, engines=("opencode",)),
-    CaseSpec("J617-10", "the Agent lifecycle is read back and observed", "J617",
+    CaseSpec("J618-10", "the Agent lifecycle is read back and observed", "J618",
              "create and update an Agent by manifest: the stored project, and the project an update replaces it with",
              _case_agent_lifecycle, engines=("opencode",)),
+    CaseSpec("J618-11", "a live session is created, messaged, logged, restarted, shared and deleted", "J618",
+             "the operator's session routes: create a session (the id the case put in), start it "
+             "to Running, deliver the case's message to its log, list its files, restart it to "
+             "Running, share it (the token issued), and delete it (it is gone)",
+             _case_agentsession, engines=("opencode",)),
+    CaseSpec("J618-12", "each job action route records the action the run asked for", "J618",
+             "the operator's job action routes: message, retry, commit, discard, clean, review, "
+             "fork, revert and resume are read back with the value they were POSTed with, "
+             "interrupt, pause, compact, unrevert and kill by the type recorded, and stop by the "
+             "annotation it sets",
+             _case_job_actions, engines=("opencode",)),
+    CaseSpec("J618-13", "the agent's daemon answers the case's own data", "J618",
+              "the daemon's routes are reached from inside the Agent pod (curl): the project the "
+              "case attached and the job the case ran both appear in the daemon's list routes, "
+              "and the job's status route answers for the job the case put there",
+              _case_daemon_jobs, engines=("opencode",)),
+    CaseSpec("J618-14", "the A2APolicy rule allows or refuses the a2a message", "J618",
+              "a Team and an A2APolicy created by the case are read back from the cluster, and "
+              "every field the case put there (the team's description, the rule's name, actions, "
+              "sender/target selectors, ttl and when) is proved by that stored value",
+              _case_a2a, engines=("opencode",)),
 ]

@@ -6,6 +6,7 @@ import inspect
 import re
 import sys
 import unittest
+import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -139,6 +140,103 @@ def _literal_proofs(fn) -> int:
     return sum(isinstance(c.args[2], ast.Constant) or ast.dump(c.args[2]) == ast.dump(c.args[3])
                for c in ast.walk(fn)
                if isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "prove" and len(c.args) >= 4)
+
+
+def _readback_proofs(fn) -> int:
+    """Rule 19: a proof observes the product's effect, not what the case wrote.
+
+    Flagged: a crd_field value read from the spec of an object the case fetched;
+    a value read from spec.actionRequests; or a write route (POST/PUT/PATCH/
+    DELETE on kind rest) proven from the request's own answer.  A refusal's
+    error is the product's effect, not a read-back, so it is left alone."""
+    read = {"get", "get_json", "get_text", "get_sse", "get_item"}
+    write = {"post_json", "put_json", "patch_json", "delete", "post", "put", "patch"}
+    refuse = {"error", "message", "detail", "reason"}
+
+    def base(node):
+        for _ in range(8):
+            if isinstance(node, ast.BoolOp):
+                node = next((v for v in node.values if isinstance(v, ast.Name)), node)
+            elif isinstance(node, (ast.Subscript, ast.Attribute)):
+                node = node.value
+            else:
+                break
+        return getattr(node, "id", "")
+
+    def spec_of(r):
+        if isinstance(r, ast.Call) and getattr(getattr(r, "func", None), "attr", "") == "get" \
+                and r.args and isinstance(r.args[0], ast.Constant) and r.args[0].value == "spec":
+            return base(r.func.value)
+        if isinstance(r, ast.Subscript) and isinstance(r.slice, ast.Constant) \
+                and r.slice.value == "spec":
+            return base(r.value)
+        return None
+
+    def keys(node):
+        out = set()
+        for n in ast.walk(node):
+            if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) \
+                    and isinstance(n.slice.value, str):
+                out.add(n.slice.value)
+            if isinstance(n, ast.Attribute):
+                out.add(n.attr)
+            if isinstance(n, ast.Call) and getattr(getattr(n, "func", None), "attr", "") == "get" \
+                    and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str):
+                out.add(n.args[0].value)
+        return out
+
+    def from_set(node, vars_):
+        for n in ast.walk(node):
+            if isinstance(n, ast.Subscript) and base(n.value) in vars_:
+                return True
+            if isinstance(n, ast.Attribute) and getattr(n.value, "id", "") in vars_:
+                return True
+            if isinstance(n, ast.Call) and getattr(getattr(n, "func", None), "attr", "") == "get" \
+                    and base(n.func.value) in vars_:
+                return True
+        return False
+
+    named = {}
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                ts = [t.id] if isinstance(t, ast.Name) else (
+                    [e.id for e in t.elts if isinstance(e, ast.Name)]
+                    if isinstance(t, ast.Tuple) else [])
+                for name in ts:
+                    named.setdefault(name, []).append(n.value)
+
+    fetch, spec, answer = set(), set(), set()
+    for _ in range(12):
+        for name, rhs in named.items():
+            for r in rhs:
+                if isinstance(r, ast.Call) and getattr(getattr(r, "func", None), "attr", "") in read:
+                    fetch.add(name)
+                if spec_of(r) in fetch | spec:
+                    spec.add(name)
+                if isinstance(r, ast.Call) and getattr(getattr(r, "func", None), "attr", "") in write:
+                    answer.add(name)
+                elif any(isinstance(x, ast.Name) and x.id in answer for x in ast.walk(r)):
+                    answer.add(name)
+
+    found = 0
+    for call in ast.walk(fn):
+        if not (isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "prove"
+                and len(call.args) >= 4):
+            continue
+        kind = call.args[0].value if isinstance(call.args[0], ast.Constant) else ""
+        surf = call.args[1].value if isinstance(call.args[1], ast.Constant) else ""
+        seen = call.args[2]
+        ks = keys(seen)
+        names = {x.id for x in ast.walk(seen) if isinstance(x, ast.Name)}
+        if kind == "crd_field" and (names & spec or (names & fetch and "spec" in ks)):
+            found += 1
+        elif "actionRequests" in ks:
+            found += 1
+        elif kind == "rest" and surf.startswith(("POST", "PUT", "PATCH", "DELETE")) \
+                and from_set(seen, answer) and not (ks & refuse):
+            found += 1
+    return found
 
 
 def _proof_functions():
@@ -291,6 +389,35 @@ class Rules(unittest.TestCase):
                          "hand prove() the value that was read, not the text it should have")
         self.assertEqual({k: n for k, n in hides_baseline.LITERAL.items() if now.get(k, 0) < n}, {},
                          "repaired - lower or remove the number in hides_baseline")
+
+    def test_a_read_back_is_not_a_proof(self):
+        """Rule 19: a proof reads back what the case wrote instead of the effect."""
+        found = {"%s:%s" % (f.name, n.name): _readback_proofs(n)
+                 for f in [*(SYSTEM / "model/rows").glob("*.py"), *(SYSTEM / "journeys").glob("*.py")]
+                 for n in ast.parse(f.read_text()).body if isinstance(n, ast.FunctionDef)}
+        now = {name: n for name, n in found.items() if n}
+        self.assertEqual({k: n for k, n in now.items() if n > hides_baseline.READBACK.get(k, 0)}, {},
+                         "a proof reads back what the case wrote (the spec, actionRequests, the answer)")
+        self.assertEqual({k: n for k, n in hides_baseline.READBACK.items() if now.get(k, 0) < n}, {},
+                         "repaired - lower or remove the number in hides_baseline")
+
+    def test_a_read_back_is_refused(self):
+        """Rule 19 has teeth: a read-back is refused, an effect proof is not."""
+        bad = textwrap.dedent("""
+            def run_b():
+                team = ctx.env.cluster.get("Team", t, ns)
+                spec = (team or {}).get("spec", {})
+                ctx.prove("crd_field", "Team.spec.description", spec.get("description"), "x", "d")
+        """)
+        good = textwrap.dedent("""
+            def run_g():
+                code, listed = ctx.env.rest.get_json(_base(ctx) + "/")
+                ctx.prove("rest", "GET /jobs", name in listed, True, "the job is listed")
+        """)
+        self.assertEqual(
+            _readback_proofs(next(n for n in ast.parse(bad).body if isinstance(n, ast.FunctionDef))), 1)
+        self.assertEqual(
+            _readback_proofs(next(n for n in ast.parse(good).body if isinstance(n, ast.FunctionDef))), 0)
 
     def test_a_scenario_stays_short(self):
         long = {fn.__name__ for _, fn in _scenarios() if len(inspect.getsource(fn).splitlines()) > MAX_LINES}
