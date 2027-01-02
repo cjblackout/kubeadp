@@ -34,6 +34,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec  # noqa: E402
+from probes import find_skill_dir_sh  # noqa: E402
 from truth import wait_worker_worktree  # noqa: E402
 
 
@@ -78,14 +79,12 @@ def run_skills(ctx, engine) -> None:
             "agentRef": {"name": ag},
             "project": proj,
             "model": "mock-model-a",
-            # The worker fetches the skill repository into the run's skills
-            # directory under the access root (access_token.rs:110-114); locate
-            # it by the skill name and read the repository's README.
+            # The worker fetches the skill repository into creds_dir/settings/
+            # (run_settings.rs:312-316); locate via runner/probes.py (node).
             "description": (
-                "RUN: P=$(find \"${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}\" -type d -name %s "
-                "-path '*/skills/*' 2>/dev/null | head -1); "
+                "RUN: %s; "
                 "cat \"$P/README.md\" > .sk 2>/dev/null; "
-                "echo ok > .done" % skill_name
+                "echo ok > .done" % find_skill_dir_sh(skill_name, engine)
             ),
         }
         j = c.env.cluster.create_job(job, ns, spec, "noop", engine,

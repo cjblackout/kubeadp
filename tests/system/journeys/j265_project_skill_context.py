@@ -29,6 +29,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec  # noqa: E402
+from probes import find_skill_dir_sh  # noqa: E402
 
 
 def _offline_marker(ctx) -> None:
@@ -72,19 +73,11 @@ def run_project_skill(ctx, engine) -> None:
             "project": proj,
             "model": "mock-model-a",
             # The worker fetches the skill repository into creds_dir/settings/
-            # (run_settings.rs:312-316) and passes it to opencode via
-            # OPENCODE_CONFIG_CONTENT skills.paths[].
+            # (run_settings.rs:312-316); locate via runner/probes.py (node).
             "description": (
-                "RUN: P=$(python3 -c 'import json,os; "
-                "c=json.loads(os.environ.get(\"OPENCODE_CONFIG_CONTENT\",\"{}\")); "
-                "ps=(c.get(\"skills\") or {}).get(\"paths\") or []; "
-                "print(next((p for p in ps if p.endswith(\"/pubskill\")), \"\"))' "
-                "2>/dev/null); "
-                "if [ -z \"$P\" ]; then "
-                "P=$(find / \"$HOME\" /tmp /var -type d -name pubskill "
-                "-path '*/skills/*' 2>/dev/null | head -1); fi; "
+                "RUN: %s; "
                 "cat \"$P/README.md\" > .sk 2>/dev/null; "
-                "echo ok > .done"
+                "echo ok > .done" % find_skill_dir_sh("pubskill", engine)
             ),
         }
         j = c.env.cluster.create_job(job, ns, spec, "noop", engine,

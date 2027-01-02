@@ -38,6 +38,7 @@ import sys
 sys.path.insert(0, "/tests/system/runner")
 
 from framework import CaseSpec  # noqa: E402
+from probes import find_skill_dir_sh  # noqa: E402
 from gitea import ensure_gitea  # noqa: E402
 
 
@@ -143,28 +144,15 @@ def run_skill_ref(ctx, engine) -> None:
                 "project": proj,
                 "model": "mock-model-a",
                 # Two named skills fetched per-run into creds_dir/settings/
-                # (run_settings.rs:312-316): prove each by name.
+                # (run_settings.rs:312-316); locate via runner/probes.py (node).
                 "description": (
-                    "RUN: "
-                    "P=$(python3 -c 'import json,os; "
-                    "c=json.loads(os.environ.get(\"OPENCODE_CONFIG_CONTENT\",\"{}\")); "
-                    "ps=(c.get(\"skills\") or {}).get(\"paths\") or []; "
-                    "print(next((p for p in ps if p.endswith(\"/rel\")), \"\"))' "
-                    "2>/dev/null); "
-                    "if [ -z \"$P\" ]; then "
-                    "P=$(find / \"$HOME\" /tmp /var -type d -name rel "
-                    "-path '*/skills/*' 2>/dev/null | head -1); fi; "
+                    "RUN: %s; "
                     "[ -n \"$P\" ] && cat \"$P/README.md\" > .rel; "
-                    "Q=$(python3 -c 'import json,os; "
-                    "c=json.loads(os.environ.get(\"OPENCODE_CONFIG_CONTENT\",\"{}\")); "
-                    "ps=(c.get(\"skills\") or {}).get(\"paths\") or []; "
-                    "print(next((p for p in ps if p.endswith(\"/plain\")), \"\"))' "
-                    "2>/dev/null); "
-                    "if [ -z \"$Q\" ]; then "
-                    "Q=$(find / \"$HOME\" /tmp /var -type d -name plain "
-                    "-path '*/skills/*' 2>/dev/null | head -1); fi; "
+                    "%s; "
                     "[ -n \"$Q\" ] && cat \"$Q/README.md\" > .plain; "
                     "echo ok > .done"
+                    % (find_skill_dir_sh("rel", engine, var="P"),
+                       find_skill_dir_sh("plain", engine, var="Q"))
                 ),
             },
             "noop", engine, "probe the skill ref and the skill list",
