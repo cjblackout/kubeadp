@@ -370,7 +370,7 @@ fn read_bwrap_child_pid(fd: i32) -> Result<i32, String> {
 /// Writes the transformed policy to a temp file, returning the (alive) handle
 /// and its raw fd, handed to bwrap via `--file`.
 fn write_policy_temp(policy: &SandboxPolicy) -> Result<(tempfile::NamedTempFile, i32), String> {
-    use std::io::Write;
+    use std::io::{Seek, Write};
     let json = serde_json::to_vec(policy)
         .map_err(|e| format!("failed to serialize the transformed policy: {e}"))?;
     let mut file = tempfile::Builder::new()
@@ -379,8 +379,9 @@ fn write_policy_temp(policy: &SandboxPolicy) -> Result<(tempfile::NamedTempFile,
         .map_err(|e| format!("failed to create policy temp file: {e}"))?;
     file.write_all(&json)
         .map_err(|e| format!("failed to write policy temp file: {e}"))?;
-    file.flush()
-        .map_err(|e| format!("failed to flush policy temp file: {e}"))?;
+    // bubblewrap copies from the present position of the descriptor.
+    file.rewind()
+        .map_err(|e| format!("failed to rewind policy temp file: {e}"))?;
     let fd = file.as_file().as_raw_fd();
     Ok((file, fd))
 }
@@ -600,6 +601,15 @@ mod tests {
     use std::fs;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_policy_descriptor_stands_at_the_start() {
+        use std::io::Read;
+        let (file, _fd) = super::write_policy_temp(&SandboxPolicy::default()).unwrap();
+        let mut text = String::new();
+        file.as_file().read_to_string(&mut text).unwrap();
+        serde_json::from_str::<SandboxPolicy>(&text).expect("the whole policy");
+    }
 
     #[test]
     fn test_build_agent_env_is_exactly_the_filtered_set() {

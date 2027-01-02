@@ -332,23 +332,19 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         a.push(super::policy::RUN_CREDENTIALS_DIR.into());
     }
 
-    // --- 4. writable policy paths, shallowest-first ----------------------
-    for p in &plan.writable {
+    // --- 4. writable policy paths and the read-only ones under the fresh
+    //        /tmp, shallowest first: a writable path in a read-only one stays
+    //        writable, and wins where both name the same path -------------
+    let mut binds: Vec<(&PathBuf, &str)> =
+        plan.tmp_ro.iter().map(|p| (p, "--ro-bind-try")).collect();
+    binds.extend(plan.writable.iter().map(|p| (p, "--bind")));
+    binds.sort_by_key(|(p, _)| p.components().count());
+    for (p, bind) in binds {
         if p == Path::new("/") {
             continue;
         }
         let s = p.to_string_lossy().into_owned();
-        a.push("--bind".into());
-        a.push(s.clone());
-        a.push(s);
-    }
-
-    // --- 5. read-only policy paths under the fresh /tmp ------------------
-    for p in &plan.tmp_ro {
-        let s = p.to_string_lossy().into_owned();
-        a.push("--ro-bind-try".into());
-        a.push(s.clone());
-        a.push(s);
+        a.extend([bind.to_string(), s.clone(), s]);
     }
 
     // --- 6. ro_binds (mountPath credentials) and ssh copies --------------
@@ -395,14 +391,14 @@ pub fn bwrap_argv(plan: &BwrapPlan, opts: &BwrapOpts) -> Vec<String> {
         }
     }
 
-    // --- 8. hide files: bind /dev/null (reads give EOF) ------------------
-    // $--dev$ above has already provided a fresh /dev with a real /dev/null,
-    // so the file-hide bind uses that node.
+    // --- 8. hide files: /dev/null over them (reads give EOF). A plain bind
+    //        is mounted without devices, where /dev/null cannot be opened --
     for fh in &plan.file_hides {
-        let d = fh.to_string_lossy().into_owned();
-        a.push("--bind".into());
-        a.push("/dev/null".into());
-        a.push(d);
+        a.extend([
+            "--dev-bind".to_string(),
+            "/dev/null".to_string(),
+            fh.to_string_lossy().into_owned(),
+        ]);
     }
 
     // --- 9. secret channel (fd -> private tmp file) ----------------------
@@ -568,7 +564,7 @@ mod tests {
             .iter()
             .position(|x| x == &path.to_string_lossy().into_owned())
             .unwrap();
-        assert_eq!(args[pos - 2], "--bind");
+        assert_eq!(args[pos - 2], "--dev-bind");
         assert_eq!(args[pos - 1], "/dev/null");
     }
 
