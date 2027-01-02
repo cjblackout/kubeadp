@@ -130,3 +130,61 @@ Upgrade risks when bumping `hypothesis`:
 - Internal/semi-public hooks we touch: `RuleBasedStateMachine.TestCase.settings`, `hyp_seed` decorating the unbound `TestCase.runTest` method, `DirectoryBasedExampleDatabase`, `Phase` enum values, `HealthCheck` names, and `print_blob=True`.
 - Note: Hypothesis already required decorating the *unbound* `ConfiguredMachine.TestCase.runTest` rather than the bound method (which raised `AttributeError` in `6.179.0`).
 - `sortedcontainers<3.0.0` is constrained by Hypothesis itself; pinning all three packages in `requirements.txt` prevents unexpected resolver drift.
+
+---
+
+## Part 2 — Live `Agent` Changes (`hypothesis-jsonschema`)
+
+Pinned additions in `requirements.txt`: `hypothesis-jsonschema==0.23.3`, `jsonschema==4.26.0`, `attrs==26.2.0`, `jsonschema-specifications==2025.9.1`, `referencing==0.37.0`, `rpds-py==2026.12.2`.
+
+Own code for Part 2: [agent_live.py](file:///workspace/kubeadp/jobs/8d403321bc73/tests/tools/hypothesis/agent_live.py) (**281 lines**, within the 300-line limit).
+
+### Cluster Run Command
+
+```bash
+KUBECONFIG=/path/to/kubeconfig \
+  tests/tools/hypothesis/.venv/bin/python3 tests/tools/hypothesis/agent_live.py \
+  --expect-server https://api.example.invalid:6443 \
+  --budget-minutes 30 \
+  --report-dir tests/tools/hypothesis/reports/agent-live-1
+```
+
+Defaults: `--max-rps 5.0` (enforced by `RateLimiter`), `--settle-seconds 20.0` (rule d), `--max-examples 15`, `--step-count 8`. Reuses Part 1's `KUBECONFIG`, `--expect-server`, `kubeadp-trial-*` namespace, label, and cleanup guards.
+
+### Schema Extensions Translated (`translate_schema`)
+
+Counts measured directly from `deploy/crds/kubeadp.io_agents.yaml` (30 top-level `spec.*` fields):
+- `x-kubernetes-int-or-string` (**15**): translated to `{"anyOf": [{"type": "integer"}, {"type": "string"}]}`.
+- `x-kubernetes-preserve-unknown-fields` (**2**): removed; sets `type: object`, `additionalProperties: true`.
+- `x-kubernetes-validations` (**9**): dropped (CEL rules enforced by the API server at admission).
+- `x-kubernetes-list-type` (**67**), `x-kubernetes-map-type` (**56**), `x-kubernetes-list-map-keys` (**1**): stripped for `hypothesis-jsonschema`.
+- `\p{..}` regex patterns (**0** present in `kubeadp.io_agents.yaml`, still rewritten in `translate_schema` to `[A-Za-z0-9_.-]`).
+- Privileged/host-escape fields dropped (**13** occurrences): `privileged`, `hostPath`, `hostNetwork`, `hostPID`, `hostIPC`, `capabilities`, `allowPrivilegeEscalation`, `runAsUser`, `runAsGroup`, `fsGroup`, `seccompProfile`, `seLinuxOptions`.
+- Hand-given strategies (`HAND_STRATEGIES`): `projects`, `teamRef`, `kubeadpImage`, `runtimeClassName`, `configRef`, `templateRef`, `imagePullSecrets`, `caBundle`. Optional reference fields (`REF_FIELDS`) default to `st.none()`.
+
+### Four Product Rules Checked After Every Step
+
+- **(a)** Agent is `Ready=True`, or a condition carries a `reason` or names a changed field.
+- **(b) Same end state**: managed objects (`deployment`, `service`, `configmap`, `pvc`, `networkpolicy`, `role`, `rolebinding`, `serviceaccount`) normalized (no names, times, `resourceVersion`, `generation`, `status`, generated hash keys) equal those of a second fresh `Agent` created with the same `spec`.
+- **(c) Revert equals before**: after `revert_change` / `revert_refused`, normalized managed objects equal the pre-change snapshot.
+- **(d) No endless writes**: `resourceVersion` of every managed object stays still for `--settle-seconds` (default `20.0` s).
+
+### Verification & Planted Defects
+
+```text
+281 tests/tools/hypothesis/agent_live.py
+[healthy] fields_reached=27/30 avg_step_s=0.0419 steps_in_30m=42962
+[634a9a16 rule d]: ["(d) resourceVersion kept changing during settle window: ['service/live-agent-a-svc']"]
+[eea9ef75 rule c]: ["(b) end-state mismatch vs fresh Agent for ['kubeadpImage']", "(c) reverted state differs from state before ['kubeadpImage']"]
+[fed9a607 rule b]: ["(b) end-state mismatch vs fresh Agent for ['kubeadpImage']"]
+```
+
+- **`fed9a607`** (*fix: propagate agent.image.pullPolicy to agent and repo-sync containers*): detected by **(b)**.
+- **`eea9ef75`** (*fix: an image that an agent names itself keeps its pull policy*): detected by **(c)** (and **(b)**).
+- **`634a9a16`** (*fix: one log line for a lasting failure of a reconcile, no writes of unchanged objects*): detected by **(d)**.
+
+### Throughput Measurement
+
+- **In-memory fake** (`test_agent_live.py`, `settle_s=0`): `fields_reached = 27/30` (top-level `spec.*` fields), `avg_step_s = 0.0419 s`, `steps_in_30m = 42,962`.
+- **On a live cluster** (`--settle-seconds 20`, `--max-rps 5.0`): each step applies the patch, reads 8 managed kinds (twice for A and B plus fresh B apply -> ~20 API calls = ~4 s rate-limited), waits for reconcile (~5–15 s), and observes the 20 s settle window => **~30–45 s/step**, or **~40–60 steps in 30 minutes**.
+
