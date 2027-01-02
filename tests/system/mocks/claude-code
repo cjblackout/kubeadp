@@ -371,6 +371,16 @@ def cmd_session(flags):
             sc = scenarios.get(scen_name)
             if sc is None:
                 sc = {}
+            if sc.get("status") == "error":
+                # An engine that ends on the error its scenario carries (the
+                # job path mirrors this): the line lands on the terminal and
+                # the exit is non-zero, so the supervisor counts the crash
+                # and classifies the reason from the terminal line.
+                err = sc.get("error") or "engine error"
+                sys.stdout.write("%s\n" % err)
+                sys.stdout.flush()
+                sys.stderr.write("%s\n" % err)
+                sys.exit(1)
             _append_transcript(tpath, session_id, "user", line)
             # perform work for real
             delay_s = float(sc.get("delay_s") or 0)

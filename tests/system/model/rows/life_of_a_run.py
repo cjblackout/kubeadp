@@ -29,22 +29,32 @@ The mocks (tests/system/mocks/*) LEARN to record what the product delivered:
 from __future__ import annotations
 
 import json
+import os
 import shlex
+import subprocess
+import threading
+import time
 
 import contract as c
-from rows.shared import within as _wait
+from rows.shared import tag, within as _wait
 from rows.support import (
     _daemon_named,
     _exec_in,
+    _log_events,
     _make_session,
     _obj_named,
+    _patch_spec,
     _phase_of,
+    _pod_of,
     _procs_named,
     _scen_agent,
     _scen_sweep,
+    _session_log,
     _session_url,
     _start_session,
+    _term_ws,
     _wait_running,
+    _ws_read,
 )
 from truth import job_spec_agent
 
@@ -226,7 +236,8 @@ def _job_cli(world, name, expected):
 @c.scenario("life of a run: starts, answers and shows the answer in console, command line and REST alike")
 def life_answer_shown_alike(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_answer_alike(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j1_edit", "scenario:j1_edit write a plan")
@@ -246,7 +257,8 @@ def life_answer_shown_alike(world, engine=None, run=None, **_):
 @c.scenario("life of a run: stops on request and leaves no process behind")
 def life_stop_leaves_no_process(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_stop_no_proc(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j2_stall", "scenario:j2_stall hold", wait_terminal=False)
@@ -458,7 +470,9 @@ def _reason_line(world, engine, scenario, spec, worker, reason, cause):
 @c.scenario("life of a run: reports the reason when the model refuses the key")
 def life_reason_refused_key(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_reason(world, engine, "f_401",
+                        "provider error (status 401", "rk")
+        return
     _reason_line(world, _engine(world, engine), "f_401", None,
                  "failed", "Failed", "invalid API key")
 
@@ -466,7 +480,9 @@ def life_reason_refused_key(world, engine=None, run=None, **_):
 @c.scenario("life of a run: reports the reason when the model is unknown")
 def life_reason_unknown_model(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_reason(world, engine, "f_unknown_model",
+                        "provider error (status 404", "rm")
+        return
     _reason_line(world, _engine(world, engine), "f_unknown_model",
                  {"model": "mock-model-zzz"},
                  "failed", "Failed", "mock-model-zzz")
@@ -475,7 +491,9 @@ def life_reason_unknown_model(world, engine=None, run=None, **_):
 @c.scenario("life of a run: reports the reason when the quota is used up")
 def life_reason_quota(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_reason(world, engine, "f_429",
+                        "usage limit reached", "rq")
+        return
     _reason_line(world, _engine(world, engine), "f_429", None,
                  "quota-exhausted", "QuotaExhausted", "Too Many Requests")
 
@@ -484,7 +502,8 @@ def life_reason_quota(world, engine=None, run=None, **_):
 @c.scenario("life of a run: uses exactly the model that its spec names")
 def life_uses_model(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_uses_model(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     # two different values one after the other, so a constant does not pass
@@ -509,7 +528,10 @@ def life_uses_model(world, engine=None, run=None, **_):
 @c.scenario("life of a run: uses the effort that its spec names")
 def life_uses_effort(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        raise c.NotClaimed(
+            "the session spec names no effort (AgentSessionSpec has no effort"
+            " field, the docs name the model only) - the engine receives"
+            " none, the line stays the job side's")
     ctx = world.ctx
     engine = _engine(world, engine)
     name = _make(world, engine, "j1_edit", "scenario:j1_edit with effort",
@@ -525,7 +547,8 @@ def life_uses_effort(world, engine=None, run=None, **_):
 @c.scenario("life of a run: writes no secret into log, event, status or export")
 def life_no_secret(world, engine=None, run=None, **_):
     if run == "session":
-        raise c.NotClaimed("the session run of the life-of-a-run lines is the sessions area's")
+        _session_no_secret(world, engine)
+        return
     ctx = world.ctx
     engine = _engine(world, engine)
     clu = _clu(world)
@@ -624,6 +647,226 @@ def _sess_cmdline(world, agent, quoted_needle) -> bool:
         'c=$(tr "\\0" " " < "$f" 2>&-); '
         'case "$c" in *"$nd"*) echo hit;; esac; done' % quoted_needle])
     return "hit" in (out or "")
+
+
+def _cli_attach_lines(world, name, needle, limit_s=90.0):
+    """kubeadp-cli session attach prints the session's terminal stream; the
+    stdin pipe is held open so the attach stays alive until the needle is
+    seen, then stdin is closed and the attach ends."""
+    rest = world.ctx.env.rest
+    proc = subprocess.Popen(
+        [os.environ.get("KUBEADP_CLI", "kubeadp-cli"), "session", "attach",
+         name, "--server", rest.base, "--token", rest.token,
+         "-n", world.ctx.env.namespace],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    lines = []
+
+    def _read_out():
+        for raw in proc.stdout:
+            lines.append(raw.decode("utf-8", "replace"))
+            if needle in lines[-1]:
+                break
+
+    th = threading.Thread(target=_read_out, daemon=True)
+    th.start()
+    th.join(limit_s)
+    proc.stdin.close()
+    try:
+        proc.wait(timeout=30.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=10.0)
+    return lines
+
+
+def _sess_models_seen(world, agent) -> list:
+    """The models of this agent's session launches, oldest first: opencode
+    reports the model in the invocation extra, the other engines take
+    --model on the launch argv."""
+    pod, container = _pod_of(world, agent)
+    out = world.ctx.env.cluster.exec_in_pod(
+        pod, world.ctx.env.namespace,
+        ["sh", "-c",
+         'tail -n 80 "$HOME/.kubeadp-mock/invocations.jsonl" 2>&-'], container)
+    models = []
+    for line in (out or "").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("mode") not in ("session", "serve"):
+            continue
+        model = (rec.get("extra") or {}).get("model") or ""
+        if not model:
+            argv = rec.get("argv") or []
+            if "--model" in argv:
+                model = argv[argv.index("--model") + 1]
+        if model:
+            models.append(model)
+    return models
+
+
+def _session_answer_alike(world, engine):
+    """The session run of the answer line: the same turn's answer reaches the
+    console (the terminal websocket the console tab reads), the command line
+    (kubeadp-cli session attach, the same stream) and the REST log (the turn
+    is recorded), and the turn's work lands in the workdir."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "aa")
+    name = "%s-alike" % agent
+    try:
+        _sess_up(world, agent, name)
+        marker = "alike-%s" % tag()
+        term = _term_ws(world, name, mode="rw")
+        try:
+            _ws_read(term, 4.0)  # the engine's start screen, drained
+            _sess_send(world, name, "RUN: echo %s > alike.txt" % marker)
+            text = ""
+            deadline = time.monotonic() + 90.0
+            while "m0:" not in text and time.monotonic() < deadline:
+                for op, payload in _ws_read(term, 3.0):
+                    if op == 0x2:
+                        text += payload.decode("utf-8", "replace")
+            ctx.assert_in("lor.alike.console", "m0:", text,
+                          "the answer arrived on the console stream")
+            lines = _cli_attach_lines(world, name, "m0:")
+            ctx.assert_true("lor.alike.cli",
+                            any("m0:" in l for l in lines),
+                            "the command line shows the same answer")
+        finally:
+            term.close()
+        ctx.assert_in("lor.alike.rest", "turn_finished",
+                      _log_events(_session_log(world, name)),
+                      "the REST log records the turn")
+        wd = _sess_wd(world, name)
+        ctx.assert_eq("lor.alike.effect",
+                      _wait(world, lambda: marker in _sess_cat(
+                          world, agent, "%s/alike.txt" % wd), 120.0),
+                      True, "the turn's command ran in the workdir")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_stop_no_proc(world, engine):
+    """The session run of the stop line: the engine process is in /proc while
+    the session runs, the stop is accepted, the phase ends Stopped, the
+    daemon holds the session paused and no process is left."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "an")
+    name = "%s-stop" % agent
+    try:
+        _sess_up(world, agent, name)
+        ctx.assert_true("lor.stop.proc.before",
+                        bool(_procs_named(world, agent, name)),
+                        "the engine process is in /proc before the stop")
+        code, _b = _sess_stop(world, name)
+        ctx.assert_true("lor.stop.accepted", 200 <= code < 300, "stop accepted")
+        ctx.assert_eq("lor.stop.stopped",
+                      _wait(world, lambda: _phase_of(world, name) == "Stopped", 120.0),
+                      True, "the phase ends Stopped")
+        ctx.assert_eq("lor.stop.paused",
+                      _wait(world, lambda: _daemon_named(world, agent, name).get("paused") is True, 60.0),
+                      True, "the daemon holds the session paused")
+        ctx.assert_eq("lor.stop.noproc",
+                      _wait(world, lambda: not _procs_named(world, agent, name), 60.0),
+                      True, "no engine process is left")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_reason(world, engine, scen, label, tag3):
+    """The session run of a reason line: the mock engine takes the scenario,
+    answers with the provider error and ends itself; after the crash the
+    session reports the classified reason in its log and in the daemon's
+    last-exit record (the worker-style reason text of the job side)."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, tag3)
+    name = "%s-%s" % (agent, scen.replace("_", ""))
+    try:
+        _make_session(world, name, agent,
+                      spec={"maxCrashes": 1, "crashWindowSecs": 120})
+        _start_session(world, name)
+        _wait_running(world, name)
+        _sess_send(world, name, "scenario:%s run it" % scen)
+        ctx.assert_eq("lor.reason.phase",
+                      _wait(world, lambda: _phase_of(world, name) == "Failed", 240.0),
+                      True, "the session phase ends Failed")
+        ctx.assert_in("lor.reason.log", label, _session_log(world, name),
+                      "the session log names the reason")
+        daemon = json.dumps(_daemon_named(world, agent, name), ensure_ascii=False)
+        ctx.assert_in("lor.reason.exit", label, daemon,
+                      "the daemon's last-exit record names the reason")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_uses_model(world, engine):
+    """The session run of the model line: the engine launches with the spec's
+    model, and a changed spec.model relaunches it with the new one (two
+    distinct values, in their order)."""
+    ctx = world.ctx
+    agent = _scen_agent(world, engine, "um")
+    name = "%s-model" % agent
+    try:
+        _make_session(world, name, agent, spec={"model": "mock-model-a"})
+        _start_session(world, name)
+        _wait_running(world, name)
+        ctx.assert_eq("lor.model.a",
+                      _wait(world, lambda: "mock-model-a" in _sess_models_seen(world, agent), 120.0),
+                      True, "the engine launched with the spec's model")
+        _patch_spec(world, name, {"model": "mock-model-b"})
+        _wait_running(world, name)
+        ctx.assert_eq("lor.model.b",
+                      _wait(world, lambda: "mock-model-b" in _sess_models_seen(world, agent), 180.0),
+                      True, "the engine relaunched with the new model")
+        models = _sess_models_seen(world, agent)
+        ctx.assert_true("lor.model.distinct",
+                        "mock-model-a" in models and "mock-model-b" in models
+                        and models.index("mock-model-a") < models.index("mock-model-b"),
+                        "the two distinct models followed one another")
+    finally:
+        _scen_sweep(world, agent, name)
+
+
+def _session_no_secret(world, engine):
+    """The session run of the secret line: the spec's credential reaches the
+    engine's environment (the mock records it to a file outside the
+    exportable workdir) and none of the session's surfaces carry the value."""
+    ctx = world.ctx
+    clu = world.ctx.env.cluster
+    ns = world.ctx.env.namespace
+    secret = "lor-ss-%s" % engine
+    val = "gahB8m-%s-7Qp" % engine
+    clu.apply({
+        "apiVersion": "v1", "kind": "Secret",
+        "metadata": {"name": secret, "namespace": ns},
+        "stringData": {"token": val}})
+    agent = _scen_agent(world, engine, "sn")
+    name = "%s-sec" % agent
+    try:
+        _make_session(world, name, agent, spec={"credentials": [
+            {"name": "lorcred", "secretRef": {"name": secret, "key": "token"},
+             "env": "LOR_SECRET"}]})
+        _start_session(world, name)
+        _wait_running(world, name)
+        _sess_send(world, name,
+                   'RUN: echo "$LOR_SECRET" > "$HOME/.kubeadp-mock/lor-env.txt"')
+        pod, container = _pod_of(world, agent)
+        arrived = _wait(world, lambda: val in clu.exec_in_pod(
+            pod, ns, ["sh", "-c",
+                      'cat "$HOME/.kubeadp-mock/lor-env.txt" 2>&-; echo done'],
+            container) or "", 120.0)
+        ctx.assert_eq("lor.secret.arrived", arrived, True,
+                      "the secret value reached the engine's environment")
+        log = _session_log(world, name)
+        events = "\n".join(clu.events_for("agentsession", name, ns) or [])
+        ctx.assert_not_in("lor.secret.no.log", val, log)
+        ctx.assert_not_in("lor.secret.no.events", val, events)
+        ctx.assert_not_in("lor.secret.no.object", val,
+                          json.dumps(_obj_named(world, name), ensure_ascii=False))
+    finally:
+        _scen_sweep(world, agent, name)
+        clu.delete_kind("Secret", secret, ns, wait=False)
 
 
 def _session_stop_while_starting(world, engine):

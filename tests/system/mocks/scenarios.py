@@ -648,7 +648,11 @@ export KUBEADP_CLI_CONFIG="$cfg"
     "f_401": {
         "description": "provider unauthorized (401)",
         "files": [],
-        "error": "401 Unauthorized from provider: invalid API key",
+        # The line opens with 'API Error' so the daemon's terminal
+        # classifier labels a session crash with it as
+        # 'provider error (status 401) (from terminal)' (a fixed label,
+        # never free terminal text).
+        "error": "API Error: 401 Unauthorized from provider: invalid API key",
         "status": "error",
         "usage": {"input_tokens": 50, "output_tokens": 0},
         "model": "mock-model-a",
@@ -658,7 +662,10 @@ export KUBEADP_CLI_CONFIG="$cfg"
     "f_unknown_model": {
         "description": "provider rejects an unknown model",
         "files": [],
-        "error": "model 'mock-model-zzz' not found: no such model",
+        # 'API Error: 404 ...' so the daemon's terminal classifier labels a
+        # session crash with it as 'provider error (status 404) (from
+        # terminal)' (a fixed label, never free terminal text).
+        "error": "API Error: 404 model 'mock-model-zzz' not found: no such model",
         "status": "error",
         "usage": {"input_tokens": 50, "output_tokens": 0},
         "model": "mock-model-a",
@@ -692,7 +699,11 @@ export KUBEADP_CLI_CONFIG="$cfg"
     "f_429": {
         "description": "provider 429 without Retry-After",
         "files": [],
-        "error": "429 Too Many Requests from provider: rate limit exceeded",
+        # The line opens with 'Too Many Requests' so the daemon's terminal
+        # classifier labels a session crash with it as
+        # 'usage limit reached (from terminal)' (a fixed label, never free
+        # terminal text).
+        "error": "Too Many Requests from provider: rate limit exceeded",
         "status": "error",
         "usage": {"input_tokens": 60, "output_tokens": 0},
         "model": "mock-model-a",
