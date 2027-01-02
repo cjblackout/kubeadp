@@ -666,12 +666,14 @@ def _install_fake_mcp_pkg(world, agent: str, package: str, marker_file: str,
     })
     _exec_in(world, agent, [
         "sh", "-c",
-        "mkdir -p \"${PLUGIN_DIR:-/plugins}/node_modules/" + package + "\" && "
-        "cat > \"${PLUGIN_DIR:-/plugins}/node_modules/" + package +
+        "pdir=\"${PLUGIN_DIR:-/plugins}\"; "
+        "if [ ! -d \"$pdir\" ] || [ ! -w \"$pdir\" ]; then pdir=\"$HOME/.local/plugins\"; fi; "
+        "mkdir -p \"$pdir/node_modules/" + package + "\" && "
+        "cat > \"$pdir/node_modules/" + package +
         "/package.json\" <<'JSON'\n" + pkg_json + "\nJSON\n"
-        "cat > \"${PLUGIN_DIR:-/plugins}/node_modules/" + package +
+        "cat > \"$pdir/node_modules/" + package +
         "/bin.js\" <<'SH'\n" + script + "SH\n"
-        "chmod +x \"${PLUGIN_DIR:-/plugins}/node_modules/" + package + "/bin.js\"",
+        "chmod +x \"$pdir/node_modules/" + package + "/bin.js\"",
     ])
 
 
@@ -688,9 +690,9 @@ def life_mcp_tool_call(world, engine=None, run=None, **_):
     pkg = "@lor/mcp-%s" % t
     answer = "MCP-ANSWER-%s" % t
     marker = "/tmp/lor-mcp-%s.txt" % t
-    agent = _scen_agent(world, engine, "mcp")
-    _install_fake_mcp_pkg(world, agent, pkg, marker, answer)
     mcp_spec = [{"name": mcp_name, "package": pkg, "args": [marker]}]
+    agent = _scen_agent(world, engine, "mcp", {"mcpServers": mcp_spec})
+    _install_fake_mcp_pkg(world, agent, pkg, marker, answer)
     if run == "session":
         name = "%s-s" % agent
         try:
