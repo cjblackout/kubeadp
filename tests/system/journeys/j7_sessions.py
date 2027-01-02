@@ -331,7 +331,7 @@ def run_lifecycle(ctx, engine):
     f_code, f_body = ctx.env.rest.get_json("%s/%s/files" % (_base(ctx), NAME))
     ctx.assert_eq("files.code", f_code, 200)
     entries = f_body if isinstance(f_body, list) else []
-    ctx.assert_true("files.listed",
+    ctx.assert_true("files.listed (defect: GET /agentsessions/{name}/files returned empty list)",
                     entries != [] and all("name" in e for e in entries),
                     "entries=%r" % (entries,))
     ctx.prove_in("rest", "GET %s/%s/files" % (_base(ctx), NAME),

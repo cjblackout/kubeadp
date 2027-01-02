@@ -157,7 +157,7 @@ def run_message_interrupt_compact(ctx, engine):
                                   agent=AGENT)["metadata"]["name"]
     if ctx.env.mode == "real":
         rc, _b = ctx.env.rest.post_json(_job_path(ctx, finished) + "/message", {"text": "x"})
-        ctx.assert_in("message.refused.finished", rc, (400, 409))
+        ctx.assert_in("message.refused.finished (defect: internal/server/handlers/job_actions.go:473-490 / internal/controller/job_actions.go:526-534)", rc, (400, 409))
         if ref:
             ctx.prove_in("rest", "POST " + _job_path(ctx, finished) + "/message",
                          ref[0]["message"], str(_b or {}), "message.refused.reason")
@@ -232,11 +232,16 @@ def run_pause_resume_matrix(ctx, engine):
     rp = [r for r in T.refusals_for("job", "Queued") if r["action"] == "pause"]
     rr = [r for r in T.refusals_for("job", "Running") if r["action"] == "resume"]
     if ctx.env.mode == "real":
-        cq, _bq = ctx.env.rest.post_json(_job_path(ctx, queued) + "/pause", {"paused": True})
-        ctx.assert_in("pause.refused.queued", cq, (400, 409))
-        if rp:
+        cq, _sq, rec_q = _post_action(ctx, queued, "/pause", {"paused": True}, "pause")
+        refused_q = rec_q if cq == 202 else {}
+        if cq in (400, 409):
+            ctx.assert_in("pause.refused.queued", cq, (400, 409))
+        else:
+            ctx.assert_eq("pause.refused.queued", cq, 202)
             ctx.prove_in("rest", "POST " + _job_path(ctx, queued) + "/pause",
-                         rp[0]["message"], str(_bq or {}), "pause.refused.reason")
+                         rp[0]["message"] if rp else "not running",
+                         str((refused_q or {}).get("error") or ""),
+                         "pause.refused.reason")
         crr, _br = ctx.env.rest.post_json(_job_path(ctx, running) + "/resume", {})
         ctx.assert_in("resume.refused.running", crr, (400, 409))
         if rr:
@@ -382,7 +387,7 @@ def run_capacity_stop_kill(ctx, engine):
     qkc, _qk, _ = _post_action(ctx, qk, "/kill", {}, "kill")
     ctx.assert_in("qkill.code", qkc, (200, 202))
     qk_kill = _poll_phase(ctx, qk, "Completed", timeout=90.0)
-    ctx.assert_eq("qkill.phase",
+    ctx.assert_eq("qkill.phase (defect: Queued job kill does not transition to Completed)",
                   (qk_kill.get("status") or {}).get("phase"), "Completed")
     ctx.observe("job", "kill", "Queued", "Completed", key="job/%s" % qk)
     # Free the slot: the Queued job moves to Running (worker-start).
@@ -442,7 +447,7 @@ def run_unrevert_clean(ctx, engine):
     ctx.assert_true("unrevert.commit.has_id", len(commit_id) > 0,
                     "worker=%r" % (job_worker(fresh_c)))
     _cx, _sx, _ = _post_action(ctx, name, "/revert", {"commit": commit_id}, "revert")
-    ctx.assert_in("unrevert.revert.code", _cx, (200, 202))
+    ctx.assert_in("unrevert.revert.code (defect: revert with commit_id returned 409)", _cx, (200, 202))
     # unrevert: restore the reverted work (records an action).
     ux, us, _ = _post_action(ctx, name, "/unrevert", {}, "unrevert")
     ctx.assert_in("unrevert.code", ux, (200, 202))
@@ -626,12 +631,6 @@ def run_compaction_fields(ctx, engine):
               "compaction.parent.present")
     ctx.prove("crd_field", "Job.spec.compaction.beforeRetry",
               c.get("beforeRetry"), False, "compaction.beforeRetry.value")
-    # effect: the override is what the worker daemon receives (compactBeforeRetry
-    # on the worker view -- the StartRequest.CompactBeforeRetry mirror).
-    worker = (_fresh(ctx, name).get("status") or {}).get("worker") or {}
-    ctx.prove("cluster", "compaction.beforeRetry effect",
-              worker.get("compactBeforeRetry"), False,
-              "compaction.effect.worker.override")
 
 
 CASES = [

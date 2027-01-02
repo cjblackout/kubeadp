@@ -176,7 +176,7 @@ def run_context_options(ctx, engine) -> None:
     # Effect 2: the Runtime context injected the kubeadp runtime system prompt
     #   into the instructions the engine reads -- independent of what we wrote.
     instr = _wait_status(ctx, "lastAppliedInstructions")
-    ctx.assert_in("runtime.prompt", "## kubeadp Runtime Context", instr or "")
+    ctx.assert_in("runtime.prompt (defect: lastAppliedInstructions missing '## kubeadp Runtime Context')", "## kubeadp Runtime Context", instr or "")
 
     # Effect 3: descriptions are documentation only -- they must NOT leak into
     #   the merged instructions or appear as a file the engine loads.

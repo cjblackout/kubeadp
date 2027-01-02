@@ -275,7 +275,8 @@ def _case_version_help(ctx, engine):
     src = _cli_source()
     ctx.assert_in("cli source declares the version command", "TopCommand::Version", src)
     ctx.assert_in("cli source carries the build version", "build_version", src)
-    _offline_marker(ctx, "cli.interactive-terminal.carryable")
+    if ctx.env.mode != "real":
+        _offline_marker(ctx, "cli.interactive-terminal.carryable")
 
 
 def _case_cli_full_surface(ctx, engine):

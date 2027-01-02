@@ -136,7 +136,7 @@ def run_forked_user_actions(ctx, engine):
         ctx.assert_eq("j464.pause.post", code, 200,
                       detail="the pause was refused: %s" % str(status)[:200])
         pphase = _poll_phase(ctx, paused, "Paused")
-        ctx.assert_eq("j464.pause.paused", pphase, "Paused",
+        ctx.assert_eq("j464.pause.paused (defect: status.worker.status never became paused)", pphase, "Paused",
                       detail="the run never paused: %r" % pphase)
         ctx.observe("job", "pause", "Running", "Paused", key="job/" + paused,
                     observed=pphase)
@@ -267,7 +267,7 @@ def run_forked_unreachable(ctx, engine):
                 poll_until(_unreachable, timeout=240.0, interval=5.0,
                            desc="run sees the unreachable worker")
             except TimeoutError:
-                ctx.fail("j464.unreachable.condition",
+                ctx.fail("j464.unreachable.condition (defect: unreachable-worker condition never surfaced)",
                          "the run never saw the unreachable worker")
                 return
             ctx.observe("job", "worker-unreachable", "Running", "Running",
