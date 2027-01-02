@@ -152,5 +152,41 @@ class NothingPassesOnAnIdleProduct(unittest.TestCase):
         self.assertEqual(passed, [], "%d scenarios are broken or pass on a product that does nothing" % len(passed))
 
 
+class J614Manifests(unittest.TestCase):
+    """Every J614 group's base, value-0, and value-1 manifests must satisfy
+    the CRD schema (types, required, unknown fields, enums, patterns, CEL)."""
+
+    def test_every_group_manifest_validates(self):
+        import crd_validate
+        jdir = str(ROOT / "tests/system/journeys")
+        if jdir not in sys.path:
+            sys.path.insert(0, jdir)
+        import j614_live_sweep as j614  # noqa: E402
+        gs = j614._groups(c)
+        bad = []
+        for (kind, effect, gname), rows in sorted(gs.items()):
+            names = {k: "j614-%s-%s" % (kind.lower()[:8], sfx)
+                     for k, sfx in (("Project", "p"), ("Agent", "a"),
+                                    ("AgentTemplate", "t"), ("KubeadpConfig", "k"),
+                                    ("Job", "j"), ("AgentSession", "s"),
+                                    ("CronJob", "c"), ("Team", "tm"),
+                                    ("A2APolicy", "ap"))}
+            if kind == "KubeadpConfig":
+                names["KubeadpConfig"] = "cluster"
+            ns = None if kind == "KubeadpConfig" else "ns"
+            for label, spec in (
+                ("base", j614._base(kind, "opencode", names)),
+                ("v0", j614._merge_spec(j614._base(kind, "opencode", names), j614._group_spec(rows, 0))),
+                ("v1", j614._merge_spec(j614._base(kind, "opencode", names), j614._group_spec(rows, 1))),
+            ):
+                cr = j614._obj(kind, names[kind], ns, spec)
+                try:
+                    crd_validate.validate_cr(cr, str(ROOT), existing=None)
+                except Exception as exc:
+                    msg = str(exc).replace("\n", " ")
+                    bad.append("%s/%s [%s]: %s" % (kind, gname, label, msg[:220]))
+        self.assertEqual(bad, [], "%d invalid J614 manifests:\n%s" % (len(bad), "\n".join(bad[:30])))
+
+
 if __name__ == "__main__":
     unittest.main()

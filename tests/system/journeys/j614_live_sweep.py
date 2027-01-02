@@ -228,8 +228,8 @@ _VALID_PAIRS = {
         {"requests": {"cpu": "100m", "memory": "256Mi"}},
     ),
     "podSpec.securityContext": (
-        {"runAsUser": 1000, "fsGroup": 1000},
-        {"runAsUser": 1000, "fsGroup": 2000},
+        {"runAsUser": 1000, "runAsGroup": 1000},
+        {"runAsUser": 1000, "runAsGroup": 2000},
     ),
     "persistence.sessions.size": ("1Gi", "2Gi"),
     "persistence.workspace.size": ("1Gi", "2Gi"),
@@ -286,13 +286,189 @@ def _pair_for(row, index):
     return row.good[index]
 
 
+def _deep_merge(dst, src):
+    """Merge dict/list src into dst in place without overwriting unrelated keys."""
+    if isinstance(dst, dict) and isinstance(src, dict):
+        for k, v in src.items():
+            if k in dst and isinstance(dst[k], (dict, list)) and isinstance(v, type(dst[k])):
+                _deep_merge(dst[k], v)
+            else:
+                dst[k] = v
+        return dst
+    if isinstance(dst, list) and isinstance(src, list) and dst and src:
+        if isinstance(dst[0], dict) and isinstance(src[0], dict):
+            _deep_merge(dst[0], src[0])
+            return dst
+    return src
+
+
+def _is_wrapped_list_value(rel, value):
+    """live_values.py returns a full parent list `[item]` for child rows like
+    `credentials[].name` or `plugins[].target`. Detect that so we merge into
+    the parent list instead of nesting a list inside the child field."""
+    if not isinstance(value, list) or not value or not isinstance(value[0], dict):
+        return False
+    parts = [p for p in rel.split(".") if p]
+    if len(parts) < 2:
+        return False
+    last_key = parts[-1].rstrip("[]")
+    # A genuine list-valued child would not carry the parent item's required keys
+    # alongside or without a scalar at last_key.
+    return "[]" in rel[:-len(parts[-1])] and not parts[-1].endswith("[]")
+
+
+def _extract_item_at(rel, value):
+    """Unwrap a live_values.py whole-item list into the scalar/object at `rel`."""
+    parts = [p for p in rel.split(".") if p]
+    cur = value
+    for p in parts:
+        arr = p.endswith("[]")
+        name = p[:-2] if arr else p
+        if isinstance(cur, list) and cur:
+            cur = cur[0]
+        if isinstance(cur, dict) and name in cur:
+            cur = cur[name]
+        else:
+            break
+    if isinstance(cur, list) and len(cur) == 1 and isinstance(cur[0], dict):
+        return cur[0]
+    return cur
+
+
+def _merge_spec(base, patch):
+    """Return a deep copy of base merged with patch (preserving nested required
+    fields such as CronJob jobTemplate.spec.{agentRef,project,model})."""
+    import copy
+    out = copy.deepcopy(base)
+    return _deep_merge(out, copy.deepcopy(patch))
+
+
+def _unwrap_lv(obj):
+    """Recursively unwrap live_values.py single-element parent-list wrappers
+    so scalars and string lists match the CRD schema."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if isinstance(v, list) and v and isinstance(v[0], dict) and k in v[0]:
+                out[k] = _unwrap_lv(v[0][k])
+            else:
+                out[k] = _unwrap_lv(v)
+        return out
+    if isinstance(obj, list):
+        return [_unwrap_lv(x) for x in obj]
+    return obj
+
+
 def _group_spec(rows, index):
     """The one apply for a group: every field of the group at its index-th
-    valid value, merged under spec."""
+    valid value, merged under spec. Wrapped list-item values from live_values
+    are merged into the parent list so child fields are never nested twice."""
     spec = {}
     for r in rows:
         rel = r.path[len("spec."):] if r.path.startswith("spec.") else r.path
-        _place_value(spec, rel, _pair_for(r, index))
+        val = _pair_for(r, index)
+        if _is_wrapped_list_value(rel, val):
+            parts = [p for p in rel.split(".") if p]
+            # Find the first list segment (e.g. `jobTemplate.spec.skills` -> `spec["jobTemplate"]["spec"]["skills"]`).
+            node = spec
+            for p in parts:
+                arr = p.endswith("[]")
+                name = p[:-2] if arr else p
+                if arr:
+                    target = node.setdefault(name, [{}])
+                    _deep_merge(target, _unwrap_lv(val))
+                    break
+                if not isinstance(node.get(name), dict):
+                    node[name] = {}
+                node = node[name]
+        else:
+            _place_value(spec, rel, _unwrap_lv(val))
+    # Apply minimal paired/required companion fields required by CRD CEL rules.
+    if isinstance(spec.get("configRef"), dict):
+        cr = spec["configRef"]
+        if isinstance(cr.get("configMapRef"), dict) and not cr["configMapRef"].get("name"):
+            cr["configMapRef"]["name"] = "j614-cfg-a" if index == 0 else "j614-cfg-b"
+        if isinstance(cr.get("secretRef"), dict) and not cr["secretRef"].get("name"):
+            cr["secretRef"]["name"] = "j614-cfg-sec-a" if index == 0 else "j614-cfg-sec-b"
+    if isinstance(spec.get("quota"), dict):
+        q = spec["quota"]
+        if ("maxJobStarts" in q) != ("windowSeconds" in q):
+            q.setdefault("maxJobStarts", 2 if index == 0 else 4)
+            q.setdefault("windowSeconds", 60 if index == 0 else 120)
+    for holder in (spec.get("worker"), spec.get("workerDefaults")):
+        if isinstance(holder, dict) and isinstance(holder.get("proxy"), dict):
+            wp = holder["proxy"]
+            for k in ("http", "https", "noProxy"):
+                if k in wp:
+                    wp[k] = {"value": "localhost,127.0.0.1" if k == "noProxy" else "http://proxy-a.invalid:3128"}
+    if isinstance(spec.get("repo"), dict) and not spec["repo"].get("url"):
+        spec["repo"]["url"] = "https://git.example/mock/repo-a.git"
+    if isinstance(spec.get("access"), list):
+        spec["access"] = {"roles": spec["access"]}
+    if "grants" in spec and rows and rows[0].kind == "AgentSession":
+        spec.setdefault("sandbox", True)
+    for es in (spec.get("externalSecrets") or []):
+        if isinstance(es, dict):
+            es.setdefault("name", "j614-es")
+            es.setdefault("storeRef", {"name": "j614-store", "kind": "ClusterSecretStore"})
+            if isinstance(es.get("dataFrom"), list):
+                es["dataFrom"] = [{"key": d.get("key") or "one"} for d in es["dataFrom"] if isinstance(d, dict)]
+            if isinstance(es.get("data"), list):
+                for d in es["data"]:
+                    if isinstance(d, dict):
+                        d.setdefault("secretKey", "tok")
+                        d.setdefault("key", "tok")
+    # Strip invalid nested type wrappers inside list items produced by live_values.
+    for container in (spec, (spec.get("jobTemplate") or {}).get("spec") or {}):
+        if isinstance(container.get("fromPatch"), dict):
+            fp = container["fromPatch"]
+            if bool(fp.get("configMapKeyRef")) == bool(fp.get("text")):
+                container["fromPatch"] = {"text": "diff --git a/x b/x\n"}
+        for sk in (container.get("skills") or []):
+            if isinstance(sk, dict):
+                if not isinstance(sk.get("git"), dict):
+                    sk["git"] = {"repository": "https://git.example/mock/repo-a.git"}
+                elif not sk["git"].get("repository"):
+                    sk["git"]["repository"] = "https://git.example/mock/repo-a.git"
+        for ctx_item in (container.get("contexts") or []):
+            if isinstance(ctx_item, dict):
+                ctx_item.setdefault("name", "ctx-0")
+                if isinstance(ctx_item.get("url"), dict) and not ctx_item["url"].get("source"):
+                    ctx_item["url"]["source"] = "https://git.example/mock/repo-a/raw/main/README.md"
+                if isinstance(ctx_item.get("git"), dict) and not ctx_item["git"].get("repository"):
+                    ctx_item["git"]["repository"] = "https://git.example/mock/repo-a.git"
+                if isinstance(ctx_item.get("skill"), dict):
+                    names = ctx_item["skill"].get("names")
+                    if isinstance(names, list):
+                        ctx_item["skill"]["names"] = [x for x in names if isinstance(x, str)]
+        for sk in (container.get("skills") or []):
+            if isinstance(sk, dict) and isinstance(sk.get("git"), dict):
+                names = sk["git"].get("names")
+                if isinstance(names, list):
+                    sk["git"]["names"] = [x for x in names if isinstance(x, str)]
+        for ms in (container.get("mcpServers") or []):
+            if isinstance(ms, dict) and isinstance(ms.get("args"), list):
+                ms["args"] = [x for x in ms["args"] if isinstance(x, str)]
+        for ar in (container.get("actionRequests") or []):
+            if isinstance(ar, dict):
+                ar.setdefault("id", "act-1")
+                ar.setdefault("type", "commit")
+                for lk in ("exclude", "files", "only"):
+                    if isinstance(ar.get(lk), list):
+                        ar[lk] = [x for x in ar[lk] if isinstance(x, str)]
+        acc = container.get("access")
+        if isinstance(acc, dict):
+            for role in (acc.get("roles") or []):
+                if isinstance(role, dict):
+                    role.setdefault("kind", "Role")
+                    role.setdefault("name", "j614-role")
+                    if role.get("kind") == "Role":
+                        role.setdefault("namespace", "ns")
+            for rule in (acc.get("rules") or []):
+                if isinstance(rule, dict):
+                    for lk in ("apiGroups", "resources", "resourceNames", "verbs"):
+                        if isinstance(rule.get(lk), list):
+                            rule[lk] = [x for x in rule[lk] if isinstance(x, str)]
     return spec
 
 
