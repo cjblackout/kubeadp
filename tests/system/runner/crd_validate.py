@@ -812,6 +812,55 @@ def _cel_mirror_errors(kind, spec, existing, repo_root, errors):
                 errors.append("%s: %s" % (label, message))
 
 
+# The API server's RFC 1123/1035 name and label checks, which the
+# openAPIV3Schema does not carry: metadata.name is a lower-case RFC 1123
+# subdomain (<=253); label keys are qualified names and values are RFC 1123
+# (<=63). A name a case writes (or the product derives for an access grant's
+# RoleBinding) that breaks these is refused the way the server refuses it.
+_RFC1123_SUBDOMAIN = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
+_RFC1123_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+# A label VALUE (unlike names and keys) may carry upper case, '_' and '.'; it
+# must be at most 63 characters and, if non-empty, begin and end with an
+# alphanumeric character.
+_LABEL_VALUE = re.compile(r"^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$")
+
+
+def _rfc_errors(cr, errors):
+    meta = cr.get("metadata")
+    if not isinstance(meta, dict):
+        return
+    name = meta.get("name")
+    if isinstance(name, str) and (
+            len(name) > 253 or not _RFC1123_SUBDOMAIN.match(name)):
+        errors.append(
+            'metadata.name: Invalid value: "%s": a lowercase RFC 1123 subdomain '
+            "must consist of lower case alphanumeric characters, '-' or '.', and "
+            "must start and end with an alphanumeric character" % name)
+    labels = meta.get("labels")
+    if isinstance(labels, dict):
+        for key, value in labels.items():
+            if not isinstance(key, str) or len(key) > 63:
+                errors.append('metadata.labels: invalid key "%s"' % key)
+                continue
+            bad_key = False
+            if "/" in key:
+                prefix, _, labelname = key.partition("/")
+                if (not _RFC1123_SUBDOMAIN.match(prefix)
+                        or not _RFC1123_LABEL.match(labelname)):
+                    bad_key = True
+            elif not _RFC1123_LABEL.match(key):
+                bad_key = True
+            if bad_key:
+                errors.append('metadata.labels: invalid key "%s"' % key)
+            if (not isinstance(value, str) or len(value) > 63
+                    or (value and not _LABEL_VALUE.match(value))):
+                errors.append(
+                    'metadata.labels["%s"]: Invalid value: "%s": a valid label '
+                    "value may consist of upper and lower case alphanumeric "
+                    "characters, '-', '_' or '.', and must begin and end with "
+                    "an alphanumeric character (length limited to 63)" % (key, value))
+
+
 def validate_cr(cr, repo_root, existing=None):
     """Validate a full CR dict; raises CRDValidationError on any violation.
 
@@ -829,6 +878,10 @@ def validate_cr(cr, repo_root, existing=None):
         if not isinstance(meta, dict) or not isinstance(meta.get("name"), str) \
                 or not meta.get("name"):
             raise CRDValidationError(str(kind), "?", ["metadata.name: Required value"])
+        rfc = []
+        _rfc_errors(cr, rfc)
+        if rfc:
+            raise CRDValidationError(str(kind), name, rfc)
         return
     spec_schema, status_schema, top_required = _schemas_for_kind(kind, repo_root)
     errors = []
@@ -856,5 +909,6 @@ def validate_cr(cr, repo_root, existing=None):
     status = cr.get("status")
     if isinstance(status, dict) and status_schema is not None:
         _check(status, status_schema, "status", errors)
+    _rfc_errors(cr, errors)
     if errors:
         raise CRDValidationError(kind, name, errors)

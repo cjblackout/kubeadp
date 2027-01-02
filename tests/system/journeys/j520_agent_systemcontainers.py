@@ -74,8 +74,12 @@ def run_agent_system_containers(ctx, engine) -> None:
         # ever read the Deployment pod template, so none of the init containers
         # must actually run (the git repo need not be reachable, and the plugin
         # is never npm-installed).
-        c.env.cluster.create_agent(agent, ns, {
-            "engine": engine,
+        # Contexts and plugins live on the Project the Agent attaches to; the
+        # controller builds the server pod template from the Agent's Project.
+        proj = "j520-proj-%s" % engine
+        cleanup.add(lambda: c.env.cluster.delete_project(proj, ns),
+                    "delete project %s" % proj)
+        c.env.cluster.create_project(proj, ns, {
             "contexts": [
                 {"type": "Text", "name": "j520-note", "text": "j520 context note",
                  "mountPath": "notes.md"},
@@ -83,6 +87,10 @@ def run_agent_system_containers(ctx, engine) -> None:
                  "git": {"repository": "https://github.com/cjblackout/kubeadp.git"}},
             ],
             "plugins": [{"name": "@example/j520-plugin", "target": "server"}],
+        })
+        c.env.cluster.create_agent(agent, ns, {
+            "engine": engine,
+            "projects": [{"name": proj}],
             "podSpec": {
                 "systemContainers": {
                     "contextInit": {
