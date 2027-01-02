@@ -28,6 +28,24 @@ pub use crate::orchestrate::session_exit::{
 use crate::orchestrate::session_exit::{
     classify_clean_text, classify_exit_reason, handle_failed_cooldown,
 };
+use crate::orchestrate::session_machine::{Input as MachineInput, Session as SessionMachine};
+
+fn with_session_state(
+    shared_state: &Arc<Mutex<SupervisorState>>,
+    name: &str,
+    state_root: Option<&Path>,
+    f: impl FnOnce(&mut SessionState),
+) {
+    {
+        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = st.sessions.get_mut(name) {
+            f(s);
+        }
+    }
+    if let Some(root) = state_root {
+        save_shared_state(root, shared_state);
+    }
+}
 
 /// Ensures a session's working directory exists, creating it if missing.
 /// Refuses unsafe paths (relative paths, `..` components, or `/`).
@@ -104,6 +122,12 @@ pub fn run_session_loop(
         initial.healthy_run_secs,
     );
     let mut crash_tracker = CrashWindowTracker::new(initial.max_crashes, initial.crash_window_secs);
+    let mut machine = SessionMachine::new(
+        initial.max_crashes as u32,
+        initial.hang_timeout_secs,
+        initial.failed_cooldown_secs,
+        initial.base_backoff_secs,
+    );
     let mut restart_count: u32 = 0;
     let mut force_resume = false;
     let mut force_fresh_antigravity = false;
@@ -119,6 +143,7 @@ pub fn run_session_loop(
     let settings_path = home.join(".claude").join("settings.json");
 
     while !shutdown.load(Ordering::SeqCst) && !control.paused.load(Ordering::SeqCst) {
+        let _ = machine.step(MachineInput::StartIteration, Instant::now());
         let session = control
             .config_slot
             .lock()
@@ -1086,10 +1111,9 @@ fn run_session_iteration(
     }
 
     let set_health = |reason: &str| {
-        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+        with_session_state(shared_state, &session.name, None, |sess_st| {
             sess_st.last_health_result = Some(reason.to_string());
-        }
+        })
     };
     let last_health = || {
         let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2113,23 +2137,19 @@ fn run_session_iteration(
         eng.new_remote_control_observer(session, child_pid as i32);
 
     // Release the lock before the write.
-    {
-        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-            sess_st.pid = Some(child_pid);
-            sess_st.start_time = Some(start_rfc3339);
-            sess_st.start_time_epoch = Some(start_epoch);
-            sess_st.status = SessionStatus::Running;
-            crate::logging::succeeded(&format!("session:crash:{}", session.name));
-            sess_st.restart_count = *restart_count;
-            // Every spawn starts with a fresh pending state: the old
-            // name/url are cleared until the engine reports them again.
-            sess_st.remote_control = rc_observer
-                .as_ref()
-                .map(|_| crate::orchestrate::remote_control::SessionRemoteControlStatus::pending());
-        }
-    }
-    save_shared_state(state_root, shared_state);
+    with_session_state(shared_state, &session.name, Some(state_root), |sess_st| {
+        sess_st.pid = Some(child_pid);
+        sess_st.start_time = Some(start_rfc3339);
+        sess_st.start_time_epoch = Some(start_epoch);
+        sess_st.status = SessionStatus::Running;
+        crate::logging::succeeded(&format!("session:crash:{}", session.name));
+        sess_st.restart_count = *restart_count;
+        // Every spawn starts with a fresh pending state: the old
+        // name/url are cleared until the engine reports them again.
+        sess_st.remote_control = rc_observer
+            .as_ref()
+            .map(|_| crate::orchestrate::remote_control::SessionRemoteControlStatus::pending());
+    });
 
     let started_model = session
         .model
@@ -3231,36 +3251,25 @@ fn run_session_iteration(
     save_shared_state(state_root, shared_state);
 
     if shutdown.load(Ordering::SeqCst) {
-        {
-            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                sess_st.status = SessionStatus::Stopped;
-            }
-        }
-        save_shared_state(state_root, shared_state);
+        with_session_state(shared_state, &session.name, Some(state_root), |sess_st| {
+            sess_st.status = SessionStatus::Stopped;
+        });
         return false;
     }
 
     if paused.load(Ordering::SeqCst) || is_desired_stopped(shared_state, &session.name) {
-        {
-            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                sess_st.pid = None;
-                sess_st.status = SessionStatus::Stopped;
-            }
-        }
-        save_shared_state(state_root, shared_state);
+        with_session_state(shared_state, &session.name, Some(state_root), |sess_st| {
+            sess_st.pid = None;
+            sess_st.status = SessionStatus::Stopped;
+        });
         return false;
     }
 
     if child_is_unkillable {
         *restart_count += 1;
-        {
-            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                sess_st.restart_count = *restart_count;
-            }
-        }
+        with_session_state(shared_state, &session.name, None, |sess_st| {
+            sess_st.restart_count = *restart_count;
+        });
         handle_failed_cooldown(
             session,
             state_root,
@@ -3281,25 +3290,18 @@ fn run_session_iteration(
     }
 
     if sign_in_restart {
-        {
-            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                sess_st.last_health_result = None;
-                sess_st.last_exit_reason = Some("sign-in renewed".to_string());
-            }
-        }
-        save_shared_state(state_root, shared_state);
+        with_session_state(shared_state, &session.name, Some(state_root), |sess_st| {
+            sess_st.last_health_result = None;
+            sess_st.last_exit_reason = Some("sign-in renewed".to_string());
+        });
         return !shutdown.load(Ordering::SeqCst);
     }
 
     // 9. Backoff & crash window accounting
     *restart_count += 1;
-    {
-        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-            sess_st.restart_count = *restart_count;
-        }
-    }
+    with_session_state(shared_state, &session.name, None, |sess_st| {
+        sess_st.restart_count = *restart_count;
+    });
 
     let pty_healthy = pty_exited_on_its_own && exit_code == Some(0);
     let healthy = pty_healthy || backoff_mgr.on_run_finished(uptime);
@@ -3319,13 +3321,9 @@ fn run_session_iteration(
 
         if failed {
             // Release the lock before the write.
-            {
-                let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                    sess_st.status = SessionStatus::Failed;
-                }
-            }
-            save_shared_state(state_root, shared_state);
+            with_session_state(shared_state, &session.name, Some(state_root), |sess_st| {
+                sess_st.status = SessionStatus::Failed;
+            });
 
             // Fix #3: cooldown + resume instead of sleeping forever.
             handle_failed_cooldown(
@@ -3353,13 +3351,9 @@ fn run_session_iteration(
     let backoff_duration = swb.record_restart_and_delay(now_epoch);
 
     // Release the lock before the write.
-    {
-        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-            sess_st.status = SessionStatus::Backoff;
-        }
-    }
-    save_shared_state(state_root, shared_state);
+    with_session_state(shared_state, &session.name, Some(state_root), |sess_st| {
+        sess_st.status = SessionStatus::Backoff;
+    });
 
     log_event(
         &session.name,
