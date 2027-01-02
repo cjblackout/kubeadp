@@ -266,7 +266,7 @@ def life_stop_while_starting(world, engine=None, run=None, **_):
     if ctx.env.mode == "real":
         from truth import DEFAULT_MODEL, DEFAULT_PROJECT, real_agent_name
         agent = real_agent_name("mock-agent", engine)
-        ctx.env.cluster.provision_agent(agent, ns, engine, "mock-agent")
+        ctx.env.cluster.provision_agent(ns, agent, engine, ctx.env.mocks_dir)
         model = DEFAULT_MODEL
         project = DEFAULT_PROJECT
     else:

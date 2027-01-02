@@ -336,14 +336,14 @@ def run_interrupt(ctx, engine):
             lambda j: (_cond_obj((j.get("status") or {}).get("conditions"),
                                  "Ready").get("reason") == "JobInterrupted"
                        and job_worker(j).get("status") == "interrupted"))
-        conds = (fresh.get("status") or {}).get("conditions")
+        status = fresh.get("status") or {}
+        conds = status.get("conditions")
         rc = _cond_obj(conds, "Ready")
         ctx.assert_true("crd.cond.Ready.False.JobInterrupted",
                         (rc or {}).get("status") == "False"
                         and (rc or {}).get("reason") == "JobInterrupted",
                         "conds=%r" % conds)
-        ctx.assert_eq("crd.phase.interrupted",
-                      (fresh.get("status") or {}).get("phase"), "Running")
+        ctx.assert_eq("crd.phase.interrupted", status.get("phase"), "Running")
         ctx.assert_eq("crd.worker.status.interrupted",
                       job_worker(fresh).get("status"), "interrupted")
     else:

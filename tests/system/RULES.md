@@ -21,6 +21,7 @@ proves nothing is worse than an open point. Each rule names what enforces it;
 | 13 | A measurement is read from the product. What cannot be read raises `NotClaimed`, it never returns a constant. | `test_rules.py::test_no_value_is_made_up` |
 | 14 | Nothing is merged before all checks have passed. | `accept.sh` |
 | 15 | A sweep puts each independent step into `ctx.part(...)`: a failed step fails the case, the steps that passed keep their points. No part passes on the empty product. | `framework.py`, `run.py --self-proof` |
+| 16 | One observation proves at most two points. Every further setting, route or reason needs an observation of its own: what would look different if exactly this one had no effect? | `test_rules.py::test_one_observation_is_not_the_proof_of_many_points` |
 
 ## Questions a program cannot answer
 

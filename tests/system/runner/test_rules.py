@@ -78,6 +78,26 @@ def _offense_kinds(src, fn) -> set:
     return out
 
 
+def _reused_proofs(fn) -> int:
+    """The points of one function that one observation claims to prove together
+    with more than two others: one 'the file exists' is no proof for the
+    timeout, the headers and the credential of the download."""
+    local = {n.name for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n is not fn}
+    points = {}
+    for call in ast.walk(fn):
+        if not isinstance(call, ast.Call):
+            continue
+        name = getattr(call.func, "attr", getattr(call.func, "id", ""))
+        if name in ("prove", "prove_in") and len(call.args) >= 4:
+            point, seen = call.args[1], call.args[2 if name == "prove" else 3]
+        elif name in local and len(call.args) >= 2 and isinstance(call.args[0], ast.Constant):
+            point, seen = call.args[0], call.args[1]  # a shorthand for prove
+        else:
+            continue
+        points.setdefault(ast.dump(seen), set()).add(ast.dump(point))
+    return sum(len(p) for p in points.values() if len(p) > 2)
+
+
 def _proof_functions():
     """Every function in the proof files (model/rows and journeys): the ones a
     scenario, probe, or case is or can reach."""
@@ -196,6 +216,16 @@ class Rules(unittest.TestCase):
         self.assertEqual(new, set(), "these hide a failure: %s" % sorted(new))
         self.assertEqual(gone, set(),
                          "repaired - take them out of hides_baseline: %s" % sorted(gone))
+
+    def test_one_observation_is_not_the_proof_of_many_points(self):
+        reused = {"%s:%s" % (f.name, n.name): _reused_proofs(n)
+                  for f in [*(SYSTEM / "model/rows").glob("*.py"), *(SYSTEM / "journeys").glob("*.py")]
+                  for n in ast.parse(f.read_text()).body if isinstance(n, ast.FunctionDef)}
+        now = {name: n for name, n in reused.items() if n}
+        self.assertEqual({k: n for k, n in now.items() if n > hides_baseline.REUSED.get(k, 0)}, {},
+                         "give each point an observation of its own")
+        self.assertEqual({k: n for k, n in hides_baseline.REUSED.items() if now.get(k, 0) < n}, {},
+                         "repaired - lower or remove the number in hides_baseline")
 
     def test_a_scenario_stays_short(self):
         long = {fn.__name__ for _, fn in _scenarios() if len(inspect.getsource(fn).splitlines()) > MAX_LINES}
