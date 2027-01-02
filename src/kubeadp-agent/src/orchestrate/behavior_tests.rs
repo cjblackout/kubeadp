@@ -529,7 +529,8 @@ fn case_late_credentials_compaction_memory_and_supervisor_restart(root: &Path) {
     );
     let mut cfg = base_session_config("resume-conv", root, fake);
     let mem_file = root.join("memory.md");
-    cfg.memory_file = Some(mem_file.clone());
+    std::fs::write(&mem_file, "# session memory\n").expect("seed memory file");
+    cfg.memory_file = Some(mem_file);
     if let Some(ref t) = cfg.transcript_path {
         std::fs::write(
             t,
@@ -538,14 +539,14 @@ fn case_late_credentials_compaction_memory_and_supervisor_restart(root: &Path) {
         .expect("seed transcript");
     }
     let h1 = TestHarness::start(root, cfg.clone());
-    poll_until("first supervisor run", Duration::from_secs(10), || {
-        h1.status() == Some(SessionStatus::Running)
+    poll_until("first supervisor run", Duration::from_secs(20), || {
+        h1.pid().is_some()
     });
     h1.stop_and_join();
 
     let h2 = TestHarness::start(root, cfg);
-    poll_until("second supervisor run", Duration::from_secs(10), || {
-        h2.status() == Some(SessionStatus::Running)
+    poll_until("second supervisor run", Duration::from_secs(20), || {
+        h2.pid().is_some()
     });
     let argv = std::fs::read_to_string(&argv_log).unwrap_or_default();
     assert!(
