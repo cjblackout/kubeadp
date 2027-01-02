@@ -157,6 +157,7 @@ def run_from_patch(ctx, engine):
     })
     job = ctx.env.create_job(ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
                              agent=AGENT,
+                             wait_terminal=(ctx.env.mode != "real"),
                              spec={"project": PROJ, "repository": REPO,
                                    "fromPatch": {"configMapKeyRef": {
                                        "name": "w6-patch", "key": "change.patch"}}})
