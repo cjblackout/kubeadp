@@ -275,7 +275,6 @@ PRESENCE = {
     "j32_session_day.py:run_working_day": 2,
     "j442_chart_values.py:run_chart_values": 1,
     "j44_organisation.py:_case_template_plugins": 2,
-    "j454_tracker.py:run_tracker_bridge": 3,
     "j509_daemon_jobs.py:run_daemon_jobs": 1,
     "j521_agent_pod_settings.py:run_agent_pod_settings": 1,
     "j524_agent_contexts.py:_contexts": 2,
