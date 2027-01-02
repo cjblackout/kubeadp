@@ -128,18 +128,26 @@ def _case_worker_end_states(ctx, engine):
         ctx.prove_condition("Job", "Stopped", "True", "QuotaExhausted", csq,
                             label="j598.stopped.quota_exhausted")
 
-        # Incomplete (timeout)
-        ji = ctx.env.create_job(ctx.case.case_id, engine, "j4_timeout",
-                                "scenario:j4_timeout", agent=agent,
-                                spec={"maxRuntime": "15s"},
+        # Incomplete: the mock f_empty_answer finishes with exit code 0 but no
+        # structured success/result, so the worker reports status "incomplete"
+        # (JobStatus::Incomplete, src/kubeadp-agent/src/core/job.rs:55) and the
+        # controller maps it to Succeeded=False/Incomplete (job_sync.go
+        # mapWorkerStatusToJobOutcome). A genuine incomplete is not
+        # self-terminated, so no Stopped condition is set for it.
+        ji = ctx.env.create_job(ctx.case.case_id, engine, "f_empty_answer",
+                                "scenario:f_empty_answer", agent=agent,
                                 wait_terminal=False)["metadata"]["name"]
         cleanup.add(lambda: ctx.env.cluster.delete_kind("job", ji, ns), "job " + ji)
         c = _wait_cond(ctx, "job", ji, "Succeeded", "False", "Incomplete")
         ctx.prove_condition("Job", "Succeeded", "False", "Incomplete", c,
                             label="j598.end.incomplete")
-        csi = _wait_cond(ctx, "job", ji, "Stopped", "True", "Incomplete")
-        ctx.prove_condition("Job", "Stopped", "True", "Incomplete", csi,
-                            label="j598.stopped.incomplete")
+        obj = ctx.env.cluster.get("job", ji, ns)
+        has_stopped = any(
+            (cond or {}).get("type") == "Stopped"
+            for cond in (obj.get("status") or {}).get("conditions") or [])
+        ctx.prove("condition", "Job:Stopped=False/absent",
+                  has_stopped, False,
+                  label="j598.no_stopped.incomplete")
 
         # Killed
         jk = ctx.env.create_job(ctx.case.case_id, engine, BUSY,
