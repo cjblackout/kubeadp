@@ -312,11 +312,15 @@ def run_messages(ctx, engine) -> None:
             # An allowed message is delivered (200 + a delivery verdict), and
             # an outsider (non-agent) token is refused (403) - the /messages
             # route requires an Agent's own mesh token.
+            # Send using A2APostMessageRequest (types.go:831-838,
+            # a2a_messages_handler.go:325-350): messageId, from job/session,
+            # to {namespace, agent, kind, name}.
             code, resp = ctx.env.rest.post_json(
                 "/api/v1/a2a/v1/messages",
-                {"from": {"kind": "agent", "name": sender},
-                 "to": {"kind": "agent", "name": receiver},
-                 "id": "j34-1", "text": "hello", "sender": "j34-sender"},
+                {"messageId": "j34-1", "text": "hello", "hop": 0,
+                 "from": {"kind": "job", "name": sjob},
+                 "to": {"namespace": ns, "agent": receiver,
+                        "kind": "job", "name": rjob}},
                 headers=hdrs)
             ctx.assert_eq("message.allowed.code", code, 200)
             ctx.assert_true("message.allowed.delivered",
