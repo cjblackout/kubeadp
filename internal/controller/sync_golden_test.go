@@ -85,19 +85,18 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 		wantConds         []condExpect
 		wantEventSubstr   string
 		wantErr           bool
-		wantRequeue       bool
 	}{
 		{
 			name: "empty jobID is no-op",
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning},
+					}
 			},
 			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
 			wantWrites: 0,
@@ -106,12 +105,12 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			name: "agent without URL is no-op",
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
 			wantWrites: 0,
@@ -120,13 +119,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			name: "missing secret is no-op",
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, nil, &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, nil, &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
 			wantWrites: 0,
@@ -176,13 +175,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			name: "worker 404 marks job lost with event",
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "missing-id"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "missing-id"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseFailed,
 			wantWorkerStatus: "lost",
@@ -198,22 +197,22 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "done"})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status: kubeadpv1alpha1.AgentStatus{
-						URL:   fw.URL(),
-						Ready: false,
-						Conditions: []metav1.Condition{{
-							Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,
-							Status:             metav1.ConditionFalse,
-							Reason:             "WorkerUnreachable",
-							LastTransitionTime: metav1.NewTime(now.Add(-JobLivenessGrace - time.Second)),
-						}},
-					},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status: kubeadpv1alpha1.AgentStatus{
+							URL:   fw.URL(),
+							Ready: false,
+							Conditions: []metav1.Condition{{
+								Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,
+								Status:             metav1.ConditionFalse,
+								Reason:             "WorkerUnreachable",
+								LastTransitionTime: metav1.NewTime(now.Add(-JobLivenessGrace - time.Second)),
+							}},
+						},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
 			wantWrites: 1,
@@ -228,21 +227,21 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "running"})
 				obs := metav1.NewTime(now.Add(-5 * time.Second))
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status: kubeadpv1alpha1.AgentStatus{
-						URL:    fw.URL(),
-						Ready:  true,
-						Worker: &kubeadpv1alpha1.WorkerStatus{Ready: true, BootID: "boot-new"},
-					},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status: kubeadpv1alpha1.JobExecutionStatus{
-						Phase:  kubeadpv1alpha1.JobPhaseRunning,
-						JobID:  "j1",
-						Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running", BootID: "boot-old", ObservedAt: &obs},
-					},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status: kubeadpv1alpha1.AgentStatus{
+							URL:    fw.URL(),
+							Ready:  true,
+							Worker: &kubeadpv1alpha1.WorkerStatus{Ready: true, BootID: "boot-new"},
+						},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status: kubeadpv1alpha1.JobExecutionStatus{
+							Phase:  kubeadpv1alpha1.JobPhaseRunning,
+							JobID:  "j1",
+							Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running", BootID: "boot-old", ObservedAt: &obs},
+						},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseRunning,
 			wantWorkerStatus: "running",
@@ -257,21 +256,21 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "running"})
 				obs := metav1.NewTime(now.Add(-JobLivenessGrace - time.Second))
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status: kubeadpv1alpha1.AgentStatus{
-						URL:    fw.URL(),
-						Ready:  true,
-						Worker: &kubeadpv1alpha1.WorkerStatus{Ready: true, BootID: "boot-new"},
-					},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status: kubeadpv1alpha1.JobExecutionStatus{
-						Phase:  kubeadpv1alpha1.JobPhaseRunning,
-						JobID:  "j1",
-						Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running", BootID: "boot-old", ObservedAt: &obs},
-					},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status: kubeadpv1alpha1.AgentStatus{
+							URL:    fw.URL(),
+							Ready:  true,
+							Worker: &kubeadpv1alpha1.WorkerStatus{Ready: true, BootID: "boot-new"},
+						},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status: kubeadpv1alpha1.JobExecutionStatus{
+							Phase:  kubeadpv1alpha1.JobPhaseRunning,
+							JobID:  "j1",
+							Worker: &kubeadpv1alpha1.WorkerJobStatus{Status: "running", BootID: "boot-old", ObservedAt: &obs},
+						},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseFailed,
 			wantWorkerStatus: "lost",
@@ -290,13 +289,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 					Live:   &kubeadp.JobLiveness{PIDAlive: &aliveTrue, LastActivityAt: recentAct},
 				})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseRunning,
 			wantWorkerStatus: "running",
@@ -315,13 +314,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 					Live:   &kubeadp.JobLiveness{PIDAlive: &aliveFalse},
 				})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseFailed,
 			wantWorkerStatus: "lost",
@@ -335,13 +334,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: workerStatusPaused})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseRunning,
 			wantWorkerStatus: workerStatusPaused,
@@ -355,13 +354,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: workerStatusInterrupted})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseRunning,
 			wantWorkerStatus: workerStatusInterrupted,
@@ -375,13 +374,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: workerStatusWaiting})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseRunning,
 			wantWorkerStatus: workerStatusWaiting,
@@ -393,13 +392,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "done"})
 				fw.SetResult("j1", &kubeadp.JobResult{Response: "ok", Usage: &kubeadp.JobUsage{InputTokens: 10, OutputTokens: 5, Cost: 0.01}})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseCompleted,
 			wantWorkerStatus: "done",
@@ -414,13 +413,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "failed", Reason: "boom"})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseCompleted,
 			wantWorkerStatus: "failed",
@@ -434,13 +433,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "incomplete"})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseCompleted,
 			wantWorkerStatus: "incomplete",
@@ -454,13 +453,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "quota-exhausted"})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseCompleted,
 			wantWorkerStatus: "quota-exhausted",
@@ -474,13 +473,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "self-terminated"})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseCompleted,
 			wantWorkerStatus: "self-terminated",
@@ -494,13 +493,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "killed"})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseCompleted,
 			wantWorkerStatus: "killed",
@@ -514,13 +513,13 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "lost"})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
 			wantPhase:        kubeadpv1alpha1.JobPhaseFailed,
 			wantWorkerStatus: "lost",
@@ -535,18 +534,17 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 			setup: func(fw *fakeWorker.Worker) (*kubeadpv1alpha1.Agent, *corev1.Secret, *kubeadpv1alpha1.Job) {
 				fw.AddJob(&kubeadp.Job{JobID: "j1", Status: "done"})
 				return &kubeadpv1alpha1.Agent{
-					ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-					Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
-				}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
-					ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
-					Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
-					Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
-				}
+						ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+						Status:     kubeadpv1alpha1.AgentStatus{URL: fw.URL(), Ready: true},
+					}, goldenSecret("a", "tok"), &kubeadpv1alpha1.Job{
+						ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+						Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+						Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "j1"},
+					}
 			},
-			wantErr:     false,
-			wantPhase:   kubeadpv1alpha1.JobPhaseRunning,
-			wantWrites:  1,
-			wantRequeue: true,
+			wantErr:    true,
+			wantPhase:  kubeadpv1alpha1.JobPhaseRunning,
+			wantWrites: 1,
 		},
 	}
 
@@ -599,12 +597,9 @@ func TestGoldenJobSyncWorkerStatuses(t *testing.T) {
 				Clock:    &fakePassiveClock{now: now},
 			}
 
-			res, err := r.syncWorkerJob(context.Background(), job)
+			_, err := r.syncWorkerJob(context.Background(), job)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("syncWorkerJob error = %v, wantErr %v", err, tc.wantErr)
-			}
-			if tc.wantRequeue && !res.Requeue {
-				t.Errorf("syncWorkerJob requeue = false, want requeue")
 			}
 			got := getTestJob(t, cl, job.Name)
 			if got.Status.Phase != tc.wantPhase {
