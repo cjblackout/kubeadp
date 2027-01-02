@@ -316,11 +316,13 @@ mod tests {
         let _g = crate::core::git::GIT_ENV_LOCK
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        std::env::set_var("GIT_CONFIG_COUNT", "2");
         std::env::set_var("GIT_CONFIG_KEY_0", "user.name");
         std::env::set_var("GIT_CONFIG_VALUE_0", "Test");
         std::env::set_var("GIT_CONFIG_KEY_1", "user.email");
         std::env::set_var("GIT_CONFIG_VALUE_1", "test@test.com");
+        // The count comes last and goes first: git of a test that runs at the same
+        // time fails on a count without its keys.
+        std::env::set_var("GIT_CONFIG_COUNT", "2");
 
         // Commit succeeds as the server's own process user.
         let args = CommitArgs {

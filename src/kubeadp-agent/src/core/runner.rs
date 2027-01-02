@@ -613,8 +613,11 @@ pub fn sandboxed_with_policy_tag(
 
     apply_a2a_self_name(&mut cmd, &meta.job_id);
 
+    // A compaction has no inbox: the job's delivery socket does not exist while
+    // the job does not run, and a hook that fails on it makes the engine drop
+    // the compaction.
     #[cfg(feature = "a2a")]
-    {
+    if policy_tag.is_none() {
         let a2a_inbox_dir =
             crate::core::a2a::inbox::inbox_dir_for(&config.state_root, &meta.job_id);
         cmd.env(crate::core::a2a::inbox::INBOX_ENV, &a2a_inbox_dir);
@@ -5032,7 +5035,7 @@ mod wiped_state_and_shutdown_tests {
         };
 
         // The job's own launch writes <id>.policy.json.
-        let (_job_cmd, job_policy, _) = sandboxed(make_plan(), &config, &meta).unwrap();
+        let (job_cmd, job_policy, _) = sandboxed(make_plan(), &config, &meta).unwrap();
         let job_policy_name = job_policy
             .file_name()
             .unwrap()
@@ -5043,7 +5046,7 @@ mod wiped_state_and_shutdown_tests {
 
         // A compaction child must NOT reuse (and thereby later delete) the job's
         // policy file: it writes its own <id>.<tag>.policy.json.
-        let (_compact_cmd, compact_policy, _) =
+        let (compact_cmd, compact_policy, _) =
             sandboxed_with_policy_tag(make_plan(), &config, &meta, Some("compact")).unwrap();
         let compact_policy_name = compact_policy
             .file_name()
@@ -5052,6 +5055,20 @@ mod wiped_state_and_shutdown_tests {
             .into_owned();
         assert_eq!(compact_policy_name, "job-compact.compact.policy.json");
         assert_ne!(compact_policy, job_policy);
+
+        // Only the job itself receives messages.
+        #[cfg(feature = "a2a")]
+        for (cmd, receives) in [(&job_cmd, true), (&compact_cmd, false)] {
+            for name in [
+                crate::core::a2a::inbox::INBOX_ENV,
+                crate::core::a2a::delivery_sock::SOCKET_ENV,
+            ] {
+                let set = cmd.get_envs().any(|(k, v)| k == name && v.is_some());
+                assert_eq!(set, receives, "{name}");
+            }
+        }
+        #[cfg(not(feature = "a2a"))]
+        let _ = (&job_cmd, &compact_cmd);
 
         // Deleting the compaction child's policy file leaves the job's intact.
         let _ = std::fs::remove_file(&compact_policy);

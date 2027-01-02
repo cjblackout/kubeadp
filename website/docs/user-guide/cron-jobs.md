@@ -87,6 +87,8 @@ For every field, see the [CronJob resource reference](../reference/resources/cro
 
 ## Cleanup behavior
 
+Deleting a Cron Job also deletes its Jobs. To keep them, suspend the Cron Job instead.
+
 A Cron Job never deletes old Jobs when `maxRetainedJobs` is reached—it skips creating new ones until Jobs are deleted manually or by cluster-wide cleanup in `KubeadpConfig`. See [Storage and cleanup](../operator-guide/storage-and-cleanup.md).
 
 ## Related pages

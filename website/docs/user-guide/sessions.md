@@ -60,6 +60,8 @@ The **Log** tab of a Session and `kubeadp-cli session logs` show what happened t
 
 The output of the terminal is not part of the log; it is on the **Terminal** tab.
 
+A message that is sent without the terminal (`kubeadp-cli session message`, `POST .../agentsessions/{name}/message`) may have at most 8192 bytes; a longer one is refused with `413` and the code `too_large`.
+
 ## Sign-in
 
 A Session uses the engine sign-in of its Agent and has none of its own. One sign-in on the **Auth** tab of the Agent reaches every Session and Job. A Claude Code or Antigravity Session that is signed out restarts by itself once the Agent has a new sign-in, and continues its conversation. See [When credentials expire](../operator-guide/engines-and-models.md#when-credentials-expire).

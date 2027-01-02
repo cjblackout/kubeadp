@@ -1467,6 +1467,31 @@ func TestBuildServerDeployment_WithPodSpecAnnotations(t *testing.T) {
 	}
 }
 
+// A file and a Git checkout in the same folder outside the workspace share one
+// volume: Kubernetes refuses a pod with two volumes of one name.
+func TestBuildServerDeployment_SharesExternalFolder(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "default"}}
+	files := []fileMount{{filePath: "/srv/shared/notes.md"}}
+	repos := []gitMount{{contextName: "docs", repository: "https://github.com/org/docs.git", ref: "main", mountPath: "/srv/shared/docs", syncEnabled: true, syncInterval: time.Minute}}
+	pod := BuildServerDeployment(agent, agentConfig{workspaceDir: "/workspace"}, defaultSystemConfig(), nil, files, nil, repos, nil).Spec.Template.Spec
+
+	want := sanitizeVolumeName("/srv/shared")
+	volumes, mounts := 0, 0
+	for _, v := range pod.Volumes {
+		if v.Name == want {
+			volumes++
+		}
+	}
+	for _, m := range pod.Containers[0].VolumeMounts {
+		if m.Name == want {
+			mounts++
+		}
+	}
+	if volumes != 1 || mounts != 1 {
+		t.Errorf("volumes named %s: %d, mounts in the server: %d, want one of each", want, volumes, mounts)
+	}
+}
+
 // TestBuildServerDeployment_PodSpecAnnotationsNoGitHash verifies user
 // annotations are applied even when there are no controller-managed annotations.
 func TestBuildServerDeployment_PodSpecAnnotationsNoGitHash(t *testing.T) {

@@ -124,6 +124,7 @@ schemars = { version = "1.2", default-features = false, features = ["derive"], o
 # reach their inbox over the pod-local HTTP API.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"], optional = true }
 seccompiler = "0.5"
+landlock = "0.4.8"
 vt100 = "0.18.1"
 
 [dev-dependencies]

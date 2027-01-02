@@ -496,8 +496,8 @@ processes run at nice 10, so a busy job does not starve the worker.
   `--permission-mode plan` (plan-only turn); any other mode passes no
   `--permission-mode` flag. The antigravity `--mode` flag is never passed (the claude
   CLI rejects it), `--verbose` is mandatory for `-p --output-format
-  stream-json`, the model is passed as `--model <name>` exactly like antigravity, and
-  a retry resumes the harness conversation via `--resume <conversation_id>`.
+  stream-json`, the model and the effort are passed as `--model <name>` and
+  `--effort <effort>` exactly like antigravity, and a retry resumes the harness conversation via `--resume <conversation_id>`.
 - **Session mode** has two transports, fixed per session at creation and never
   changed by a resume: `pty_remote_control` (the supervisor PTY with
   `--remote-control`, §4.6; required for sessions that must be reachable from
@@ -508,7 +508,7 @@ processes run at nice 10, so a busy job does not starve the worker.
 - **Every start uses `--standalone`**: without it the program starts a background
   server that is never stopped and keeps several hundred megabytes of memory.
 - **Job mode** invokes headless `opencode run --standalone --format json [--model
-  provider/model] [--session <id>] --auto` with the process cwd set to the job
+  provider/model[#effort]] [--session <id>] --auto` with the process cwd set to the job
   worktree. The prompt is
   delivered over piped stdin (closed after writing; `opencode run` reads
   `Bun.stdin.text()` when stdin is not a TTY and accepts an empty positional
@@ -1760,8 +1760,8 @@ auto-detected; no configured priority list.
 
 | Backend | Enforcement | Failure action |
 |---|---|---|
-| `gvisor` | unprivileged namespaces (user/PID/mount/IPC/UTS), fresh procfs, per-mount read-only remount of the whole tree (default-deny; a recursive `MS_REMOUNT` is a no-op beyond the root, so every mount from `/proc/self/mountinfo` is remounted individually), fresh tmpfs over the shared `/tmp`, private tmpfs on private tmp and `/dev/shm`; session grants applied as mounts | fail closed (exit 125) on any setup failure |
-| `kata` | requires Landlock ABI ≥ 6 (first with `LANDLOCK_SCOPE_SIGNAL` + `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`); Landlock allow-list (default-deny), net scoping, private tmpfs on `/dev/shm` (best effort, a failure only warns and leaves `/dev/shm` read-only), subreaper supervision | fail closed (125) if ABI < 6 or setup fails |
+| `gvisor` | unprivileged namespaces (user/PID/mount/IPC/UTS) and a fresh procfs, then **bubblewrap** builds a fresh root in mount order: read-only bind of the whole tree first (`--ro-bind / /`, default-deny), fresh `/proc` + `/dev`, tmpfs over the shared `/tmp` and `/dev/shm`, per-policy writable paths rebound read-write (shallowest first), ro paths and credentials (`ro_binds`, ssh copies) read-only, each hidden directory overmounted by an empty tmpfs followed immediately by its preserved children bound back (shallowest first, so nested hides and grants work), hidden files replaced by `/dev/null`; the secret and the transformed policy enter via `--file` fds at `0400`; the in-namespace `sandbox-stage` runs as PID 1. Setup failure (no `exit-code` on the `--json-status-fd`) maps to exit 125 ('command never ran'); a real exit-code is passed through; session grants are folded into the policy and applied as mounts | fail closed (exit 125) on any setup failure |
+| `kata` | requires Landlock ABI ≥ 6 (first with `LANDLOCK_SCOPE_SIGNAL` + `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`); a Landlock allow-list built with the `landlock` crate (default-deny; every allowed ro/rw/shared_rw path plus `/proc`, `/dev` and the private tmp, added by their own `O_PATH` fd so file-vs-directory flags are chosen TOCTOU-free; `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/tty` read/write), net scoping (`Scope::Signal` + `Scope::AbstractUnixSocket`), private tmpfs on `/dev/shm` (best effort, a failure only warns and leaves `/dev/shm` read-only), subreaper supervision | fail closed (125) if ABI < 6 or setup fails |
 | `runc` | single primitive, probe-driven: userns+fresh-procfs → gvisor-style namespaces (no Landlock); else Landlock ABI>0 → Landlock+subreaper (no namespaces). Namespaces win when both available | fail closed (125) if neither supported |
 | `native` | no confinement (tests only) | only via explicit override |
 

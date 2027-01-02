@@ -33,7 +33,7 @@ Use **Pause** when you expect to continue later, **Interrupt** when you want to 
 | **Export** | — | You want to download the Job's changes as `<name>.tar.gz` (prompts **Commit and Export** if uncommitted changes exist). |
 | **Delete Untracked Files** | `discard` | You want to remove specific newly created files from the worktree. |
 | **Clean** | `clean` | Temporary worker state for the Job should be cleaned. |
-| **Kill** | `kill` | A running Job must stop immediately and will not be paused. |
+| **Kill** | `kill` | A Job must stop immediately and will not be paused. A Job that has not started yet ends without running. |
 
 Actions appear only when the Agent's engine supports them; items labeled `emulated` are simulated by kubeadp when an engine lacks a native command.
 

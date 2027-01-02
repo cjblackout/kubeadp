@@ -820,6 +820,11 @@ impl Engine for ClaudeCodeEngine {
             args.push(m.clone());
         }
 
+        if let Some(effort) = job.effort.as_deref().filter(|e| !e.is_empty()) {
+            args.push("--effort".to_string());
+            args.push(effort.to_string());
+        }
+
         // The harness-owned `mcp-a2a` server is the agent's only way to send
         // A2A messages (SPEC §8); the Agent's npm MCP servers ride along in
         // the same `--mcp-config` document.
@@ -3839,6 +3844,7 @@ exit 0
         let mut meta = test_job_meta("claude-start-1", Path::new("/tmp/claude-wt"));
         meta.mode = "normal".to_string();
         meta.model = Some("claude-3-5-sonnet-20241022".to_string());
+        meta.effort = Some("high".to_string());
 
         let plan = engine
             .job_command(
@@ -3863,6 +3869,8 @@ exit 0
                 "--verbose",
                 "--model",
                 "claude-3-5-sonnet-20241022",
+                "--effort",
+                "high",
             ]
             .into_iter()
             .map(String::from)

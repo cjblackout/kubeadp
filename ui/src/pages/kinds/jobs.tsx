@@ -70,6 +70,7 @@ export const jobTabs: DetailTab<Job>[] = [
     id: 'diff',
     label: 'Diff',
     icon: iconDiff(),
+    padding: 'px-6 py-5',
     hidden: (ctx) => jobLost(ctx.item),
     render: (ctx) => <JobDiffViewer namespace={ctx.namespace!} name={ctx.name} />,
   },
@@ -77,6 +78,7 @@ export const jobTabs: DetailTab<Job>[] = [
     id: 'files',
     label: 'Files',
     icon: iconFile(),
+    padding: 'px-6 py-5',
     hidden: (ctx) => jobLost(ctx.item),
     render: (ctx) => (
       <FilesViewer
@@ -92,6 +94,7 @@ export const jobTabs: DetailTab<Job>[] = [
     id: 'todo',
     label: 'To-Do List',
     icon: iconList(),
+    padding: 'px-6 py-5',
     hidden: (ctx) => jobLost(ctx.item),
     render: (ctx) => <JobTodoViewer namespace={ctx.namespace!} name={ctx.name} />,
   },
@@ -122,6 +125,7 @@ export const jobTabs: DetailTab<Job>[] = [
     id: 'access',
     label: 'Access',
     icon: iconLock(),
+    padding: 'px-6 py-5',
     render: (ctx) => (
       <AccessTab
         ownerKind="jobs"
@@ -452,6 +456,7 @@ export const jobsKind: ResourceDetailKindSpec<Job> = {
       />,
       <JobActions key="job-actions" ctx={ctx} />,
     ],
+    editButton: (ctx) => <JobEditName ctx={ctx} />,
     raw: {
       queryKey: (ns, name) => ['job', ns, name],
       loadYaml: (ns, name) => api.getJobYaml(ns!, name!),
@@ -463,17 +468,12 @@ export const jobsKind: ResourceDetailKindSpec<Job> = {
   },
 };
 
-/** Header actions of a job: Stop / Rerun / Edit display name and their dialogs
- *  (they share their open state, so they live in one component). */
+/** Header actions of a job: Stop (with its dialog) and Rerun. */
 function JobActions({ ctx }: { ctx: DetailContext<Job> }) {
   const job = ctx.item;
   const [stopOpen, setStopOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [editMsg, setEditMsg] = useState<string | null>(null);
   const phase = job.phase;
   const showStop = ['Running', 'Queued', 'Pending'].includes(phase);
-  const showEdit = phase !== 'Completed' && phase !== 'Failed';
 
   const stop = useMutation({
     mutationFn: () => api.stopJob(job.namespace, job.name),
@@ -483,17 +483,6 @@ function JobActions({ ctx }: { ctx: DetailContext<Job> }) {
       ctx.invalidate();
     },
     onError: (e: Error) => ctx.addToast(`Failed to stop job: ${e.message}`, 'error'),
-  });
-
-  const edit = useMutation({
-    mutationFn: () =>
-      api.patchJobDisplayName(job.namespace, job.name, editName.trim(), job.generation),
-    onSuccess: () => {
-      setEditOpen(false);
-      ctx.addToast(`Job "${job.name}" display name updated`, 'success');
-      ctx.invalidate();
-    },
-    onError: (e: Error) => setEditMsg(e.message),
   });
 
   return (
@@ -509,16 +498,6 @@ function JobActions({ ctx }: { ctx: DetailContext<Job> }) {
       >
         <RestartIcon />
       </ActionIconButton>
-      {showEdit && (
-        <EditIconButton
-          label="Edit Display Name"
-          onClick={() => {
-            setEditName(job.displayName || '');
-            setEditMsg(null);
-            setEditOpen(true);
-          }}
-        />
-      )}
       <ConfirmDialog
         open={stopOpen}
         title="Stop Job"
@@ -533,6 +512,38 @@ function JobActions({ ctx }: { ctx: DetailContext<Job> }) {
         busy={stop.isPending}
         onConfirm={() => stop.mutate()}
         onCancel={() => setStopOpen(false)}
+      />
+    </>
+  );
+}
+
+function JobEditName({ ctx }: { ctx: DetailContext<Job> }) {
+  const job = ctx.item;
+  const [editOpen, setEditOpen] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editMsg, setEditMsg] = useState<string | null>(null);
+
+  const edit = useMutation({
+    mutationFn: () =>
+      api.patchJobDisplayName(job.namespace, job.name, editName.trim(), job.generation),
+    onSuccess: () => {
+      setEditOpen(false);
+      ctx.addToast(`Job "${job.name}" display name updated`, 'success');
+      ctx.invalidate();
+    },
+    onError: (e: Error) => setEditMsg(e.message),
+  });
+
+  if (job.phase === 'Completed' || job.phase === 'Failed') return null;
+  return (
+    <>
+      <EditIconButton
+        label="Edit Display Name"
+        onClick={() => {
+          setEditName(job.displayName || '');
+          setEditMsg(null);
+          setEditOpen(true);
+        }}
       />
       <ConfirmDialog
         open={editOpen}

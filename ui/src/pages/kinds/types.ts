@@ -94,7 +94,7 @@ export interface DetailTab<T> {
   icon: React.ReactNode;
   count?: (ctx: DetailContext<T>) => number | undefined;
   hidden?: (ctx: DetailContext<T>) => boolean;
-  /** Padding for this tab's content inside the frame. Defaults to `px-6 py-5`. */
+  /** Padding for a tab whose content brings none. */
   padding?: string;
   render: (ctx: DetailContext<T>) => React.ReactNode;
 }
@@ -152,6 +152,8 @@ export interface ResourceDetailSpec<T> {
   deletingLabel?: string;
   /** Extra header action buttons (before Raw/Edit/Delete), in order. */
   actionButtons?: (ctx: DetailContext<T>) => React.ReactNode[];
+  /** Edit button for a kind that has no edit page; same place as the link. */
+  editButton?: (ctx: DetailContext<T>) => React.ReactNode;
   raw: {
     queryKey: (ns: string | undefined, name: string, isCluster: boolean) => unknown[];
     loadYaml: (ns: string | undefined, name: string, item: T) => Promise<string>;

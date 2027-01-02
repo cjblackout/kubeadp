@@ -72,7 +72,6 @@ function memberColumns(ns: string): ResourceColumn<Team['members'][number]>[] {
     {
       key: 'activeJobs',
       label: 'Active Jobs',
-      mobileLabel: 'Jobs',
       align: 'right',
       render: (m) => <span className="text-stone-600">{m.activeJobs}</span>,
     },

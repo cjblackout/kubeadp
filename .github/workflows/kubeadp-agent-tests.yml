@@ -72,12 +72,20 @@ jobs:
             ${{ runner.os }}-cargo-blackbox-
       - name: Build release binaries
         run: cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
+      # The sandbox is implemented with bubblewrap: install it for the real
+      # sandbox cases (T196, T197).
+      - name: Install bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
       # The sandbox test applies the real mount plan in a user namespace.
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The image has this folder for the credentials of a run.
       - name: Folder for the credentials of a run
         run: sudo install -d -m 1777 /etc/kubeadp-run
+      - name: Mount plan of the sandbox in a real bubblewrap
+        env:
+          KUBEADP_TEST_BWRAP_REQUIRED: "1"
+        run: cargo test --release --manifest-path src/kubeadp-agent/Cargo.toml --lib sandbox::bwrap::tests::exec_
       - name: Run CLI black-box suite
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release

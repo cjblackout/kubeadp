@@ -192,6 +192,43 @@ pub fn copy_client_config(ssh_dir: &Path, stage: &Path) {
     }
 }
 
+/// Stages a user-owned copy of the pod's ssh client configuration for a run
+/// and returns the (source, destination) bind pairs that expose it at the
+/// original paths, together with the guard keeping the staging directory alive
+/// (the bind sources live on it). Returns `None` when the pod has no `/etc/ssh`
+/// to copy, when the stage cannot be created, or when no original path matches
+/// a copy (nothing to replace). The staging is lenient: a failure to copy never
+/// fails the run (matching [`copy_client_config`]).
+///
+/// The stage lives under `/var/tmp` (a directory every container image
+/// provides) rather than `/tmp`: the sandbox overmounts `/tmp` with a fresh
+/// tmpfs before the config binds are applied, so a stage sourced from `/tmp`
+/// would resolve to the empty tmpfs and the binds would fail.
+pub fn ssh_pairs_for_run() -> Option<(tempfile::TempDir, Vec<(PathBuf, PathBuf)>)> {
+    if !is_dir(Path::new(SSH_CLIENT_DIR)) {
+        return None;
+    }
+    let stage = match tempfile::Builder::new()
+        .prefix("kubeadp-ssh-")
+        .tempdir_in(Path::new("/var/tmp"))
+    {
+        Ok(d) => d,
+        Err(e) => {
+            super::note(&format!(
+                "kubeadp-agent sandbox warning: cannot create the ssh configuration stage: {e}; \
+                 the run starts with the pod ssh configuration"
+            ));
+            return None;
+        }
+    };
+    copy_client_config(Path::new(SSH_CLIENT_DIR), stage.path());
+    let pairs = exposed_pairs(stage.path(), Path::new(SSH_CLIENT_DIR));
+    if pairs.is_empty() {
+        return None;
+    }
+    Some((stage, pairs))
+}
+
 /// The (source, destination) pairs that must be bound so that the run sees
 /// the copies at the original paths: the `ssh_config` file and the
 /// `ssh_config.d` directory, each only when the stage copy exists and the

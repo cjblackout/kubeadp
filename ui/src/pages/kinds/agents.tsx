@@ -719,6 +719,7 @@ const agentTabs: DetailTab<Agent>[] = [
     label: 'Sessions',
     icon: iconMonitor(),
     hidden: (ctx) => !agentHostsSessions(ctx.item),
+   
     render: (ctx) => (
       <SessionDrawer
         namespace={ctx.item.namespace}
@@ -734,21 +735,15 @@ const agentTabs: DetailTab<Agent>[] = [
     label: 'Terminal',
     icon: iconTerminal(),
     hidden: (ctx) => !ctx.item.serverStatus?.ready,
-    render: (ctx) => (
-      <div className="p-4">
-        <TerminalPanel namespace={ctx.item.namespace} agentName={ctx.item.name} defaultMode="expanded" />
-      </div>
-    ),
+    padding: 'p-4',
+    render: (ctx) => <TerminalPanel namespace={ctx.item.namespace} agentName={ctx.item.name} defaultMode="expanded" />,
   },
   {
     id: 'logs',
     label: 'Logs',
     icon: iconList(),
-    render: (ctx) => (
-      <div className="p-4">
-        <AgentPodLogsViewer namespace={ctx.namespace!} agentName={ctx.name} />
-      </div>
-    ),
+    padding: 'p-4',
+    render: (ctx) => <AgentPodLogsViewer namespace={ctx.namespace!} agentName={ctx.name} />,
   },
   { id: 'models', label: 'Models', icon: iconGrid(), render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="models" /> },
   { id: 'quota', label: 'Quota', icon: iconClock(), render: (ctx) => <AgentWorkerTabs agent={ctx.item} tab="quota" /> },
