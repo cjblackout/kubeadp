@@ -167,16 +167,18 @@ def run_apply(ctx, engine) -> None:
                  "env": "J593_TOKEN", "state": "Delivered"},
                 "the delivered credential reports its origin and the Secret")
 
-        # Effect 2: the context ConfigMap the controller rendered carries the
-        # context-hash annotation (context_processor.go).
+        # Effect 2: the agent Deployment pod template carries the
+        # context-hash annotation computed from <ag>-server-context
+        # (agent_controller.go:599-601, context_processor.go:28).
         def _context_hash():
-            cm = c.env.cluster.get("configmap", ag + "-server-context", ns) or {}
-            return _ann(cm).get("kubeadp.io/context-hash", "")
+            dep = c.env.cluster.get("deployment", ag + "-server", ns) or {}
+            tpl_meta = ((dep.get("spec") or {}).get("template") or {}).get("metadata") or {}
+            return _ann({"metadata": tpl_meta}).get("kubeadp.io/context-hash", "")
         poll_until(_context_hash, timeout=120.0, interval=2.0,
-                   desc="the context ConfigMap carries the context hash")
+                   desc="the agent deployment pod template carries the context hash")
         c.prove_pattern("kubeadp_io", "kubeadp.io/context-hash", _context_hash(),
                         r"^[0-9a-f]{16,}$",
-                        "the controller records the context content hash")
+                        "the controller records the context content hash on the pod template")
 
         # Effect 3: the session carries the applied-session record
         # (agentsession_apply.go recordAppliedSession: applied+<ConfigHash>).

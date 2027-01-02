@@ -100,43 +100,72 @@ def _restart_requeue(ctx, name, tag):
                 observed=phase)
 
 
+def _make_capped_agent(ctx, engine, case_tag, cleanup):
+    """Create a dedicated maxConcurrentJobs=1 agent so retried runs stay
+    Queued behind a j5_stall holder until acted on."""
+    ns = ctx.env.namespace
+    cap = "sys-%s-%s" % (case_tag, engine)
+    cluster = ctx.env.cluster
+    cleanup.add(lambda: cluster.delete_agent(cap, ns), "delete agent " + cap)
+    cluster.create_agent(cap, ns, {"maxConcurrentJobs": 1})
+    return cap
+
+
+def _hold_slot(ctx, engine, case_id, cap, cleanup):
+    """Start a j5_stall holder on a maxConcurrentJobs=1 agent and wait for
+    Running so the next retried job stays in Queued."""
+    ns = ctx.env.namespace
+    holder = ctx.env.create_job(
+        case_id, engine, "j5_stall", "scenario:j5_stall", agent=cap,
+        wait_terminal=False)["metadata"]["name"]
+    cleanup.add(lambda n=holder: ctx.env.cluster.delete_job(n, ns),
+                "delete job " + holder)
+    _poll_phase(ctx, holder, "Running", timeout=240.0)
+    return holder
+
+
 def run_failed_retry(ctx, engine):
     """A failed run retries, then the worker restarts; another one retries
     and is killed while it waits."""
     with CleanupStack() as cleanup:
+        cap = _make_capped_agent(ctx, engine, "j459-01", cleanup)
         failed_a = ctx.env.create_job(
             "J459-01", engine, "j5_model_error", "scenario:j5_model_error",
-            wait_terminal=True)["metadata"]["name"]
+            agent=cap, wait_terminal=True)["metadata"]["name"]
         cleanup.add(lambda n=failed_a: ctx.env.cluster.delete_job(n, ctx.env.namespace),
                     "delete job " + failed_a)
         _st = (ctx.env.cluster.get("job", failed_a, ctx.env.namespace) or {}).get("status") or {}
         ctx.assert_eq("j459.failed-a.phase", _phase(ctx, failed_a), "Failed",
                       detail="the fault run did not fail (phase=%r worker.status=%r; truth.py:1383-1391)"
                              % (_st.get("phase"), (_st.get("worker") or {}).get("status")))
-        _retry_queued(ctx, failed_a, "Failed", "fa")
-        _restart_requeue(ctx, failed_a, "fa")
-        _kill(ctx, failed_a, "fa")
 
         failed_b = ctx.env.create_job(
             "J459-01", engine, "j5_model_error", "scenario:j5_model_error",
-            wait_terminal=True)["metadata"]["name"]
+            agent=cap, wait_terminal=True)["metadata"]["name"]
         cleanup.add(lambda n=failed_b: ctx.env.cluster.delete_job(n, ctx.env.namespace),
                     "delete job " + failed_b)
         ctx.assert_eq("j459.failed-b.phase", _phase(ctx, failed_b), "Failed",
                       detail="the fault run did not fail")
+
+        _hold_slot(ctx, engine, "J459-01", cap, cleanup)
         _retry_queued(ctx, failed_b, "Failed", "fb")
         _kill(ctx, failed_b, "fb")
+
+        _retry_queued(ctx, failed_a, "Failed", "fa")
+        _restart_requeue(ctx, failed_a, "fa")
+        _kill(ctx, failed_a, "fa")
 
 
 def run_completed_retry(ctx, engine):
     """A finished run retries; the restart, the kill and the stop each
     follow a retry while it waits in the queue."""
     with CleanupStack() as cleanup:
+        cap = _make_capped_agent(ctx, engine, "j459-02", cleanup)
         names = {}
         for tag in ("ca", "cb", "cc"):
             job = ctx.env.create_job(
                 "J459-02", engine, "noop", "scenario:noop",
-                wait_terminal=True)["metadata"]["name"]
+                agent=cap, wait_terminal=True)["metadata"]["name"]
             names[tag] = job
             cleanup.add(lambda n=job: ctx.env.cluster.delete_job(n, ctx.env.namespace),
                         "delete job " + job)
@@ -144,15 +173,16 @@ def run_completed_retry(ctx, engine):
                           "Completed",
                           detail="the run did not finish")
 
-        _retry_queued(ctx, names["ca"], "Completed", "ca")
-        _restart_requeue(ctx, names["ca"], "ca")
-        _kill(ctx, names["ca"], "ca")
-
+        _hold_slot(ctx, engine, "J459-02", cap, cleanup)
         _retry_queued(ctx, names["cb"], "Completed", "cb")
         _kill(ctx, names["cb"], "cb")
 
         _retry_queued(ctx, names["cc"], "Completed", "cc")
         _stop(ctx, names["cc"], "cc")
+
+        _retry_queued(ctx, names["ca"], "Completed", "ca")
+        _restart_requeue(ctx, names["ca"], "ca")
+        _kill(ctx, names["ca"], "ca")
 
 
 CASES = [

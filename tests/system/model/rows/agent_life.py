@@ -662,11 +662,18 @@ def agent_hosts_and_refuses(world, engine=None, hosts=None, **_):
             ctx.assert_true("agent-host.session.created", 200 <= code < 300,
                             "an AgentSession for the agent was created")
             session = sname
-            ctx.env.rest.post_json(
+            _within(world, lambda: bool(
+                ((_clu(world).get("agentsession", sname, ns) or {})
+                 .get("status") or {}).get("sessionId")), 180.0)
+            scode, sbody = ctx.env.rest.post_json(
                 "/api/v1/namespaces/%s/agentsessions/%s/start" % (ns, sname), {})
-            ctx.assert_true("agent-host.session.run",
-                            _within(world, lambda: _session_phase(world, sname) == "Running", 180.0),
-                            "a session runs on an agent that hosts sessions")
+            ctx.assert_in("agent-host.session.start", scode, (200, 202),
+                          "session start accepted: %r" % (sbody,))
+            ctx.assert_true(
+                "agent-host.session.run",
+                _within(world, lambda: _session_phase(world, sname) == "Running", 180.0),
+                "a session runs on an agent that hosts sessions (status=%r)"
+                % ((_clu(world).get("agentsession", sname, ns) or {}).get("status"),))
         else:
             ctx.assert_eq("agent-host.session.rest-refused", code, 422,
                           "REST refuses creating a session on an agent that does not host sessions")

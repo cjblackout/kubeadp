@@ -182,14 +182,54 @@ def run_restarted_queue_ends(ctx, engine):
         _poll_phase(ctx, started, "Completed", timeout=120.0)
 
 
+def _make_capped_agent(ctx, engine, case_tag, cleanup):
+    """Create a dedicated maxConcurrentJobs=1 agent so retried runs stay
+    Queued behind a j5_stall holder until released."""
+    ns = ctx.env.namespace
+    cap = "sys-%s-%s" % (case_tag, engine)
+    cluster = ctx.env.cluster
+    cleanup.add(lambda: cluster.delete_agent(cap, ns), "delete agent " + cap)
+    cluster.create_agent(cap, ns, {"maxConcurrentJobs": 1})
+    return cap
+
+
+def _hold_slot(ctx, engine, case_id, cap, cleanup):
+    """Start a j5_stall holder on a maxConcurrentJobs=1 agent and wait for
+    Running so the next retried job stays in Queued."""
+    ns = ctx.env.namespace
+    holder = ctx.env.create_job(
+        case_id, engine, "j5_stall", "scenario:j5_stall", agent=cap,
+        wait_terminal=False)["metadata"]["name"]
+    cleanup.add(lambda n=holder: ctx.env.cluster.delete_job(n, ns),
+                "delete job " + holder)
+    _poll_phase(ctx, holder, "Running", timeout=240.0)
+    return holder
+
+
+def _release_slot(ctx, cap, holder):
+    """Free the j5_stall holder slot and wait for the controller to dequeue."""
+    ns = ctx.env.namespace
+    ctx.env.cluster.free_job(holder, ns)
+    _poll_phase(ctx, holder, "Completed", timeout=180.0)
+    ctx.env.cluster.dequeue(ns, cap)
+
+
 def run_queued_end_retry(ctx, engine):
     """A run killed or stopped while it waits in the queue retries."""
     with CleanupStack() as cleanup:
-        killed = _make_failed(ctx, engine, "J465-02", "j5_model_error", cleanup)
+        cap = _make_capped_agent(ctx, engine, "j465-02", cleanup)
+        killed = _make_failed(ctx, engine, "J465-02", "j5_model_error", cleanup,
+                              agent=cap)
         _st = (ctx.env.cluster.get("job", killed, ctx.env.namespace) or {}).get("status") or {}
         ctx.assert_eq("j465.kill.failed", _phase(ctx, killed), "Failed",
                       detail="the fault run did not fail (phase=%r worker.status=%r; truth.py:1383-1391)"
                              % (_st.get("phase"), (_st.get("worker") or {}).get("status")))
+        stopped = _make_failed(ctx, engine, "J465-02", "j5_model_error", cleanup,
+                               agent=cap)
+        ctx.assert_eq("j465.stop.failed", _phase(ctx, stopped), "Failed",
+                      detail="the fault run did not fail")
+        _hold_slot(ctx, engine, "J465-02", cap, cleanup)
+
         _retry_queued(ctx, killed, "Failed", "kill")
         code, status = _post_action(ctx, killed, "/kill", {}, "kill")
         ctx.assert_eq("j465.kill.post", code, 200,
@@ -201,9 +241,6 @@ def run_queued_end_retry(ctx, engine):
                     observed=phase)
         _retry_queued(ctx, killed, "Completed", "kill2")
 
-        stopped = _make_failed(ctx, engine, "J465-02", "j5_model_error", cleanup)
-        ctx.assert_eq("j465.stop.failed", _phase(ctx, stopped), "Failed",
-                      detail="the fault run did not fail")
         _retry_queued(ctx, stopped, "Failed", "stop")
         code, status = _post_action(ctx, stopped, "/stop", {}, "stop")
         ctx.assert_eq("j465.stop.post", code, 200,
@@ -219,24 +256,31 @@ def run_queued_end_retry(ctx, engine):
 def run_queued_start_user(ctx, engine):
     """A kill, a stop and a pause each follow the start from the queue."""
     with CleanupStack() as cleanup:
-        for tag, path, action in (("kill", "/kill", "kill"),
-                                  ("stop", "/stop", "stop")):
-            job = _make_failed(ctx, engine, "J465-03", "j5_model_error", cleanup)
+        cap = _make_capped_agent(ctx, engine, "j465-03", cleanup)
+        jobs = {}
+        for tag in ("kill", "stop", "pause"):
+            job = _make_failed(ctx, engine, "J465-03", "j5_model_error", cleanup,
+                               agent=cap)
             ctx.assert_eq("j465.%s.failed" % tag, _phase(ctx, job), "Failed",
                           detail="the fault run did not fail")
+            jobs[tag] = job
+
+        for tag, path, action in (("kill", "/kill", "kill"),
+                                  ("stop", "/stop", "stop")):
+            job = jobs[tag]
+            holder = _hold_slot(ctx, engine, "J465-03", cap, cleanup)
             _retry_queued(ctx, job, "Failed", tag, scenario="j5_stall")
-            ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+            _release_slot(ctx, cap, holder)
             _observe_running(ctx, job)
             code, status = _post_action(ctx, job, path, {}, action)
             ctx.assert_eq("j465.%s.post" % tag, code, 200,
                           detail="the %s was refused: %s" % (action, str(status)[:200]))
             _finish_observed(ctx, job, tag, "Completed", action)
 
-        job = _make_failed(ctx, engine, "J465-03", "j5_model_error", cleanup)
-        ctx.assert_eq("j465.pause.failed", _phase(ctx, job), "Failed",
-                      detail="the fault run did not fail")
+        job = jobs["pause"]
+        holder = _hold_slot(ctx, engine, "J465-03", cap, cleanup)
         _retry_queued(ctx, job, "Failed", "pause", scenario="j5_stall")
-        ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+        _release_slot(ctx, cap, holder)
         _observe_running(ctx, job)
         code, status = _post_action(ctx, job, "/pause", {}, "pause")
         ctx.assert_eq("j465.pause.post", code, 200,
@@ -257,13 +301,21 @@ def run_queued_start_fork_lost(ctx, engine):
     """A fork and the purged worker record each follow the start from the
     queue."""
     with CleanupStack() as cleanup:
-        forked = _make_failed(ctx, engine, "J465-04", "j5_model_error", cleanup)
+        cap = _make_capped_agent(ctx, engine, "j465-04", cleanup)
+        forked = _make_failed(ctx, engine, "J465-04", "j5_model_error", cleanup,
+                              agent=cap)
         _st = (ctx.env.cluster.get("job", forked, ctx.env.namespace) or {}).get("status") or {}
         ctx.assert_eq("j465.fork.failed", _phase(ctx, forked), "Failed",
                       detail="the fault run did not fail (phase=%r worker.status=%r; truth.py:1383-1391)"
                              % (_st.get("phase"), (_st.get("worker") or {}).get("status")))
+        lost = _make_failed(ctx, engine, "J465-04", "j5_model_error", cleanup,
+                            agent=cap)
+        ctx.assert_eq("j465.lost.failed", _phase(ctx, lost), "Failed",
+                      detail="the fault run did not fail")
+
+        holder = _hold_slot(ctx, engine, "J465-04", cap, cleanup)
         _retry_queued(ctx, forked, "Failed", "fork", scenario="j5_stall")
-        ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+        _release_slot(ctx, cap, holder)
         _observe_running(ctx, forked)
         code, body = ctx.env.rest.post_json(
             _BASE % (ctx.env.namespace, forked) + "/fork", {})
@@ -294,11 +346,9 @@ def run_queued_start_fork_lost(ctx, engine):
                 _post_action(ctx, n, "/kill", {}, "kill")
                 _poll_phase(ctx, n, "Completed", timeout=120.0)
 
-        lost = _make_failed(ctx, engine, "J465-04", "j5_model_error", cleanup)
-        ctx.assert_eq("j465.lost.failed", _phase(ctx, lost), "Failed",
-                      detail="the fault run did not fail")
+        holder = _hold_slot(ctx, engine, "J465-04", cap, cleanup)
         _retry_queued(ctx, lost, "Failed", "lost", scenario="j5_stall")
-        ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+        _release_slot(ctx, cap, holder)
         _observe_running(ctx, lost)
         ctx.env.cluster.purge_job_row(lost, ctx.env.namespace)
         _finish_observed(ctx, lost, "lost", "Failed", "agent-lost")
@@ -308,28 +358,35 @@ def run_queued_start_engine(ctx, engine):
     """The engine finishes a slow run, fails a slow failing one and the
     run's own timeout fires, each after the start from the queue."""
     with CleanupStack() as cleanup:
-        slow = _make_failed(ctx, engine, "J465-05", "j17_slow", cleanup)
+        cap = _make_capped_agent(ctx, engine, "j465-05", cleanup)
+        slow = _make_failed(ctx, engine, "J465-05", "j17_slow", cleanup,
+                            agent=cap)
         ctx.assert_eq("j465.finish.done", _phase(ctx, slow), "Completed",
                       detail="the slow run did not finish")
+        failing = _make_failed(ctx, engine, "J465-05", "j461_slow_fail", cleanup,
+                               agent=cap)
+        ctx.assert_eq("j465.fail.done", _phase(ctx, failing), "Failed",
+                      detail="the fault run did not fail")
+        timed = _make_failed(ctx, engine, "J465-05", "j4_timeout", cleanup,
+                             spec={"timeout": "20s"}, agent=cap)
+        ctx.assert_eq("j465.timeout.done", _phase(ctx, timed), "Completed",
+                      detail="the timed run did not finish")
+
+        holder = _hold_slot(ctx, engine, "J465-05", cap, cleanup)
         _retry_queued(ctx, slow, "Completed", "finish", scenario="j17_slow")
-        ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+        _release_slot(ctx, cap, holder)
         _observe_running(ctx, slow)
         _finish_observed(ctx, slow, "finish", "Completed", "worker-finish")
 
-        failing = _make_failed(ctx, engine, "J465-05", "j461_slow_fail", cleanup)
-        ctx.assert_eq("j465.fail.done", _phase(ctx, failing), "Failed",
-                      detail="the fault run did not fail")
+        holder = _hold_slot(ctx, engine, "J465-05", cap, cleanup)
         _retry_queued(ctx, failing, "Failed", "fail", scenario="j461_slow_fail")
-        ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+        _release_slot(ctx, cap, holder)
         _observe_running(ctx, failing)
         _finish_observed(ctx, failing, "fail", "Failed", "worker-fail")
 
-        timed = _make_failed(ctx, engine, "J465-05", "j4_timeout", cleanup,
-                             spec={"timeout": "20s"})
-        ctx.assert_eq("j465.timeout.done", _phase(ctx, timed), "Completed",
-                      detail="the timed run did not finish")
+        holder = _hold_slot(ctx, engine, "J465-05", cap, cleanup)
         _retry_queued(ctx, timed, "Completed", "timeout", scenario="j4_timeout")
-        ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+        _release_slot(ctx, cap, holder)
         _observe_running(ctx, timed)
         _finish_observed(ctx, timed, "timeout", "Completed", "timeout")
 
@@ -338,11 +395,12 @@ def run_queued_start_faults(ctx, engine):
     """The silent stall and the stall abort each follow the start from the
     queue."""
     with CleanupStack() as cleanup:
+        cap = _make_capped_agent(ctx, engine, "j465-06", cleanup)
         for tag in ("stall", "abort"):
             # A stalled run never ends by itself: abort the original so the
             # retry has a finished run to start from.
             job = ctx.env.create_job(
-                "J465-06", engine, "j5_stall", "scenario:j5_stall",
+                "J465-06", engine, "j5_stall", "scenario:j5_stall", agent=cap,
                 spec=dict(_STALL_SPEC), wait_terminal=False)["metadata"]["name"]
             cleanup.add(lambda n=job: ctx.env.cluster.delete_job(n, ctx.env.namespace),
                         "delete job " + job)
@@ -350,8 +408,9 @@ def run_queued_start_faults(ctx, engine):
             ctx.env.cluster.stall_abort(job, ctx.env.namespace, attempts=1)
             ctx.assert_eq("j465.%s.failed" % tag, _phase(ctx, job), "Failed",
                           detail="the aborted run did not fail")
+            holder = _hold_slot(ctx, engine, "J465-06", cap, cleanup)
             _retry_queued(ctx, job, "Failed", tag, scenario="j5_stall")
-            ctx.env.cluster.dequeue(ctx.env.namespace, "mock-agent")
+            _release_slot(ctx, cap, holder)
             _observe_running(ctx, job)
             if tag == "stall":
                 phase = _phase(ctx, job)
@@ -375,7 +434,8 @@ def run_queued_start_unreachable(ctx, engine):
         cleanup.add(lambda: cluster.delete_agent(agent, ns),
                     "delete agent " + agent)
         cluster.create_agent(agent, ns, {"engine": engine,
-                                         "workspaceDir": "/workspace"})
+                                         "workspaceDir": "/workspace",
+                                         "maxConcurrentJobs": 1})
         stored_a = ((cluster.get("agent", agent, ns) or {}).get("spec") or {})
         ctx.assert_eq("j465.agent.stored", stored_a.get("engine", ""), engine,
                       detail="the agent did not store its engine")
@@ -385,8 +445,9 @@ def run_queued_start_unreachable(ctx, engine):
         ctx.assert_eq("j465.unreach.failed", _phase(ctx, job), "Failed",
                       detail="the fault run did not fail (phase=%r worker.status=%r; truth.py:1383-1391)"
                              % (_st.get("phase"), (_st.get("worker") or {}).get("status")))
+        holder = _hold_slot(ctx, engine, "J465-07", agent, cleanup)
         _retry_queued(ctx, job, "Failed", "unreach", scenario="j5_stall")
-        ctx.env.cluster.dequeue(ctx.env.namespace, agent)
+        _release_slot(ctx, agent, holder)
         _observe_running(ctx, job)
 
         pods = cluster.list_labeled("pod", ns, "kubeadp.io/agent", agent)
@@ -425,7 +486,14 @@ def run_ended_retry(ctx, engine):
                     "delete job " + lost)
         ctx.env.cluster.purge_job_row(lost, ctx.env.namespace)
         _finish_observed(ctx, lost, "lost", "Failed", "agent-lost")
-        _retry_queued(ctx, lost, "Failed", "lost")
+        # SPEC.md:214 & job_actions.go:546-554: a lost job whose worker record
+        # is gone cannot be retried in place (404 job_not_found).
+        lcode, lbody = ctx.env.rest.post_json(
+            _BASE % (ctx.env.namespace, lost) + "/retry",
+            {"prompt": "scenario:noop j465 retry of %s" % lost})
+        ctx.assert_eq("j465.lost.retry.post", lcode, 404,
+                      detail="expected 404 job_not_found for lost job: %s" % str(lbody)[:200])
+        ctx.assert_in("j465.lost.retry.reason", "job_not_found", str(lbody))
 
         killed = _observe_start_j465(ctx, engine, "killed-%s" % engine, "j5_stall")
         cleanup.add(lambda n=killed: ctx.env.cluster.delete_job(n, ctx.env.namespace),
