@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+reports/
+openapi.generated.json
+.pytest_cache/
