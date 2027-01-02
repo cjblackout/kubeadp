@@ -40,7 +40,16 @@ func hasDotDotElement(p string) bool {
 // RenderedWorkerConfig contains generated TOML bytes and Secret env vars.
 // CompactionTOML stays separate so hot reloads never roll the Pod.
 type RenderedWorkerConfig struct {
-	ConfigTOML     []byte
+	// ConfigTOML is the worker config.toml. It deliberately does NOT include a
+	// [compaction] section: compaction lives in its own hot-reloaded ConfigMap
+	// (CompactionTOML) so a changed value reaches a running Pod without a
+	// restart, and so the operator can serve it from the directory-mounted
+	// compaction ConfigMap (never the subPath-mounted config.toml, which a
+	// running Pod cannot see change and which the agent reads only at start).
+	ConfigTOML []byte
+	// CompactionTOML is the [compaction] section rendered separately: every
+	// compaction change leaves the Pod-template hash untouched and reaches a
+	// running Pod without a restart.
 	CompactionTOML []byte
 	EnvVars        []corev1.EnvVar
 	Errors         []WorkerConfigError
@@ -206,6 +215,8 @@ func RenderWorkerConfig(
 	errs := validateWorkerBounds(maxParallel, merged)
 	var envVars []corev1.EnvVar
 	var common commonConfigTOML
+	// The instructions file is set explicitly so the agent distinguishes a
+	// missing ConfigMap/key from unconfigured global instructions.
 	if agent != nil && agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
 		common.InstructionsFile = path.Join(InstructionsMountPath, "global.md")
 	}
@@ -222,6 +233,8 @@ func RenderWorkerConfig(
 			if p.vos == nil {
 				continue
 			}
+			// A literal value goes into TOML; a secret reference becomes a
+			// Secret-derived environment variable the agent reads instead.
 			if p.vos.Value != nil && *p.vos.Value != "" {
 				*p.dst = *p.vos.Value
 			} else if p.vos.SecretKeyRef != nil {
@@ -239,14 +252,22 @@ func RenderWorkerConfig(
 		worker.HindsightEnabled, worker.HindsightTag, worker.HindsightURL, worker.HindsightProfile = h.Enabled, h.Tag, h.URL, h.Profile
 		worker.HindsightAutoRecall, worker.HindsightAutoRetain, worker.HindsightTurnSync = h.AutoRecall, h.AutoRetain, h.TurnSync
 		if h.APIKeySecretRef != nil {
-			envVars = append(envVars, corev1.EnvVar{Name: "AGENT_RUN_HINDSIGHT_API_KEY", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: h.APIKeySecretRef}})
+			envVars = append(envVars, corev1.EnvVar{Name: "AGENT_RUN_HINDSIGHT_API_KEY",
+				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: h.APIKeySecretRef}})
 		}
 	}
 	if a := merged.A2A; a != nil {
-		worker.A2AInterruptMinSecs, worker.A2ALiveStdin, worker.A2ALiveIdleSecs, worker.A2AMCPEnabled = a.InterruptMinSecs, a.LiveStdin, a.LiveIdleSecs, a.MCPEnabled
+		worker.A2AInterruptMinSecs, worker.A2ALiveStdin, worker.A2ALiveIdleSecs, worker.A2AMCPEnabled =
+			a.InterruptMinSecs, a.LiveStdin, a.LiveIdleSecs, a.MCPEnabled
 		worker.A2AAckSecs, worker.A2AForceSecs, worker.A2AEcho, worker.A2AInboxTTLSecs = a.AckSecs, a.ForceSecs, a.Echo, a.InboxTTLDurationSecs
 	}
 
+	// Quota is rendered as a [quota] TOML section so the worker enforces the
+	// same provider quota the operator gates on. Use the SAME deep-merge the
+	// gate uses (mergeQuota) rather than the agent's provider wholesale: an
+	// Agent that sets only enforcement and inherits its budgets from the
+	// template must still render those budgets to the worker. Changing budgets
+	// changes the rendered TOML, the worker-config hash, and rolls the Agent.
 	var effectiveProvider *kubeadpv1alpha1.QuotaProvider
 	if mq := mergeQuota(agentQuota, tmplQuota); mq != nil {
 		effectiveProvider = mq.Provider
@@ -273,6 +294,12 @@ func RenderWorkerConfig(
 	addSec("worker", worker, false)
 
 	var compactionBuf bytes.Buffer
+	// Compaction is rendered separately and served from its own
+	// directory-mounted, hot-reloaded ConfigMap, NOT from the subPath-mounted
+	// config.toml (which a running Pod cannot see change and which the agent
+	// reads only once at start). Because compaction never lands in
+	// config.toml, the worker-config hash never includes it and a compaction
+	// change never rolls the Pod.
 	if c := mergeCompaction(agentCompaction, tmplCompaction, defaultsCompaction); c != nil {
 		if s := encodeTOMLSection("compaction", compactionSectionTOML{
 			Auto: c.Auto, BeforeRetry: c.BeforeRetry, Instructions: c.Instructions,
@@ -285,6 +312,8 @@ func RenderWorkerConfig(
 	return RenderedWorkerConfig{ConfigTOML: buf.Bytes(), CompactionTOML: compactionBuf.Bytes(), EnvVars: envVars, Errors: errs}
 }
 
+// validateWorkerBounds validates the merged worker fields against their
+// supported ranges, returning a typed error per offending key.
 func validateWorkerBounds(maxParallel *int32, m kubeadpv1alpha1.WorkerConfig) []WorkerConfigError {
 	var errs []WorkerConfigError
 	if maxParallel != nil && (*maxParallel < 1 || *maxParallel > 64) {
@@ -312,6 +341,9 @@ func validateWorkerBounds(maxParallel *int32, m kubeadpv1alpha1.WorkerConfig) []
 	return errs
 }
 
+// buildQuotaTOML maps an effective QuotaProvider onto the worker's [quota]
+// TOML section. It returns the section and any validation errors (e.g. a cost
+// budget that does not parse as a number).
 func buildQuotaTOML(p *kubeadpv1alpha1.QuotaProvider) (quotaConfigTOML, []WorkerConfigError) {
 	var q quotaConfigTOML
 	if p == nil {
@@ -459,7 +491,8 @@ func compactionUnsupportedFields(engine string, c *kubeadpv1alpha1.CompactionCon
 	return out
 }
 
-// workerConfigHashForPod hashes config.toml (excluding hot-reloaded compaction).
+// workerConfigHashForPod hashes config.toml (excluding hot-reloaded compaction)
+// so the operator can fingerprint the config served to a Pod.
 func workerConfigHashForPod(configTOML []byte) string {
 	sum := sha256.Sum256(configTOML)
 	return fmt.Sprintf("%x", sum)
