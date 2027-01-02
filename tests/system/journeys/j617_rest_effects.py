@@ -552,6 +552,76 @@ def _case_agent_writes(ctx, engine):
                       "the agent's worker answers again after resume")
 
 
+def _case_cron_lifecycle(ctx, engine):
+    """Create, trigger, update and delete the CronJob, each proven by what a
+    user sees: the stored schedule, the child Job the trigger spawns, the
+    updated schedule, and the CronJob's disappearance from the cluster."""
+    if not _guard(ctx, "j617.cron"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    proj = "j617-cronproj-%s" % engine
+    agent = "j617-cronagent-%s" % engine
+    name = "j617-cron-%s" % engine
+    base = "/api/v1/namespaces/%s/cronjobs" % ns
+
+    def _schedule(obj):
+        return (((obj or {}).get("spec") or {}).get("schedule")) \
+            or (obj or {}).get("schedule") or ""
+
+    with CleanupStack() as cleanup:
+        if ctx.env.cluster.get("project", proj, ns) is None:
+            ctx.env.cluster.create_project(proj, ns, {"displayName": proj})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("project", proj, ns), "project")
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "projects": [{"name": proj}]})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("cronjob", name, ns), "cronjob")
+
+        with ctx.part("POST .../cronjobs/ stores the schedule the case sent"):
+            code, _created = ctx.env.rest.post_json(base + "/", {
+                "name": name, "schedule": "0 0 1 1 *", "agentRef": {"name": agent},
+                "project": proj, "model": "mock/mock-model"})
+            ctx.assert_eq("cron.create.status", code, 201)
+            _c, cron = ctx.env.rest.get_json(base + "/" + name)
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/cronjobs/",
+                      _schedule(cron), "0 0 1 1 *",
+                      "the CronJob is stored with the schedule the case sent")
+
+        with ctx.part("POST .../cronjobs/{name}/trigger spawns a child Job"):
+            code, _t = ctx.env.rest.post_json(base + "/" + name + "/trigger", {})
+            ctx.assert_eq("cron.trigger.status", code, 200)
+
+            def _child():
+                jobs = ctx.env.cluster.list_labeled("job", ns, "kubeadp.io/cronjob", name)
+                return ((jobs[0].get("metadata") or {}).get("name")) if jobs else ""
+
+            poll_until(lambda: bool(_child()), 30.0, name="j617.cron.child")
+            child = _child()
+            ctx.assert_true("cron.trigger.child", child != "",
+                            "no child Job appeared after the trigger")
+            ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/cronjobs/{name}/trigger",
+                      name in child, True,
+                      "the trigger spawns a child Job carrying the CronJob's name")
+
+        with ctx.part("PUT .../cronjobs/{name} updates the schedule"):
+            _c, cron = ctx.env.rest.get_json(base + "/" + name)
+            rv = ((cron or {}).get("metadata") or {}).get("resourceVersion")
+            code, _h, _d = ctx.env.rest.put(base + "/" + name, {
+                "name": name, "schedule": "30 0 2 2 *", "agentRef": {"name": agent},
+                "project": proj, "model": "mock/mock-model", "resourceVersion": rv})
+            ctx.assert_eq("cron.update.status", code, 200)
+            _c, cron = ctx.env.rest.get_json(base + "/" + name)
+            ctx.prove("rest", "PUT /api/v1/namespaces/{namespace}/cronjobs/{name}",
+                      _schedule(cron), "30 0 2 2 *", "the schedule is updated")
+
+        with ctx.part("DELETE .../cronjobs/{name} removes it"):
+            code, _h, _d = ctx.env.rest.delete(base + "/" + name)
+            ctx.assert_eq("cron.delete.status", code, 200)
+            ctx.prove("rest", "DELETE /api/v1/namespaces/{namespace}/cronjobs/{name}",
+                      ctx.env.cluster.get("cronjob", name, ns) is None, True,
+                      "the CronJob is gone from the cluster")
+
+
 CASES = [
     CaseSpec("J617-01", "operator REST list routes show their objects", "J617",
              "the cluster and namespaced list routes return the objects they list",
@@ -578,4 +648,7 @@ CASES = [
               "worker gc, init and jobs-repair report their result, and suspend/resume "
               "flip spec.suspend on the agent",
               _case_agent_writes, engines=("opencode",)),
+              CaseSpec("J617-08", "the CronJob lifecycle is read back and observed", "J617",
+                       "create, trigger, update and delete a CronJob: the stored schedule, the child Job the trigger spawns, the updated schedule, and its disappearance",
+                       _case_cron_lifecycle, engines=("opencode",)),
 ]
