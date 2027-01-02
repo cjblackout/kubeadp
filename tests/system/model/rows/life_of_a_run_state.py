@@ -99,7 +99,7 @@ def _make_job(world, agent: str, engine: str, scenario: str, prompt: str,
               wait_terminal: bool = True) -> str:
     """Create a Job on the named agent and return its name."""
     jname = name or _slug(world, "j", engine)
-    jspec = {"agentRef": {"name": agent}, "project": world.names.get("Project", "mock-project"),
+    jspec = {"agentRef": {"name": agent}, "project": DEFAULT_PROJECT,
              "model": DEFAULT_MODEL, "description": prompt}
     if spec:
         jspec.update(spec)
