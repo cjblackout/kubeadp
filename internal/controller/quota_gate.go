@@ -24,26 +24,38 @@ import (
 	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
-// heldQuotaRefreshInterval bounds provider refreshes for held Jobs per account.
+// heldQuotaRefreshInterval bounds the provider refreshes issued for held Jobs:
+// at most one refresh per provider account per interval, no matter how many
+// held Jobs or how many Agents share the account. It is a var (not a const) so
+// tests can shorten it and the controller can override it via the
+// --quota-held-refresh-interval flag (set once, before the controllers run).
 var heldQuotaRefreshInterval = 10 * time.Minute
 
-// SetHeldQuotaRefreshInterval overrides the held-Job refresh interval when positive.
+// SetHeldQuotaRefreshInterval overrides the interval between held-Job provider
+// refreshes per account. Non-positive values keep the default.
 func SetHeldQuotaRefreshInterval(d time.Duration) {
 	if d > 0 {
 		heldQuotaRefreshInterval = d
 	}
 }
 
-// QuotaKind identifies which workload is being admitted for Warn semantics.
+// QuotaKind identifies which workload is being admitted so the gate can apply
+// the correct Warn semantics: a Job start is held, while a session start or
+// retry is allowed with a warning.
 type QuotaKind string
 
 const (
-	QuotaKindJob     QuotaKind = "job"
-	QuotaKindRetry   QuotaKind = "retry"
+	// QuotaKindJob is a first-time Job start.
+	QuotaKindJob QuotaKind = "job"
+	// QuotaKindRetry is a retry of a finished Job.
+	QuotaKindRetry QuotaKind = "retry"
+	// QuotaKindSession is an AgentSession start.
 	QuotaKindSession QuotaKind = "session"
 )
 
-// quotaWindowSpec is the single table of supported quota windows, defaults, and display names.
+// quotaWindowSpec is the single table of supported quota windows, defaults,
+// and display names. Every window the operator can configure is described here
+// once; the rest of the code looks a window up instead of repeating it.
 type quotaWindowSpec struct {
 	name         kubeadp.QuotaWindowName
 	display      string
@@ -52,11 +64,16 @@ type quotaWindowSpec struct {
 	get          func(*kubeadpv1alpha1.QuotaWindows) *kubeadpv1alpha1.QuotaWindow
 }
 
+// quotaWindowSpecs lists the supported windows (five-hour and weekly) with the
+// default minimum remaining percent and whether the window is paced.
 var quotaWindowSpecs = []quotaWindowSpec{
-	{kubeadp.QuotaWindowFiveHour, "five-hour", 10, false, func(w *kubeadpv1alpha1.QuotaWindows) *kubeadpv1alpha1.QuotaWindow { return w.FiveHour }},
-	{kubeadp.QuotaWindowWeekly, "weekly", 5, true, func(w *kubeadpv1alpha1.QuotaWindows) *kubeadpv1alpha1.QuotaWindow { return w.Weekly }},
+	{kubeadp.QuotaWindowFiveHour, "five-hour", 10, false,
+		func(w *kubeadpv1alpha1.QuotaWindows) *kubeadpv1alpha1.QuotaWindow { return w.FiveHour }},
+	{kubeadp.QuotaWindowWeekly, "weekly", 5, true,
+		func(w *kubeadpv1alpha1.QuotaWindows) *kubeadpv1alpha1.QuotaWindow { return w.Weekly }},
 }
 
+// lookupWindowSpec returns the spec for a window name, or nil when unknown.
 func lookupWindowSpec(name kubeadp.QuotaWindowName) *quotaWindowSpec {
 	for i := range quotaWindowSpecs {
 		if quotaWindowSpecs[i].name == name {
@@ -66,7 +83,8 @@ func lookupWindowSpec(name kubeadp.QuotaWindowName) *quotaWindowSpec {
 	return nil
 }
 
-// QuotaDecision is the operator-side result of evaluating a provider quota.
+// QuotaDecision is the operator-side result of evaluating a provider quota
+// before admitting a workload.
 type QuotaDecision struct {
 	Mode          kubeadpv1alpha1.QuotaEnforcement
 	Allowed       bool
@@ -76,30 +94,51 @@ type QuotaDecision struct {
 	CanUsePercent int32
 	Stale         bool
 	Refreshed     bool
-	Unreadable    bool
-	ReadError     error
-	Snapshot      *kubeadp.QuotaSnapshot
+	// Unreadable is set when the provider quota cannot be read at all: there is
+	// no snapshot yet, or the newest reading is older than staleAfter.
+	Unreadable bool
+	// ReadError is the error of the failed provider-quota read that made the
+	// quota unreadable.
+	ReadError error
+	// Snapshot is the provider snapshot the decision was evaluated on, so
+	// callers can derive when the next start is possible.
+	Snapshot *kubeadp.QuotaSnapshot
 }
 
+// quotaRefreshState tracks the last explicit refresh per account key so the
+// controller refreshes at most once per minRefreshInterval.
 type quotaRefreshState struct{ at time.Time }
 
+// submissionState is the in-flight state of one submission read shared by
+// concurrent and recent admissions of the same Agent and account.
 type submissionState struct {
 	ch   chan struct{}
 	snap *kubeadp.QuotaSnapshot
 	err  error
 }
 
+// QuotaGate evaluates provider quota snapshots before a Job or session is
+// admitted. It is a separate type so the Job controller can embed it without
+// disturbing the existing rate-limit quota path. It is stateless except for the
+// in-memory refresh-throttling maps.
 type QuotaGate struct {
 	mu                        sync.Mutex
 	refresh                   map[string]quotaRefreshState
 	heldRefresh, heldReleased map[string]time.Time
-	cause                     map[string]error
-	subm                      map[string]*submissionState
-	submSnap                  map[string]*kubeadp.QuotaSnapshot
-	submErr                   map[string]error
-	submAt                    map[string]time.Time
+	// cause is the last real reason a quota could not be read, per agent/account
+	// key: a rate-limited read says nothing about it.
+	cause map[string]error
+	// subm tracks in-flight submission reads so concurrent admissions for the
+	// same Agent and account share one provider refresh; submSnap/submErr hold
+	// the last read result and error per key, submAt the time of the last
+	// read so calls within the agent's minRefreshInterval share one reading.
+	subm     map[string]*submissionState
+	submSnap map[string]*kubeadp.QuotaSnapshot
+	submErr  map[string]error
+	submAt   map[string]time.Time
 }
 
+// NewQuotaGate returns a QuotaGate ready for use.
 func NewQuotaGate() *QuotaGate {
 	return &QuotaGate{
 		refresh: make(map[string]quotaRefreshState), heldRefresh: make(map[string]time.Time),
@@ -109,6 +148,10 @@ func NewQuotaGate() *QuotaGate {
 	}
 }
 
+// lastHeldRefresh returns when the provider account was last refreshed for a
+// held Job: the later of the in-memory timestamp and floor. floor must be the
+// newest mirrored snapshot fetch time among all Agents sharing the account, so
+// the "one refresh per interval" bound survives controller restarts.
 func (g *QuotaGate) lastHeldRefresh(accountKey string, floor time.Time) time.Time {
 	g.mu.Lock()
 	t := g.heldRefresh[accountKey]
@@ -119,6 +162,8 @@ func (g *QuotaGate) lastHeldRefresh(accountKey string, floor time.Time) time.Tim
 	return floor
 }
 
+// rememberHeldRefresh records that a held-Job refresh for the account was
+// issued at now (monotonic per account).
 func (g *QuotaGate) rememberHeldRefresh(accountKey string, now time.Time) {
 	g.mu.Lock()
 	if now.After(g.heldRefresh[accountKey]) {
@@ -127,7 +172,9 @@ func (g *QuotaGate) rememberHeldRefresh(accountKey string, now time.Time) {
 	g.mu.Unlock()
 }
 
-// mayReleaseHeldJob allows at most one held-Job release per agent per JobMaxRequeueInterval.
+// mayReleaseHeldJob reports whether a held-Job release is allowed for the
+// agent at now, at most one per agent per JobMaxRequeueInterval, so a backlog
+// of held Jobs starts one at a time. It records the release when it is allowed.
 func (g *QuotaGate) mayReleaseHeldJob(agentKey string, now time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -138,9 +185,27 @@ func (g *QuotaGate) mayReleaseHeldJob(agentKey string, now time.Time) bool {
 	return true
 }
 
-// SubmissionRead returns a submission-time quota snapshot shared by concurrent
-// and recent calls for the same Agent and account (separate from held-Job limits).
-func (g *QuotaGate) SubmissionRead(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent, provider *kubeadpv1alpha1.QuotaProvider, stored *kubeadp.QuotaSnapshot, dryRun bool, now time.Time) (*kubeadp.QuotaSnapshot, error, bool) {
+// SubmissionRead returns a provider quota snapshot read at submission time,
+// shared by concurrent and recent calls for the same Agent and account. It is
+// independent from the start-gate and held-Job refresh maps: admission reads
+// never count against the held-Job refresh bound (the fresh reading still
+// reaches held Jobs, because the worker caches it and the periodic sync
+// mirrors it into Agent status).
+//
+// Semantics:
+//   - dry-run requests never trigger a provider refresh and get no snapshot;
+//   - a refresh already in flight for the key is awaited, not re-issued;
+//   - a reading taken less than provider.MinRefreshInterval ago is returned
+//     as-is, so several submissions share one reading; when a recent read
+//     failed and left no fresh in-memory snapshot, the newer of the last good
+//     in-memory snapshot and the stored snapshot is returned;
+//   - otherwise one provider refresh is issued and its result is shared.
+//
+// The returned error is that of the last failed read for the key (nil when the
+// reading succeeded); the third return value reports whether a snapshot is
+// available, false meaning the caller must fall back to the stored snapshot.
+func (g *QuotaGate) SubmissionRead(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent,
+	provider *kubeadpv1alpha1.QuotaProvider, stored *kubeadp.QuotaSnapshot, dryRun bool, now time.Time) (*kubeadp.QuotaSnapshot, error, bool) {
 	if dryRun {
 		return nil, nil, false
 	}
@@ -163,6 +228,8 @@ func (g *QuotaGate) SubmissionRead(ctx context.Context, worker *kubeadp.Client, 
 		interval = time.Minute
 	}
 	if at, ok := g.submAt[key]; ok && now.Sub(at) < interval {
+		// A recent failed read leaves the last good in-memory snapshot, which
+		// may be older than the stored one: use the newer of the two.
 		snap, err := newerSubmissionSnapshot(g.submSnap[key], stored), g.submErr[key]
 		g.mu.Unlock()
 		return snap, err, snap != nil
@@ -187,17 +254,23 @@ func (g *QuotaGate) SubmissionRead(ctx context.Context, worker *kubeadp.Client, 
 		close(s.ch)
 	}()
 
-	// Detach cancellation so other concurrent callers waiting on s.ch still finish.
+	// The refresh is shared by all concurrent and recent submissions: it must
+	// not be cancelled when the first caller goes away, so it runs on a context
+	// without cancellation (bounded by the timeout).
 	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webhookAgentTimeout)
 	defer cancel()
 	out, err := worker.RefreshQuota(refreshCtx, kubeadp.RefreshQuotaRequest{Engine: engine, AccountKey: accountKey})
 	if s.err = g.readCause(key, err); s.err != nil {
 		return nil, s.err, false
 	}
+	// The worker may answer with its cached snapshot, which can be older than
+	// the stored one: use the newer of the two.
 	s.snap = newerSubmissionSnapshot(selectQuotaSnapshot(out.Snapshots, engine, accountKey), stored)
 	return s.snap, s.err, s.snap != nil
 }
 
+// newerSubmissionSnapshot returns the snapshot with the newer fetch time,
+// keeping the first when the second is nil or both are equally fresh.
 func newerSubmissionSnapshot(a, b *kubeadp.QuotaSnapshot) *kubeadp.QuotaSnapshot {
 	if a == nil {
 		return b
@@ -230,8 +303,22 @@ type QuotaWindowEvaluation struct {
 	Reason              string
 }
 
-// EvaluateQuota computes per-window evaluations, combined can-use%, and violation
-// reasons from a snapshot and provider config at now.
+// EvaluateQuota is the single pure calculation shared by every consumer. It
+// computes the usable percentage per window, the combined can-use percent and
+// the violation reasons from a snapshot and provider config at now, mirroring
+// the worker's evaluation:
+//
+//   - used%/remaining% per window come straight from the snapshot.
+//   - weekly pacing: n = 1 + whole days elapsed since (resets_at - 7d);
+//     allowed_used = min(100, n*100/7); pace_headroom = max(0, allowed_used - used).
+//   - usable per window: five_hour = remaining; weekly = pace_headroom when
+//     pacing is enabled, else remaining.
+//   - can_use% = max(0, min over windows of (usable - reserve)).
+//   - violation when remaining < minRemainingPercent, or pacing and headroom is
+//     zero, or provider_status is rejected.
+//   - Only five_hour/weekly windows can violate.
+//
+// `now` is supplied so the pacing math is testable.
 func EvaluateQuota(provider *kubeadpv1alpha1.QuotaProvider, snapshot *kubeadp.QuotaSnapshot, now time.Time) ([]QuotaWindowEvaluation, int32, []string) {
 	if provider == nil || snapshot == nil {
 		return nil, 0, nil
@@ -242,6 +329,7 @@ func EvaluateQuota(provider *kubeadpv1alpha1.QuotaProvider, snapshot *kubeadp.Qu
 	for _, w := range snapshot.Windows {
 		spec := lookupWindowSpec(kubeadp.QuotaWindowName(w.Name))
 		if spec == nil || windowResetPassed(w, now) {
+			// Unknown or finished windows are skipped, not evaluated.
 			continue
 		}
 		win := windowFor(provider, spec.name)
@@ -286,6 +374,7 @@ func EvaluateQuota(provider *kubeadpv1alpha1.QuotaProvider, snapshot *kubeadp.Qu
 	return windows, max(0, canUse), violations
 }
 
+// windowFor returns the provider's configured window, or nil when none is set.
 func windowFor(p *kubeadpv1alpha1.QuotaProvider, name kubeadp.QuotaWindowName) *kubeadpv1alpha1.QuotaWindow {
 	if p == nil || p.Windows == nil {
 		return nil
@@ -296,13 +385,17 @@ func windowFor(p *kubeadpv1alpha1.QuotaProvider, name kubeadp.QuotaWindowName) *
 	return nil
 }
 
+// weeklyAllowedUsed computes min(100, n*100/7) where n = 1 + whole days since
+// the weekly window began (resets_at - 7d). Unknown resets allow the full 100%.
 func weeklyAllowedUsed(resetsAt *metav1.Time, now time.Time) int32 {
 	if resetsAt == nil {
 		return 100
 	}
-	return min(100, max(1, int32(math.Floor(now.Sub(resetsAt.Time.Add(-7*24*time.Hour)).Hours()/24))+1)*100/7)
+	n := int32(math.Floor(now.Sub(resetsAt.Time.Add(-7*24*time.Hour)).Hours()/24)) + 1
+	return min(100, max(1, n)*100/7)
 }
 
+// parseTimePtr parses an RFC3339 string, returning nil for empty or invalid.
 func parseTimePtr(s string) *metav1.Time {
 	if s == "" {
 		return nil
@@ -315,6 +408,7 @@ func parseTimePtr(s string) *metav1.Time {
 	return &mt
 }
 
+// quotaWindowDisplayName is the user-facing name of a provider window.
 func quotaWindowDisplayName(name string) string {
 	if s := lookupWindowSpec(kubeadp.QuotaWindowName(name)); s != nil {
 		return s.display
@@ -322,15 +416,19 @@ func quotaWindowDisplayName(name string) string {
 	return name
 }
 
-// windowViolationParts names every violation on one window and returns the
-// earliest time a start is allowed again (later of reset and next pace step).
+// windowViolationParts names every violation of one violating window (both,
+// when the window is below its minimum AND over the weekly pace) and returns
+// the earliest time a start is possible again: the later of the window reset
+// and the next pace step. It is the zero time when that moment is unknown (the
+// provider rejects the account, or the window has no known reset).
 func windowViolationParts(agentName string, e QuotaWindowEvaluation, now time.Time) (parts []string, nextStart time.Time) {
 	display := quotaWindowDisplayName(e.Name)
 	if e.ProviderStatus == kubeadp.QuotaProviderStatusRejected {
 		return []string{fmt.Sprintf("Agent %q is over its %s quota: the window is exhausted", agentName, display)}, time.Time{}
 	}
 	if e.Pacing && e.PaceHeadroom == 0 {
-		msg := fmt.Sprintf("Agent %q is over its weekly pace: %d%% used, %d%% allowed today", agentName, e.UsedPercent, weeklyAllowedUsed(e.ResetsAt, now))
+		msg := fmt.Sprintf("Agent %q is over its weekly pace: %d%% used, %d%% allowed today",
+			agentName, e.UsedPercent, weeklyAllowedUsed(e.ResetsAt, now))
 		if step := weeklyNextPaceStep(e.ResetsAt, now); !step.IsZero() {
 			msg += ", next allowance " + step.UTC().Format(time.RFC3339)
 			nextStart = step
@@ -338,7 +436,8 @@ func windowViolationParts(agentName string, e QuotaWindowEvaluation, now time.Ti
 		parts = append(parts, msg)
 	}
 	if e.RemainingPercent < e.MinRemainingPercent {
-		msg := fmt.Sprintf("Agent %q is below its %s minimum: %d%% remaining (minimum %d%%)", agentName, display, e.RemainingPercent, e.MinRemainingPercent)
+		msg := fmt.Sprintf("Agent %q is below its %s minimum: %d%% remaining (minimum %d%%)",
+			agentName, display, e.RemainingPercent, e.MinRemainingPercent)
 		if e.ResetsAt != nil {
 			msg += fmt.Sprintf(", window resets at %s", e.ResetsAt.UTC().Format(time.RFC3339))
 			if e.ResetsAt.After(now) && (nextStart.IsZero() || e.ResetsAt.Time.After(nextStart)) {
@@ -353,6 +452,11 @@ func windowViolationParts(agentName string, e QuotaWindowEvaluation, now time.Ti
 	return parts, nextStart
 }
 
+// quotaBlockedMessage builds the human-readable "why is a start blocked" text
+// for an Agent from the violating windows of an EvaluateQuota result, with the
+// current numbers. It is the single source of the message shown on the Agent
+// (status.quota.blockedMessage), at Job admission, and in the admission
+// webhook's refusal/warning. Every violation of a window is named.
 func quotaBlockedMessage(agentName string, evals []QuotaWindowEvaluation, now time.Time) string {
 	var parts []string
 	for _, e := range evals {
@@ -364,6 +468,9 @@ func quotaBlockedMessage(agentName string, evals []QuotaWindowEvaluation, now ti
 	return strings.Join(parts, "; ")
 }
 
+// weeklyNextPaceStep returns when the weekly pace allowance next grows: the
+// next whole day since the weekly window began. Zero time when the window has
+// no known reset time.
 func weeklyNextPaceStep(resetsAt *metav1.Time, now time.Time) time.Time {
 	if resetsAt == nil {
 		return time.Time{}
@@ -373,8 +480,14 @@ func weeklyNextPaceStep(resetsAt *metav1.Time, now time.Time) time.Time {
 	return windowStart.Add(time.Duration(n) * 24 * time.Hour)
 }
 
-// violatedWindowTimes returns the latest (all clear) and earliest (next refresh)
-// recovery times across violating windows; both are zero if any is unknown.
+// violatedWindowTimes computes, from the violating windows of an EvaluateQuota
+// result, when a start is possible again:
+//
+//   - messageTime is the time at which ALL violating windows allow a start
+//     (the latest per-window time); it is the zero time when one of the
+//     violating windows has no known such time.
+//   - refreshTime is the earliest per-window time: a new reading can only
+//     improve from that point on, so it is when a refresh makes sense.
 func violatedWindowTimes(evals []QuotaWindowEvaluation, now time.Time) (messageTime, refreshTime time.Time) {
 	for _, e := range evals {
 		if !e.Violation {
@@ -394,11 +507,15 @@ func violatedWindowTimes(evals []QuotaWindowEvaluation, now time.Time) (messageT
 	return messageTime, refreshTime
 }
 
+// violatedWindowNextStart returns when the violating window allows a start
+// again: the later of its reset and the next pace step.
 func violatedWindowNextStart(e QuotaWindowEvaluation, now time.Time) time.Time {
 	_, nextStart := windowViolationParts("", e, now)
 	return nextStart
 }
 
+// effectiveEnforcement returns the mode applied when a provider is configured,
+// defaulting to Warn per the spec.
 func effectiveEnforcement(p *kubeadpv1alpha1.QuotaProvider) kubeadpv1alpha1.QuotaEnforcement {
 	if p == nil {
 		return kubeadpv1alpha1.QuotaEnforcementOff
@@ -409,9 +526,15 @@ func effectiveEnforcement(p *kubeadpv1alpha1.QuotaProvider) kubeadpv1alpha1.Quot
 	return p.Enforcement
 }
 
-// Check evaluates the provider quota before admitting a workload, refreshing at
-// most once per minRefreshInterval per account key.
-func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent, provider *kubeadpv1alpha1.QuotaProvider, kind QuotaKind, recorder events.EventRecorder) (QuotaDecision, error) {
+// Check evaluates the provider quota for the given workload kind and returns
+// the decision. Refresh happens first (at most once per minRefreshInterval per
+// account key, tracked in-memory). A failed or rate-limited refresh falls back
+// to the cached snapshot via the worker's GET /quota. When the quota cannot be
+// read (no snapshot, or the newest reading is stale), the start is refused in
+// Strict and Warn alike — Jobs held, not failed — until a fresh reading allows
+// it; Audit and Off are never blocked.
+func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent,
+	provider *kubeadpv1alpha1.QuotaProvider, kind QuotaKind, recorder events.EventRecorder) (QuotaDecision, error) {
 	dec := QuotaDecision{Mode: effectiveEnforcement(provider)}
 	if provider == nil || worker == nil || agent == nil || dec.Mode == kubeadpv1alpha1.QuotaEnforcementOff {
 		dec.Allowed = true
@@ -425,6 +548,7 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 	var decision *kubeadp.QuotaDecision
 	var readErr error
 
+	// Refresh before deciding: at most once per minRefreshInterval per agent/account key.
 	if g.refreshDue(ctx, refreshKey, provider) {
 		out, err := worker.RefreshQuota(ctx, kubeadp.RefreshQuotaRequest{Engine: "", AccountKey: accountKey})
 		err = g.readCause(refreshKey, err)
@@ -436,6 +560,8 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 			snap = selectQuotaSnapshot(out.Snapshots, agentEngineString(agent), provider.AccountKey)
 			decision = out.Decision
 		} else {
+			// A failed refresh falls back to the cached snapshot below; release
+			// the claim so a later admit in this interval may retry it.
 			readErr = err
 			g.mu.Lock()
 			delete(g.refresh, refreshKey)
@@ -446,9 +572,12 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 		}
 	}
 
+	// Fetch the cached snapshot when the refresh did not produce one.
 	if snap == nil || decision == nil {
 		cached, cachedDecision, err := g.cachedSnapshot(ctx, worker, agent, provider.AccountKey)
 		if err != nil {
+			// A failed read does not fail the admission: it makes the quota
+			// unreadable, which is decided below.
 			if readErr == nil {
 				readErr = err
 			}
@@ -471,12 +600,20 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 	now := time.Now()
 	dec.Stale = dec.Stale || snapshotIsStale(snap, provider)
 
-	// Empty windows means the engine has no provider quota source to enforce.
+	// A snapshot without windows means the engine has no provider quota at all:
+	// nothing can be violated, so the start proceeds in every mode and the
+	// snapshot's age is irrelevant. The Agent's QuotaOK condition reports the
+	// missing source.
 	if snap != nil && len(snap.Windows) == 0 {
 		dec.Stale, dec.Allowed = false, true
 		return dec, nil
 	}
 
+	// The provider quota is unreadable when there is no snapshot at all or the
+	// newest reading is stale. If the quota cannot be read again, something is
+	// wrong and no start is possible: in Strict and Warn the start is refused,
+	// and Jobs are held (not failed) so they start by themselves once a reading
+	// succeeds; Audit and Off are never blocked.
 	if snap == nil || dec.Stale {
 		dec.Unreadable, dec.ReadError = true, readErr
 		if dec.Mode == kubeadpv1alpha1.QuotaEnforcementStrict || dec.Mode == kubeadpv1alpha1.QuotaEnforcementWarn {
@@ -484,7 +621,8 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 			dec.Held = kind == QuotaKindJob
 			dec.Reasons = append(dec.Reasons, quotaUnreadableReason(agent.Name, readErr, snap))
 			if recorder != nil {
-				recorder.Eventf(agent, nil, corev1.EventTypeWarning, "QuotaUnreadable", string(kind), "%s", "provider quota cannot be read; the start is held until a fresh reading allows it")
+				recorder.Eventf(agent, nil, corev1.EventTypeWarning, "QuotaUnreadable", string(kind), "%s",
+					"provider quota cannot be read; the start is held until a fresh reading allows it")
 			}
 		} else {
 			dec.Allowed = true
@@ -502,6 +640,8 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 		case kubeadpv1alpha1.QuotaEnforcementStrict:
 			dec.Allowed = false
 		case kubeadpv1alpha1.QuotaEnforcementWarn:
+			// A Job start is held so it resumes once the quota recovers; a
+			// session or retry is allowed with just the warning.
 			if kind == QuotaKindJob {
 				dec.Allowed, dec.Held = false, true
 			}
@@ -512,14 +652,19 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 	return dec, nil
 }
 
+// quotaReadErrorInterval limits how often the same failure is written again.
 const quotaReadErrorInterval = time.Minute
 
+// recordQuotaReadError keeps the reason of a quota that could not be read on
+// start in the status of the Agent, where the console shows it. The Agent sync
+// reads the cached snapshot only and does not see this failure.
 func recordQuotaReadError(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent, readErr error, now time.Time) {
 	if readErr == nil {
 		return
 	}
 	msg := readErr.Error()
-	if q := agent.Status.Quota; q != nil && q.LastReadError == msg && q.LastFailedReadAt != nil && now.Sub(q.LastFailedReadAt.Time) < quotaReadErrorInterval {
+	if q := agent.Status.Quota; q != nil && q.LastReadError == msg && q.LastFailedReadAt != nil &&
+		now.Sub(q.LastFailedReadAt.Time) < quotaReadErrorInterval {
 		return
 	}
 	updated := agent.DeepCopy()
@@ -533,7 +678,10 @@ func recordQuotaReadError(ctx context.Context, c client.Client, agent *kubeadpv1
 	}
 }
 
-func (g *QuotaGate) cachedSnapshot(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent, accountKey string) (*kubeadp.QuotaSnapshot, *kubeadp.QuotaDecision, error) {
+// cachedSnapshot fetches the provider quota via the worker's GET /quota (cache
+// only, never calls a provider).
+func (g *QuotaGate) cachedSnapshot(ctx context.Context, worker *kubeadp.Client, agent *kubeadpv1alpha1.Agent,
+	accountKey string) (*kubeadp.QuotaSnapshot, *kubeadp.QuotaDecision, error) {
 	q, err := worker.Quota(ctx, false)
 	if err != nil || q == nil {
 		return nil, nil, err
@@ -541,6 +689,10 @@ func (g *QuotaGate) cachedSnapshot(ctx context.Context, worker *kubeadp.Client, 
 	return selectQuotaSnapshot(q.Snapshots, agentEngineString(agent), accountKey), q.Decision, nil
 }
 
+// agentEngineString is the engine name the provider quota account keys on
+// (engine/key). It is the engine the worker actually runs, which the controller
+// records in the Agent status: for an Agent whose engine comes from its
+// AgentTemplate, spec.engine is empty.
 func agentEngineString(agent *kubeadpv1alpha1.Agent) string {
 	if agent == nil {
 		return ""
@@ -554,7 +706,8 @@ func agentEngineString(agent *kubeadpv1alpha1.Agent) string {
 	return ""
 }
 
-// selectQuotaSnapshot picks the best matching snapshot: engine+account, account, engine, then first.
+// selectQuotaSnapshot picks the snapshot matching engine and accountKey when
+// available, falling back to engine-only, accountKey-only, or the first one.
 func selectQuotaSnapshot(snaps []kubeadp.QuotaSnapshot, engine, accountKey string) *kubeadp.QuotaSnapshot {
 	if len(snaps) == 0 {
 		return nil
@@ -577,6 +730,10 @@ func selectQuotaSnapshot(snaps []kubeadp.QuotaSnapshot, engine, accountKey strin
 	return &s
 }
 
+// refreshDue reports whether an explicit refresh should be issued now given
+// the recorded refresh timestamps. A caller that receives true claims the key
+// for the interval, so concurrent admits fall back to the cached snapshot
+// instead of issuing duplicate refreshes.
 func (g *QuotaGate) refreshDue(_ context.Context, accountKey string, provider *kubeadpv1alpha1.QuotaProvider) bool {
 	interval := provider.MinRefreshInterval.Duration
 	if interval <= 0 {
@@ -591,6 +748,9 @@ func (g *QuotaGate) refreshDue(_ context.Context, accountKey string, provider *k
 	return true
 }
 
+// readCause returns the reason of a failed read. The worker refuses a read that
+// follows another one too closely; the reason of the earlier read is returned
+// then, when there is one. A successful read forgets it.
 func (g *QuotaGate) readCause(key string, err error) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -608,6 +768,9 @@ func (g *QuotaGate) readCause(key string, err error) error {
 	return err
 }
 
+// snapshotIsStale reports whether the snapshot's fetched_at exceeds staleAfter
+// (6 hours by default, or shorter when 3x minRefreshInterval is less) or any
+// window's resets_at is in the past.
 func snapshotIsStale(snap *kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.QuotaProvider) bool {
 	if snap == nil || snap.FetchedAt == "" {
 		return true
@@ -616,6 +779,8 @@ func snapshotIsStale(snap *kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.Quot
 	return snapshotFetchedStale(snap, quotaStaleAfter(provider), now) || anyWindowResetPassed(snap, now)
 }
 
+// quotaStaleAfter returns the configured stale threshold: staleAfter when set,
+// otherwise 3 * minRefreshInterval capped at the 6h default.
 func quotaStaleAfter(provider *kubeadpv1alpha1.QuotaProvider) time.Duration {
 	staleAfter := 6 * time.Hour
 	if provider != nil && provider.StaleAfter.Duration > 0 {
@@ -627,6 +792,8 @@ func quotaStaleAfter(provider *kubeadpv1alpha1.QuotaProvider) time.Duration {
 	return staleAfter
 }
 
+// snapshotFetchedStale reports whether the snapshot's fetched_at exceeds
+// staleAfter (or the snapshot carries no usable fetch time).
 func snapshotFetchedStale(snap *kubeadp.QuotaSnapshot, staleAfter time.Duration, now time.Time) bool {
 	if snap == nil || snap.FetchedAt == "" {
 		return true
@@ -635,17 +802,25 @@ func snapshotFetchedStale(snap *kubeadp.QuotaSnapshot, staleAfter time.Duration,
 	return err != nil || now.Sub(ft) > staleAfter
 }
 
+// anyWindowResetPassed reports whether any window's resets_at has already
+// passed. A snapshot past a window reset is stale regardless of its age.
 func anyWindowResetPassed(snap *kubeadp.QuotaSnapshot, now time.Time) bool {
 	return snap != nil && slices.ContainsFunc(snap.Windows, func(w kubeadp.QuotaWindow) bool {
 		return windowResetPassed(w, now)
 	})
 }
 
+// windowResetPassed reports whether the usage values of a window describe a
+// finished period.
 func windowResetPassed(w kubeadp.QuotaWindow, now time.Time) bool {
 	rt := parseTimePtr(w.ResetsAt)
 	return rt != nil && now.After(rt.Time)
 }
 
+// quotaUnreadableReason builds the reason shown when the provider quota cannot
+// be read: it names the agent, the error of the last reading (or that the
+// snapshot is stale, or that there is no reading so far) and how old the last
+// reading is.
 func quotaUnreadableReason(agentName string, readErr error, snap *kubeadp.QuotaSnapshot) string {
 	msg := "Provider quota of agent " + agentName + " cannot be read"
 	switch {
@@ -666,6 +841,8 @@ func quotaUnreadableReason(agentName string, readErr error, snap *kubeadp.QuotaS
 	return msg
 }
 
+// recordQuotaDecision updates metrics for the decision and any per-window
+// remaining-percent gauges.
 func recordQuotaDecision(agent *kubeadpv1alpha1.Agent, kind QuotaKind, dec QuotaDecision, evals []QuotaWindowEvaluation) {
 	engine := ""
 	if agent.Spec.Engine != nil {
@@ -684,6 +861,12 @@ func recordQuotaDecision(agent *kubeadpv1alpha1.Agent, kind QuotaKind, dec Quota
 	}
 }
 
+// mirrorQuotaStatus converts a worker QuotaResponse into the Agent status
+// quota block (used by the Agent sync and the REST handler). It also derives
+// the mode-independent blocked fact and message from the Agent's own snapshot
+// using the single shared calculation, so a start is blocked in the status
+// exactly when a fresh, non-stale snapshot shows a violation now — also when
+// only time has passed (the pace grows daily, windows reset).
 func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.QuotaProvider, engine, agentName string, now time.Time) *kubeadpv1alpha1.QuotaStatus {
 	if q == nil {
 		return nil
@@ -730,6 +913,11 @@ func mirrorQuotaStatus(q *kubeadp.QuotaResponse, provider *kubeadpv1alpha1.Quota
 	return status
 }
 
+// workerQuotaFromSnapshots derives the status.worker.quota entries from the
+// worker's provider quota snapshots (current workers report an empty bucket
+// list). Each entry carries the window's reset time and whether it is stale
+// (reset time already passed), so consumers never present a finished period as
+// current.
 func workerQuotaFromSnapshots(snaps []kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.QuotaProvider, now time.Time) []kubeadpv1alpha1.WorkerQuotaStatus {
 	var out []kubeadpv1alpha1.WorkerQuotaStatus
 	staleAfter := quotaStaleAfter(provider)
