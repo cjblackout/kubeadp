@@ -990,8 +990,8 @@ try:
     nr = 165 if platform.machine() == "x86_64" else 218
     r = libc.syscall(nr, b"tmpfs", mount_dir.encode(), b"tmpfs", 0, None)
     print("mount %s" % ("ok" if r == 0 else "denied"))
-except OSError:
-    print("mount denied")
+except OSError as e:  # no answer on the mount at all
+    print("mount no-folder:%s" % e.errno)
 PYEOF
 """,
         "result_text": "probe done",
