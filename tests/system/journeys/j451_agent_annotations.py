@@ -72,8 +72,20 @@ def run_update_now(ctx, engine):
     ns = ctx.env.namespace
     agent = "sys-mock-agent-%s" % engine
 
-    ready = ((ctx.env.cluster.get("agent", agent, ns) or {}).get("status")
-             or {}).get("ready")
+    # Ensure the shared mock agent is present and ready (it may not exist yet
+    # when J451-01 runs alone with --only).
+    ready = None
+    if ctx.env.mode == "real":
+        try:
+            poll_until(lambda: ((ctx.env.cluster.get("agent", agent, ns) or {})
+                                .get("status") or {}).get("ready") is True,
+                       timeout=120.0, interval=2.0,
+                       desc="shared mock agent %s ready" % agent)
+        except TimeoutError:
+            ready = False
+    if ready is None:
+        ready = ((ctx.env.cluster.get("agent", agent, ns) or {}).get("status")
+                 or {}).get("ready")
     ctx.assert_eq("j451.agent.ready", ready, True,
                   detail="the shared mock agent never became ready")
 
@@ -272,7 +284,7 @@ def run_worker_unreachable(ctx, engine):
                       detail="no server pod for %s" % agent)
 
         # Freeze the daemon: the worker stops answering the controller.
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
         try:
             obj = _wait_cond(ctx, "agent", agent, ns, "Ready", "False",
                              "WorkerUnreachable", timeout=120.0)
@@ -282,7 +294,7 @@ def run_worker_unreachable(ctx, engine):
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",
                         key=agent, observed=deg or "")
         finally:
-            cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(pod, ns)
 
         obj = _wait_cond(ctx, "agent", agent, ns, "Ready", "True", "Ready",
                          timeout=180.0)

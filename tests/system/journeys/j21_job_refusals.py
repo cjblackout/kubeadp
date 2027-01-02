@@ -95,11 +95,11 @@ REST_REFUSALS = [
     # one.
     ("jobs/agentRef", {"name": "r-a", "description": "probe without an agent"},
      400, None, "agentRef is required", "job_handler.go:244", True),
-    ("jobs/model", {"metadata": {"name": "r-m"}, "spec": {"agentRef": {"name": "mock-agent"},
-                                                          "project": "mock-project"}},
+    ("jobs/model", {"name": "r-m", "description": "probe without a model",
+                    "agentRef": {"name": "mock-agent"}, "project": "mock-project"},
      400, "model_required", "a job or session names its model", "common.go:103", False),
-    ("jobs/project", {"metadata": {"name": "r-p"}, "spec": {"agentRef": {"name": "mock-agent"},
-                                                            "model": "mock-model-a"}},
+    ("jobs/project", {"name": "r-p", "description": "probe without a project",
+                      "agentRef": {"name": "mock-agent"}, "model": "mock-model-a"},
      400, "project_required", "project is required", "common.go:120", False),
     ("cronjobs/model", {"metadata": {"name": "r-cm"}, "spec": {
         "schedule": "*/5 * * * *", "agentRef": {"name": "mock-agent"},

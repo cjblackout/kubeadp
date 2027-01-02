@@ -103,6 +103,15 @@ def _reset_role(ctx):
 def run_cached_read(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace, _provider_spec(engine, "Strict", 100000))
     code, body = ctx.env.rest.get_json(_agent_path(ctx, AGENT) + "/quota")
+    if ctx.env.mode == "real" and not ((body or {}).get("snapshots")):
+        def _has_snaps():
+            c, b = ctx.env.rest.get_json(_agent_path(ctx, AGENT) + "/quota")
+            return (c, b) if c == 200 and (b or {}).get("snapshots") else None
+        try:
+            code, body = poll_until(_has_snaps, timeout=60.0, interval=2.0,
+                                    desc="agent %s cached quota snapshots" % AGENT)
+        except TimeoutError:
+            code, body = ctx.env.rest.get_json(_agent_path(ctx, AGENT) + "/quota")
     ctx.assert_eq("quota.get.code", code, 200)
     ctx.assert_true("quota.get.object", isinstance(body, dict), "body=%r" % body)
     if not isinstance(body, dict):

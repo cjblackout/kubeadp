@@ -87,8 +87,10 @@ def run_started_killed(ctx, engine):
         ctx.assert_eq("j461.pause.post", code, 200,
                       detail="the pause was refused: %s" % str(status)[:200])
         pphase = _poll_phase(ctx, paused, "Paused")
+        _st = (ctx.env.cluster.get("job", paused, ctx.env.namespace) or {}).get("status") or {}
         ctx.assert_eq("j461.pause.paused", pphase, "Paused",
-                      detail="the run never paused: %r" % pphase)
+                      detail="the run never paused: %r (phase=%r worker.status=%r; truth.py:1383-1391)"
+                             % (pphase, _st.get("phase"), (_st.get("worker") or {}).get("status")))
         ctx.observe("job", "pause", "Running", "Paused", key="job/" + paused,
                     observed=pphase)
         # Let the run go again and end it, so nothing is left running.
@@ -191,7 +193,7 @@ def run_started_unreachable(ctx, engine):
         pod = ((pods[0].get("metadata") or {}).get("name", "") if pods else "")
         ctx.assert_eq("j461.pod.found", pod != "", True,
                       detail="no server pod for %s" % agent)
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
         try:
             def _unreachable():
                 obj = cluster.get("job", job, ns) or {}
@@ -209,7 +211,7 @@ def run_started_unreachable(ctx, engine):
             ctx.observe("job", "worker-unreachable", "Running", "Running",
                         key="job/" + job, observed=_phase(ctx, job))
         finally:
-            cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(pod, ns)
         _post_action(ctx, job, "/kill", {}, "kill")
         _poll_phase(ctx, job, "Completed", timeout=180.0)
 

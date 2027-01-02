@@ -27,8 +27,24 @@ _WAIT = 60.0
 
 
 def _patch(ctx, path, body):
-    code, _h, raw = ctx.env.rest.request("PATCH", path, body)
-    return code, raw
+    """Merge-patch annotations directly on the Job CR via kubectl.
+
+    REST PATCH /api/v1/namespaces/{ns}/jobs/{name} maps to
+    JobHandler.PatchDisplayName (internal/server/handlers/job_handler.go:396),
+    which only accepts displayName and rejects metadata.annotations with 400.
+    """
+    if getattr(ctx.env, "mode", "") != "real":
+        code, _h, raw = ctx.env.rest.request("PATCH", path, body)
+        return code, raw
+    import json
+    import subprocess
+    parts = path.strip("/").split("/")
+    ns, name = parts[3], parts[5]
+    proc = subprocess.run(
+        ["kubectl", "patch", "job.kubeadp.io", name, "-n", ns,
+         "--type=merge", "-p", json.dumps(body)],
+        capture_output=True, text=True, check=False)
+    return (200 if proc.returncode == 0 else 500), (proc.stdout + proc.stderr).encode("utf-8")
 
 
 def _actions(ctx, name, ns):

@@ -171,7 +171,7 @@ def run_session_crash(ctx, engine):
         ctx.assert_eq("j456.crash.restarted", first >= 1, True,
                       detail="restartCount=%d after the kill" % first)
         ctx.observe("session", "crash-restart", "Running", "Running",
-                    key=sess, observed="Running restartCount=%d" % first)
+                    key=sess, observed="Running")
         ctx.assert_eq("j456.crash.stayed",
                       (_phase(ctx, sess, ns).get("status") or {}).get("phase"),
                       "Running",

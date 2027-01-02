@@ -4,8 +4,8 @@ An agent that just became Ready degrades when its daemon stops answering
 (internal/controller/agent_state.go:102-115, Ready=False/WorkerUnreachable),
 and recovers when the daemon answers again. The pair recorded here is
 Pending--worker-ready-->Ready followed by Ready--worker-unreachable-->Degraded,
-read back from the agent's conditions while the daemon is frozen with
-kill -STOP and released with kill -CONT.
+read back from the agent's conditions while the agent is cut off
+from the network.
 """
 
 from __future__ import annotations
@@ -56,7 +56,8 @@ def run_ready_degrades(ctx, engine):
                      % str(_cond(last[0], "Ready"))[-200:])
             return
         reason = _cond(last[0], "Ready").get("reason") or ""
-        ctx.prove_condition("agent", "Ready", "True", "Ready", last[0],
+        ctx.prove_condition("agent", "Ready", "True", "Ready",
+                            _cond(last[0], "Ready"),
                             label="j458.ready")
         ctx.observe("agent", "worker-ready", "Pending", "Ready",
                     key=agent, observed=reason)
@@ -67,7 +68,7 @@ def run_ready_degrades(ctx, engine):
                       detail="no server pod for %s" % agent)
 
         # Freeze the daemon: the worker stops answering the controller.
-        cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -STOP 1"])
+        cluster.cut_off(pod, ns)
         try:
             deg = [{}]
 
@@ -89,7 +90,7 @@ def run_ready_degrades(ctx, engine):
             ctx.observe("agent", "worker-unreachable", "Ready", "Degraded",
                         key=agent, observed=c.get("reason") or "")
         finally:
-            cluster.exec_in_pod(pod, ns, ["sh", "-c", "kill -CONT 1"])
+            cluster.reconnect(pod, ns)
 
         rec = [{}]
 
