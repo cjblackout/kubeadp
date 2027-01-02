@@ -2299,7 +2299,9 @@ def rights_sees_exactly(world, role=None, sign_in=None, **_):
     if agent is None:
         raise c.NotClaimed("this world has no agent for the role to see")
     ctx = world.ctx
-    ns, rest = ctx.env.namespace, ctx.env.rest
+    ns, rest, cluster = ctx.env.namespace, ctx.env.rest, ctx.env.cluster
+    proj = "org-r01-%s" % _tag()
+    cluster.create_project(proj, ns, {})
     _as(world, _role_token(world, role))
     try:
         code, b = rest.get_json("/api/v1/namespaces/%s/agents/" % ns)
@@ -2309,15 +2311,15 @@ def rights_sees_exactly(world, role=None, sign_in=None, **_):
             _listed(ctx, "GET agents as %s" % role, code, b, agent, "rights %s agents" % role)
             ctx.assert_eq("rights %s sees no foreign agent" % role,
                           "org-foreign-no-such-agent" in _text(b), False)
-        if world.names.get("Project"):
-            code, b = rest.get_json("/api/v1/namespaces/%s/projects/" % ns)
-            if role == "nobody":
-                _denied(ctx, "GET projects as nobody", code, b, "rights nobody projects")
-            else:
-                _listed(ctx, "GET projects as %s" % role, code, b,
-                        world.names["Project"], "rights %s projects" % role)
+        code, b = rest.get_json("/api/v1/namespaces/%s/projects/" % ns)
+        if role == "nobody":
+            _denied(ctx, "GET projects as nobody", code, b, "rights nobody projects")
+        else:
+            _listed(ctx, "GET projects as %s" % role, code, b,
+                    proj, "rights %s projects" % role)
     finally:
         _as(world, "")
+        cluster.delete_kind("project", proj, ns)
 
 
 _Beyond = {
