@@ -421,6 +421,21 @@ def _case_standby_and_template_label(ctx, engine):
     ctx.prove_in("event", "StandbySuspended", "StandbySuspended", reasons,
                  "j76.stb.standby_suspended")
 
+    # Removing spec.templateRef clears the kubeadp.io/agent-template label.
+    if ctx.env.mode == "real":
+        ag_obj = cluster.get("agent", name, ns) or {}
+        (ag_obj.get("spec") or {}).pop("templateRef", None)
+        cluster.apply(ag_obj)
+        cleared = _wait_agent(
+            cluster, name, ns,
+            lambda o: "kubeadp.io/agent-template" not in ((o.get("metadata") or {}).get("labels") or {}),
+            "Agent %s template label removed" % name,
+        )
+        ctx.assert_true(
+            "j76.stb.template_label.removed",
+            "kubeadp.io/agent-template" not in ((cleared.get("metadata") or {}).get("labels") or {}),
+            "labels=%r" % ((cleared.get("metadata") or {}).get("labels") or {}))
+
     cluster.delete_agent(name, ns)
     cluster.delete_kind("agenttemplate", tpl, ns)
     cluster.delete_kind("team", team, ns)
