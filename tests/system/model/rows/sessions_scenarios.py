@@ -40,6 +40,7 @@ from rows.support import (
     _stays,
     _term_ws,
     _touch_bridge,
+    _use_gitea,
     _wait_running,
     _within,
     _write_creds,
@@ -692,6 +693,74 @@ def session_backoff_recovery(world, engine=None, **_):
     finally:
         _scen_sweep(world, agent, name)
 
+@c.scenario("session: opens a second repository only with a grant")
+def session_second_repo(world, engine=None, **_):
+    """A project repository synced into <workspaceDir>/.roots/<name> stays
+    invisible to a sandboxed session: without a grant the read fails, and
+    with the roPaths grant the same read returns the clone's README."""
+    ctx = world.ctx
+    ns = ctx.env.namespace
+    _use_gitea(world)
+    base = world.notes["gitea.base"]
+    esuf = (engine or "opencode").lower().replace("-", "")
+    proj = "cov2rp%s" % esuf
+    secret = "cov2rp%s-git" % esuf
+    repo = "repod"
+    root = "/workspace/.roots/%s" % repo
+    from gitea import ensure_git_secret
+
+    ensure_git_secret(ns, secret, world.notes.get("gitea.creds"))
+    ctx.env.cluster.create_project(proj, ns, {
+        "repos": [{"name": repo, "baseBranch": "main",
+                   "git": {"repository": "%s/mock/repo-d.git" % base,
+                           "ref": "main",
+                           "secretRef": {"name": secret},
+                           "sync": {"enabled": True, "interval": "30s"}}}]})
+    agent = _scen_agent(world, engine, "2rp",
+                        {"projects": [{"name": proj}],
+                         "workspaceDir": "/workspace"})
+    s1, s2 = "%s-plain" % agent, "%s-granted" % agent
+    try:
+        ctx.assert_eq("session-2repo.clone",
+                      _within(world, lambda: "repo repo-d" in _exec_in(
+                          world, agent,
+                          ["sh", "-c", "cat %s/README.md 2>&-" % root]),
+                          300.0), True,
+                      "repo-sync clones the project repository into the "
+                      "workspace (.roots/<name>)")
+        for name, granted in ((s1, False), (s2, True)):
+            wd = ((_obj_named(world, name).get("status") or {}).get("workDir")
+                  or "")
+            spec = {"sandbox": True}
+            if granted:
+                spec["grants"] = {"roPaths": [root]}
+            _make_session(world, name, agent, spec=spec, project=proj)
+            _start_session(world, name)
+            _wait_running(world, name)
+            _exec_in(world, agent,
+                     ["sh", "-c", "rm -f %s/leg.txt" % wd])
+            ctx.env.rest.post_json(_session_url(world, name) + "/message",
+                                   {"text": "RUN: cat %s/README.md > leg.txt "
+                                            "2>&1" % root})
+            ctx.assert_eq("session-2repo.landed",
+                          _within(world, lambda: _exec_in(
+                              world, agent,
+                              ["sh", "-c", "cat %s/leg.txt 2>&-" % wd]) != "",
+                              120.0), True)
+            body = _exec_in(world, agent,
+                            ["sh", "-c", "cat %s/leg.txt 2>&-" % wd])
+            if granted:
+                ctx.assert_in("session-2repo.granted", "repo repo-d @", body,
+                              "with the roPaths grant the second repository "
+                              "is readable")
+            else:
+                ctx.assert_not_in("session-2repo.denied", "repo repo-d", body,
+                                  "without the grant the sandboxed session "
+                                  "reads nothing of the repository")
+    finally:
+        _scen_sweep(world, agent, s1, s2)
+        ctx.env.cluster.delete_kind("Project", proj, ns, wait=False)
+        ctx.env.cluster.delete_kind("Secret", secret, ns, wait=False)
 
 
 # --- watching (model/transitions.py session entries without a live asserter) ----
