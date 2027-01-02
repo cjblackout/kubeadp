@@ -147,9 +147,8 @@ func effectiveROPaths(cfg agentConfig) []string {
 	return list
 }
 
-// effectiveEnvAllow returns the environment variable allow-list jobs see,
-// replicating the KUBEADP_SANDBOX_ENV_ALLOW computation in
-// BuildServerDeployment.
+// effectiveEnvAllow returns the environment variable allow-list jobs see.
+// The server pod advertises the same list as KUBEADP_SANDBOX_ENV_ALLOW.
 func effectiveEnvAllow(cfg agentConfig) []string {
 	list := []string{"OPENCODE_*"}
 	for _, cred := range cfg.credentials {
