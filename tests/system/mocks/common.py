@@ -205,6 +205,33 @@ def scenario_from(text):
     return "run:" + m.group(1).strip() if m else None
 
 
+def user_text_from_frame(line):
+    """The daemon frames every stdin turn it delivers to an engine as one
+    NDJSON envelope (core/a2a_live.rs: antigravity gets frame_user_line's
+    {"event":"user","message":{"content": <text>}}, claude-code gets
+    render_text_request's {"type":"user","message":{"content":
+    [{"type":"text","text": <text>}]}}).  Return the content text, or the raw
+    line when the line carries no such envelope (plain text, other formats)."""
+    try:
+        msg = json.loads(line)
+    except (TypeError, ValueError):
+        return line
+    if not isinstance(msg, dict):
+        return line
+    inner = msg.get("message")
+    content = inner.get("content") if isinstance(inner, dict) else None
+    if content is None:
+        content = msg.get("content")
+    if content is None:
+        content = msg.get("text")
+    if isinstance(content, list):
+        content = " ".join(
+            p.get("text", "") for p in content
+            if isinstance(p, dict) and isinstance(p.get("text"), str)
+        )
+    return content if isinstance(content, str) else line
+
+
 # A review prompt (built by core/commands/review.rs build_review_prompt) embeds
 # the producing job's original prompt (so "scenario:<name>" appears in it) plus
 # the diff, and orders the model explicitly not to modify files. The mocks must
