@@ -210,10 +210,13 @@ _P = (  # Project: repos/skills/contexts/secrets/plugins/grants/hindsight delive
     ("instructions",      CONFIGMAP, "instructions configMap", None),
     ("grants",            ENV, "KUBEADP_SANDBOX_RO_PATHS", "roPaths"),
     ("hindsight",         ENV, "AGENT_RUN_HINDSIGHT_*", None),
+    ("description",       CONFIGMAP, "project description", None),
+    ("displayName",       CONFIGMAP, "project displayName", None),
 )
 
 _T = (  # A2APolicy: the daemon enforces the rules
     ("rules", DAEMON, "a2a policy rules", None),
+    ("rules[]", DAEMON, "a2a policy rules", None),
 )
 
 _S = (  # AgentSession: run settings delivered to orchestrator config/mounts/env
@@ -256,7 +259,8 @@ _S = (  # AgentSession: run settings delivered to orchestrator config/mounts/env
 
 _TEAM = (  # Team: metadata and A2A toggle reflected on the team REST surface
     ("displayName", DAEMON, "team displayName", "now"),
-    ("a2a.enabled", DAEMON, "team a2a.enabled", "now"),
+    ("description", DAEMON, "team description", "now"),
+    ("a2a", DAEMON, "team a2a.enabled", "now"),
 )
 
 _TABLES = {
