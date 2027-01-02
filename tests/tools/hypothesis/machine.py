@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+"""Hypothesis rule-based state machine trial for AgentSession.
+
+Usage (cluster run):
+  KUBECONFIG=/path/to/kubeconfig \\
+    tests/tools/hypothesis/.venv/bin/python3 tests/tools/hypothesis/machine.py \\
+    --expect-server https://api.example.invalid:6443 \\
+    --budget-minutes 30 \\
+    --report-dir tests/tools/hypothesis/reports/run-1
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import signal
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from hypothesis import HealthCheck, Phase, settings
+from hypothesis.database import DirectoryBasedExampleDatabase
+from hypothesis.errors import Flaky, StopTest
+from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
+from hypothesis import strategies as st
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[2]
+SYSTEM_RUNNER = REPO_ROOT / "tests" / "system" / "runner"
+SYSTEM_DIR = REPO_ROOT / "tests" / "system"
+for p in (str(HERE), str(SYSTEM_RUNNER), str(SYSTEM_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from lib.wait import poll_until  # noqa: E402
+from model import SessionModel, check_invariants  # noqa: E402
+from truth import Cluster, ClusterError, DEFAULT_MODEL, DEFAULT_PROJECT, OWNER_LABEL  # noqa: E402
+
+TRIAL_LABEL = "kubeadp.io/tool-trial"
+POD_SECURITY_LABEL = "pod-security.kubernetes.io/enforce"
+TRIAL_NS_PREFIX = "kubeadp-trial-"
+DEFAULT_AGENT = "trial-session-agent"
+DEFAULT_SESSION = "trial-session"
+
+
+class TrialGuardError(RuntimeError):
+    """Raised when a safety precondition (KUBECONFIG, server, namespace) fails."""
+
+
+class BudgetExhausted(BaseException):
+    """Raised when the wall-clock time budget is reached."""
+
+
+def _norm_url(url: str) -> str:
+    return (url or "").strip().rstrip("/")
+
+
+def check_kubeconfig_and_server(cluster: Any, expect_server: str) -> str:
+    """Verify explicit KUBECONFIG and exact API server match using truth.Cluster."""
+    kc = os.environ.get("KUBECONFIG", "").strip()
+    if not kc:
+        raise TrialGuardError("KUBECONFIG must be set explicitly for a trial run")
+    first_kc = kc.split(os.pathsep)[0]
+    if not os.path.isfile(first_kc):
+        raise TrialGuardError(f"KUBECONFIG file does not exist: {first_kc}")
+    if not expect_server or not expect_server.strip():
+        raise TrialGuardError("--expect-server is required")
+
+    actual = _norm_url(
+        cluster._run(
+            "kubectl", "config", "view", "--minify",
+            "-o", "jsonpath={.clusters[0].cluster.server}",
+        ) or ""
+    )
+    want = _norm_url(expect_server)
+    if not actual or actual != want:
+        raise TrialGuardError(
+            f"API server mismatch: kubeconfig points to {actual!r}, expected {want!r}"
+        )
+    return actual
+
+
+def make_trial_namespace(suffix: Optional[str] = None) -> str:
+    tok = suffix or secrets.token_hex(4)
+    ns = f"{TRIAL_NS_PREFIX}{tok}"
+    if not ns.startswith(TRIAL_NS_PREFIX):
+        raise TrialGuardError(f"namespace must start with {TRIAL_NS_PREFIX!r}, got {ns!r}")
+    return ns
+
+
+def create_trial_namespace(cluster: Any, namespace: str) -> None:
+    """Create a fresh trial namespace with required labels; never adopt an existing one."""
+    if not namespace.startswith(TRIAL_NS_PREFIX):
+        raise TrialGuardError(
+            f"refusing to use namespace {namespace!r}: must start with {TRIAL_NS_PREFIX!r}"
+        )
+    if cluster.namespace_state(namespace) != "absent":
+        raise TrialGuardError(
+            f"refusing to reuse existing namespace {namespace!r}; trial must create its own"
+        )
+    manifest = {
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {
+            "name": namespace,
+            "labels": {
+                TRIAL_LABEL: "true",
+                POD_SECURITY_LABEL: "baseline",
+                OWNER_LABEL: "true",
+            },
+        },
+    }
+    cluster._run("kubectl", "create", "-f", "-", input_text=json.dumps(manifest))
+
+
+def delete_trial_namespace(cluster: Any, namespace: str) -> None:
+    """Delete a trial namespace we created; refuse any other name."""
+    if not namespace or not namespace.startswith(TRIAL_NS_PREFIX):
+        raise TrialGuardError(f"refusing to delete non-trial namespace {namespace!r}")
+    cluster._run(
+        "kubectl", "delete", "namespace", namespace,
+        "--ignore-not-found=true", allow_fail=True,
+    )
+
+
+class SessionAdapter:
+    """Thin adapter over tests/system/runner/truth.py Cluster (no second client)."""
+
+    def __init__(
+        self,
+        cluster: Any,
+        namespace: str,
+        agent: str = DEFAULT_AGENT,
+        session: str = DEFAULT_SESSION,
+        wait_timeout: float = 120.0,
+    ) -> None:
+        self.cluster = cluster
+        self.namespace = namespace
+        self.agent = agent
+        self.session = session
+        self.wait_timeout = wait_timeout
+
+    def get_session(self) -> Optional[Dict[str, Any]]:
+        return self.cluster.get("agentsession", self.session, self.namespace)
+
+    def list_sessions(self) -> List[Dict[str, Any]]:
+        items = self.cluster.list("agentsession", self.namespace)
+        return [i for i in items if (i.get("metadata") or {}).get("name") == self.session]
+
+    def list_pods(self) -> List[Dict[str, Any]]:
+        items = self.cluster.list("pod", self.namespace)
+        return [
+            p for p in items
+            if ((p.get("metadata") or {}).get("labels") or {}).get("kubeadp.io/session") == self.session
+        ]
+
+    def delivered_messages(self) -> Optional[List[str]]:
+        if hasattr(self.cluster, "session_delivered_messages"):
+            return self.cluster.session_delivered_messages(self.session, self.namespace)
+        return None
+
+    def daemon_sessions(self) -> Optional[List[str]]:
+        if hasattr(self.cluster, "daemon_session_names"):
+            return self.cluster.daemon_session_names(self.agent, self.namespace)
+        return None
+
+    def wait_for(self, pred: Callable[[], bool], desc: str) -> None:
+        if hasattr(self.cluster, "is_fake") and self.cluster.is_fake:
+            pred()
+            return
+        poll_until(pred, timeout=self.wait_timeout, interval=2.0, desc=desc)
+
+    def apply_session(self, suspended: bool, has_repo: bool = False) -> None:
+        spec: Dict[str, Any] = {
+            "agentRef": {"name": self.agent},
+            "project": DEFAULT_PROJECT,
+            "model": DEFAULT_MODEL,
+            "acceptTerms": True,
+            "suspended": suspended,
+        }
+        if has_repo:
+            spec["repo"] = {"url": "https://example.invalid/trial/repo.git", "ref": "main"}
+        obj = {
+            "apiVersion": "kubeadp.io/v1alpha1",
+            "kind": "AgentSession",
+            "metadata": {"name": self.session, "namespace": self.namespace},
+            "spec": spec,
+        }
+        self.cluster.apply(obj)
+        want = "Stopped" if suspended else "Running"
+        self.wait_for(
+            lambda: ((self.get_session() or {}).get("status") or {}).get("phase") in (want, "Pending"),
+            desc=f"AgentSession {self.session} reconciled",
+        )
+
+    def set_session_suspended(self, suspended: bool) -> None:
+        cur = self.get_session()
+        if cur is None:
+            return
+        cur = dict(cur)
+        cur.setdefault("apiVersion", "kubeadp.io/v1alpha1")
+        cur.setdefault("kind", "AgentSession")
+        cur["spec"] = dict(cur.get("spec") or {})
+        cur["spec"]["suspended"] = suspended
+        self.cluster.put(cur)
+        want = "Stopped" if suspended else "Running"
+        self.wait_for(
+            lambda: ((self.get_session() or {}).get("status") or {}).get("phase") in (want, "Pending"),
+            desc=f"AgentSession {self.session} suspended={suspended}",
+        )
+
+    def restart_session(self) -> None:
+        cur = self.get_session()
+        if cur is None:
+            return
+        cur = dict(cur)
+        meta = dict(cur.get("metadata") or {})
+        ann = dict(meta.get("annotations") or {})
+        ann["kubeadp.io/restart-at"] = str(time.time_ns())
+        meta["annotations"] = ann
+        cur["metadata"] = meta
+        self.cluster.put(cur)
+        self.wait_for(
+            lambda: ((self.get_session() or {}).get("status") or {}).get("phase") in ("Running", "Stopped", "Pending"),
+            desc=f"AgentSession {self.session} restarted",
+        )
+
+    def set_agent_suspended(self, suspended: bool) -> None:
+        ag = self.cluster.get("agent", self.agent, self.namespace)
+        if ag is None:
+            return
+        ag = dict(ag)
+        ag.setdefault("apiVersion", "kubeadp.io/v1alpha1")
+        ag.setdefault("kind", "Agent")
+        ag["spec"] = dict(ag.get("spec") or {})
+        ag["spec"]["suspend"] = suspended
+        self.cluster.put(ag)
+        if not suspended:
+            self.wait_for(
+                lambda: not ((self.cluster.get("agent", self.agent, self.namespace) or {}).get("status") or {}).get("suspended"),
+                desc=f"Agent {self.agent} resumed",
+            )
+
+    def send_message(self, text: str) -> int:
+        if hasattr(self.cluster, "send_session_message"):
+            return int(self.cluster.send_session_message(self.session, self.namespace, text))
+        pod, container = self.cluster.agent_server_pod(self.agent, self.namespace)
+        payload = json.dumps({"text": text})
+        out = self.cluster.exec_in_pod(
+            pod,
+            self.namespace,
+            [
+                "sh", "-c",
+                'curl -sS -o /dev/null -w "%{http_code}" -m 15 '
+                '-H "Authorization: Bearer $(cat /etc/kubeadp/api-token)" '
+                '-H "Content-Type: application/json" '
+                '-X POST --data-binary "$1" '
+                '"http://127.0.0.1:${AGENT_RUN_API_LISTEN##*:}/api/v1/sessions/$2/message"',
+                "_", payload, self.session,
+            ],
+            container,
+        )
+        return int((out or "0").strip() or "0")
+
+    def delete_session(self) -> None:
+        self.cluster.delete_kind("agentsession", self.session, self.namespace, wait=False)
+        self.wait_for(
+            lambda: self.get_session() is None or bool(((self.get_session() or {}).get("metadata") or {}).get("deletionTimestamp")),
+            desc=f"AgentSession {self.session} delete observed",
+        )
+
+
+def build_machine_class(
+    adapter: SessionAdapter,
+    *,
+    deadline_monotonic: Optional[float] = None,
+    enable_repo: bool = False,
+) -> type[RuleBasedStateMachine]:
+    """Build a Hypothesis RuleBasedStateMachine bound to one SessionAdapter."""
+    failure_trace: List[List[str]] = []
+
+    class AgentSessionMachine(RuleBasedStateMachine):
+        def __init__(self) -> None:
+            super().__init__()
+            self.model = SessionModel()
+            self.steps: List[str] = []
+            self._msg_seq = 0
+            if hasattr(adapter.cluster, "reset_for_example"):
+                adapter.cluster.reset_for_example()
+
+        def _guard_budget(self) -> None:
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                raise BudgetExhausted("time budget exhausted")
+
+        def _record(self, line: str) -> None:
+            self.steps.append(line)
+
+        def teardown(self) -> None:
+            if hasattr(adapter.cluster, "cleanup_case_leftovers"):
+                adapter.cluster.cleanup_case_leftovers(adapter.namespace)
+
+        @precondition(lambda self: not self.model.exists)
+        @rule(
+            suspended=st.booleans(),
+            has_repo=st.booleans() if enable_repo else st.just(False),
+        )
+        def create(self, suspended: bool, has_repo: bool) -> None:
+            self._guard_budget()
+            self._record(f"create(suspended={suspended}, has_repo={has_repo})")
+            adapter.apply_session(suspended=suspended, has_repo=has_repo)
+            self.model.create(suspended=suspended, has_repo=has_repo)
+
+        @precondition(lambda self: self.model.exists and not self.model.deleting)
+        @rule()
+        def start(self) -> None:
+            self._guard_budget()
+            self._record("start()")
+            adapter.set_session_suspended(False)
+            self.model.start()
+
+        @precondition(lambda self: self.model.exists and not self.model.deleting)
+        @rule()
+        def stop(self) -> None:
+            self._guard_budget()
+            self._record("stop()")
+            adapter.set_session_suspended(True)
+            self.model.stop()
+
+        @precondition(lambda self: self.model.exists and not self.model.deleting)
+        @rule()
+        def restart(self) -> None:
+            self._guard_budget()
+            self._record("restart()")
+            adapter.restart_session()
+            self.model.restart()
+
+        @rule()
+        def suspend_agent(self) -> None:
+            self._guard_budget()
+            self._record("suspend_agent()")
+            adapter.set_agent_suspended(True)
+            self.model.suspend_agent()
+
+        @rule()
+        def resume_agent(self) -> None:
+            self._guard_budget()
+            self._record("resume_agent()")
+            adapter.set_agent_suspended(False)
+            self.model.resume_agent()
+
+        @precondition(lambda self: self.model.exists and not self.model.deleting)
+        @rule(text=st.sampled_from(["ping", "status check", "summarize diff"]))
+        def send_message(self, text: str) -> None:
+            self._guard_budget()
+            self._msg_seq += 1
+            msg = f"{self._msg_seq}:{text}"
+            self._record(f"send_message({msg!r})")
+            code = adapter.send_message(msg)
+            ok = self.model.send_message(msg)
+            if ok and code not in (200, 202):
+                raise AssertionError(f"expected message to be accepted (200/202), got HTTP {code}")
+            if not ok and code in (200, 202):
+                raise AssertionError(f"expected message to be refused while not running, got HTTP {code}")
+
+        @precondition(lambda self: self.model.exists and not self.model.deleting)
+        @rule()
+        def delete(self) -> None:
+            self._guard_budget()
+            self._record("delete()")
+            adapter.delete_session()
+            self.model.delete()
+
+        @invariant()
+        def state_matches_model(self) -> None:
+            obj = adapter.get_session()
+            if obj is not None and self.model.has_repo:
+                note = ((obj.get("status") or {}).get("repoNote"))
+                if note is not None:
+                    self.model.repo_note = str(note)
+            errs = check_invariants(
+                self.model,
+                obj,
+                adapter.list_sessions(),
+                adapter.list_pods(),
+                delivered_messages=adapter.delivered_messages(),
+                daemon_sessions=adapter.daemon_sessions(),
+            )
+            if errs:
+                if not failure_trace or len(self.steps) <= len(failure_trace[0]):
+                    failure_trace[:] = [list(self.steps)]
+                joined = "; ".join(errs)
+                steps_txt = "\n".join(f"  {i + 1}. {s}" for i, s in enumerate(self.steps))
+                raise AssertionError(f"{joined}\nShortest steps so far ({len(self.steps)}):\n{steps_txt}")
+
+    AgentSessionMachine.failure_trace = failure_trace  # type: ignore[attr-defined]
+    return AgentSessionMachine
+
+
+def run_state_machine(
+    machine_cls: type[RuleBasedStateMachine],
+    *,
+    max_examples: int = 20,
+    stateful_step_count: int = 12,
+    example_db_dir: Optional[Path] = None,
+    seed: Optional[int] = None,
+    allow_shrink: bool = True,
+) -> Dict[str, Any]:
+    """Run Hypothesis stateful test with explicit deadline/shrinking/DB settings."""
+    phases = [Phase.explicit, Phase.reuse, Phase.generate, Phase.target]
+    if allow_shrink:
+        phases.append(Phase.shrink)
+    db = DirectoryBasedExampleDatabase(str(example_db_dir)) if example_db_dir else None
+    cfg = settings(
+        max_examples=max_examples,
+        stateful_step_count=stateful_step_count,
+        deadline=None,
+        database=db,
+        phases=phases,
+        suppress_health_check=[
+            HealthCheck.too_slow,
+            HealthCheck.filter_too_much,
+            HealthCheck.data_too_large,
+        ],
+        print_blob=True,
+        report_multiple_bugs=False,
+    )
+    from hypothesis import seed as hyp_seed
+
+    class ConfiguredMachine(machine_cls):  # type: ignore[valid-type,misc]
+        pass
+
+    ConfiguredMachine.TestCase.settings = cfg
+    if seed is not None:
+        ConfiguredMachine.TestCase.runTest = hyp_seed(seed)(ConfiguredMachine.TestCase.runTest)
+    tc = ConfiguredMachine.TestCase("runTest")
+
+    started = time.monotonic()
+    outcome: Dict[str, Any] = {
+        "status": "passed",
+        "max_examples": max_examples,
+        "stateful_step_count": stateful_step_count,
+        "allow_shrink": allow_shrink,
+        "seed": seed,
+    }
+    try:
+        tc.runTest()
+    except BudgetExhausted:
+        outcome["status"] = "budget_exhausted"
+    except (AssertionError, Flaky, StopTest) as exc:
+        outcome["status"] = "failed"
+        outcome["error"] = str(exc)
+        outcome["shortest_steps"] = list(getattr(machine_cls, "failure_trace", [[]])[0])
+    outcome["elapsed_s"] = round(time.monotonic() - started, 3)
+    return outcome
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Hypothesis AgentSession state-machine trial")
+    parser.add_argument("--expect-server", required=True, help="Exact expected Kubernetes API server URL")
+    parser.add_argument("--budget-minutes", type=float, default=30.0, help="Hard wall-clock budget in minutes")
+    parser.add_argument("--report-dir", required=True, help="Directory for report JSON and example DB")
+    parser.add_argument("--max-examples", type=int, default=20, help="Max Hypothesis sequences to try")
+    parser.add_argument("--step-count", type=int, default=12, help="Max steps per sequence")
+    parser.add_argument("--seed", type=int, default=None, help="Seed for exact replay")
+    parser.add_argument("--no-shrink", action="store_true", help="Disable Hypothesis shrink phase")
+    args = parser.parse_args(argv)
+
+    report_dir = Path(args.report_dir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    cluster = Cluster()
+
+    try:
+        server = check_kubeconfig_and_server(cluster, args.expect_server)
+    except (TrialGuardError, ClusterError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    namespace = make_trial_namespace()
+    created = False
+
+    def _handle_sigterm(signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt(f"received signal {signum}")
+
+    prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+    deadline = time.monotonic() + max(0.05, args.budget_minutes) * 60.0
+
+    try:
+        create_trial_namespace(cluster, namespace)
+        created = True
+        cluster.create_agent(
+            DEFAULT_AGENT,
+            namespace,
+            {"hosts": ["jobs", "sessions"]},
+            wait_ready=True,
+        )
+        adapter = SessionAdapter(cluster, namespace)
+        machine_cls = build_machine_class(adapter, deadline_monotonic=deadline)
+        result = run_state_machine(
+            machine_cls,
+            max_examples=args.max_examples,
+            stateful_step_count=args.step_count,
+            example_db_dir=report_dir / "examples",
+            seed=args.seed,
+            allow_shrink=not args.no_shrink,
+        )
+        result.update({"server": server, "namespace": namespace, "budget_minutes": args.budget_minutes})
+        report_path = report_dir / "report.json"
+        report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(result, indent=2))
+        return 0 if result["status"] in ("passed", "budget_exhausted") else 1
+    except KeyboardInterrupt:
+        print(f"INTERRUPTED: cleaning up {namespace}", file=sys.stderr)
+        return 130
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        if created:
+            delete_trial_namespace(cluster, namespace)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
