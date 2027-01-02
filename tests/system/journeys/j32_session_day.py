@@ -90,10 +90,14 @@ import time
 _SYSTEM_DIR = str(pathlib.Path(__file__).resolve().parents[1])
 if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
+_MODEL_DIR = str(pathlib.Path(__file__).resolve().parents[1] / "model")
+if _MODEL_DIR not in sys.path:
+    sys.path.insert(0, _MODEL_DIR)
 
 from framework import CaseSpec
 from truth import DEFAULT_MODEL, DEFAULT_PROJECT
 from lib.wait import poll_until
+from rows.support import _ws_connect_retry  # noqa: E402
 
 AGENT = "j32-orchestrator"
 NAME = "j32-session"
@@ -297,12 +301,12 @@ def run_working_day(ctx, engine) -> None:
     if ctx.env.mode == "real":
         import ws
         term = _path(ctx, NAME, "terminal")
-        ro = ws.connect(term, base=ctx.env.rest.base, token="",
-                        timeout_s=10.0)
+        ro = _ws_connect_retry(lambda: ws.connect(term, base=ctx.env.rest.base,
+                                                  token="", timeout_s=10.0))
         ctx.prove("ws", "GET %s (read-only)" % term, ro is not None, True,
                   "terminal.ro.handshake")
-        rw = ws.connect(term, base=ctx.env.rest.base, token="",
-                        timeout_s=10.0)
+        rw = _ws_connect_retry(lambda: ws.connect(term, base=ctx.env.rest.base,
+                                                  token="", timeout_s=10.0))
         rw.send_binary(b"\r")
         ro.send_binary(b"\x03")  # takeover: second client is now the writer
         ctx.prove("ws", "GET %s (write takeover)" % term, rw is not None, True,
