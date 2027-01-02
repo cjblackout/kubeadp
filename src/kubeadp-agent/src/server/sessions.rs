@@ -1630,58 +1630,57 @@ pub enum DeliverOutcome {
 /// session PTY. `sender` identifies who is injecting (the REST caller for the
 /// REST path, the claimed `a2a.sender` for the A2A path) so one noisy sender
 /// cannot exhaust the session's budget.
-pub fn deliver_message(
+enum MessageKind<'a> {
+    User,
+    Synthetic {
+        id: &'a str,
+        description: &'a str,
+        metadata: &'a serde_json::Value,
+    },
+}
+
+fn deliver_message_with_kind(
     state: &SessionsApiState,
     name: &str,
     sender: &str,
     text: &str,
+    kind: MessageKind<'_>,
     charge_budget: bool,
 ) -> DeliverOutcome {
-    // 404/not_found for an unknown session.
     let Some(control) = state.controls.get(name) else {
         return DeliverOutcome::NotFound;
     };
-
-    // 413 too_large is evaluated on the trimmed byte length.
-    let text = text.trim();
-    if text.is_empty() {
+    let is_synthetic = matches!(kind, MessageKind::Synthetic { .. });
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
         return DeliverOutcome::Empty;
     }
-    if text.len() > MESSAGE_MAX_BYTES {
+    let check_len = if is_synthetic {
+        text.len()
+    } else {
+        trimmed.len()
+    };
+    if check_len > MESSAGE_MAX_BYTES {
         return DeliverOutcome::TooLarge;
     }
-
-    // Refuse immediately when the session is waiting on EngineSetupRequired.
-    if let Some(reason) = state
-        .supervisor_state
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .sessions
-        .get(name)
-        .and_then(|s| s.last_exit_reason.as_deref())
-        .filter(|r| r.starts_with("EngineSetupRequired"))
-        .map(str::to_string)
-    {
-        return DeliverOutcome::EngineSetupRequired(reason);
+    if !is_synthetic {
+        if let Some(reason) = state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .get(name)
+            .and_then(|s| s.last_exit_reason.as_deref())
+            .filter(|r| r.starts_with("EngineSetupRequired"))
+            .map(str::to_string)
+        {
+            return DeliverOutcome::EngineSetupRequired(reason);
+        }
     }
-
-    // A session that was told to stop takes no message, also while its child
-    // still ends: the message would be lost with it.
     if control.paused.load(Ordering::SeqCst) {
         return DeliverOutcome::NotRunning;
     }
 
-    // not_running when the session has no live PTY (stopped/paused or a
-    // dead thread left a stale slot).
-    let payload = sanitize_message_text(text);
-    // Set when the engine's server-backed delivery is still warming up (a
-    // cold server): the caller answers a retryable 503 `not_ready` instead of
-    // the 409 `not_running` a dead/missing server produces.
-    let mut server_not_ready = false;
-    // The engine this session runs on (E5 cross-use): read from the resolved
-    // session state (the supervisor seeded it there when it spawned the
-    // thread), falling back to the Agent's engine (core config
-    // `default_session_engine`, always passed by the operator).
     let engine = {
         let st = state
             .supervisor_state
@@ -1699,17 +1698,17 @@ pub fn deliver_message(
     if engine.as_deref() == Some("antigravity") && control.rw_attached.load(Ordering::SeqCst) {
         return DeliverOutcome::InteractiveAttached;
     }
-    // Whether this call consumed the (session, sender) message budget; refunded
-    // below when the delivery ultimately fails so retries are not penalized.
+
+    let payload = sanitize_message_text(if is_synthetic { text } else { trimmed });
+    let mut server_not_ready = false;
+    let mut used_synthetic = false;
     let mut charged_budget = false;
+
     let write_ok = {
         let mut slot = control.pty_input.lock().unwrap_or_else(|e| e.into_inner());
         if !slot.taken() {
             false
         } else {
-            // N7: a session message is charged ONCE against the budget. The
-            // A2A sink charges at acceptance and passes `charge_budget=false`
-            // here; the REST (and engine adapter) callers charge here.
             if charge_budget {
                 let mut limits = state
                     .message_limits
@@ -1722,24 +1721,27 @@ pub fn deliver_message(
                 }
                 charged_budget = true;
             }
-            // The PTY write is bounded by a deadline (see PtyInput::write_all):
-            // a stuck child that never drains its input queue turns into a
-            // timeout instead of wedging the tokio worker / session thread.
-            // Assemble the complete frame in one contiguous buffer so the write
-            // is issued as a single batch rather than split across multiple
-            // write_all calls.
             let deadline = Instant::now() + crate::orchestrate::pty::PTY_WRITE_TOTAL_DEADLINE;
             let core_config = crate::core::config::Config::load().unwrap_or_default();
             let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
             let resolved =
                 registry.resolve(crate::engine::RunKind::Session, engine.as_deref(), None);
-            // A server-backed engine (opencode) delivers over its own channel
-            // instead of the PTY and never falls back to the PTY (`opencode
-            // serve` has no stdin consumer, so the text would be lost). Every
-            // other engine takes the framed PTY write.
-            if let Some(delivery) = resolved.as_ref().ok().and_then(|eng| {
-                eng.deliver_session_message(&control.config, &String::from_utf8_lossy(&payload))
-            }) {
+
+            let server_delivery = match kind {
+                MessageKind::User => resolved.as_ref().ok().and_then(|eng| {
+                    eng.deliver_session_message(&control.config, &String::from_utf8_lossy(&payload))
+                }),
+                MessageKind::Synthetic {
+                    id,
+                    description,
+                    metadata,
+                } => resolved.as_ref().ok().and_then(|eng| {
+                    eng.deliver_session_synthetic(&control.config, id, text, description, metadata)
+                }),
+            };
+
+            if let Some(delivery) = server_delivery {
+                used_synthetic = is_synthetic;
                 match delivery {
                     crate::engine::ServerDelivery::Ok => true,
                     crate::engine::ServerDelivery::NotReady(e) => {
@@ -1768,9 +1770,6 @@ pub fn deliver_message(
                 let frame = paste_frame(&payload);
                 let res = slot.write_all(&frame, deadline);
                 if res.is_err() && frame.starts_with(PASTE_START) {
-                    // Best-effort close the bracketed paste if a partial write
-                    // opened PASTE_START before timing out, so the terminal is
-                    // not left wedged inside paste mode.
                     let close_deadline = Instant::now() + Duration::from_millis(50);
                     let _ = slot.write_all(PASTE_END, close_deadline);
                 }
@@ -1778,180 +1777,11 @@ pub fn deliver_message(
             }
         }
     };
-    let n = payload.len();
 
-    if !write_ok {
-        // The budget was charged before the PTY write; give it back so a
-        // failed delivery does not consume the (session, sender) allowance.
-        if charged_budget {
-            let mut limits = state
-                .message_limits
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            limits.refund(name, sender);
-        }
-        // A server-backed engine that is still warming up answers a retryable
-        // 503, distinct from the 409 of a dead/missing server.
-        if server_not_ready {
-            return DeliverOutcome::NotReady;
-        }
-        return DeliverOutcome::NotRunning;
-    }
-
-    // Audit line: session, byte count and a hash prefix, never the message
-    // text itself (the session log ring is never touched).
-    tracing::info!(
-        component = "supervisor",
-        session = %name,
-        bytes = n,
-        sha = %message_hash_prefix(&payload, 12),
-        "message injected"
-    );
-    DeliverOutcome::Accepted { bytes: n }
-}
-
-/// Delivers `text` into the session as a synthetic message (the A2A channel)
-/// instead of as a user message. A server-backed engine (opencode) posts it to
-/// its `serve` process over loopback HTTP, where opencode stores it as its own
-/// message kind (with `description` and `metadata`) that is never a user
-/// message; an engine without a synthetic channel (the PTY engines) falls back
-/// to the framed PTY write, the historical user-message path. The same
-/// validation, per-(session, sender) budget and not-running guard as
-/// [`deliver_message`] apply; `id` is the caller's stable message id (it must
-/// start with `msg_` for opencode) so a repeated delivery is not added twice.
-#[allow(clippy::too_many_arguments)]
-pub fn deliver_synthetic_message(
-    state: &SessionsApiState,
-    name: &str,
-    sender: &str,
-    id: &str,
-    text: &str,
-    description: &str,
-    metadata: &serde_json::Value,
-    charge_budget: bool,
-) -> DeliverOutcome {
-    // 404/not_found for an unknown session.
-    let Some(control) = state.controls.get(name) else {
-        return DeliverOutcome::NotFound;
-    };
-
-    // 400 empty / 413 too_large are evaluated on the framed text. The text is
-    // delivered UNCHANGED for the synthetic (server-backed) path: it is posted
-    // as its own message over the engine's HTTP channel (JSON-encoded, so no
-    // terminal escape to strip), not typed into a terminal. Only the PTY
-    // fallback (below) sanitizes, the historical user-message behaviour.
-    if text.trim().is_empty() {
-        return DeliverOutcome::Empty;
-    }
-    if text.len() > MESSAGE_MAX_BYTES {
-        return DeliverOutcome::TooLarge;
-    }
-    if control.paused.load(Ordering::SeqCst) {
-        return DeliverOutcome::NotRunning;
-    }
-
-    // Set when the engine's server-backed delivery is still warming up (a
-    // cold server): the caller retries instead of the 409 `not_running`.
-    let mut server_not_ready = false;
-    // Set when the delivery went over the engine's synthetic channel (the
-    // text was posted unchanged) rather than the PTY fallback (sanitized).
-    // Drives the reported byte count.
-    let mut used_synthetic = false;
-    let engine = {
-        let st = state
-            .supervisor_state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        st.sessions
-            .get(name)
-            .and_then(|s| s.engine.clone())
-            .or_else(|| {
-                crate::core::config::Config::load()
-                    .ok()
-                    .and_then(|c| c.default_session_engine)
-            })
-    };
-    if engine.as_deref() == Some("antigravity") && control.rw_attached.load(Ordering::SeqCst) {
-        return DeliverOutcome::InteractiveAttached;
-    }
-    let mut charged_budget = false;
-    let write_ok = {
-        let mut slot = control.pty_input.lock().unwrap_or_else(|e| e.into_inner());
-        if !slot.taken() {
-            false
-        } else {
-            if charge_budget {
-                let mut limits = state
-                    .message_limits
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                if let Some(retry_after) = limits.record(name, sender, Instant::now()) {
-                    return DeliverOutcome::RateLimited {
-                        retry_after_secs: retry_after,
-                    };
-                }
-                charged_budget = true;
-            }
-            let deadline = Instant::now() + crate::orchestrate::pty::PTY_WRITE_TOTAL_DEADLINE;
-            let core_config = crate::core::config::Config::load().unwrap_or_default();
-            let registry = crate::engine::EngineRegistry::with_builtin(&core_config);
-            let resolved =
-                registry.resolve(crate::engine::RunKind::Session, engine.as_deref(), None);
-            // A server-backed engine (opencode) posts the synthetic message over
-            // its own channel and never falls back to the PTY. The text is
-            // delivered unchanged (posted over HTTP, not typed into a
-            // terminal). Every other engine has no synthetic channel: it takes
-            // the framed, sanitized PTY write, the historical user-message
-            // path (unchanged behaviour).
-            if let Some(delivery) = resolved.as_ref().ok().and_then(|eng| {
-                eng.deliver_session_synthetic(&control.config, id, text, description, metadata)
-            }) {
-                used_synthetic = true;
-                match delivery {
-                    crate::engine::ServerDelivery::Ok => true,
-                    crate::engine::ServerDelivery::NotReady(e) => {
-                        tracing::warn!(
-                            component = "supervisor",
-                            session = %name,
-                            error = %e,
-                            action = "retry",
-                            "server-backed synthetic delivery not ready"
-                        );
-                        server_not_ready = true;
-                        false
-                    }
-                    crate::engine::ServerDelivery::Err(e) => {
-                        tracing::error!(
-                            component = "supervisor",
-                            session = %name,
-                            error = %e,
-                            action = "gave-up",
-                            "server-backed synthetic delivery failed"
-                        );
-                        false
-                    }
-                }
-            } else {
-                // The PTY fallback sanitizes (terminal escape handling): the
-                // historical user-message behaviour, unchanged.
-                let payload = sanitize_message_text(text);
-                let frame = paste_frame(&payload);
-                let res = slot.write_all(&frame, deadline);
-                if res.is_err() && frame.starts_with(PASTE_START) {
-                    let close_deadline = Instant::now() + Duration::from_millis(50);
-                    let _ = slot.write_all(PASTE_END, close_deadline);
-                }
-                res.is_ok()
-            }
-        }
-    };
-    // The delivered bytes, mirroring `deliver_message`: the raw framed text for
-    // the synthetic (server-backed) path (posted unchanged over HTTP), the
-    // sanitized bytes for the PTY fallback.
     let delivered: Vec<u8> = if used_synthetic {
         text.as_bytes().to_vec()
     } else {
-        sanitize_message_text(text)
+        payload
     };
     let n = delivered.len();
 
@@ -1963,23 +1793,66 @@ pub fn deliver_synthetic_message(
                 .unwrap_or_else(|e| e.into_inner());
             limits.refund(name, sender);
         }
-        if server_not_ready {
-            return DeliverOutcome::NotReady;
-        }
-        return DeliverOutcome::NotRunning;
+        return if server_not_ready {
+            DeliverOutcome::NotReady
+        } else {
+            DeliverOutcome::NotRunning
+        };
     }
 
-    // Audit line: session, byte count and a hash prefix, never the message
-    // text itself (the session log ring is never touched).
-    tracing::info!(
-        component = "supervisor",
-        session = %name,
-        id = %id,
-        bytes = n,
-        sha = %message_hash_prefix(&delivered, 12),
-        "synthetic message injected"
-    );
+    match kind {
+        MessageKind::User => tracing::info!(
+            component = "supervisor",
+            session = %name,
+            bytes = n,
+            sha = %message_hash_prefix(&delivered, 12),
+            "message injected"
+        ),
+        MessageKind::Synthetic { id, .. } => tracing::info!(
+            component = "supervisor",
+            session = %name,
+            id = %id,
+            bytes = n,
+            sha = %message_hash_prefix(&delivered, 12),
+            "synthetic message injected"
+        ),
+    }
     DeliverOutcome::Accepted { bytes: n }
+}
+
+pub fn deliver_message(
+    state: &SessionsApiState,
+    name: &str,
+    sender: &str,
+    text: &str,
+    charge_budget: bool,
+) -> DeliverOutcome {
+    deliver_message_with_kind(state, name, sender, text, MessageKind::User, charge_budget)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn deliver_synthetic_message(
+    state: &SessionsApiState,
+    name: &str,
+    sender: &str,
+    id: &str,
+    text: &str,
+    description: &str,
+    metadata: &serde_json::Value,
+    charge_budget: bool,
+) -> DeliverOutcome {
+    deliver_message_with_kind(
+        state,
+        name,
+        sender,
+        text,
+        MessageKind::Synthetic {
+            id,
+            description,
+            metadata,
+        },
+        charge_budget,
+    )
 }
 
 /// Builds the bearer token from env (file takes precedence over inline).
