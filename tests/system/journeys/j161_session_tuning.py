@@ -61,12 +61,14 @@ def _status(ctx, name=NAME):
     return _crd(ctx, name).get("status") or {}
 
 
-def _wait_status(ctx, field, name=NAME, timeout_s=90.0):
+def _wait_status(ctx, field, name=NAME, timeout_s=90.0, want=None):
     last = [None]
 
     def _check():
         v = _status(ctx, name).get(field)
         last[0] = v
+        if want is not None:
+            return v if v == want else None
         return v if v else None
 
     try:
@@ -155,7 +157,7 @@ def run_session_tuning(ctx, engine) -> None:
     # start -> Running; the converged phase is the effect.
     s_code, _ = _retry_transient(ctx.env.rest.post_json, _path(ctx, act_name, "start"))
     ctx.assert_eq("start.code", s_code, 200)
-    ctx.assert_eq("start.phase", _wait_status(ctx, "phase", act_name, 120.0),
+    ctx.assert_eq("start.phase", _wait_status(ctx, "phase", act_name, 120.0, want="Running"),
                   "Running")
 
     # remoteControl: the effective value is reported in status. We asked for
