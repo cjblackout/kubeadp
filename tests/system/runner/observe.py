@@ -83,7 +83,7 @@ def prove_outcome(ctx, kind, name, events=(), conditions=(), labels=(),
     observed delta is kept in the check's note."""
     env = ctx.env
     cluster = env.cluster
-    obj = cluster.get(kind, name, env.namespace) or {}
+    obj = (cluster.get(kind, name, env.namespace) or {}) if name else {}
     meta = obj.get("metadata") or {}
     if events:
         reasons = cluster.events_for(kind, name, env.namespace)

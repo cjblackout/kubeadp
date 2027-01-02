@@ -52,7 +52,7 @@ AGENT = "j164-orchestrator"
 NAME = "j164-skills"
 SKILL = "j164-util"
 
-REPO = "j164-skills-repo"
+REPO = "repo-a"
 
 
 def _base(ctx):
@@ -162,15 +162,12 @@ def run_session_skills(ctx, engine) -> None:
     # /skills/<name> in the Agent pod, and only the chosen names are selected
     # under its path (skill_processor.go gitMount per source + Names).
     if ctx.env.mode == "real":
-        pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent",
-                                            AGENT) or []
-        ctx.assert_true("skills.pod.present", len(pods) >= 1,
-                        "pods=%r" % (pods or []))
-        pod = pods[0]["metadata"]["name"]
+        pod, container = ctx.env.cluster.agent_server_pod(AGENT, ns)
+        ctx.assert_true("skills.pod.present", pod != "", "agent pod missing")
         listing = ctx.env.cluster.exec_in_pod(
             pod, ns, ["sh", "-c",
-                      "ls /skills/%s/skills 2>/dev/null; ls /skills/%s"
-                      % (SKILL, SKILL)]).strip()
+                      "ls /skills/%s/skills /skills/%s"
+                      % (SKILL, SKILL)], container).strip()
         # The chosen skill folders are present; `names` selects them.
         ctx.prove_in("cluster", "skill source mounted for the session",
                      "one", listing, "skills.names.subset")

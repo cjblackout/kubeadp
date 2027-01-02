@@ -95,7 +95,7 @@ def run_tooling(ctx, engine) -> None:
         c.env.cluster.apply({
             "apiVersion": "v1", "kind": "ConfigMap",
             "metadata": {"name": cm, "namespace": ns},
-            "stringData": {"guide": "Follow the release notes."},
+            "data": {"guide": "Follow the release notes."},
         })
         jo = c.env.cluster.create_job(
             job, ns, {

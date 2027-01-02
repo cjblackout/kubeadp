@@ -87,7 +87,8 @@ def cmd_job(flags, positional):
 
     conv_id = conv_resume or common.new_conversation_id()
     common.record_session_scenario(conv_id, scen_name, sc)
-    common.emit({"event": "init", "conversation_id": conv_id})
+    common.emit({"event": "init", "init": {"conversation_id": conv_id},
+                 "conversation_id": conv_id})
 
     if not review:
         # A review reads only: the worktree it is handed is read-only.
@@ -234,8 +235,11 @@ def cmd_session(flags, positional, argv_orig):
     sys.stdout.write("conversation: %s\n" % conv_id)
     sys.stdout.write("> ")
     sys.stdout.flush()
-    common.emit({"event": "init", "conversation_id": conv_id})
-    common.invocation_log("antigravity", argv_orig, "session", None, 0, {"conversation_id": conv_id})
+    common.emit({"event": "init", "init": {"conversation_id": conv_id},
+                 "conversation_id": conv_id})
+    common.invocation_log("antigravity", argv_orig, "session", None, 0,
+                          {"conversation_id": conv_id,
+                           "model": flags.get("--model")})
     try:
         for line in sys.stdin:
             line = line.strip()

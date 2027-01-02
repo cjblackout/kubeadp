@@ -273,7 +273,6 @@ PRESENCE = {
     "j24_corrections.py:run_compaction_fields": 1,
     "j26_repos_contexts.py:run_context_refused_and_second": 1,
     "j32_session_day.py:run_working_day": 2,
-    "j369_rest_agent.py:_lifecycle": 1,
     "j442_chart_values.py:run_chart_values": 1,
     "j44_organisation.py:_case_template_plugins": 2,
     "j451_agent_annotations.py:run_update_now": 1,
