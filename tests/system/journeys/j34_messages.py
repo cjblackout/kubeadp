@@ -435,13 +435,9 @@ def run_same_agent(ctx, engine) -> None:
             token = ""
 
             def _published():
-                try:
-                    t = _mesh_token(ctx, agent)
-                except Exception:
-                    return ""
                 nonlocal token
-                token = t
-                return bool(t)
+                token = _mesh_token(ctx, agent)
+                return bool(token)
 
             try:
                 poll_until(_published, timeout=240.0, interval=5.0,
