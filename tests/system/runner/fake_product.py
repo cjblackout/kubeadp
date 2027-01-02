@@ -45,6 +45,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+import agent_image
 from crd_validate import validate_cr
 from rest import RESTMixin
 from truth import ClusterError, DEFAULT_PROJECT, PodFS
@@ -657,6 +658,10 @@ class FakeCluster:
         return (pname if ("pod", ns, pname) in self.objects else None), "kubeadp-agent"
 
     def exec_in_pod(self, pod, ns: str, cmd, container: str = None):
+        # The agent image's programs are known: a command naming one the image
+        # does not have (python3, sqlite3, base64, ps) is an error at once, the
+        # way kubectl exec answers "executable file not found in $PATH".
+        agent_image.check(cmd)
         return ""
 
     def cut_off(self, pod, ns: str) -> None:

@@ -87,7 +87,7 @@ def run_a2a_rest(ctx, engine) -> None:
     try:
         c.env.cluster.create_project(proj, ns, {
             "displayName": "j504 a2a mesh",
-            "repositories": [{"name": "repo-e",
+            "repos": [{"name": "repo-e",
                               "git": {"repository": "%s/mock/repo-e.git" % base}}],
         })
         c.env.cluster.create_agent(ag, ns, {"hosts": ["jobs", "sessions"],
