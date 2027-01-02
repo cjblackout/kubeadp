@@ -229,6 +229,7 @@ def cmd_job(flags, positional):
 def cmd_session(flags, positional, argv_orig):
     """Long-lived session mode: emit init, then read NDJSON/text lines from stdin."""
     conv_id = flags.get("--conversation") or common.new_conversation_id()
+    reply = 0
     sys.stdout.write("Antigravity CLI\n")
     sys.stdout.write("conversation: %s\n" % conv_id)
     sys.stdout.write("> ")
@@ -263,6 +264,10 @@ def cmd_session(flags, positional, argv_orig):
             if sc.get("shell"):
                 common.run_shell(sc["shell"], os.getcwd())
             result_text = sc.get("result_text") or "ok"
+            sys.stdout.write("m%d: %s\n" % (reply, result_text))
+            reply += 1
+            sys.stdout.write("> ")
+            sys.stdout.flush()
             common.emit({"event": "text", "text": result_text})
             common.emit(
                 {
