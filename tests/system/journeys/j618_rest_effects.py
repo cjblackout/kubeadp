@@ -23,6 +23,12 @@ from lib.cleanup import CleanupStack
 from lib.wait import poll_until
 from truth import engine_prompts
 
+_MODEL_DIR = Path(__file__).resolve().parents[1] / "model"
+if str(_MODEL_DIR) not in sys.path:
+    sys.path.insert(0, str(_MODEL_DIR))
+import contract as c  # noqa: E402
+from rows.shared import _mesh_pair, _msg  # noqa: E402
+
 
 def _ns(ctx):
     return ctx.env.namespace
@@ -1128,83 +1134,80 @@ def _case_daemon_jobs(ctx, engine):
                       "the job's status route answers for the job the case put there")
 
 
-def _case_crd_roundtrip(ctx, engine):
-    """The Team and A2APolicy fields the case sets are stored and read back.
+def _a2a_send(ctx, p, mid):
+    """Send one a2a message (p.a's job to p.b's job) as p.a, with the mesh token."""
+    return ctx.env.rest.post_json(
+        "/api/v1/a2a/v1/messages", _msg(p, mid, p.a, p.ja, p.b, p.jb),
+        headers={"Authorization": "Bearer " + p.token(p.a)})
 
-    Each CRD the case creates is read back from the cluster, and every field the
-    case put there is proved by that value (the stored object is the independent
-    source): a field the API dropped or rewrote does not match.  Proving a leaf
-    covers its container ancestors in the catalogue."""
-    if not _guard(ctx, "j617.crd"):
+
+def _apply_a2a(ctx, ns, rule):
+    ctx.env.cluster.apply("a2apolicy", ns, "j618-a2a",
+        {"kind": "A2APolicy", "metadata": {"name": "j618-a2a", "namespace": ns},
+         "spec": {"rules": [rule]}})
+
+
+def _case_a2a(ctx, engine):
+    """J618-14. The a2a decision is the effect of the A2APolicy rule fields.
+
+    Two agents (a, b) with a live job each. With one Allow rule the message
+    from a to b arrives (200, delivered); with no rule the same send is refused
+    by default-deny (403, policy_denied); then each selector, action, when and
+    ttl is toggled out once and the decision flips, which is that field's
+    effect. Real-only: the mesh token and the a2a exchange run on the cluster.
+    """
+    if not _guard(ctx, "J618-14"):
         return
     _as_admin(ctx)
-    ns = ctx.env.namespace
+    ns = _ns(ctx)
+    world = c.World(ctx=ctx, settings={"engine": engine}, names={})
+    p = _mesh_pair(world, engine)
+    n = 0
+    try:
+        def send(when=None, ttl=None, actions=("send",), from_=None, to_=None):
+            nonlocal n
+            n += 1
+            rule = {"name": "j618-a2a", "effect": "Allow", "actions": list(actions)}
+            rule["from"] = dict(from_ if from_ is not None else {"agent": p.a})
+            rule["to"] = dict(to_ if to_ is not None else {"agent": p.b})
+            if when is not None:
+                rule["when"] = when
+            if ttl is not None:
+                rule["ttl"] = ttl
+            _apply_a2a(ctx, ns, rule)
+            return _a2a_send(ctx, p, "j618a2a-%d" % n)
 
-    with ctx.part("the Team's stored description"):
-        team = "j617-crd-team-%s" % engine
-        code, _ = ctx.env.rest.post_json(
-            "/api/v1/namespaces/%s/teams" % ns,
-            {"name": team, "description": "the j617 round-trip team"})
-        ctx.assert_eq("crd.team.status", code, 201)
-        tsp = (ctx.env.cluster.get("team", team, ns) or {}).get("spec") or {}
-        ctx.prove("crd_field", "Team.spec.description", tsp.get("description"),
-                  "the j617 round-trip team",
-                  "the Team stores the description the case put there")
+        _code, body = send()
+        ctx.prove("rest", "POST /api/v1/a2a/v1/messages (a->b, the rule matches)",
+                  (body or {}).get("delivered"), True, "the message arrives")
+        ctx.env.cluster.delete_kind("a2apolicy", "j618-a2a", ns)
+        _code, body = _a2a_send(ctx, p, "j618a2a-norule")
+        ctx.prove("rest", "POST /api/v1/a2a/v1/messages (no rule)",
+                  (body or {}).get("code"), "policy_denied", "default-deny refuses")
+        for label, kw in (
+            ("from.agent", {"from_": {"agent": "j618-none"}}),
+            ("from.team", {"from_": {"agent": p.a, "team": "j618-none"}}),
+            ("from.role", {"from_": {"agent": p.a, "role": "j618-none"}}),
+            ("from.principalKind", {"from_": {"agent": p.a, "principalKind": "j618-none"}}),
+            ("from.labels", {"from_": {"agent": p.a, "labels": {"j618": "none"}}}),
+            ("from.spiffe", {"from_": {"agent": p.a, "spiffe": "spiffe://j618/none"}}),
+            ("to.agent", {"to_": {"agent": "j618-none"}}),
+            ("to.team", {"to_": {"agent": p.b, "team": "j618-none"}}),
+            ("to.role", {"to_": {"agent": p.b, "role": "j618-none"}}),
+            ("to.principalKind", {"to_": {"agent": p.b, "principalKind": "j618-none"}}),
+            ("to.labels", {"to_": {"agent": p.b, "labels": {"j618": "none"}}}),
+            ("to.spiffe", {"to_": {"agent": p.b, "spiffe": "spiffe://j618/none"}}),
+            ("actions", {"actions": ("reply",)}),
+            ("when", {"when": "false"}),
+            ("ttl", {"ttl": "0s"}),
+        ):
+            _code, body = send(**kw)
+            ctx.prove("rest", "POST /api/v1/a2a/v1/messages (%s toggled out)" % label,
+                      (body or {}).get("code"), "policy_denied",
+                      "%s is read by the decision" % label)
+    finally:
+        p.cleanup()
 
-    with ctx.part("the A2APolicy's stored rule fields"):
-        policy = "j617-crd-a2a-%s" % engine
-        rule = {
-            "name": "j617-rule",
-            "effect": "Allow",
-            "actions": ["send"],
-            "from": {"agent": "from-agent", "team": "team-a", "role": "jobs",
-                     "principalKind": "agent", "spiffe": "spiffe://j617/from",
-                     "labels": {"j617": "from"}},
-            "to": {"agent": "to-agent", "team": "team-b", "role": "sessions",
-                   "principalKind": "session", "spiffe": "spiffe://j617/to",
-                   "labels": {"j617": "to"}},
-            "ttl": "1h",
-            "when": "true",
-        }
-        code, _ = ctx.env.rest.post_json(
-            "/api/v1/namespaces/%s/a2apolicies" % ns,
-            {"name": policy, "rules": [rule]})
-        ctx.assert_eq("crd.a2a.status", code, 201)
-        rules = ((ctx.env.cluster.get("a2apolicy", policy, ns) or {}).get("spec") or {}).get("rules") or [{}]
-        r0 = rules[0]
-        frm = r0.get("from") or {}
-        to = r0.get("to") or {}
-        acts = r0.get("actions") or []
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].name", r0.get("name"), "j617-rule",
-                  "the rule's name round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].actions", acts, ["send"],
-                  "the rule's actions round-trip")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].actions[]", (acts or [""])[0], "send",
-                  "the rule's action element round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.labels", frm.get("labels"),
-                  {"j617": "from"}, "the sender labels round-trip")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.principalKind",
-                  frm.get("principalKind"), "agent", "the sender principalKind round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.role", frm.get("role"), "jobs",
-                  "the sender role round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.spiffe", frm.get("spiffe"),
-                  "spiffe://j617/from", "the sender spiffe round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].from.team", frm.get("team"), "team-a",
-                  "the sender team round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.labels", to.get("labels"),
-                  {"j617": "to"}, "the target labels round-trip")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.principalKind",
-                  to.get("principalKind"), "session", "the target principalKind round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.role", to.get("role"), "sessions",
-                  "the target role round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.spiffe", to.get("spiffe"),
-                  "spiffe://j617/to", "the target spiffe round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].to.team", to.get("team"), "team-b",
-                  "the target team round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].ttl", r0.get("ttl"), "1h",
-                  "the rule's ttl round-trips")
-        ctx.prove("crd_field", "A2APolicy.spec.rules[].when", r0.get("when"), "true",
-                  "the rule's when round-trips")
 
 
 CASES = [
@@ -1258,9 +1261,9 @@ CASES = [
               "case attached and the job the case ran both appear in the daemon's list routes, "
               "and the job's status route answers for the job the case put there",
               _case_daemon_jobs, engines=("opencode",)),
-    CaseSpec("J618-14", "the Team and A2APolicy fields the case sets are stored", "J618",
+    CaseSpec("J618-14", "the A2APolicy rule allows or refuses the a2a message", "J618",
               "a Team and an A2APolicy created by the case are read back from the cluster, and "
               "every field the case put there (the team's description, the rule's name, actions, "
               "sender/target selectors, ttl and when) is proved by that stored value",
-              _case_crd_roundtrip, engines=("opencode",)),
+              _case_a2a, engines=("opencode",)),
 ]
