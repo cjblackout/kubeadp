@@ -87,6 +87,12 @@ pub fn run_relay_connect(args: &[String]) {
     exit(code);
 }
 
+/// Dispatches `sandbox-stage` (the in-sandbox second stage of the
+/// bubblewrap-backed gVisor backend). Runs as PID 1; never returns.
+pub fn run_sandbox_stage(args: &[String]) {
+    super::stage::sandbox_stage_main(args);
+}
+
 /// Dispatches `sandbox-exec` subcommand.
 ///
 /// Syntax:

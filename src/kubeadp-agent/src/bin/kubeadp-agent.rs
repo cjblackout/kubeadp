@@ -194,6 +194,11 @@ fn main() {
             kubeadp_agent::sandbox::cli::run_relay_connect(&args);
             return;
         }
+        Some("sandbox-stage") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            kubeadp_agent::sandbox::cli::run_sandbox_stage(&args);
+            return;
+        }
         Some("mcp-a2a") => {
             run_mcp_a2a();
             return;

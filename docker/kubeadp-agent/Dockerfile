@@ -15,6 +15,7 @@ FROM rust:1.99.0-slim-bookworm AS check
 RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update && [ -n "$(ls /var/lib/apt/lists/*_Packages* /var/lib/apt/lists/*_Packages.* 2>/dev/null)" ] && return 0; echo "apt update retry $i" >&2; sleep 10; done; return 1; }; \
     apt_update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
     gcc libc6-dev binutils git python3 \
+    bubblewrap=0.12.0-1~deb12u1 \
     && rm -rf /var/lib/apt/lists/* \
     && rustup component add clippy rustfmt
 
@@ -219,6 +220,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
     patch \
     less \
     git-lfs \
+    bubblewrap=0.12.0-1~deb12u1 \
     && rm -rf /var/lib/apt/lists/*
 
 # One user, `agent` (uid 1000, gid 1000): it matches the runAsUser, runAsGroup and

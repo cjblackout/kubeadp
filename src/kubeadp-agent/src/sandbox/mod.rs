@@ -16,6 +16,7 @@
 pub mod backend_gvisor;
 pub mod backend_kata;
 pub mod backend_runc;
+pub mod bwrap;
 pub mod cli;
 pub mod detect;
 pub mod exec;
@@ -24,6 +25,7 @@ pub mod policy;
 pub mod relay;
 pub mod seccomp;
 pub mod ssh_config;
+pub mod stage;
 
 /// Set for a command that is not the run itself (`--helper`): what it prints on
 /// stderr is shown to the user as the answer of git or of an engine program.
