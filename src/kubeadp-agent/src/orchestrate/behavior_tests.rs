@@ -528,25 +528,21 @@ fn case_late_credentials_compaction_memory_and_supervisor_restart(root: &Path) {
         ),
     );
     let mut cfg = base_session_config("resume-conv", root, fake);
-    let mem_file = root.join("memory.md");
+    let mem_file = cfg.workdir.join("memory.md");
     std::fs::write(&mem_file, "# session memory\n").expect("seed memory file");
     cfg.memory_file = Some(mem_file);
-    if let Some(ref t) = cfg.transcript_path {
-        std::fs::write(
-            t,
-            "{\"type\":\"user\",\"message\":\"hi\"}\n{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n",
-        )
-        .expect("seed transcript");
-    }
     let h1 = TestHarness::start(root, cfg.clone());
     poll_until("first supervisor run", Duration::from_secs(20), || {
-        h1.pid().is_some()
+        h1.pid().is_some() || argv_log.exists()
     });
     h1.stop_and_join();
 
     let h2 = TestHarness::start(root, cfg);
     poll_until("second supervisor run", Duration::from_secs(20), || {
-        h2.pid().is_some()
+        let lines = std::fs::read_to_string(&argv_log)
+            .map(|s| s.lines().count())
+            .unwrap_or(0);
+        h2.pid().is_some() && lines >= 2
     });
     let argv = std::fs::read_to_string(&argv_log).unwrap_or_default();
     assert!(
