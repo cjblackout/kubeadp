@@ -310,21 +310,31 @@ def run_unreadable(ctx, engine):
         ctx.prove("crd", "job.quota.unreadable.mode", body.get("enforcement"),
                   "Warn", "quota.unreadable.mode")
         return
-    # Real: an unreachable provider in Warn mode holds a new job labelled
-    # 'quota-unreadable' (internal/controller/job_provider_quota_test.go:550),
-    # and even the quota-override does not start it.
-    job = ctx.env.create_job(ctx.case.case_id, engine, USAGE,
-                             "scenario:%s" % USAGE, agent=AGENT, wait_terminal=False)
-    held = _poll_phase(ctx, job["metadata"]["name"], "Pending", timeout_s=60.0)
-    labels = (held.get("metadata") or {}).get("labels") or {}
-    ctx.prove("crd", "job.metadata.labels.quota-unreadable",
-              labels.get("kubeadp.io/quota-warning"), "quota-unreadable",
-              "quota.unreadable.label")
-    ctx.env.rest.post_json(_job_path(ctx, job["metadata"]["name"]) + "/quota-override", {})
-    still = _fresh(ctx, job["metadata"]["name"])
-    ctx.prove("crd", "job.status.phase.quota.unreadable.override",
-              (still.get("status") or {}).get("phase"), "Pending",
-              "quota.unreadable.not.started")
+    # Real: cut off the agent's server pod so the provider quota is genuinely
+    # unreadable; an unreachable provider in Warn mode holds a new job labelled
+    # 'quota-unreadable' (job_controller.go:1398-1400,
+    # job_provider_quota_test.go:550), and even quota-override does not start it.
+    ns = ctx.env.namespace
+    pods = ctx.env.cluster.list_labeled("pod", ns, "kubeadp.io/agent", AGENT)
+    pod = ((pods[0].get("metadata") or {}).get("name", "") if pods else "")
+    ctx.assert_true("quota.unreadable.pod.found", pod != "",
+                    "no server pod for %s" % AGENT)
+    ctx.env.cluster.cut_off(pod, ns)
+    try:
+        job = ctx.env.create_job(ctx.case.case_id, engine, USAGE,
+                                 "scenario:%s" % USAGE, agent=AGENT, wait_terminal=False)
+        held = _poll_phase(ctx, job["metadata"]["name"], "Pending", timeout_s=90.0)
+        labels = (held.get("metadata") or {}).get("labels") or {}
+        ctx.prove("crd", "job.metadata.labels.quota-unreadable",
+                  labels.get("kubeadp.io/quota-warning"), "quota-unreadable",
+                  "quota.unreadable.label")
+        ctx.env.rest.post_json(_job_path(ctx, job["metadata"]["name"]) + "/quota-override", {})
+        still = _fresh(ctx, job["metadata"]["name"])
+        ctx.prove("crd", "job.status.phase.quota.unreadable.override",
+                  (still.get("status") or {}).get("phase"), "Pending",
+                  "quota.unreadable.not.started")
+    finally:
+        ctx.env.cluster.reconnect(pod, ns)
 
 
 CASES = [
