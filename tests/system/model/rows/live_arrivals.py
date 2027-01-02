@@ -155,8 +155,16 @@ _J = (
     ("printTimeout",  CONFIG_FILE, "config.json#printTimeout", None),
 )
 
-_K = (  # KubeadpConfig: defaults arrive at the agent via agentDefaults
-    ("agentDefaults", ENV, "agent defaults", "merged into the Agent"),
+_K = (  # KubeadpConfig: cluster-wide defaults and runtime configuration
+    ("agentDefaults",  ENV, "agent defaults", "merged into the Agent"),
+    ("workerDefaults", CONFIG_FILE, "config.json#worker", None),
+    ("jobDefaults",    CONFIG_FILE, "config.json#jobDefaults", None),
+    ("proxy",          ENV, "HTTP_PROXY", None),
+    ("observability",  ENV, "OTEL_EXPORTER_OTLP_ENDPOINT", None),
+    ("a2a",            CONFIG_FILE, "config.json#a2a", None),
+    ("cleanup",        CONFIG_FILE, "config.json#cleanup", None),
+    ("clusterDomain",  ENV, "KUBEADP_CLUSTER_DOMAIN", None),
+    ("systemImage",    DEPLOYMENT, "containers[0].image", None),
 )
 
 _P = (  # Project: repos/skills/contexts/secrets/plugins/grants/hindsight delivered to attached agents
