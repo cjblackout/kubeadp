@@ -985,7 +985,7 @@ def life_disappears_after_deletion(world, engine=None, run=None, **_):
         try:
             _make_session(world, name, agent, {
                 "access": {"roles": roles},
-                "share": {"enabled": True, "mode": "readOnly"},
+                "share": {"enabled": True, "readOnly": True},
             })
             _start_session(world, name)
             _wait_running(world, name)
