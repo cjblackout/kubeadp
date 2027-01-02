@@ -129,7 +129,9 @@ def _case_project(ctx, engine) -> None:
             {"name": "%s-repo" % BASE, "git": {"repository": _GC.GIT_URL, "sync": {}}}
         ]
         man["spec"]["externalSecrets"] = [
-            {"name": "%s-es" % BASE, "storeRef": {"name": "%s-store" % BASE}}
+            {"name": "%s-es" % BASE,
+             "storeRef": {"name": "%s-store" % BASE},
+             "data": [{"secretKey": "k", "remoteRef": {"key": "k"}}]}
         ]
         man["spec"]["plugins"] = [{"name": "%s-plug" % BASE}]  # target omitted
         man["spec"]["skills"] = [_skill_src("%s-src" % BASE)]  # depth omitted
