@@ -5,6 +5,54 @@
     {
       "id": "src/components/ActionIconButtons.tsx button#1",
       "routes": [
+        "/agents/:ns/:name"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "css": "button[title=\"Delete\"]"
+      },
+      "api": {
+        "kind": "agent",
+        "arg": {
+          "ns": "{ns}",
+          "name": "{name}"
+        }
+      },
+      "method": "DELETE",
+      "path": "/api/v1/namespaces/{ns}/agents/{name}",
+      "body": {},
+      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/{ns}/agents/{name} -> 403, object unchanged."
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
+        "/cronjobs/:ns/:name"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "css": "button[title=\"Delete\"]"
+      },
+      "api": {
+        "kind": "cronjob",
+        "arg": {
+          "ns": "{ns}",
+          "name": "{name}"
+        }
+      },
+      "method": "DELETE",
+      "path": "/api/v1/namespaces/{ns}/cronjobs/{name}",
+      "body": {},
+      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/{ns}/cronjobs/{name} -> 403, object unchanged."
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
         "/jobs"
       ],
       "roles": [
@@ -12,7 +60,7 @@
       ],
       "kind": "refused",
       "locator": {
-        "css": "button[title^=\"Delete\"]"
+        "css": "button[title=\"Delete {name}\"]"
       },
       "api": {
         "kind": "job",
@@ -36,7 +84,7 @@
       ],
       "kind": "refused",
       "locator": {
-        "css": "button[title^=\"Delete\"]"
+        "css": "button[title=\"Delete {name}\"]"
       },
       "api": {
         "kind": "project",
@@ -49,6 +97,30 @@
       "path": "/api/v1/namespaces/{ns}/projects/{name}",
       "body": {},
       "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/{ns}/projects/{name} -> 403, object unchanged."
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
+        "/roles/:ns/:name"
+      ],
+      "roles": [
+        "viewer"
+      ],
+      "kind": "refused",
+      "locator": {
+        "css": "button[title=\"Delete\"]"
+      },
+      "api": {
+        "kind": "role",
+        "arg": {
+          "ns": "{ns}",
+          "name": "{name}"
+        }
+      },
+      "method": "DELETE",
+      "path": "/api/v1/namespaces/{ns}/roles/{name}",
+      "body": {},
+      "note": "viewer refused: object present, control withheld/disabled, DELETE /api/v1/namespaces/{ns}/roles/{name} -> 403, object unchanged."
     },
     {
       "id": "src/components/ActionIconButtons.tsx button#1",
@@ -101,30 +173,68 @@
     {
       "id": "src/components/ActionIconButtons.tsx button#1",
       "routes": [
+        "/agents/:ns/:name"
+      ],
+      "locator": {
+        "css": "button[title=\"Delete\"]"
+      },
+      "kind": "delete",
+      "api": {
+        "kind": "agent",
+        "arg": {
+          "ns": "{ns}",
+          "name": "{name}"
+        }
+      },
+      "method": "DELETE",
+      "path": "/api/v1/namespaces/{ns}/agents/{name}",
+      "cancel": "Cancel",
+      "confirm": "Delete",
+      "note": "Detail delete of agent /agents/:ns/:name: Cancel sends no DELETE and leaves the object unchanged; Delete sends it and a later read answers gone (404)."
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
+        "/cronjobs/:ns/:name"
+      ],
+      "locator": {
+        "css": "button[title=\"Delete\"]"
+      },
+      "kind": "delete",
+      "api": {
+        "kind": "cronjob",
+        "arg": {
+          "ns": "{ns}",
+          "name": "{name}"
+        }
+      },
+      "method": "DELETE",
+      "path": "/api/v1/namespaces/{ns}/cronjobs/{name}",
+      "cancel": "Cancel",
+      "confirm": "Delete",
+      "note": "Detail delete of cron job /cronjobs/:ns/:name: Cancel sends no DELETE and leaves the object unchanged; Delete sends it and a later read answers gone (404)."
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
         "/jobs"
       ],
       "locator": {
-        "css": "button[title^=\"Delete\"]"
+        "css": "button[title=\"Delete {name}\"]"
       },
-      "kind": "action",
-      "method": "DELETE",
-      "path": "regex:^/api/v1/namespaces/[^/]+/jobs/[^/]+$",
-      "answer": "deleted",
-      "note": "Row delete on /jobs: confirm, assert a DELETE jobs request went out and the toast answer is shown.",
-      "steps": [
-        {
-          "type": "click",
-          "locator": {
-            "css": "button[title^=\"Delete\"]"
-          }
-        },
-        {
-          "type": "click",
-          "locator": {
-            "css": "[role=dialog] button:has-text(\"Delete\")"
-          }
+      "kind": "delete",
+      "api": {
+        "kind": "job",
+        "arg": {
+          "ns": "{ns}",
+          "name": "{name}"
         }
-      ]
+      },
+      "method": "DELETE",
+      "path": "/api/v1/namespaces/{ns}/jobs/{name}",
+      "cancel": "Cancel",
+      "confirm": "Delete",
+      "note": "Row delete on /jobs: confirm, assert a DELETE jobs request went out and the toast answer is shown."
     },
     {
       "id": "src/components/ActionIconButtons.tsx button#1",
@@ -132,27 +242,43 @@
         "/projects"
       ],
       "locator": {
-        "css": "button[title^=\"Delete\"]"
+        "css": "button[title=\"Delete {name}\"]"
       },
-      "kind": "action",
-      "method": "DELETE",
-      "path": "regex:^/api/v1/namespaces/[^/]+/projects/[^/]+$",
-      "answer": "deleted",
-      "note": "Row delete on /projects: confirm, assert a DELETE projects request went out and the toast answer is shown.",
-      "steps": [
-        {
-          "type": "click",
-          "locator": {
-            "css": "button[title^=\"Delete\"]"
-          }
-        },
-        {
-          "type": "click",
-          "locator": {
-            "css": "[role=dialog] button:has-text(\"Delete\")"
-          }
+      "kind": "delete",
+      "api": {
+        "kind": "project",
+        "arg": {
+          "ns": "{ns}",
+          "name": "{name}"
         }
-      ]
+      },
+      "method": "DELETE",
+      "path": "/api/v1/namespaces/{ns}/projects/{name}",
+      "cancel": "Cancel",
+      "confirm": "Delete",
+      "note": "Row delete on /projects: confirm, assert a DELETE projects request went out and the toast answer is shown."
+    },
+    {
+      "id": "src/components/ActionIconButtons.tsx button#1",
+      "routes": [
+        "/roles/:ns/:name"
+      ],
+      "locator": {
+        "css": "button[title=\"Delete\"]"
+      },
+      "kind": "delete",
+      "api": {
+        "kind": "role",
+        "arg": {
+          "ns": "{ns}",
+          "name": "{name}"
+        }
+      },
+      "method": "DELETE",
+      "path": "/api/v1/namespaces/{ns}/roles/{name}",
+      "cancel": "Cancel",
+      "confirm": "Delete",
+      "note": "Detail delete of role /roles/:ns/:name: Cancel sends no DELETE and leaves the object unchanged; Delete sends it and a later read answers gone (404)."
     },
     {
       "id": "src/components/ActionIconButtons.tsx button#1",

@@ -58,6 +58,7 @@ const KINDS = [
     filter: { placeholder: 'Filter jobs by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.job },
     rest: { item: { fn: 'job' }, list: 'listJobsQ' },
+    deleteBy: 'name', // list row delete is pinned by the run object name
     // Row delete on the list page (ActionIconButtons). The request path is the
     // KIND function: /api/v1/namespaces/NS/jobs/NAME.
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
@@ -67,6 +68,7 @@ const KINDS = [
     list: '/agents', listKey: 'agents', // no queryable list fn in rest.js
     filter: { placeholder: 'Filter agents by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.agent },
+    detailDelete: true, // detail header has a Destroy/DeleteIconButton
     rest: { item: { fn: 'agent' } },
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
   },
@@ -75,6 +77,7 @@ const KINDS = [
     list: '/cronjobs', listKey: 'cronjobs',
     filter: { placeholder: 'Filter cron jobs by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.cronjob },
+    detailDelete: true, // detail header has a Destroy/DeleteIconButton
     rest: { item: { fn: 'cronJob' } },
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
   },
@@ -94,6 +97,7 @@ const KINDS = [
     filter: { placeholder: 'Filter projects by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.project },
     rest: null, // no project read in rest.js -> object effect cannot be asserted
+    deleteBy: 'name', // list row delete is pinned by the run object name
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
   },
   {
@@ -109,6 +113,7 @@ const KINDS = [
     list: '/roles', listKey: 'roles',
     filter: { placeholder: 'Filter roles by name', value: PREFIX },
     detail: { pattern: DETAIL_PATTERN.role },
+    detailDelete: true, // detail header has a Destroy/DeleteIconButton
     rest: null,
     rowDelete: { method: 'DELETE', confirm: 'Delete', answer: 'deleted' },
   },
@@ -225,6 +230,7 @@ function buildPages() {
           pathConcrete: `/api/v1/namespaces/${NS}/${resourcePlural}/${NAME}`,
           get: k.detail ? { kind: k.id, arg: { ns: NS, name: NAME } } : null,
           answer: k.rowDelete.answer,
+          deleteKind: k.deleteBy === 'name' ? 'delete' : undefined,
           note: `Row delete on ${k.list}: confirm, assert a ${k.rowDelete.method} ${resourcePlural} request went out and the toast answer is shown.`,
         };
       }
@@ -248,6 +254,20 @@ function buildPages() {
               note: `Inline display-name edit on ${k.detail.pattern}: PATCHes displayName; read the ${k.noun} from the API before/after and assert the stored field changed AND differed before.`,
             }
           : null,
+        // Detail header destroy (agent/cronjob/role): cancel sends no DELETE and
+        // leaves the object unchanged; Delete sends it and a later read answers
+        // gone (404). Only kinds with a header DeleteIconButton get a `del` fact.
+        del: k.detailDelete
+          ? {
+              title: TITLE_DELETE,
+              cancel: 'Cancel',
+              confirm: 'Delete',
+              method: 'DELETE',
+              pathConcrete: `/api/v1/namespaces/${NS}/${resourcePlural}/${NAME}`,
+              get: { kind: k.id, arg: { ns: NS, name: NAME } },
+              note: `Detail delete of ${k.noun} ${k.detail.pattern}: Cancel sends no DELETE and leaves the object unchanged; Delete sends it and a later read answers gone (404).`,
+            }
+          : undefined,
       };
       PAGES[k.detail.pattern] = detail;
     }

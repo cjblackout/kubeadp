@@ -45,13 +45,55 @@ const RULES = [
     // Row/header action button (delete/stop/run-now). The concrete request
     // path and answer come from the page fact (resource noun + object name),
     // so one rule covers every page that uses ActionIconButtons.
+    //
+    // Two shapes:
+    //   - DETAIL header destroy (agent/cronjob/role): page.del -> the new
+    //     `delete` kind proves the FULL cancel->confirm->404 contract: Cancel
+    //     sends no DELETE and the object is unchanged; Delete sends it and a
+    //     later read answers gone (404).
+    //   - LIST row delete: page.destructive. When the row's nothing-here
+    //     the row is pinned BY NAME (`Delete {name}`) it is a `delete` entry
+    //     (jobs/projects) with the same full contract; otherwise (teams, whose
+    //     rows are titled by group, not name) it stays the legacy `action`
+    //     delete/stop entry (request + toast answer).
     file: 'src/components/ActionIconButtons.tsx',
-    kinds: ['action'],
+    kinds: ['delete', 'action'],
     forEach(route, page, ctrl) {
+      // Detail header destroy (name-pinned: button[title="Delete"] is THE
+      // header DeleteIconButton of the run object on this page).
+      const del = page && page.del;
+      if (del) {
+        return {
+          id: ctrl.id,
+          routes: [route],
+          locator: { css: `button[title="${del.title}"]` },
+          kind: 'delete',
+          api: del.get,
+          method: del.method,
+          path: del.pathConcrete,
+          cancel: del.cancel,
+          confirm: del.confirm,
+          note: del.note,
+        };
+      }
       const dest = page && page.destructive;
       if (!dest) return null; // not enacted on this page -> OPEN
-      // Operate the row's titled action button, confirm in the dialog, and
-      // assert the delete/stop request went out with the recorded answer.
+      // List row delete pinned BY NAME -> full delete contract.
+      if (dest.deleteKind === 'delete') {
+        return {
+          id: ctrl.id,
+          routes: [route],
+          locator: { css: `button[title="${dest.titlePrefix} {name}"]` },
+          kind: 'delete',
+          api: dest.get,
+          method: dest.method,
+          path: dest.pathConcrete,
+          cancel: 'Cancel',
+          confirm: dest.confirm,
+          note: dest.note,
+        };
+      }
+      // Row action not pinned by name (teams): legacy request + answer.
       return {
         id: ctrl.id,
         routes: [route],
@@ -240,7 +282,7 @@ function generate(map, pages) {
   // body) and the object read (api) so the walk can fire the request directly.
   const refused = [];
   for (const e of dedupe(entries)) {
-    if (e.kind !== 'action' && e.kind !== 'object') continue;
+    if (e.kind !== 'action' && e.kind !== 'object' && e.kind !== 'delete') continue;
     const M = refusedMut(e, pages);
     if (!M) continue; // no concrete mutation resolvable -> OPEN (reported)
     refused.push({
@@ -263,6 +305,10 @@ function generate(map, pages) {
 // operable parent entry's page facts. Returns null when no concrete mutation
 // path and object read can be derived (that control's refusal stays OPEN).
 function refusedMut(e, pages) {
+  // delete entries already carry their concrete API read + concrete DELETE path.
+  if (e.kind === 'delete' && e.api && e.path) {
+    return { api: e.api, method: e.method || 'DELETE', path: e.path, body: {} };
+  }
   const route = (e.routes || [])[0];
   const page = pages[route];
   if (!page) return null;
