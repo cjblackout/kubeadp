@@ -82,8 +82,13 @@ def run_capabilities(ctx, engine):
     ctx.assert_true("caps.isobject", isinstance(body, dict), "body=%r" % body)
     if not isinstance(body, dict):
         return
+    # src/kubeadp-agent/src/server/capabilities.rs:46 returns
+    # {"capabilities": [CapabilityTable, ...], "features": [...]}; each table
+    # names its engine.
+    caps = body.get("capabilities") or []
+    engines = [c.get("engine") for c in caps if isinstance(c, dict)]
     ctx.prove_in("rest", "GET " + _agent_path(ctx, EXE_AGENT) + "/worker/capabilities",
-                 engine, str(body.get("engines") or ""),
+                 engine, engines,
                  "caps.engines.self")
     dflt = (body.get("defaults") or {}).get("model")
     ctx.assert_true("caps.default.model.nonempty", isinstance(dflt, str) and dflt,
