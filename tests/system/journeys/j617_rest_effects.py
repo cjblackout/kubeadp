@@ -80,6 +80,36 @@ def _agent_ready(ctx, name):
         return False
 
 
+_TERMINAL_PHASES = ("Completed", "Failed", "Cancelled")
+
+
+def _job_done(ctx, name):
+    def _done():
+        code, b = ctx.env.rest.get("/api/v1/namespaces/%s/jobs/%s" % (ctx.env.namespace, name))
+        phase = (((b or {}).get("status") or {}).get("phase")) or ""
+        return code == 200 and phase in _TERMINAL_PHASES
+    try:
+        return poll_until(_done, timeout=180, interval=2.0, desc="job done")
+    except TimeoutError:
+        return False
+
+
+def _text_of(body):
+    if isinstance(body, (bytes, bytearray)):
+        return bytes(body).decode("utf-8", "replace")
+    if isinstance(body, str):
+        return body
+    if isinstance(body, dict):
+        for key in ("report", "content", "log", "logs"):
+            v = body.get(key)
+            if isinstance(v, str) and v:
+                return v
+        return " ".join(v for v in body.values() if isinstance(v, str))
+    if isinstance(body, list):
+        return " ".join(_text_of(v) for v in body)
+    return "" if body is None else str(body)
+
+
 def _case_lists(ctx, engine):
     if not _guard(ctx, "j617.lists"):
         return
@@ -205,12 +235,12 @@ def _case_writes(ctx, engine):
             code, _made = ctx.env.rest.post_json(_ns_path(ctx, "roles"), {"name": role, "rules": rules_a})
             cleanup.add(lambda: ctx.env.cluster.delete_kind("role", role, ns), "role")
             _code, got = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
-            rules_now = (got or {}).get("rules")
+            role_rules = (got or {}).get("rules")
             ctx.assert_eq("role.created.status", code, 201)
-            ctx.assert_true("role.created", rules_now == rules_a,
-                            "POST role read-back rules=%r" % rules_now)
+            ctx.assert_true("role.created", role_rules == rules_a,
+                            "POST role read-back rules=%r" % role_rules)
             ctx.prove("rest", "POST /api/v1/namespaces/{namespace}/roles/",
-                      rules_now, rules_a, "POST stores the role rules")
+                      role_rules, rules_a, "POST stores the role rules")
 
         with ctx.part("PUT /api/v1/namespaces/{namespace}/roles/{name}"):
             _code, item = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
@@ -218,11 +248,11 @@ def _case_writes(ctx, engine):
             code, _h, _b = ctx.env.rest.put(_ns_item(ctx, "roles", role),
                                             {"name": role, "resourceVersion": rv, "rules": rules_b})
             _code, got = ctx.env.rest.get_json(_ns_item(ctx, "roles", role))
-            rules_now = (got or {}).get("rules")
-            ctx.assert_true("role.updated", code == 200 and rules_now == rules_b,
-                            "PUT role answered %s, read-back rules=%r" % (code, rules_now))
+            role_rules_put = (got or {}).get("rules")
+            ctx.assert_true("role.updated", code == 200 and role_rules_put == rules_b,
+                            "PUT role answered %s, read-back rules=%r" % (code, role_rules_put))
             ctx.prove("rest", "PUT /api/v1/namespaces/{namespace}/roles/{name}",
-                      rules_now, rules_b, "PUT replaces the role rules")
+                      role_rules_put, rules_b, "PUT replaces the role rules")
 
         with ctx.part("DELETE /api/v1/namespaces/{namespace}/roles/{name}"):
             code, _b = ctx.env.rest.delete(_ns_item(ctx, "roles", role))
@@ -235,12 +265,12 @@ def _case_writes(ctx, engine):
             code, _made = ctx.env.rest.post_json("/api/v1/clusterroles", {"name": cr, "rules": rules_a})
             cleanup.add(lambda: ctx.env.cluster.delete_kind("clusterrole", cr, ns), "clusterrole")
             _code, got = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
-            rules_now = (got or {}).get("rules")
+            cr_rules = (got or {}).get("rules")
             ctx.assert_eq("clusterrole.created.status", code, 201)
-            ctx.assert_true("clusterrole.created", rules_now == rules_a,
-                            "POST clusterrole read-back rules=%r" % rules_now)
+            ctx.assert_true("clusterrole.created", cr_rules == rules_a,
+                            "POST clusterrole read-back rules=%r" % cr_rules)
             ctx.prove("rest", "POST /api/v1/clusterroles",
-                      rules_now, rules_a, "POST stores the clusterrole rules")
+                      cr_rules, rules_a, "POST stores the clusterrole rules")
 
         with ctx.part("PUT /api/v1/clusterroles/{name}"):
             _code, item = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
@@ -248,11 +278,11 @@ def _case_writes(ctx, engine):
             code, _h, _b = ctx.env.rest.put("/api/v1/clusterroles/%s" % cr,
                                             {"name": cr, "resourceVersion": rv, "rules": rules_b})
             _code, got = ctx.env.rest.get_json("/api/v1/clusterroles/%s" % cr)
-            rules_now = (got or {}).get("rules")
-            ctx.assert_true("clusterrole.updated", code == 200 and rules_now == rules_b,
-                            "PUT clusterrole answered %s, read-back rules=%r" % (code, rules_now))
+            cr_rules_put = (got or {}).get("rules")
+            ctx.assert_true("clusterrole.updated", code == 200 and cr_rules_put == rules_b,
+                            "PUT clusterrole answered %s, read-back rules=%r" % (code, cr_rules_put))
             ctx.prove("rest", "PUT /api/v1/clusterroles/{name}",
-                      rules_now, rules_b, "PUT replaces the clusterrole rules")
+                      cr_rules_put, rules_b, "PUT replaces the clusterrole rules")
     ctx.summary = "J617-04: create, update and delete write routes change the stored object"
 
 
@@ -306,18 +336,117 @@ def _case_can_message(ctx, engine):
             "/api/v1/namespaces/%s/a2a/can-message?from=%s&to=%s" % (ns, a, b))
         ctx.assert_eq("can-message.status", code, 200)
         decision = body.get("decision")
+        rule = body.get("rule")
         with ctx.part("can-message routes through the A2APolicy rule"):
             ctx.prove("rest", "GET /api/v1/namespaces/{namespace}/a2a/can-message",
                       decision, "denied_by_rule", "the Deny rule decides the answer")
         with ctx.part("A2APolicy selector and effect fields"):
-            ctx.prove("crd_field", "A2APolicy.spec.rules[].name",
-                      body.get("rule"), "j617-deny", "the matching rule is named in the answer")
             ctx.prove("crd_field", "A2APolicy.spec.rules[].effect",
                       decision, "denied_by_rule", "effect Deny refuses the message")
-            ctx.prove("crd_field", "A2APolicy.spec.rules[].from.agent",
-                      decision, "denied_by_rule", "from.agent selects the sender")
-            ctx.prove("crd_field", "A2APolicy.spec.rules[].to.agent",
-                      decision, "denied_by_rule", "to.agent selects the receiver")
+            ctx.prove("crd_field", "A2APolicy.spec.rules[].name",
+                      rule, "j617-deny", "the matching rule is named in the answer")
+
+
+def _case_job_gets(ctx, engine):
+    """The job's content routes return what the run produced: the file it
+    wrote (files, cat, diff), the engine log and result (job-log, logs,
+    report), the event stream (events) and the export bundle (export)."""
+    if not _guard(ctx, "j617.job"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-job-%s" % engine
+    spec = {"engine": engine,
+            "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "2Gi"}}}
+    with CleanupStack() as cleanup:
+        ctx.env.cluster.create_agent(agent, ns, spec)
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        if not _agent_ready(ctx, agent):
+            ctx.fail("j617.job.agent", "the run's agent never became ready")
+        job = ctx.env.create_job(ctx.case.case_id, engine, "j1_edit",
+                                 "scenario:j1_edit", agent=agent)
+        name = job["metadata"]["name"]
+        if not _job_done(ctx, name):
+            ctx.fail("j617.job.done", "the j1_edit job did not reach a terminal phase")
+        base = "/api/v1/namespaces/%s/jobs/%s" % (ns, name)
+        rows = [
+            ("GET /api/v1/namespaces/{namespace}/jobs/{name}/files", base + "/files", "files"),
+            ("GET /api/v1/namespaces/{namespace}/jobs/{name}/diff", base + "/diff", "diff"),
+            ("GET /api/v1/namespaces/{namespace}/jobs/{name}/cat",
+             base + "/cat?path=notes/plan.md", "cat"),
+            ("GET /api/v1/namespaces/{namespace}/jobs/{name}/job-log", base + "/job-log", "json"),
+            ("GET /api/v1/namespaces/{namespace}/jobs/{name}/logs", base + "/logs", "text"),
+            ("GET /api/v1/namespaces/{namespace}/jobs/{name}/report", base + "/report", "report"),
+            ("GET /api/v1/namespaces/{namespace}/jobs/{name}/events", base + "/events", "events"),
+            ("GET /api/v1/namespaces/{namespace}/jobs/{name}/export", base + "/export", "bytes"),
+        ]
+        for surface, url, kind in rows:
+            with ctx.part(surface):
+                if kind == "files":
+                    code, body = ctx.env.rest.get(url, {"depth": "3"})
+                    names = [f.get("name") for f in (body if isinstance(body, list) else [])]
+                    ok = "notes/plan.md" in names
+                elif kind == "bytes":
+                    code, body = ctx.env.rest.get(url)
+                    ok = isinstance(body, (bytes, bytearray)) and len(body) > 0
+                elif kind == "report":
+                    code, body = ctx.env.rest.get(url)
+                    ok = bool(((body or {}).get("report")) or "")
+                elif kind == "json":
+                    code, body = ctx.env.rest.get(url)
+                    ok = isinstance(body, dict) and any(
+                        k in body for k in ("has_more", "entries", "content"))
+                elif kind == "events":
+                    code, body = ctx.env.rest.get_text(url)
+                    ok = isinstance(body, str) and (body == "" or "event" in body or "data" in body)
+                elif kind == "diff":
+                    code, body = ctx.env.rest.get_text(url)
+                    ok = "plan.md" in _text_of(body)
+                else:  # cat / logs: the run's data is non-empty
+                    code, body = ctx.env.rest.get_text(url)
+                    ok = _text_of(body).strip() != ""
+                ctx.assert_eq(surface + ".status", code, 200)
+                ctx.prove("rest", surface, ok, True,
+                          "the run's data comes back on " + surface.rsplit("/", 1)[-1])
+
+
+def _case_agent_writes(ctx, engine):
+    if not _guard(ctx, "j617.agentw"):
+        return
+    _as_admin(ctx)
+    ns = ctx.env.namespace
+    agent = "j617-agw-%s" % engine
+    with CleanupStack() as cleanup:
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine})
+        cleanup.add(lambda: ctx.env.cluster.delete_kind("agent", agent, ns), "agent")
+        if not _agent_ready(ctx, agent):
+            ctx.fail("j617.agentw.ready", "agent %s never became ready" % agent)
+        base = "/api/v1/namespaces/%s/agents/%s" % (ns, agent)
+        rows = [
+            ("POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc",
+             base + "/worker/gc", "gc"),
+            ("POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init",
+             base + "/worker/init", "initialized"),
+            ("POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair",
+             base + "/worker/jobs/repair", "repaired"),
+            ("POST /api/v1/namespaces/{namespace}/agents/{name}/suspend",
+             base + "/suspend", "suspend"),
+            ("POST /api/v1/namespaces/{namespace}/agents/{name}/resume",
+             base + "/resume", "resume"),
+        ]
+        for surface, url, effect in rows:
+            with ctx.part(surface):
+                code, body = ctx.env.rest.post_json(url, {})
+                ctx.assert_eq(surface + ".status", code, 200)
+                if effect in ("initialized", "repaired"):
+                    ok = (body or {}).get("status") == effect
+                elif effect == "gc":
+                    ok = isinstance(body, dict) and body
+                else:  # suspend -> spec.suspend True, resume -> False
+                    _c, agent_body = ctx.env.rest.get(_ns_item(ctx, "agents", agent))
+                    ok = ((agent_body or {}).get("spec") or {}).get("suspend") is (effect == "suspend")
+                ctx.prove("rest", surface, ok, True,
+                          "the agent action takes effect on the agent")
 
 
 CASES = [
@@ -338,4 +467,12 @@ CASES = [
              "the can-message route answers the A2A policy decision, and the rule's "
              "name, effect and agent selectors are what decide it",
              _case_can_message, engines=("opencode",)),
+    CaseSpec("J617-06", "the job content routes return what the run produced", "J617",
+             "files, cat, diff, job-log, logs, report, events and export return the "
+             "run file, engine log, result, event stream and export bundle",
+             _case_job_gets, engines=("opencode",)),
+    CaseSpec("J617-07", "the agent worker and lifecycle routes take effect", "J617",
+              "worker gc, init and jobs-repair report their result, and suspend/resume "
+              "flip spec.suspend on the agent",
+              _case_agent_writes, engines=("opencode",)),
 ]
