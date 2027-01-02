@@ -86,10 +86,6 @@ pub fn run_session_loop(
     session_logs: Arc<SessionLogs>,
     events: SessionEvents,
 ) {
-    // The session config is read from the control's shared slot at the start
-    // of every iteration, so a live remote-control switch (which updates the
-    // slot in place) is picked up by the next engine spawn without restarting
-    // the session thread.
     let initial = control
         .config_slot
         .lock()
@@ -146,11 +142,6 @@ pub fn run_session_loop(
 
         let child_pid_tracker = Arc::new(AtomicU32::new(0));
         let child_pid_clone = Arc::clone(&child_pid_tracker);
-        // The child's process-identity anchor (`/proc/<pid>/stat` start
-        // ticks), recorded fresh each attempt at spawn alongside the pid, so
-        // the recovery/cooldown kill paths can tell the recorded child from
-        // an unrelated process that later reused the PID (never signal a
-        // recycled PID).
         let child_start_clone = Arc::clone(&control.child_start_tracker);
         let session_name = session.name.clone();
 
@@ -301,14 +292,6 @@ pub fn run_session_loop(
         }
     }
 
-    // On shutdown exit
-    // Finalise session memory: save any still-open interrupted turn as a turn
-    // of its own (disk-only, then a detached HTTP flush) before leaving. This
-    // covers a stop, a deletion, a suspension and a SIGTERM within the grace
-    // period. Idempotent with the delete-session and compaction paths. The
-    // iteration's own turn state is not reachable from the supervisor loop;
-    // session_end only finalises the sink's disk state and HTTP flush, so a
-    // fresh (empty) turn state is sufficient here.
     #[cfg(feature = "a2a")]
     {
         let session = control
@@ -634,9 +617,6 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
                     });
             }
             Ok(false) => {
-                // The turn was not recorded (already saved); the queue is
-                // unchanged, but a working sink means the failure episode, if
-                // any, is over.
                 crate::logging::succeeded(&format!("hindsight-turn-end:{}", self.session_id));
             }
             Err(err) => {
@@ -1048,15 +1028,6 @@ fn run_session_iteration(
         paused,
     };
 
-    // The engine this session runs on is ALWAYS the Agent's resolved engine:
-    // there is no per-session override and no silent fallback to another
-    // engine (engine isolation). The operator passes the Agent's engine as
-    // `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
-    // `default_session_engine`); this is the only source. It selects the
-    // spawn args, the setup steps and the message-delivery format. claude is
-    // the historical supervisor PTY path; antigravity uses its live stream-json mode
-    // (`--print "" --input-format stream-json`) reading consecutive turns
-    // from the PTY, supervised by the same crash/restart/backoff loop.
     let core_config = crate::core::config::Config::load().unwrap_or_default();
     let eng = match resolve_session_engine(&core_config) {
         Ok(e) => e,
@@ -1109,9 +1080,6 @@ fn run_session_iteration(
             .entry(session.name.clone())
             .or_insert_with(|| SessionState::new(session.name.clone()));
         if sess_st.engine.is_none() {
-            // A session state created before engine selection (or by a path
-            // that did not seed it) records the effective engine so the API
-            // reports it and a restart keeps the engine stable (E5).
             sess_st.engine = Some(engine.clone());
         }
         sess_st.status = SessionStatus::Starting;
@@ -1162,22 +1130,8 @@ fn run_session_iteration(
         return true;
     }
 
-    // 2b. Materialise the instruction-file hierarchy (stream 6, design 6.1/6.2/6.3)
-    // into the engine's witness files before spawning. FAIL-OPEN: on error, log
-    // prominently and still start the session.
-    //
-    // Hierarchy (highest wins last): global -> per-session. The per-session
-    // level is the session's private `instructions_file` when set (it takes
-    // PRECEDENCE over the legacy `memory_file`), else
-    // `<sessions-dir>/<name>.md`; the legacy `memory_file` keeps working
-    // unchanged when the new per-session file is absent.
     {
         use crate::core::instructions::{self, ReadOutcome};
-        // HOME as the run sees it: the value the (sandboxed or trusted)
-        // session child inherits, so the witness files land where the engine
-        // actually reads them. Sandboxed sessions run under the pod's
-        // `sandbox_home` (default `/home/agent`); a trusted session inherits
-        // the supervisor's HOME.
         let run_home = if !session.sandbox {
             std::env::var("HOME")
                 .ok()
@@ -1214,9 +1168,6 @@ fn run_session_iteration(
             }
         };
 
-        // Per-session level: an explicit `instructions_file` wins over the
-        // default path; the new per-session file takes precedence over the
-        // legacy `memory_file` when present.
         let explicit = session.instructions_file.as_deref();
         let per_session_default = instructions::session_instructions_path(&session.name);
         let per_used = explicit
@@ -1226,9 +1177,6 @@ fn run_session_iteration(
             ReadOutcome::None => None,
             ReadOutcome::Content { path, text } => Some((path, text)),
             ReadOutcome::Missing(path) => {
-                // An explicit per-session instructions_file that is missing is
-                // logged once and skipped; the legacy memory_file fallback is
-                // handled below.
                 log_event(
                     &session.name,
                     &format!(
@@ -1301,9 +1249,6 @@ fn run_session_iteration(
         }
     }
 
-    // 3. Check session transcript validity (fix #2: new policy). Claude-only:
-    // antigravity sessions have no ~/.claude transcript; `resolve_session_file` and
-    // the quarantine/resume logic are claude-specific.
     let session_file = eng.session_file(supervisor_config, session);
     if eng.has_session_transcript() {
         match classify_transcript(&session_file) {
@@ -1492,10 +1437,6 @@ fn run_session_iteration(
         return true;
     }
 
-    // The session-clone init container keeps a note next to the workdir of
-    // what it did to the session's repository (the kept folder of a changed
-    // url, or a blocked ref change). Report it to the control plane, which
-    // surfaces it in the AgentSession conditions.
     let repo_note = crate::orchestrate::session_repo::read_repo_note(&session.workdir);
     let repo_note_changed = {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1518,26 +1459,8 @@ fn run_session_iteration(
     cmd.envs(launch_plan.env.iter().cloned());
     cmd.args(&launch_plan.args);
 
-    // A trusted session (`sandbox: false`) runs `claude` directly, unwrapped.
-    // (sqlite inbox): the session's durable A2A inbox. Named to the
-    // agent by the `KUBEADP_A2A_INBOX_DIR` env var (below, after the command
-    // is finalized); the inbox itself lives in the shared per-pod
-    // `state.sqlite` and the sandbox gets NO directory grant for it (requests
-    // go through the pod-local HTTP API, authenticated by the per-run token).
-    // Rooted at the shared per-pod state root (like the worker's inboxes),
-    // NOT the deprecated /tmp state file location: the inbox must survive a
-    // pod restart like the rest of the state.
     #[cfg(feature = "a2a")]
     let a2a_inbox_dir = crate::core::a2a::inbox::inbox_dir_for(state_root, &session.name);
-    // Bind the session's per-run delivery socket. The same path is used inside
-    // and outside the sandbox (in the state root), so the sandbox needs no
-    // special mount. The socket must stay alive until the child exits, so it
-    // lives for the whole iteration and is torn down when it returns. Without
-    // an outbound sender the session serves receive-only (log one line).
-    // The turn state the live remote-control switch reads: turn ends arrive
-    // from the engine's hooks (through the delivery socket), from its
-    // result events (Antigravity stream) and its transcript (Claude Code);
-    // output arrives from the PTY read loop below.
     let turn_state = Arc::new(TurnState::new());
     #[cfg(feature = "a2a")]
     let _delivery_socket = {
@@ -1626,10 +1549,6 @@ fn run_session_iteration(
         }
     }
 
-    // Apply session contexts on first start of the workspace (without commit,
-    // excluded in info/exclude). contexts.json lives in the in-memory session
-    // directory (never on the persistent volume); the completion marker stays
-    // in the state directory. Unreadable or invalid contexts stop startup.
     let sess_data_dir = state_root.join("session-data").join(&session.name);
     let sess_ctx_file = crate::core::access_token::session_access_dir(&session.name)
         .map(|d| d.join("contexts.json"));
@@ -1701,9 +1620,6 @@ fn run_session_iteration(
         .as_ref()
         .map_or_else(|| agent_home.clone(), |own| own.home.clone());
 
-    // Materialize per-run settings ONCE into the in-memory `creds_dir/settings/`.
-    // If materialization fails, record the error in session status and refuse
-    // to start the session without its settings.
     let sess_cred_env_once = crate::core::run_creds::load_session_env(&session.name);
     let mut run_settings_env: Vec<(String, String)> = Vec::new();
     let mut run_settings_rw_dirs: Vec<PathBuf> = Vec::new();
@@ -1822,9 +1738,6 @@ fn run_session_iteration(
                 }
             }
         }
-        // The session's own `env` entries and engine launch-plan env entries
-        // (e.g. per-session `OPENCODE_SERVER_PASSWORD`) are explicit choices:
-        // their names pass the sandbox env filter without a separate grant.
         if !session.env.is_empty() || !launch_plan.env.is_empty() {
             let g = grants_cfg.get_or_insert_with(Default::default);
             for k in session.env.keys() {
@@ -1862,10 +1775,6 @@ fn run_session_iteration(
         } else {
             base_policy
         };
-        // The session's per-run delivery socket directory is an ordinary
-        // read-only path of the sandbox policy (same value inside and outside
-        // the sandbox), so the agent can reach its own socket without a
-        // special mount.
         #[cfg(feature = "a2a")]
         let base_policy = {
             let mut bp = base_policy;
@@ -1876,12 +1785,6 @@ fn run_session_iteration(
                 ));
             bp
         };
-        // Per-run Kubernetes access credentials (`spec.access`): the
-        // operator delivered the token files into the session's private
-        // access directory. Mount the DIRECTORY read-only -- a token renewed
-        // by rename inside it becomes visible to the run -- and allow
-        // KUBECONFIG through the env filter (the value is set on the final
-        // command below).
         let base_policy = {
             let mut bp = base_policy;
             if let Some(own) = &own_home {
@@ -1891,15 +1794,6 @@ fn run_session_iteration(
                 bp.rw
                     .extend(session.env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from));
             }
-            // Per-run credentials: the operator writes the files into a
-            // private per-run directory. Mount the DIRECTORY read-only -- a
-            // token renewed by rename inside it becomes visible to the run
-            // -- and point KUBEADP_TOKEN_FILE at the server token inside
-            // (every session), and KUBECONFIG at the kubeconfig (a session
-            // whose spec.access was granted). The grant follows the
-            // ENTITLEMENT (session.access), not the token files: after a
-            // daemon restart the directory is empty and the operator
-            // re-delivers the token a few seconds later.
             match crate::core::access_token::ensure_session_dir(&session.name) {
                 Ok(dir) => {
                     bp.ro.push(dir.clone());
@@ -1925,12 +1819,6 @@ fn run_session_iteration(
                     );
                 }
             }
-            // The operator control plane, for the session's own CLI: the
-            // daemon exports the server URL and the namespace it runs in
-            // (both injected by the controller), so `kubeadp-cli` inside the
-            // session needs neither --server nor --namespace. The session
-            // authenticates with its own access token, never with a
-            // credential of the Agent.
             for name in [
                 crate::core::access_token::SERVER_ENV,
                 crate::core::access_token::NAMESPACE_ENV,
@@ -1973,14 +1861,6 @@ fn run_session_iteration(
                     bp.env_allow.push(k.clone());
                 }
             }
-            // The git hardening variables the worker sets for its own
-            // checkpoint/revert/compact git calls in the session worktree
-            // (`git_hardening_env`) only reach the in-sandbox git when the
-            // policy allows them: GIT_CONFIG_GLOBAL/SYSTEM pin git's config to
-            // /dev/null (a planted global/system config or hook path is
-            // ignored), GIT_TERMINAL_PROMPT forbids interactive prompts, and
-            // GIT_INDEX_FILE names the checkpoint's temporary index (always
-            // under the worktree's gitdir, never a credential).
             for v in [
                 "GIT_CONFIG_GLOBAL",
                 "GIT_CONFIG_SYSTEM",
@@ -1994,10 +1874,6 @@ fn run_session_iteration(
             }
             bp
         };
-        // Every pod credential (operator token, jobset root key, the mesh
-        // token directory) is hidden so a sandboxed session can never read
-        // the credentials that guard the host's /api/v1, A2A and jobset
-        // surfaces. Each part is a no-op when the host has no such file.
         let policy = base_policy
             .hide_agent_credentials()
             // The access directories of all runs; the session's own one,
@@ -2005,13 +1881,6 @@ fn run_session_iteration(
             .with_hidden_path(Some(&crate::core::access_token::access_root()))
             .with_hidden_path(Some(&crate::core::job_data::job_data_root(state_root)))
             .with_hidden_path(Some(&crate::core::run_home::session_data_root(state_root)));
-        // phase 3 (sqlite inbox): the session's A2A inbox lives in the
-        // shared per-pod `state.sqlite`, which the sandbox NEVER gets (the
-        // grant was removed: the database is host-owned). The sandboxed
-        // receive side reaches its inbox through the pod-local HTTP API,
-        // named by `KUBEADP_A2A_INBOX_DIR` and authenticated by the per-run
-        // token set below.
-        // (No sandbox grant: the inbox is host-side only.)
         let policy_path = launch_policy_path(&session.session_id);
         for path in policy.missing_ro_paths() {
             log_event(
@@ -2020,9 +1889,6 @@ fn run_session_iteration(
             );
         }
         if let Err(e) = crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path) {
-            // A session whose policy file cannot be written must not start
-            // unsandboxed: fail the launch with a clear reason like every other
-            // pre-exec failure below.
             log_error(
                 &session.name,
                 "retry",
@@ -2038,12 +1904,6 @@ fn run_session_iteration(
             );
             return true;
         }
-        // Also record the same policy at a path the engine layer can derive
-        // from the state root and the session workdir (it knows the workdir,
-        // not the session id): the worker-side checkpoint/revert/compact git
-        // calls run in this session's sandbox, keyed by it. Best-effort: a
-        // failure here only means those worker-side git calls refuse to run
-        // (fail closed); the session launch itself uses the file above.
         let engine_policy_path =
             crate::core::git::session_policy_path(state_root, &session.workdir);
         if let Err(e) =
@@ -2079,9 +1939,6 @@ fn run_session_iteration(
                 }
             }
         }
-        // The session's own `env` wins over a same-named pod variable that a
-        // grant pattern passed through above, and engine launch-plan env
-        // (e.g. per-session `OPENCODE_SERVER_PASSWORD`) is applied on top.
         sandboxed_cmd.envs(&session.env);
         sandboxed_cmd.envs(launch_plan.env.iter().cloned());
 
@@ -2093,9 +1950,6 @@ fn run_session_iteration(
         sandboxed_cmd.args(&launch_plan.args);
         cmd = sandboxed_cmd;
     } else {
-        // Rebuild the unwrapped command after `materialize_run_settings` may
-        // have merged CLI flags (e.g. Claude Code `--mcp-config`,
-        // `--append-system-prompt-file`, `--plugin-dir`) into `launch_plan.args`.
         let mut plain_cmd = Command::new(&launch_plan.program);
         plain_cmd.current_dir(&session.workdir);
         plain_cmd.envs(launch_plan.env.iter().cloned());
@@ -2107,15 +1961,6 @@ fn run_session_iteration(
     // `<A2A_SELF_PREFIX>/<session_name>`.
     crate::core::runner::apply_a2a_self_name(&mut cmd, &session.name);
 
-    // Per-run credentials: point KUBEADP_TOKEN_FILE at the server token
-    // inside the session's access directory (every session) and KUBECONFIG
-    // at the kubeconfig (a session whose spec.access was granted). The
-    // variables follow the entitlement (session.access), not the token
-    // files: after a daemon restart the directory is empty and the operator
-    // re-delivers the token a few seconds later. Sandboxed sessions reach
-    // the files through the read-only directory mount granted above; trusted
-    // sessions read them directly. `tokenFile` makes every client re-read a
-    // renewed token by itself.
     if let Ok(dir) = crate::core::access_token::session_access_dir(&session.name) {
         cmd.env(
             crate::core::access_token::SERVER_TOKEN_ENV,
@@ -2137,9 +1982,6 @@ fn run_session_iteration(
     for (k, v) in run_settings_env {
         cmd.env(k, v);
     }
-    // Last, so user-provided environment cannot point the session's CLI at
-    // another server or namespace: the session's token is only valid on its
-    // own operator.
     if let Ok(url) = std::env::var(crate::core::access_token::OPERATOR_URL_ENV) {
         if !url.trim().is_empty() {
             cmd.env(crate::core::access_token::SERVER_ENV, url);
@@ -2151,51 +1993,26 @@ fn run_session_iteration(
         }
     }
 
-    // phase 1 (a2a builds): name the session's durable A2A inbox for
-    // the injecting processes (the `mcp-a2a` receive side and the `a2a-hook`
-    // subcommand), on the final (sandboxed or trusted) command. The var
-    // matches the default `KUBEADP_*` sandbox allow pattern (and the
-    // session's grants filter), so it passes through.
     #[cfg(feature = "a2a")]
     cmd.env(crate::core::a2a::inbox::INBOX_ENV, &a2a_inbox_dir);
-    // The per-run delivery socket path, exported at the same value inside and
-    // outside the sandbox (§6.9); the session's receive side prefers it over
-    // the pod-local HTTP API when set.
     #[cfg(feature = "a2a")]
     cmd.env(
         crate::core::a2a::delivery_sock::SOCKET_ENV,
         crate::core::a2a::delivery_sock::delivery_socket_path(state_root, &session.name),
     );
-    // USER-VISIBLE A2A ECHO (3.7): hand the resolved supervisor config
-    // down as `KUBEADP_A2A_ECHO` so the in-session harness (`a2a-hook`,
-    // `mcp-a2a`) echoes every message to the transcript. `KUBEADP_*` passes
-    // the default sandbox env filter (and the session's grants filter). The
-    // child reads it verbatim ("0"/"false" turns the echo off).
     #[cfg(feature = "a2a")]
     cmd.env(
         crate::core::a2a::inject::A2A_ECHO_ENV,
         if core_config.a2a_echo { "1" } else { "0" },
     );
-    // Record the attempt's start timestamp BEFORE minting the per-run inbox
-    // token and saving `session_state` so `start_time_epoch` in SQLite and the
-    // HMAC-bound token given to the child agree on the exact second (N3).
     let start_epoch = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // phase 3: the sandbox has NO database grant, so the receive side
-    // reaches its inbox through the pod-local HTTP API. Hand it the per-run
-    // token (derived host-side from the jobset root key; the sandbox never
-    // sees the key). Absent a root key nothing is set and the receive side
-    // falls back to the (now ungranted) direct inbox, which a sandboxed
-    // agent simply finds empty.
     #[cfg(feature = "a2a")]
     if let Some(token) = crate::core::a2a::http::token_for_run(&a2a_inbox_dir, start_epoch) {
         cmd.env(crate::core::a2a::receive::INBOX_TOKEN_ENV, token);
     }
-    // N4: hand the sandboxed receive side the REAL inbox API address — the
-    // loopback form of the same listener this host serves — so a changed
-    // listen port cannot break delivery silently.
     #[cfg(feature = "a2a")]
     if let Some(url) = crate::core::a2a::receive::inbox_url_for_listen(
         &crate::orchestrate::http_server::listen_addr_from_env(),
@@ -2267,9 +2084,6 @@ fn run_session_iteration(
 
     // Slave is duplicated in child, close supervisor's copy of slave
     pty.close_slave();
-    // Publish the master fd so the sessions API can type messages into the
-    // live child; drained on the shutdown path below (and via the drop guard
-    // if an unexpected unwind occurs before `pty` is dropped).
     struct PtySlotGuard<'a>(&'a Mutex<crate::orchestrate::pty::PtyInput>);
     impl Drop for PtySlotGuard<'_> {
         fn drop(&mut self) {
@@ -2286,26 +2100,15 @@ fn run_session_iteration(
 
     let child_pid = child.id();
     child_pid_tracker.store(child_pid, Ordering::SeqCst);
-    // Record the process-identity anchor for this attempt alongside the pid:
-    // the recovery paths (panic, cooldown, pty-close, hang, shutdown) use it
-    // to refuse signaling a PID that an unrelated process has reused.
     child_start_tracker.store(
         crate::core::job::get_process_start_time(child_pid).unwrap_or(0),
         Ordering::SeqCst,
     );
-    // The local identity anchor read once after spawn: every kill path below
-    // re-verifies the PID against it before signaling, so a PID recycled by
-    // an unrelated process is never signaled.
     let child_start_time = {
         let ticks = child_start_tracker.load(Ordering::SeqCst);
         (ticks > 0).then_some(ticks)
     };
 
-    // Remote-control observer: each engine reports its own remote control
-    // the way it exposes it (Antigravity in the terminal, Claude Code in a
-    // state file beside the process). OpenCode never reports it, and a
-    // disabled session keeps `remote_control` None so the operator can
-    // render its own state.
     let mut rc_observer: Option<Box<dyn crate::engine::RemoteControlObserver>> =
         eng.new_remote_control_observer(session, child_pid as i32);
 
@@ -2343,12 +2146,6 @@ fn run_session_iteration(
         ],
     );
 
-    // 6b. Post-spawn hook: a server-backed engine (opencode) starts a
-    // background warm-up here. The per-spawn `spawn_stop` flag is set when this
-    // iteration's PTY loop exits (stop, restart, crash, or supervisor shutdown
-    // all end the loop), so the warm-up thread is always tied to this spawn's
-    // lifecycle and never leaks across restarts. The hook is engine-agnostic:
-    // it is a no-op for every engine without a warm-up.
     let spawn_stop = Arc::new(AtomicBool::new(false));
     eng.after_session_spawn(session, &spawn_stop);
 
@@ -2411,10 +2208,6 @@ fn run_session_iteration(
     let mut last_screen_size: (u16, u16) = (0, 0);
 
     while !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst) {
-        // The screen model must track the session terminal's actual size:
-        // the viewer can resize the pty and the wrapping of what the detector
-        // reads follows. The first pass also reports the size, so it doubles
-        // as the creation-time size.
         let (rows, cols) = pty_input.lock().unwrap_or_else(|e| e.into_inner()).size();
         if (rows, cols) != last_screen_size {
             last_screen_size = (rows, cols);
@@ -2422,26 +2215,11 @@ fn run_session_iteration(
                 o.set_screen_size(rows, cols);
             }
         }
-        // The engine's remote-control report is read on every pass of the
-        // loop, not only when the PTY is idle: the read is self-limiting
-        // (every second while a switch is in progress or the state is not
-        // settled, every 10 s otherwise), and a decision that rests on a
-        // stale report (is the turn over? is the switch applied?) is a
-        // decision made mid-turn.
         if let Some(o) = rc_observer.as_mut() {
             if let Some(status) = o.poll(!matches!(rc_phase, RcSwitchPhase::Idle)) {
                 publish_rc(status);
             }
         }
-        // Live remote-control switch (requested through the sessions API
-        // while the session runs): the engine's remote-control command is
-        // sent as terminal input once the engine's turn ends, and only the
-        // engine process is restarted if it does not react within the
-        // switch timeout or reports an error — never in the middle of a
-        // turn. The next spawn resumes the same conversation and
-        // re-establishes the requested setting from the shared config slot.
-        // A new request re-evaluates the switch from the current state, so
-        // a second change of the setting during a running switch wins.
         if rc_switch.load(Ordering::SeqCst) {
             rc_switch.store(false, Ordering::SeqCst);
             let new_cfg = config_slot
@@ -2463,9 +2241,6 @@ fn run_session_iteration(
                     .map(|o| o.current().state.clone())
                     .unwrap_or_else(|| "Pending".to_string());
                 let phase = rc_switch_decide(&cur, target_on, rc_observer.is_some());
-                // Keep the session status in step with the switch: waiting
-                // for the end of the turn is Pending with a message, and an
-                // already-matching request reports the current state.
                 let set_rc_status =
                     |status: crate::orchestrate::remote_control::SessionRemoteControlStatus| {
                         let snapshot = {
@@ -2509,18 +2284,9 @@ fn run_session_iteration(
                         "Remote control switch applied: already in the requested state.",
                     );
                 }
-                // A running switch is read every second by the poll at the
-                // top of the loop (switch_active), so the turn-end decision
-                // never rests on a stale report.
                 rc_phase = phase;
             }
         }
-        // The end of the turn comes from the engine's own report (its busy
-        // or idle state) where it has one, then the session's turn state
-        // (the engine's turn hooks); silence is only the fallback where no
-        // turn has been observed yet.
-        // The observer is a parameter, not a capture: a capture would hold
-        // the immutable borrow across the `as_mut` refreshes below.
         let is_quiet = |obs: Option<&dyn crate::engine::RemoteControlObserver>| -> bool {
             if let Some(busy) = obs.and_then(|o| o.turn_busy()) {
                 return !busy;
@@ -2533,9 +2299,6 @@ fn run_session_iteration(
         match rc_phase {
             RcSwitchPhase::Idle => {}
             RcSwitchPhase::SendWhenQuiet { target_on } => {
-                // The report is re-read right before the decision: "is the
-                // turn over?" must not be answered from a report that is a
-                // second or more old.
                 if let Some(o) = rc_observer.as_mut() {
                     if let Some(status) = o.refresh_now() {
                         publish_rc(status);
@@ -2573,11 +2336,6 @@ fn run_session_iteration(
                             };
                         }
                         None => {
-                            // The engine has no command for this target state
-                            // (the Claude Code off target): restart the engine
-                            // process at the end of the turn, which resumes
-                            // the same conversation without the option. An
-                            // empty command is never written to the terminal.
                             log_event(
                                 &session.name,
                                 "Remote control switch: no toggle command for this state; the engine process will be restarted.",
@@ -2629,9 +2387,6 @@ fn run_session_iteration(
                 }
             }
             RcSwitchPhase::Restart => {
-                // The report is re-read right before the kill: the restart
-                // must wait for the end of the turn, and that decision must
-                // not rest on a report that is a second or more old.
                 if let Some(o) = rc_observer.as_mut() {
                     if let Some(status) = o.refresh_now() {
                         publish_rc(status);
@@ -2807,10 +2562,6 @@ fn run_session_iteration(
                     }
                 }
 
-                // Inspect structured transcript entries for Claude Code
-                // authentication errors. Terminal output is never matched, and
-                // an expired access token with a refresh token is normal.
-                // Drain any completed single-shot background auth probe without blocking.
                 if let Some(rx) = auth_probe_rx.as_ref() {
                     match rx.try_recv() {
                         Ok(Some(ok)) => {
@@ -2842,10 +2593,6 @@ fn run_session_iteration(
                             ".claude/.credentials.json",
                         )
                     };
-                    // Only launch a single-shot auth probe on a background thread
-                    // when `.credentials.json` disappears (never every 3 s and
-                    // never blocking the supervision loop). A session using an
-                    // API key, env token, or cloud provider works without it.
                     if is_claude_session
                         && !agent_has_sign_in
                         && sign_in_prev_has_file
@@ -3110,9 +2857,6 @@ fn run_session_iteration(
         b.flush();
     }
 
-    // The spawn's iteration ended (stop, restart, crash, or shutdown): end the
-    // background warm-up that was tied to this spawn so it never outlives it.
-    // Signal any in-flight background auth probe to exit promptly.
     auth_probe_stop.store(true, Ordering::SeqCst);
     // Stop any per-spawn background warm-up thread.
     spawn_stop.store(true, Ordering::SeqCst);
@@ -3126,9 +2870,6 @@ fn run_session_iteration(
         line_buf.clear();
     }
 
-    // 8. Clean up process & master fd
-    // Reclaim the shared PTY slot (any in-flight API message races the close
-    // and drops cleanly) before the master fd is closed.
     drop(_pty_slot_guard);
     pty.close_master();
 
@@ -3258,10 +2999,6 @@ fn run_session_iteration(
     let exit_code = captured_status.as_ref().and_then(|s| s.code());
     let exit_signal = captured_status.as_ref().and_then(|s| s.signal());
 
-    // A reason decided while the run was live (sign-in renewed, pty-closed,
-    // hang, start blocked, unkillable) is authoritative over anything derived
-    // from the terminal. It is taken here so the rc/signal fallback below never
-    // masks the terminal classification for an abnormal exit.
     let persisted_reason = exit_reason.take();
 
     // The rc/signal itself is a fact (never free text), used only as a fallback
@@ -3298,13 +3035,6 @@ fn run_session_iteration(
         "restart"
     };
 
-    // The reason, from reliable sources first — never free terminal text.
-    // Order: (1) a requested stop, (2) a reason decided while the run was live,
-    // (3) the auth probe's sign-in state, (4) the API error the transcript of this
-    // run ends at, (5) known engine-form terminal lines — and (5) only for a
-    // non-zero, unrequested exit, so a clean exit is never labelled by what the
-    // conversation happened to talk about. The remaining rc/signal is the
-    // fallback.
     let sign_in_state = {
         let st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         st.sessions
@@ -3378,17 +3108,8 @@ fn run_session_iteration(
         ],
     );
 
-    // Self-healing: if launch with --session-id exited within the configured
-    // resume-failure uptime window and output contains "already in use",
-    // switch to --resume for subsequent launches in memory.
     let tail_str_owned = String::from_utf8_lossy(&tail_buf).into_owned();
 
-    // Record this run's usage into the quota ledger (best-effort). Sessions
-    // keep no durable log file, so the only usage source is the structured
-    // output this run captured on the PTY (antigravity's stream-json emits it; claude
-    // and opencode session transports generally do not). Keyed on
-    // `(session_name, run_index)` so each spawn-to-exit run records exactly
-    // once across the session's resume/restart cycles.
     if let Some(usage) = eng.extract_usage(&tail_str_owned) {
         crate::core::quota::ledger::record_usage_for_session(
             state_root,
@@ -3413,10 +3134,6 @@ fn run_session_iteration(
         );
     }
 
-    // The claude-only resume/transcript machinery: an antigravity session never
-    // resumes a claude transcript (its conversation lives in antigravity's own store,
-    // keyed by `--conversation`), so the `already in use` switch and the
-    // fast-resume quarantine do not apply.
     if eng.has_session_transcript() {
         if !is_resume
             && uptime <= session.resume_fail_uptime_secs
@@ -3524,9 +3241,6 @@ fn run_session_iteration(
         return false;
     }
 
-    // Controlled stop (STOP control from the sessions API): the child was
-    // deliberately killed, not crashed. Exit without crash accounting so a
-    // STOP never trips max_crashes or flips the session to Failed.
     if paused.load(Ordering::SeqCst) || is_desired_stopped(shared_state, &session.name) {
         {
             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -3566,9 +3280,6 @@ fn run_session_iteration(
         take_back_sign_in(session, &agent_home, state_root, &own.home);
     }
 
-    // A planned restart after a new sign-in on the Agent is not a crash: do
-    // not bump crash counters or trip backoff/max_crashes, and relaunch right
-    // away so the conversation resumes with the new sign-in.
     if sign_in_restart {
         {
             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());

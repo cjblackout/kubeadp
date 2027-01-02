@@ -140,11 +140,6 @@ fn check_supervisor_status(
     let cfg = load_base_config(config_path);
     let stale_threshold = stale_thresh_override.unwrap_or(cfg.stale_heartbeat_secs);
 
-    // The supervisor state lives in the shared per-pod state database
-    // (`<state_root>/state.sqlite`, next to the jobs table); the deprecated
-    // `--state-file` flag and the `state_file` config key are accepted but
-    // ignored. The state root comes from the shared core config resolution
-    // (AGENT_RUN_STATE_ROOT / config.toml / default).
     let state_root = match crate::core::config::Config::load() {
         Ok(c) => c.state_root,
         Err(e) => {
@@ -188,13 +183,6 @@ fn check_supervisor_status(
         println!("{}", json_str);
     }
 
-    // A dead supervisor process is never healthy: a SIGKILLed supervisor
-    // leaves no final heartbeat write, so liveness is checked alongside the
-    // heartbeat age. The check reads the /proc process STATE, which treats a
-    // zombie (killed but not yet reaped by its parent) as dead — a
-    // kill(pid, 0) liveness probe would keep answering "alive" for a zombie
-    // and make the verdict depend on the child being reaped. The stopped
-    // statuses (a graceful stop writes `stopped`) keep their own exit code 4.
     let any_session_stopped = state
         .sessions
         .values()
@@ -387,9 +375,6 @@ fn spawn_session_thread(
     session_logs: &Arc<SessionLogs>,
     events: crate::orchestrate::session_events::SessionEvents,
 ) -> Option<thread::JoinHandle<()>> {
-    // The session thread reads its config from the shared slot at the start
-    // of every iteration, so a live remote-control switch (which updates the
-    // slot in place) is picked up by the next engine spawn.
     control
         .config_slot
         .lock()
@@ -492,10 +477,6 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         name: &str,
         session_cfg: crate::orchestrate::config::SessionConfig,
     ) -> Result<(), String> {
-        // A change of the remote-control setting alone must not restart the
-        // session: update the shared config slot and let the running session
-        // thread switch the engine live (the engine's remote-control command
-        // once it is quiet, or an engine process restart after a timeout).
         if let Some(ctrl) = self.controls.get(name) {
             let mut cfg = session_cfg.clone();
             cfg.use_supervisor_binaries(&self.config);
@@ -609,13 +590,6 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
 
     let shutdown_flag = Arc::new(AtomicBool::new(false));
 
-    // The shared per-pod state root: the state database that holds the jobs
-    // table AND the supervisor/session state next to it (one db per pod).
-    // The supervisor is the only writer of the supervisor/session rows.
-    // Loaded once; a store that cannot be opened (corrupt database, bad core
-    // config) is a clear fatal error instead of silent state loss.
-    // With jobs, the jobs a restart interrupted are continued below; the scan
-    // that ends them must not run before that.
     let loaded = if hosts.jobs {
         crate::core::config::Config::load_skipping_startup_scan()
     } else {
@@ -649,12 +623,6 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
         spawn_engine_log_sweep(core_config.clone());
     }
 
-    // Initialize session states. There is no per-session engine and no silent
-    // fallback: every session runs on the Agent's resolved engine, passed by
-    // the operator as `AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE` (core config
-    // `default_session_engine`). This is the single source of truth that
-    // `run_session_iteration` resolves against at spawn time, so the seed
-    // below always agrees with the engine actually launched.
     let agent_session_engine = core_config.default_session_engine.clone();
 
     tracing::info!(
@@ -667,9 +635,6 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
         "session supervisor started",
     );
 
-    // One-time import of the legacy JSON state file (the deprecated
-    // `state_file` config key): imported once into the state db, then
-    // renamed to `*.migrated`.
     match import_legacy_state(&config.state_file, &state_root) {
         Ok(Some(_)) => {
             log_event(
@@ -689,9 +654,6 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     }
 
     let (state, recorded_session_engines) = {
-        // Base state: restore the previous supervisor/session state (the
-        // state survives a pod restart -- the real gain over the wiped /tmp
-        // JSON file) or start fresh.
         let mut restored = match load_supervisor_state(&state_root) {
             Ok(Some(prev)) => {
                 tracing::debug!(
@@ -711,18 +673,9 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
                 std::process::exit(1);
             }
         };
-        // Refresh the supervisor identity and heartbeat for THIS run; each
-        // configured session keeps its crash accounting (restart counts, last
-        // exit reason) but gets a fresh attempt (no child process in this pod
-        // yet, status Starting until its thread moves it forward).
         restored.supervisor_pid = std::process::id();
         restored.update_heartbeat();
         restored.status = "running".to_string();
-        // Capture the engine each persisted session was last recorded on,
-        // BEFORE the retain below drops state rows of API-applied sessions.
-        // An API session whose recorded engine differs from the Agent's engine
-        // is restarted on the Agent's engine with a fresh conversation (its
-        // engine-specific transcript is untouched -- nothing is deleted).
         let recorded_session_engines: std::collections::HashMap<String, Option<String>> = restored
             .sessions
             .iter()
@@ -796,12 +749,6 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
                         &row.config_json,
                     ) {
                         Ok(cfg) => {
-                            // Engine isolation: a persisted session recorded on
-                            // another engine is restarted on the Agent's engine
-                            // with a fresh conversation. Its engine-specific
-                            // transcript is left on disk untouched (no data is
-                            // deleted); because transcripts are per-engine, the
-                            // new engine simply has no conversation to resume.
                             if let Some(recorded) = recorded_session_engines
                                 .get(&row.name)
                                 .and_then(|e| e.clone())
@@ -928,17 +875,9 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     let mut last_heartbeat = Instant::now();
 
     while !SHUTDOWN.load(Ordering::SeqCst) {
-        // 1. Session lifecycle: detect finished threads (a session thread only
-        //    exits on shutdown or a STOP, both recorded as Stopped by the
-        //    session loop; anything else under the current handle that ended is
-        //    an unexpected exit -> Failed), then respawn any session that asks
-        //    for a restart (START-after-stop / RESTART from the sessions API).
         for control in controls.all() {
             let name = control.config.name.clone();
 
-            // Thread completion: the handle is the source of truth. The session
-            // loop never exits on a crash (it self-heals with backoff), so a
-            // finished thread means STOP or shutdown.
             let finished = handles
                 .lock()
                 .unwrap()
@@ -977,11 +916,6 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
             // Explicit restart request (START after a stop, or RESTART).
             if take_restart(&control) && !handles.lock().unwrap().contains_key(&name) {
                 log_event(&name, "Restart requested; spawning fresh session thread.");
-                // Fresh control: the paused flag is an Arc that cannot be
-                // swapped in place, so the fresh thread gets its own.
-                // The fresh control starts from the shared slot, so a live
-                // remote-control switch that updated it is kept across the
-                // respawn.
                 let fresh = Arc::new(control.respawned());
                 if let Some(h) = spawn_session_thread(
                     &name,
@@ -1081,11 +1015,6 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
         thread::sleep(Duration::from_millis(50));
     }
 
-    // Escalate with SIGKILL only to child processes still tracked as live in
-    // session state after the grace window (processes reaped during
-    // shutdown_grace cleared their `pid` in state and must not be signaled
-    // again, avoiding PID reuse hazards). Re-verify process identity immediately
-    // before signaling.
     let tracked_targets: Vec<(u32, Option<u64>)> = {
         let st = state.lock().unwrap_or_else(|e| e.into_inner());
         st.sessions

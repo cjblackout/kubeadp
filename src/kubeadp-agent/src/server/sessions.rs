@@ -173,10 +173,6 @@ pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
         .layer(Extension(state))
 }
 
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
-
 fn session_state_snapshot(
     state: &SessionsApiState,
     name: &str,
@@ -200,9 +196,6 @@ fn session_state_snapshot(
         ),
         None => (false, false, false),
     };
-    // While a restart is draining the old thread (and the user has not
-    // subsequently stopped the session), report "restarting" and paused=false
-    // so callers never observe an intermediate Stopped/paused flicker.
     if restarting && sess.desired_state.as_deref() != Some("stopped") {
         sess.status = SessionStatus::Restarting;
         paused = false;
@@ -454,11 +447,6 @@ async fn apply_session(
         );
     }
 
-    // Engine isolation: a session always runs on its Agent's engine, which the
-    // operator passes as the daemon's default session engine. The sessions API
-    // must never honour a per-session engine override, so refuse any body that
-    // carries a top-level "engine" key (checked before SessionConfig is parsed,
-    // since that field no longer exists).
     let mut access_payload: Option<crate::core::access_token::AccessTokenPayload> = None;
     let mut creds_payload: Option<crate::core::run_creds::RunCredsPayload> = None;
     if let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(&body) {
@@ -469,9 +457,6 @@ async fn apply_session(
                 "a per-session 'engine' override is not supported; the session always runs on its Agent's engine",
             );
         }
-        // The operator embeds the per-run access token payload next to the
-        // config. Strip it before the config is parsed: it is not part of
-        // SessionConfig and must never influence the config hash.
         if let Some(v) = fields.get("access_token") {
             match serde_json::from_value::<crate::core::access_token::AccessTokenPayload>(v.clone())
             {
@@ -568,13 +553,6 @@ async fn apply_session(
         }
     }
 
-    // Materialize the run's credentials before anything references them (the
-    // dynamic manager may spawn the session right away): the payload carries
-    // the server token of every session and, for a session whose spec.access
-    // was granted, its Kubernetes API token. A session with access but no
-    // embedded payload still gets its empty directory, so the sandbox mount
-    // and KUBECONFIG work once the operator re-delivers the token over the
-    // access-token route.
     match access_payload.as_ref() {
         Some(payload) => {
             if let Err(e) = crate::core::access_token::install_session(&name, payload) {
@@ -612,9 +590,6 @@ async fn apply_session(
         }
     }
     if let Some(ctxs) = contexts_payload.as_ref() {
-        // Store contexts.json in the in-memory session access directory (mode
-        // 0600) because URL headers and tokens must never sit on the persistent
-        // volume in session-data. The completion marker stays in state_root.
         let mem_dir = match crate::core::access_token::session_access_dir(&name) {
             Ok(d) => d,
             Err(e) => {
@@ -1175,9 +1150,6 @@ async fn restart_session(
                 return;
             }
             if !exited {
-                // The thread did not drain within the kill bounds (stuck child).
-                // Leave it paused and do not arm a restart the draining thread
-                // could consume; record the failure in session state.
                 sess.status = SessionStatus::Failed;
                 sess.last_exit_reason =
                     Some("restart failed: timed out waiting for the session to stop".to_string());
@@ -1187,9 +1159,6 @@ async fn restart_session(
                 bg_control.notify_state_change();
                 return;
             }
-            // Clear paused so the respawned thread runs. restart_count is left
-            // unchanged: like `stop`, this is a controlled restart, not a crash,
-            // so no crash accounting applies.
             sess.desired_state = None;
             sess.status = SessionStatus::Starting;
             set_paused(&bg_control, false);
@@ -1326,10 +1295,6 @@ async fn session_cat(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Message injection
-// ---------------------------------------------------------------------------
-
 /// Maximum message size in bytes (after UTF-8 validation and trimming). This is
 /// the single PTY-delivery cap; the A2A ingress size limit is derived from it
 /// (see [`crate::core::a2a::ingress::MAX_INGRESS_TEXT_BYTES`]).
@@ -1461,9 +1426,6 @@ pub fn sanitize_message_text(text: &str) -> Vec<u8> {
             if rem.starts_with(PASTE_END) {
                 i += PASTE_END.len();
             } else {
-                // Consume a whole CSI/OSC escape: ESC followed by a bracket
-                // byte and an argument set terminated by a final byte in the
-                // 0x40..=0x7E range (or a lone ESC otherwise).
                 if rem.len() >= 2 && (rem[1] == b'[' || rem[1] == b']') {
                     let mut j = 2;
                     while j < rem.len() && (0x20..=0x3F).contains(&rem[j]) {
@@ -1564,9 +1526,6 @@ async fn inject_message(
     crate::server::reject::ApiJson(req): crate::server::reject::ApiJson<MessageRequest>,
 ) -> Response {
     let MessageRequest { text } = req;
-    // deliver_message does a (deadline-bounded) blocking PTY write and takes
-    // the pty_input mutex; run it off the tokio worker threads so a stuck
-    // child cannot hold a worker thread (and the mutex) and starve /healthz.
     let state = Arc::clone(&state);
     let closure_name = name.clone();
     let outcome = match tokio::task::spawn_blocking(move || {
