@@ -216,9 +216,14 @@ def _run02(ctx, engine: str) -> None:
         ctx.assert_eq("j613.offline2", ctx.env.mode, "fake")
         return
     # the union of every command's own help: each documented option appears in
-    # the help of the command that owns it
+    # the help of the command that owns it (including config context add, where
+    # --use-now lives, which surfaces.load_cli_commands() stops one level above).
     union = ""
-    for cmd in surfaces.load_cli_commands():
+    cmds = list(surfaces.load_cli_commands())
+    for extra in ("config context add",):
+        if extra not in cmds:
+            cmds.append(extra)
+    for cmd in cmds:
         union += ctx.prove_cli(cmd, cmd.split() + ["--help"], "Usage", 0)
     for flag in FLAGS:
         if flag == "--x":
