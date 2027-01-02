@@ -168,6 +168,34 @@ def with_runtime(obj: Dict[str, Any], runtime: str) -> Dict[str, Any]:
     return obj
 
 
+def engine_prompts(env, job: dict) -> List[str]:
+    """The full prompts the engine of ``job`` received, read back from the mock
+    engine's stand-in record -- the faithful record of what the product delivered
+    to the run (tests/system/mocks/common.py record_prompt), one
+    ``{"prompt": ...}`` line per launch. An independent source of truth for the
+    message/retry/resume actions: the engine got the text, not just that the
+    route answered. The record's location is the single line below; when the
+    mock moves it out of the run's worktree to $HOME/.kubeadp-mock, only that
+    line changes."""
+    fs = env.pod_fs(job)  # location: the job's worktree
+    raw = ""
+    for _ in range(15):
+        if fs.exists(".engine.messages.jsonl"):
+            raw = fs.read(".engine.messages.jsonl")
+            if (raw or "").strip():
+                break
+        time.sleep(1.0)
+    prompts: List[str] = []
+    for line in (raw or "").splitlines():
+        if not line.strip():
+            continue
+        try:
+            prompts.append(json.loads(line).get("prompt") or "")
+        except ValueError:
+            continue
+    return prompts
+
+
 class Cluster:
     """kubectl-backed truth. All calls raise ClusterError on failure."""
 
