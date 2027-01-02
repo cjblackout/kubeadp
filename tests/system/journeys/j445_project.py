@@ -135,7 +135,7 @@ def run_project(ctx, engine):
             "engine": engine,
             "workspaceDir": "/ws",
             "projects": [{"name": proj}],
-        })
+        }, wait_ready=False)
 
         # plugins[].target -> the executor env gets one config per runtime.
         deploy = _wait_deploy(ctx, agent)
