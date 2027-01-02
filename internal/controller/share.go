@@ -89,6 +89,12 @@ func ShareSecretName(sessionName string) string {
 func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
 	logger := log.FromContext(ctx)
 
+	// A deleted session loses its share link at the moment of the deletion, not
+	// when the object finally disappears.
+	if !session.DeletionTimestamp.IsZero() {
+		return r.cleanupShare(ctx, session)
+	}
+
 	shareEnabled := session.Spec.Share != nil && session.Spec.Share.Enabled
 
 	if !shareEnabled {

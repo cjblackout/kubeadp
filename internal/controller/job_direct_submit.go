@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,11 +26,11 @@ import (
 )
 
 const (
-	directSubmitTimeout             = 15 * time.Second
 	workerTimeoutGrace              = time.Minute
 	directSubmitMaxAttempts         = 5
 	directSubmitBaseBackoff         = 5 * time.Second
 	directSubmitMaxBackoff          = 30 * time.Second
+	directSubmitPreparingRequeue    = 2 * time.Second
 	directSubmitAttemptsAnnotation  = "kubeadp.io/submit-attempts"
 	directSubmitNextRetryAnnotation = "kubeadp.io/submit-next-retry"
 
@@ -37,7 +38,17 @@ const (
 	reasonSubmitRetrying   = "SubmitRetrying"
 	reasonSubmitFailed     = "SubmitFailed"
 	reasonWorkerJobStarted = "WorkerJobStarted"
+	reasonAgentPreparing   = "AgentPreparing"
+
+	// codeStartInProgress is the worker API code of the 409 a repeated start
+	// gets while the first start with the same idempotency key is still in
+	// progress on the agent.
+	codeStartInProgress = "start_in_progress"
 )
+
+// directSubmitTimeout bounds one start request to the worker. A variable so
+// tests can shrink it.
+var directSubmitTimeout = 15 * time.Second
 
 // isFinalSubmitRefusal reports whether err is a worker HTTP 4xx refusal that
 // should immediately fail the Job without retrying (408, 409, and 429 remain
@@ -88,22 +99,49 @@ func isTransientSubmitError(err error) bool {
 	}
 }
 
-// setSubmitRetryingCondition sets Ready=False with reason SubmitRetrying only
-// when the condition or observedGeneration actually changed, avoiding needless
-// status writes and watch-triggered reconciles.
-func setSubmitRetryingCondition(job *kubeadpv1alpha1.Job, msg string) bool {
+// isAgentPreparingError reports whether err means the agent has the start and
+// is still preparing the job: the submit context expired while the agent was
+// working, or the agent answered 409 with code start_in_progress to a repeat.
+// Such errors requeue quickly (directSubmitPreparingRequeue) instead of the
+// transient backoff, because the start keeps running on the agent and the
+// repeated request, sent with the same idempotency key, binds the Job as soon
+// as the agent answers.
+func isAgentPreparingError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var apiErr *kubeadp.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Code == codeStartInProgress
+}
+
+// setSubmitWaitCondition sets Ready=False with the given reason only when the
+// condition or observedGeneration actually changed, avoiding needless status
+// writes and watch-triggered reconciles.
+func setSubmitWaitCondition(job *kubeadpv1alpha1.Job, reason, msg string) bool {
 	c := meta.FindStatusCondition(job.Status.Conditions, kubeadpv1alpha1.ConditionTypeReady)
-	if c != nil && c.Status == metav1.ConditionFalse && c.Reason == reasonSubmitRetrying && c.Message == msg && job.Status.ObservedGeneration == job.Generation {
+	if c != nil && c.Status == metav1.ConditionFalse && c.Reason == reason && c.Message == msg && job.Status.ObservedGeneration == job.Generation {
 		return false
 	}
 	job.Status.ObservedGeneration = job.Generation
 	meta.SetStatusCondition(&job.Status.Conditions, sanitizeCondition(metav1.Condition{
 		Type:    kubeadpv1alpha1.ConditionTypeReady,
 		Status:  metav1.ConditionFalse,
-		Reason:  reasonSubmitRetrying,
+		Reason:  reason,
 		Message: msg,
 	}))
 	return true
+}
+
+// reportPreparingState reports the "the agent prepares the job" logging state
+// of one Job: one begin line on entry, one end line on exit, silent in
+// between and when not open, so a wait that spans many reconciles produces
+// two lines instead of one per reconcile.
+func reportPreparingState(logger logr.Logger, job *kubeadpv1alpha1.Job, active bool, endMsg string) {
+	logging.State(logger, "job-submit-preparing:"+job.Namespace+"/"+job.Name, active,
+		"The agent prepares the job after the start request",
+		endMsg,
+		"the start answers, the job is refused, or the job is resolved",
+		logging.Object("Job", job.Namespace, job.Name))
 }
 
 func directSubmitBackoff(attempt int) time.Duration {
@@ -273,6 +311,17 @@ func (r *JobReconciler) submitJobToWorker(
 ) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
+	// The "agent preparing the job" state is reported on every exit: open only
+	// when this start attempt found the agent preparing, closed (silently when
+	// not open) on every other exit, so the state always ends with one line.
+	preparing := false
+	preparingEnd := ""
+	defer func() {
+		if !preparing {
+			reportPreparingState(logger, job, false, preparingEnd)
+		}
+	}()
+
 	if job.Status.JobID != "" {
 		return ctrl.Result{}, nil
 	}
@@ -296,7 +345,7 @@ func (r *JobReconciler) submitJobToWorker(
 	}
 	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
 		logger.V(1).Info("agent reports worker unreachable; waiting to submit job")
-		if setSubmitRetryingCondition(job, "Agent reports worker unreachable; waiting to submit job") {
+		if setSubmitWaitCondition(job, reasonSubmitRetrying, "Agent reports worker unreachable; waiting to submit job") {
 			if updateErr := r.Status().Update(ctx, job); updateErr != nil {
 				if apierrors.IsConflict(updateErr) {
 					return ctrl.Result{Requeue: true}, nil
@@ -405,7 +454,7 @@ func (r *JobReconciler) submitJobToWorker(
 		if isWorkerAtParallelLimit(err) {
 			msg := fmt.Sprintf("Agent is at its parallel limit; waiting for a free slot: %s", err.Error())
 			logger.Info("worker at parallel limit; keeping job pending until a slot frees", "retryAfter", directSubmitMaxBackoff)
-			if setSubmitRetryingCondition(job, msg) {
+			if setSubmitWaitCondition(job, reasonSubmitRetrying, msg) {
 				if updateErr := r.Status().Update(ctx, job); updateErr != nil {
 					if apierrors.IsConflict(updateErr) {
 						return ctrl.Result{Requeue: true}, nil
@@ -416,6 +465,7 @@ func (r *JobReconciler) submitJobToWorker(
 			return ctrl.Result{RequeueAfter: directSubmitMaxBackoff}, nil
 		}
 		if apiErr, final := isFinalSubmitRefusal(err); final {
+			preparingEnd = "The agent refused the job"
 			msg := directSubmitRefusalMessage(apiErr)
 			logger.Info("direct worker submit refused, failing job", "status", apiErr.Status, "code", apiErr.Code, "error", msg)
 			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
@@ -439,10 +489,30 @@ func (r *JobReconciler) submitJobToWorker(
 			return ctrl.Result{}, nil
 		}
 
+		// The agent has the start and is preparing the job: the submit context
+		// expired while it was working, or the agent answered 409
+		// start_in_progress to a repeat. The start keeps running on the agent,
+		// and the repeated request carries the same idempotency key, so the
+		// Job binds as soon as the agent answers. Requeue quickly instead of
+		// the 30-second transient backoff.
+		if isAgentPreparingError(err) {
+			preparing = true
+			reportPreparingState(logger, job, true, "The agent stopped preparing the job")
+			if setSubmitWaitCondition(job, reasonAgentPreparing, "The agent is preparing the job; the start request is already in progress.") {
+				if updateErr := r.Status().Update(ctx, job); updateErr != nil {
+					if apierrors.IsConflict(updateErr) {
+						return ctrl.Result{Requeue: true}, nil
+					}
+					return ctrl.Result{}, updateErr
+				}
+			}
+			return ctrl.Result{RequeueAfter: directSubmitPreparingRequeue}, nil
+		}
+
 		if isTransientSubmitError(err) {
 			msg := fmt.Sprintf("Waiting to submit the job to the agent (retrying): %s", err.Error())
 			logger.Info("direct worker submit hit transient error, retrying with same idempotency key", "retryAfter", directSubmitMaxBackoff, "error", err)
-			if setSubmitRetryingCondition(job, msg) {
+			if setSubmitWaitCondition(job, reasonSubmitRetrying, msg) {
 				if updateErr := r.Status().Update(ctx, job); updateErr != nil {
 					if apierrors.IsConflict(updateErr) {
 						return ctrl.Result{Requeue: true}, nil
@@ -496,7 +566,7 @@ func (r *JobReconciler) submitJobToWorker(
 			return ctrl.Result{}, patchErr
 		}
 
-		setSubmitRetryingCondition(job, msg)
+		setSubmitWaitCondition(job, reasonSubmitRetrying, msg)
 		if updateErr := r.Status().Update(ctx, job); updateErr != nil {
 			if apierrors.IsConflict(updateErr) {
 				return ctrl.Result{Requeue: true}, nil
@@ -505,6 +575,8 @@ func (r *JobReconciler) submitJobToWorker(
 		}
 		return ctrl.Result{RequeueAfter: delay}, nil
 	}
+
+	preparingEnd = "The agent started the job"
 
 	// The start happened: record the override (event and Agent counter) if
 	// admission flagged it, once per start.

@@ -74,3 +74,17 @@ func TestValidateRepoSyncRejectsProjectsDir(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestPlanRepoSyncRendersRecurseSubmodules(t *testing.T) {
+	plan := planRepoSync("/workspace", []gitMount{
+		{contextName: "with-sub", repository: "https://github.com/o/a.git", ref: "main", mountPath: "/workspace/with-sub", depth: 1, recurseSubmodules: true},
+		{contextName: "without-sub", repository: "https://github.com/o/b.git", ref: "main", mountPath: "/workspace/without-sub", depth: 1, recurseSubmodules: false},
+	})
+	cfg := plan.renderConfig()
+	if !strings.Contains(cfg, "recurse_submodules = true") {
+		t.Fatalf("expected recurse_submodules = true in config:\n%s", cfg)
+	}
+	if strings.Count(cfg, "recurse_submodules") != 1 {
+		t.Fatalf("expected recurse_submodules to be emitted only when true, got:\n%s", cfg)
+	}
+}

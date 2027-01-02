@@ -12,10 +12,14 @@
 #
 # A body containing "__FAIL500__" makes retain answer 500, so the worker keeps
 # the item in its waiting queue and retries later (delivery-on-recover).
+# A recall body containing "__SLOW<digits>__" makes recall sleep for <digits>
+# seconds before answering, so the agent's memory recall is slower than the
+# operator's submit timeout.
 import json
 import re
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -111,6 +115,9 @@ class H(BaseHTTPRequestHandler):
         if m_recall:
             bank = unquote(m_recall.group(1))
             self._record("POST", path, bank, body, parsed)
+            m_slow = re.search(r"__SLOW(\d+)__", body)
+            if m_slow:
+                time.sleep(int(m_slow.group(1)))
             with _LOCK:
                 docs = dict(_DOCS.get(bank, {}))
             results = [

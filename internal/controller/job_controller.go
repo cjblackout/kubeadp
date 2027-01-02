@@ -159,6 +159,21 @@ type JobReconciler struct {
 // workerStatusPaused is the worker status of a job whose engine is stopped until it is resumed.
 const workerStatusPaused = "paused"
 
+// workerStatusInterrupted is the worker status of a job whose running turn was
+// cut short by an interrupt: the worktree and conversation are preserved and the
+// job keeps its slot until it is continued with a message or a retry. Unlike the
+// other terminal worker statuses, the operator keeps the Job in its Running
+// phase (it does not free the slot or end the job).
+const workerStatusInterrupted = "interrupted"
+
+// workerStatusWaiting is the worker status of a job that is waiting for its
+// per-run credentials to be (re-)delivered after a restart of the agent pod: the
+// job has not ended, it resumes in the same conversation and worktree once the
+// credentials arrive. Unlike the other terminal worker statuses, the operator
+// keeps the Job in its Running phase and re-delivers the credentials instead of
+// freeing the slot or ending the job.
+const workerStatusWaiting = "waiting"
+
 const (
 	runningMetaFetchInterval = 15 * time.Second
 	// runningMetaFetchStale bounds how long a throttle entry of a Job that is no
@@ -318,7 +333,8 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		return ctrl.Result{}, err
 	}
 
-	if job.Status.JobID == "" && isJobStoppedByUser(job) && !isJobFinished(job.Status.Phase) {
+	if job.Status.JobID == "" && !isJobFinished(job.Status.Phase) &&
+		(isJobStoppedByUser(job) || takeKillBeforeStart(job)) {
 		return r.handleStop(ctx, job)
 	}
 
@@ -1921,7 +1937,7 @@ func (r *JobReconciler) handleStop(ctx context.Context, job *kubeadpv1alpha1.Job
 		Type:    kubeadpv1alpha1.ConditionTypeStopped,
 		Status:  metav1.ConditionTrue,
 		Reason:  kubeadpv1alpha1.ReasonUserStopped,
-		Message: "Job stopped by user via kubeadp.io/stop annotation",
+		Message: "Job stopped by user",
 	})
 
 	r.Recorder.Eventf(job, nil, corev1.EventTypeNormal, "Stopped", "Stopped", "Job stopped by user")

@@ -553,12 +553,18 @@ impl JobMessageSink {
     }
 
     /// Whether the `idle_turn` step is available (the run is idle at a turn
-    /// boundary): a finished job is idle; a RUNNING job only with a live
-    /// stdin channel (the §7.11 live path, off unless the idle turn needs it).
+    /// boundary): a finished job is idle; a RUNNING opencode job is idle
+    /// (its private `opencode serve` child stores the message in the
+    /// conversation, the serve-backed idle turn, like the orchestrator's
+    /// opencode sessions); any other RUNNING job only with a live stdin
+    /// channel (the §7.11 live path, off unless the idle turn needs it).
     fn idle_turn_available(config: &Config, job_id: &str) -> bool {
         match JobMetadata::resolve(&config.state_root, job_id) {
             Ok(meta) => {
                 if compute_status(&meta, &config.state_root) != JobStatus::Running {
+                    return true;
+                }
+                if Self::is_opencode(&meta) {
                     return true;
                 }
                 config.a2a_live_stdin && crate::core::a2a_live::lookup(job_id).is_some()
@@ -578,6 +584,57 @@ impl JobMessageSink {
     /// collects the message. The other engines get the message in the resume.
     fn is_woken_by_hook(meta: &JobMetadata) -> bool {
         !matches!(meta.engine.as_deref(), Some("claude-code" | "opencode"))
+    }
+
+    /// Whether the job's engine is OpenCode: its running turn has a private
+    /// `opencode serve` child that stores A2A messages in the job's
+    /// conversation (the serve-backed idle turn).
+    fn is_opencode(meta: &JobMetadata) -> bool {
+        meta.engine.as_deref() == Some("opencode")
+    }
+
+    /// The serve-backed idle turn for a RUNNING opencode job: store every
+    /// claimed message in the job's conversation through its private
+    /// `opencode serve` child, oldest first, all-or-nothing. The synthetic id
+    /// is stable per A2A message id (a 409 for the same id counts as
+    /// delivered, so a repeated delivery is not added twice); the text is the
+    /// framed text, unchanged; the metadata records the A2A source and
+    /// identity. Any failure is `Held` (the shared ladder releases the claim;
+    /// the next pass retries).
+    fn store_via_serve(meta: &JobMetadata, claimed: &[QueuedMessage]) -> ApplyOutcome {
+        let Some(pid) = meta.pid else {
+            return ApplyOutcome::Held;
+        };
+        let messages = claimed
+            .iter()
+            .map(|m| {
+                (
+                    format!(
+                        "msg_{}",
+                        crate::core::a2a::inject::sanitize_synthetic_id(&m.message_id)
+                    ),
+                    m.framed.clone(),
+                    format!("A2A from {} (hop {})", m.sender, m.hop),
+                    serde_json::json!({
+                        "source": "a2a",
+                        "sender": m.sender,
+                        "message_id": m.message_id,
+                        "hop": m.hop,
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
+        let stored = crate::engine::opencode::serve::job_conversation(
+            pid as i32,
+            meta.conversation_id.as_deref(),
+        )
+        .and_then(|conversation| {
+            crate::engine::opencode::serve::store_messages(&conversation, &messages)
+        });
+        match stored {
+            Ok(()) => ApplyOutcome::Applied,
+            Err(_) => ApplyOutcome::Held,
+        }
     }
 
     /// Resumes the job for the `claimed` messages (stopping a running attempt).
@@ -606,10 +663,15 @@ impl JobMessageSink {
         }
     }
 
-    /// Applies the `idle_turn` step: a RUNNING live-channel job gets the
-    /// message over the pipe; a finished job is resumed (no kill). Returns
-    /// [`ApplyOutcome`]: the message is an A2A message, never a user prompt.
+    /// Applies the `idle_turn` step: a RUNNING opencode job gets the message
+    /// stored in its conversation via its private serve child; a RUNNING
+    /// live-channel job gets the message over the pipe; a finished job is
+    /// resumed (no kill). Returns [`ApplyOutcome`]: the message is an A2A
+    /// message, never a user prompt.
     ///
+    /// - OpenCode: the framed message is stored in the job's conversation by
+    ///   the private `opencode serve` child (all-or-nothing) -> `Applied`
+    ///   (the ladder acks), or `Held` when the serve is not reachable yet.
     /// - Claude Code: the framed message is handed to the run (the marked
     ///   `isSynthetic` user line over the live pipe, or the synthetic resume as
     ///   the first line of the next turn) -> `Applied` (the ladder acks).
@@ -632,6 +694,13 @@ impl JobMessageSink {
                 let running = compute_status(&meta, &config.state_root) == JobStatus::Running;
                 if !running {
                     return Self::resume_for(config, &meta, claimed);
+                }
+                // A RUNNING opencode job has no live stdin channel: its
+                // private serve child stores the messages in the conversation
+                // (steered into the running turn at its next model step, or
+                // starting the next one).
+                if Self::is_opencode(&meta) {
+                    return Self::store_via_serve(&meta, claimed);
                 }
                 if !config.a2a_live_stdin {
                     return ApplyOutcome::Held;
@@ -751,7 +820,8 @@ impl JobMessageSink {
         // monitor thread that reaps the stopped child writes its final status
         // guarded by `retry_count`; `retry::run` bumps `retry_count` before it
         // launches, so that stale save is a no-op and cannot mark the job killed.
-        let is_running = compute_status(meta, &config.state_root) == JobStatus::Running;
+        let status = compute_status(meta, &config.state_root);
+        let is_running = status == JobStatus::Running;
         if let (true, Some(pid)) = (is_running, meta.pid) {
             if let Err(e) = crate::core::commands::kill::terminate_process_to(
                 config,
@@ -800,6 +870,13 @@ impl JobMessageSink {
             model: None,
             job_id: meta.job_id.clone(),
             prompt: Some(prompt.to_string()),
+            // A job whose turn was interrupted is resumed as-is: its context
+            // is preserved for the new turn and never compacted on the resume.
+            compact_before_retry: if status == JobStatus::Interrupted {
+                Some(crate::core::args::CompactFlag::Off)
+            } else {
+                None
+            },
             ..Default::default()
         };
         let _out = retry::run(config, &args).map_err(|e| {
@@ -1173,6 +1250,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&config.state_root).unwrap();
 
@@ -1382,6 +1460,7 @@ mod tests {
             finished_at: None,
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         done.save(&config.state_root).unwrap();
 
@@ -1829,6 +1908,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_root).unwrap();
         let log_path = JobMetadata::log_path(&state_root, job_id);
@@ -1907,6 +1987,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -1978,6 +2059,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&state_root).unwrap();
 
@@ -2583,6 +2665,7 @@ mod tests {
 
             forked_from: None,
             continuation_count: 0,
+            reason: None,
         };
         meta.save(&config.state_root).unwrap();
         let log_path = JobMetadata::log_path(&config.state_root, job_id);
@@ -2721,6 +2804,51 @@ mod tests {
             let _ = reader.wait();
             crate::core::a2a_live::close_for("livedel");
         });
+    }
+
+    #[test]
+    fn sink_idle_turn_is_serve_backed_for_a_running_opencode_job() {
+        let temp = TempDir::new().unwrap();
+        let state_root = temp.path().join("state");
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        crate::core::job::ensure_state_store(&state_root).unwrap();
+        let config = Config {
+            state_root: state_root.clone(),
+            workspace_root: temp.path().join("ws"),
+            a2a_ack_secs: 300,
+            ..Default::default()
+        };
+        // A job that computes as Running (pid = the test process) whose engine
+        // is opencode: the idle turn is available through the job's private
+        // `opencode serve` child, even without a live stdin channel.
+        let mut meta = save_running_job(&config, "openc", &worktree);
+        meta.engine = Some("opencode".to_string());
+        meta.save(&state_root).unwrap();
+        assert!(
+            JobMessageSink::idle_turn_available(&config, "openc"),
+            "a running opencode job is idle-eligible via its private serve"
+        );
+
+        let sink = JobMessageSink::new(Arc::new(config.clone()));
+        sink.set_test_ladder_disabled(true);
+        assert!(sink
+            .deliver_with_meta("openc", "peer", "store me", "m1", DeliveryMeta::default())
+            .is_ok());
+        let claimed = sink.inbox("openc").pending();
+        assert_eq!(claimed.len(), 1);
+        // No live `opencode serve` child exists for the test process, so the
+        // serve store is not reachable: the step is Held (the claim stays
+        // queued and the next pass retries).
+        assert_eq!(
+            JobMessageSink::apply_idle_turn(&config, "openc", &claimed),
+            ApplyOutcome::Held
+        );
+        assert_eq!(
+            sink.inbox("openc").pending().len(),
+            1,
+            "Held keeps the claim queued"
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -139,6 +140,12 @@ func RenderWorkerConfig(
 	var envVars []corev1.EnvVar
 	commonKeys := make(map[string]string)
 	workerKeys := make(map[string]string)
+
+	// Global instructions file: set explicitly so the agent distinguishes a
+	// missing ConfigMap/key from unconfigured global instructions.
+	if agent != nil && agent.Spec.Instructions != nil && agent.Spec.Instructions.Global != nil {
+		commonKeys["instructions_file"] = quoteTOML(path.Join(InstructionsMountPath, "global.md"))
+	}
 
 	// Proxy
 	if merged.Proxy != nil {

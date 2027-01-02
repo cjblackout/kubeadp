@@ -236,6 +236,7 @@ impl Run {
             Some(crate::core::job::JobStatus::Failed) => RunStatus::Failed,
             Some(crate::core::job::JobStatus::Killed) => RunStatus::Killed,
             Some(crate::core::job::JobStatus::SelfTerminated) => RunStatus::Interrupted,
+            Some(crate::core::job::JobStatus::Interrupted) => RunStatus::Interrupted,
             _ => RunStatus::Pending,
         };
         let job_id = meta.job_id.clone();

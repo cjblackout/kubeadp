@@ -15,9 +15,13 @@ A live Kubernetes smoke test verifying the `opencode` engine running under the `
    - Polls job status until terminal state (`done`).
    - Retrieves `/api/v1/jobs/{id}/result` and verifies canned response text.
    - Inspects `/api/v1/jobs/{id}/log` and SSE event stream (`/api/v1/jobs/{id}/events`).
-4. **Conversation retry and resumption**:
+4. **Prebaked dependency tree (first start)**:
+   - The worker seeds `~/.config/opencode/node_modules` from the image's `/opt/opencode-deps` as a real directory whose entries are symlinks into the image (scopes are real directories holding symlinks), not a copy.
+   - An opencode job loads a plugin that imports `@opencode/plugin` from that linked tree WITHOUT an install (the pod has no egress to the npm registry): the job completes, and the tree is byte-identical afterwards.
+   - A user `package.json` with one more dependency (a real installed package plus its lock entry) is left untouched by seeding, and a plugin importing both `@opencode/plugin` and the user package still loads.
+5. **Conversation retry and resumption**:
    - Submits `POST /api/v1/jobs/{id}/retry` and verifies the conversation resumes to completion (`done`).
-5. **OpenCode harness configuration materialization**:
+6. **OpenCode harness configuration materialization**:
    - Verifies `~/.config/opencode/opencode.json` contains generated MCP configurations (`mcp.a2a`) while preserving custom provider definitions.
    - Executes `kubeadp-agent a2a-hook transform` on empty input.
 
@@ -37,7 +41,7 @@ A live Kubernetes smoke test verifying the `opencode` engine running under the `
 ## Prerequisites
 
 - `kubectl` configured with cluster access and permissions to manage Pods and ConfigMaps in the target namespace (default: `agents`).
-- Network egress to `registry.npmjs.org` if `opencode` plugins are installed via npm in the pod.
+- No egress to `registry.npmjs.org` needed: the test pod's egress policy blocks it, and the prebaked `/opt/opencode-deps` tree is linked into the config dir instead of installed (the test asserts no install happens).
 - Prebuilt container image for `kubeadp-agent` (see below).
 
 ## Environment Gotchas Learned

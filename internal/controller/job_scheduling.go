@@ -90,6 +90,16 @@ func waitsBehind(t, created time.Time, name string, since, selfCreated time.Time
 	return name < self
 }
 
+// holdsRunningSlot reports whether a Job in the Running phase counts against the
+// Agent's running capacity. A paused Job has released its slot (the engine is
+// stopped until it is resumed); an interrupted Job still holds it (its running
+// turn was cut short, but it waits for a message or a retry, exactly like a
+// running one).
+func holdsRunningSlot(j *kubeadpv1alpha1.Job) bool {
+	return j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning &&
+		(j.Status.Worker == nil || j.Status.Worker.Status != workerStatusPaused)
+}
+
 // agentLoad counts the Jobs of an Agent that run and the waiters that started to wait before
 // (since, selfCreated, self). The count is read from the API server (not the cache): the Job that
 // took the last slot has just been written and a cache that lags would admit one Job too many.
@@ -107,7 +117,7 @@ func (r *JobReconciler) agentLoad(ctx context.Context, namespace, agentName, sel
 		if j.Name == self {
 			continue
 		}
-		if (j.Status.Phase == kubeadpv1alpha1.JobPhaseRunning && (j.Status.Worker == nil || j.Status.Worker.Status != workerStatusPaused)) ||
+		if holdsRunningSlot(j) ||
 			(j.Status.Phase == kubeadpv1alpha1.JobPhasePending && j.Status.AgentRef != nil && j.Status.JobID == "" && !r.isJobHeldForQuota(j)) {
 			running++
 			continue

@@ -30,7 +30,12 @@ func (r *AgentReconciler) upsertConfigMap(ctx context.Context, agent *kubeadpv1a
 	return err
 }
 
+// deleteIfExists asks the cache first: most Agents never had the object, and a
+// reconcile runs every half minute.
 func (r *AgentReconciler) deleteIfExists(ctx context.Context, obj client.Object) error {
+	if err := r.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+		return client.IgnoreNotFound(err)
+	}
 	return client.IgnoreNotFound(r.Delete(ctx, obj))
 }
 

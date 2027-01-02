@@ -69,7 +69,7 @@ When `spec.timeout` expires, the controller stops the Job and sets phase `Comple
 | `spec.displayName` | Object name | You want a human-readable title that can be changed later without renaming the Job. |
 | `spec.repository` | Project's only repo | Your Project has more than one repository (otherwise the Job fails with `RepositoryRequired`). |
 | `spec.gitRef` | Default branch | The fix must start from a release branch, feature branch, tag, or commit SHA. |
-| `spec.effort` | Agent / worker default | A task needs lighter (`low`) or deeper (`high`, `max`) reasoning effort than usual. |
+| `spec.effort` | Agent / worker default | A task needs lighter (`low`) or deeper (`high`, `max`) reasoning effort than usual. OpenCode uses it as the variant of the model: a level the model does not offer ends the job with the error `Variant unavailable`. |
 | `spec.plan` | `false` | You want a written proposal before letting the Agent modify files. |
 | `spec.timeout` | No limit | A runaway run should stop automatically after a maximum `Running` duration. |
 | `spec.maxRuntime` | `timeout + 1m` | One worker attempt needs a tighter cap than the overall Job timeout. |

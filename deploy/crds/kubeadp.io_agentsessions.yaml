@@ -809,8 +809,14 @@ spec:
               repo:
                 description: |-
                   Repo is the repository setting of 2026.12.1: a clone of this address at
-                  /workspace/sessions/<name>, independent of the Project. Use repository
-                  for new sessions.
+                  /workspace/sessions/<name>, independent of the Project. Use repository for
+                  new sessions. The clone init container keeps the folder in step with this
+                  setting: a changed url moves the old clone aside in the same directory (named
+                  with the time, never deleted) and clones the new repository, named on the
+                  RepositoryInSync condition (reason MovedAside) and in one event; a changed ref
+                  is fetched and checked out only when nothing can be lost (otherwise
+                  RepositoryInSync stays False, reason RefChangeBlocked, naming the reason and the
+                  way out); an unchanged repository is left untouched.
                 properties:
                   ref:
                     description: 'Ref is the branch or tag to clone (default: the
