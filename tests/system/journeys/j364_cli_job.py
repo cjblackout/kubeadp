@@ -42,6 +42,8 @@ MOCK = "mock-agent"
 # The scenario that writes and edits named files (notes/plan.md, src/main.py)
 # and completes; its result text names the created file.
 EDIT = "j1_edit"
+STALL = "j2_stall"
+TODOS = "j2_todos"
 
 
 def _ns(ctx) -> str:
@@ -80,13 +82,14 @@ def _rm(path: str) -> None:
         return None
 
 
-def _make_job(ctx, engine: str, wait_terminal: bool, num: int) -> str:
+def _make_job(ctx, engine: str, wait_terminal: bool, num: int,
+              scenario: str = EDIT) -> str:
     """Create a real job on the (framework-provisioned) mock engine agent for
     this case, under a name unique per engine+case, and return its name. The
     job is created by the operator (ctx.env.create_job), so a `job` CLI delete
     later is a real user action on a real object."""
     job = ctx.env.create_job(
-        ctx.case.case_id, engine, EDIT, "scenario:%s" % EDIT,
+        ctx.case.case_id, engine, scenario, "scenario:%s" % scenario,
         agent=MOCK, wait_terminal=wait_terminal)
     return job["metadata"]["name"]
 
@@ -128,9 +131,19 @@ def _completed_inspection(ctx, engine) -> None:
     ctx.prove_cli("job cat",
                   ["job", "cat", job, "notes/plan.md"] + _server_flags(ctx),
                   "Plan", 0)
-    # job todo reads the job's own todo list (a bare JSON array, e.g. []).
-    ctx.prove_cli("job todo", ["job", "todo", job] + _server_flags(ctx),
-                  "[", 0)
+    # job todo reads the job's own todo list: run j2_todos and compare the
+    # answer against the scenario's first todo entry.
+    import json
+    import scenarios
+    todo_job = _make_job(ctx, engine, wait_terminal=True, num=4, scenario=TODOS)
+    want_todos = [t.get("content", "") for t in (scenarios.SCENARIOS[TODOS].get("todos") or [])]
+    todo_out = ctx.prove_cli("job todo", ["job", "todo", todo_job] + _server_flags(ctx),
+                             want_todos[0], 0)
+    try:
+        parsed_todos = [t.get("content", "") for t in (json.loads(todo_out) or [])]
+    except ValueError:
+        parsed_todos = []
+    ctx.assert_eq("j364.todo.entries", parsed_todos, want_todos)
     # job wait on the already-completed job returns 0 and names the job.
     ctx.prove_cli("job wait", ["job", "wait", job] + _server_flags(ctx),
                   job, 0)
@@ -153,7 +166,7 @@ def _active_actions(ctx, engine) -> None:
         _offline_marker(ctx, "j364.active.offline")
         return
     _as(ctx, ADMIN)
-    job = _make_job(ctx, engine, wait_terminal=False, num=2)
+    job = _make_job(ctx, engine, wait_terminal=False, num=2, scenario=STALL)
     _wait_phase(ctx, job, "Running")
     note = "note from j364-%s" % ctx.case.case_id
     # job message appends an operator note to the running job; the echoed body
@@ -192,11 +205,13 @@ def _retry_then_complete(ctx, engine) -> None:
     job = _make_job(ctx, engine, wait_terminal=True, num=3)
     project = ((ctx.env.cluster.get("job", job, _ns(ctx)) or {})
                .get("spec") or {}).get("project") or "default"
-    # Retrying the completed job re-drives the same scenario to success again.
+    # Retrying the completed job re-drives the same scenario to success again;
+    # poll completion via _wait_phase so prove_cli does not time out waiting.
     ctx.prove_cli("job retry",
-                  ["job", "retry", job, "--prompt", "scenario:%s" % EDIT,
-                   "--wait"] + _server_flags(ctx),
+                  ["job", "retry", job, "--prompt", "scenario:%s" % EDIT]
+                  + _server_flags(ctx),
                   job, 0)
+    _wait_phase(ctx, job, "Completed", timeout=240)
     # job start is the operator launching a new job by CLI; the CLI prints the
     # created Job object (whose metadata carries the server-assigned name),
     # which is the product's answer.
