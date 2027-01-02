@@ -2421,7 +2421,7 @@ def rights_renewed_mid_action(world, role=None, sign_in=None, **_):
     spec = {"agentRef": {"name": world.names["Agent"]},
             "project": world.names["Project"], "model": "mock-model-a"}
     try:
-        cluster.create_job(job, ns, spec, "noop", ctx.engine, "org renewal",
+        cluster.create_job(job, ns, spec, "j2_stall", ctx.engine, "org renewal",
                            wait_terminal=False)
         running = lambda: ((cluster.get("job", job, ns) or {}).get("status") or {}).get("phase") == "Running"
         if not _within(world, running, timeout=240.0):
