@@ -74,6 +74,26 @@ if grep -rnE '[^=!<>]==[^=]|[^!]!=[^=]' --include='*.js' lib pages tests \
   note "found non-strict equality (== / !=) in suite code"
 fi
 
+# 4b. a test asks only for fixtures that exist ------------------------------
+if ! node - <<'JS'
+const fs = require('fs');
+const known = new Set(['page', 'context', 'browser', 'request', 'browserName']);
+for (const m of fs.readFileSync('tests/fixtures.js', 'utf8').matchAll(/^  (\w+): (?:async|\[)/gm)) known.add(m[1]);
+let bad = 0;
+for (const f of fs.readdirSync('tests').filter((n) => n.endsWith('.spec.js'))) {
+  const text = fs.readFileSync(`tests/${f}`, 'utf8');
+  for (const m of text.matchAll(/^\s*test(?:\.\w+)?\([^]*?async \(\{([^}]*)\}/gm)) {
+    for (const name of m[1].split(',').map((n) => n.split(':')[0].trim()).filter(Boolean)) {
+      if (!known.has(name)) { console.log(`${f}: unknown fixture ${name}`); bad = 1; }
+    }
+  }
+}
+process.exit(bad);
+JS
+then
+  note "a test asks for a fixture that does not exist"
+fi
+
 # 5. every spec must make at least one truth comparison --------------------
 for f in tests/*.spec.js; do
   if grep -qE 'equal\(|deepEqual\(|includes\(|notIncludes\(|match\(|expectRelativeTime\(' "$f"; then

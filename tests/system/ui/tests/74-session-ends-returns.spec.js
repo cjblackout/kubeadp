@@ -14,7 +14,7 @@ const { equal } = require('../lib/assert');
 
 test.describe('page of the console: a session that ends', () => {
   test('a session that ends returns to the sign-in and then to the page', async ({
-    page, runner, base,
+    page, runner,
   }) => {
 
     // On the page, signed in.

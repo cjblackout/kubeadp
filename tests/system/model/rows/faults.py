@@ -1583,10 +1583,10 @@ def _svc_msg_runs_need_it(w, fault, engine, real):
 # handles so a case can prove the fault was actually met. It is served by a
 # Deployment in the case namespace; the case points the object's address at it
 # and changes its mode by a request to the pod itself.
-_PROXY_SCRIPT = r"""import http.server, json, os, socket, sys, threading, time
+_PROXY_SCRIPT = r"""import http.server, json, os, socket, sys, tempfile, threading, time
 
-MODE_FILE = "/tmp/fault-mode"
-COUNT_FILE = "/tmp/fault-count"
+MODE_FILE = os.path.join(tempfile.gettempdir(), "fault-mode")
+COUNT_FILE = os.path.join(tempfile.gettempdir(), "fault-count")
 UPSTREAM = os.environ.get("FAULT_UPSTREAM", "")
 _CNT = {"n": 0}
 _LOCK = threading.Lock()
