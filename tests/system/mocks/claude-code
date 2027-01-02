@@ -309,6 +309,15 @@ def cmd_job(flags):
     return exit_code
 
 
+def _credentials_present():
+    """The sign-in file the real engine reads (claude_ai_oauth creds);
+    missing means signed out. CLAUDE_CONFIG_DIR names the .claude
+    directory itself (see _write_start_screen)."""
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(
+        os.path.expanduser("~"), ".claude")
+    return os.path.isfile(os.path.join(config_dir, ".credentials.json"))
+
+
 def _write_start_screen(session_id):
     """Emit the state file the daemon's ClaudeRemoteControlObserver looks for
     (claude_code.rs read_sessions_file): JSON whose sessionId matches, written
@@ -350,8 +359,13 @@ def cmd_session(flags):
                 sc = {}
             _append_transcript(tpath, session_id, "user", line)
             # perform work for real
+            delay_s = float(sc.get("delay_s") or 0)
+            if delay_s > 0:
+                time.sleep(delay_s)
             for entry in sc.get("files", []):
                 common.write_file(workdir, entry[0], entry[1])
+            if sc.get("shell"):
+                common.run_shell(sc["shell"], workdir)
             answer = sc.get("result_text") or "ok"
             _append_transcript(tpath, session_id, "assistant", answer)
             sys.stdout.write("\x1b[?25l\n")
@@ -386,10 +400,16 @@ def main():
         if sub == "status":
             if "--json" in argv:
                 common.invocation_log("claude-code", argv, "auth-status", None, 0)
-                # A session can ask the suite for a signed-out engine (the
-                # expired-sign-in scenario sets MOCK_ENGINE_AUTH_STATUS on
-                # its agent; the default answer stays signed-in).
-                if (os.environ.get("MOCK_ENGINE_AUTH_STATUS") or "") == "signed-out":
+                # The real engine reads ~/.claude/.credentials.json: present
+                # and fresh means signed in, missing means signed out. The
+                # mock mirrors that, with MOCK_ENGINE_AUTH_STATUS as the
+                # explicit override (a scenario forcing one answer).
+                override = (os.environ.get("MOCK_ENGINE_AUTH_STATUS") or "")
+                if override == "signed-out":
+                    sys.stdout.write('{"loggedIn": false}\n')
+                    sys.stdout.flush()
+                    sys.exit(1)
+                if override != "signed-in" and not _credentials_present():
                     sys.stdout.write('{"loggedIn": false}\n')
                     sys.stdout.flush()
                     sys.exit(1)

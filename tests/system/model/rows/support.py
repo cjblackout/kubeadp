@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import shlex
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -55,18 +56,22 @@ DYU5W/cJyP7Y0TKO6os7VyJsYtog7xdUWA==
 
 # Read one daemon session (its applied configuration among the fields) from
 # inside the agent's server container: the bearer token never leaves the pod.
-# The session name is filled with a token replace (the source carries % signs).
+# The container has sh and node but no python3 (longrun.py hits the same
+# wall), so the in-pod readers are sh -c lines around node -e scripts. The
+# session name is filled with a token replace (the source carries % signs).
 
 _SESSION_GET_SRC = (
-    "import json, os, urllib.request\n"
-    "port = (os.environ.get('AGENT_RUN_API_LISTEN') or '')"
-    ".rsplit(':', 1)[-1]\n"
-    "url = 'http://127.0.0.1:' + port + '/api/v1/sessions/@NAME@'\n"
-    "req = urllib.request.Request(\n"
-    "    url,\n"
-    "    headers={'Authorization': 'Bearer '\n"
-    "             + open('/etc/kubeadp/api-token').read().strip()})\n"
-    "print(urllib.request.urlopen(req, timeout=10).read().decode())\n")
+    "node -e '"
+    "const http=require(\"http\"),fs=require(\"fs\");"
+    "const port=(process.env.AGENT_RUN_API_LISTEN||\"\").split(\":\").pop();"
+    "const req=http.get({host:\"127.0.0.1\",port:port,"
+    "path:\"/api/v1/sessions/@NAME@\","
+    "headers:{Authorization:\"Bearer \"+fs.readFileSync("
+    "\"/etc/kubeadp/api-token\",\"utf8\").trim()},timeout:1e4},"
+    "r=>{let d=\"\";r.on(\"data\",c=>d+=c);"
+    "r.on(\"end\",()=>process.stdout.write(d))});"
+    "req.on(\"error\",()=>process.exit(1));"
+    "req.on(\"timeout\",()=>{req.destroy();process.exit(1)});'")
 
 def _status(world) -> dict:
     return world.get("AgentSession").get("status") or {}
@@ -88,7 +93,7 @@ def _daemon_session(world) -> dict:
     pod, container = _agent_pod(world)
     out = world.ctx.env.cluster.exec_in_pod(
         pod, world.ctx.env.namespace,
-        ["python3", "-c",
+        ["sh", "-c",
          _SESSION_GET_SRC.replace("@NAME@", world.names["AgentSession"])],
         container)
     try:
@@ -354,17 +359,21 @@ def _access_binding(world, kind=None, name_has=None, reason_has=None):
 # bearer token never leaves the pod).
 
 _SESSION_LIST_SRC = (
-    "import json, os, urllib.request\n"
-    "port = (os.environ.get('AGENT_RUN_API_LISTEN') or '')"
-    ".rsplit(':', 1)[-1]\n"
-    "url = 'http://127.0.0.1:' + port + '/api/v1/sessions'\n"
-    "req = urllib.request.Request(\n"
-    "    url,\n"
-    "    headers={'Authorization': 'Bearer '\n"
-    "             + open('/etc/kubeadp/api-token').read().strip()})\n"
-    "data = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())\n"
-    "items = data if isinstance(data, list) else (data.get('sessions') or [])\n"
-    "print(json.dumps([e.get('name') for e in items if isinstance(e, dict)]))\n")
+    "node -e '"
+    "const http=require(\"http\"),fs=require(\"fs\");"
+    "const port=(process.env.AGENT_RUN_API_LISTEN||\"\").split(\":\").pop();"
+    "const req=http.get({host:\"127.0.0.1\",port:port,"
+    "path:\"/api/v1/sessions\","
+    "headers:{Authorization:\"Bearer \"+fs.readFileSync("
+    "\"/etc/kubeadp/api-token\",\"utf8\").trim()},timeout:1e4},"
+    "r=>{let d=\"\";r.on(\"data\",c=>d+=c);r.on(\"end\",()=>{"
+    "try{const x=JSON.parse(d);"
+    "const items=Array.isArray(x)?x:(x.sessions||[]);"
+    "process.stdout.write(JSON.stringify("
+    "items.filter(e=>e&&e.name).map(e=>e.name)))}"
+    "catch(e){process.exit(1)}})});"
+    "req.on(\"error\",()=>process.exit(1));"
+    "req.on(\"timeout\",()=>{req.destroy();process.exit(1)});'")
 
 def _stays(fn, timeout, interval=2.0, world=None) -> bool:
     """True while fn() holds for the WHOLE window (a quiet leg: the first
@@ -418,7 +427,8 @@ def _daemon_named(world, agent, name) -> dict:
     """The daemon entry of any session of the given agent (the bearer token
     never leaves the pod)."""
     out = _exec_in(world, agent,
-                   ["python3", "-c", _SESSION_GET_SRC.replace("@NAME@", name)])
+                   ["sh", "-c",
+                    _SESSION_GET_SRC.replace("@NAME@", name)])
     try:
         return json.loads(out or "{}") or {}
     except ValueError:
@@ -439,11 +449,12 @@ def _session_url(world, name) -> str:
     return ("/api/v1/namespaces/%s/agentsessions/%s"
             % (world.ctx.env.namespace, name))
 
-def _make_session(world, name, agent=None, spec=None) -> None:
+def _make_session(world, name, agent=None, spec=None,
+                  project="mock-project") -> None:
     code, body = world.ctx.env.rest.post_json(
         "/api/v1/namespaces/%s/agentsessions" % world.ctx.env.namespace,
         {"name": name, "agentName": agent or world.names["Agent"],
-         "project": "mock-project", "model": "mock-model-a",
+         "project": project, "model": "mock-model-a",
          "spec": dict({"acceptTerms": True}, **(spec or {}))})
     world.ctx.assert_eq("scenario.create.%s" % name, 200 <= code < 300, True,
                         detail=json.dumps(body or {})[:200])
@@ -540,36 +551,40 @@ def _pod_uids(world, agent) -> list:
                       "pod", world.ctx.env.namespace, "kubeadp.io/agent", agent))
 
 _BRIDGE_SRC = (
-    "import json, os, sys\n"
-    "hits = []\n"
-    "for root in ['/home', '/tmp', '/root', '/workspace']:\n"
-    "    if not os.path.isdir(root):\n"
-    "        continue\n"
-    "    for base, dirs, _ in os.walk(root):\n"
-    "        if base.endswith('/.claude/sessions'):\n"
-    "            dirs[:] = []\n"
-    "            hits += [os.path.join(base, f) for f in os.listdir(base)"
-    " if f.endswith('.json')]\n"
-    "for f in hits:\n"
-    "    d = json.load(open(f))\n"
-    "    if d.get('sessionId'):\n"
-    "        (d.pop('bridgeSessionId', None) if sys.argv[1] == 'off'"
-    " else d.update(bridgeSessionId=sys.argv[1]))\n"
-    "        json.dump(d, open(f, 'w'))\n"
-    "print('ok' if hits else 'none')\n")
+    "bridge=%s node -e '"
+    "const fs=require(\"fs\"),path=require(\"path\");"
+    "const mode=process.env.bridge||\"off\";let n=0;"
+    "const handle=f=>{let d;try{d=JSON.parse(fs.readFileSync(f,\"utf8\"))}"
+    "catch(e){return}"
+    "if(!d||!d.sessionId)return;n++;"
+    "if(mode===\"off\"){delete d.bridgeSessionId}"
+    "else{d.bridgeSessionId=mode}"
+    "try{fs.writeFileSync(f,JSON.stringify(d))}catch(e){}};"
+    "const walk=base=>{let ents;"
+    "try{ents=fs.readdirSync(base,{withFileTypes:true})}catch(e){return}"
+    "if(base.endsWith(\"/.claude/sessions\")){"
+    "for(const e of ents){"
+    "if(e.isFile()&&e.name.endsWith(\".json\"))handle(path.join(base,e.name))}"
+    "return}"
+    "for(const e of ents){if(e.isDirectory())walk(path.join(base,e.name))}};"
+    "for(const root of [\"/home\",\"/tmp\",\"/root\",\"/workspace\"])walk(root);"
+    "process.stdout.write(n>0?\"ok\":\"none\");'")
 
 def _touch_bridge(world, agent, bridge) -> str:
     return _exec_in(world, agent,
-                    ["python3", "-c", _BRIDGE_SRC, bridge or "off"])
+                    ["sh", "-c", _BRIDGE_SRC % shlex.quote(bridge or "off")])
 
 _CREDS_SRC = (
-    "import json, os, sys\n"
-    "os.makedirs(os.path.join(sys.argv[1], '.claude'), exist_ok=True)\n"
-    "json.dump({'claudeAiOauth': {'accessToken': 'cov-at',"
-    " 'refreshToken': 'cov-rt', 'expiresAt': 4102444800000}},\n"
-    "          open(os.path.join(sys.argv[1], '.claude',"
-    " '.credentials.json'), 'w'))\n"
-    "print('written')\n")
+    "credshome=%s node -e '"
+    "const fs=require(\"fs\"),path=require(\"path\");"
+    "const home=process.env.credshome||\"\";"
+    "if(!home)process.exit(1);"
+    "const dir=path.join(home,\".claude\");"
+    "fs.mkdirSync(dir,{recursive:true});"
+    "fs.writeFileSync(path.join(dir,\".credentials.json\"),"
+    "JSON.stringify({claudeAiOauth:{accessToken:\"cov-at\","
+    "refreshToken:\"cov-rt\",expiresAt:4102444800000}}));"
+    "process.stdout.write(\"written\");'")
 
 def _engine_home(world, agent, name) -> str:
     pid = _daemon_named(world, agent, name).get("pid")
@@ -586,4 +601,15 @@ def _write_creds(world, agent, name) -> bool:
     if not home:
         return False
     return "written" in _exec_in(
-        world, agent, ["python3", "-c", _CREDS_SRC, home])
+        world, agent, ["sh", "-c", _CREDS_SRC % shlex.quote(home)])
+
+def _write_creds_at(world, agent, home) -> bool:
+    """The mock engine's sign-in file, placed in an explicit home. A session
+    that never started (signed out) has no engine pid, so _engine_home
+    cannot resolve the home; the readiness probe of the daemon runs with
+    the supervisor's own HOME (/home/agent, the CRD session env does not
+    set one), so that is where the sign-in must appear."""
+    if not home:
+        return False
+    return "written" in _exec_in(
+        world, agent, ["sh", "-c", _CREDS_SRC % shlex.quote(home)])
